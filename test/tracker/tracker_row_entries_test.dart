@@ -71,8 +71,13 @@ List<String> _said(List<TrackerRowEntry> entries) => [
       TrackerArchivedEpicEntry(:final row) => 'archived epic ${row.number}',
       TrackerArchivedTaskEntry(:final row) =>
         'archived ${row.number}${row.epic == null ? '' : ' of ${row.epic}'}',
-      TrackerClosedFoldEntry(:final epic, :final count, :final open) =>
-        'closed $count of ${epic.number}${open ? ' shown' : ''}',
+      TrackerGroupFoldEntry(
+        :final epic,
+        :final group,
+        :final count,
+        :final open,
+      ) =>
+        '${group.name} $count of ${epic.number}${open ? '' : ' folded'}',
     },
 ];
 
@@ -83,14 +88,22 @@ List<String> _entries(
   TrackerFilter filter = const TrackerFilter(),
   Set<int> folded = const {},
   Set<int> closedOpen = const {},
+  Set<int> openFolded = const {},
+  Set<int> deferredFolded = const {},
+  Set<int> here = const {},
 }) => _said(
   trackerRowEntries(
     list: _list(items),
     archive: archive,
     shelf: shelf,
     filter: filter,
-    folded: folded,
-    closedOpen: closedOpen,
+    folds: TrackerEpicFolds(
+      epics: folded,
+      closedShown: closedOpen,
+      openFolded: openFolded,
+      deferredFolded: deferredFolded,
+    ),
+    here: here,
   ),
 );
 
@@ -148,11 +161,14 @@ void main() {
       _entries(items),
       [
         'epic 20',
+        'open 1 of 20',
         'task 21 of 20',
         'task 25',
         'epic 30',
         'epic 40',
+        'open 1 of 40',
         'task 41 of 40',
+        'deferred 1 of 40',
         'task 42 of 40',
         'task 50',
       ],
@@ -190,10 +206,12 @@ void main() {
     ];
     expect(_entries(items), [
       'epic 10',
+      'open 3 of 10',
       'task 11 of 10',
       'task 12 of 10',
-      'task 13 of 10',
       'task 14 of 10',
+      'deferred 1 of 10',
+      'task 13 of 10',
     ], reason: 'one of the Backlog keeps its task at work too');
     expect(_entries(items, shelf: TrackerShelf.deferred), ['task 50']);
     expect(_entries(items, shelf: TrackerShelf.archive), [
@@ -217,24 +235,29 @@ void main() {
     final archive = [_row(12, epic: 10), _row(14, epic: 10, type: 'bug')];
     expect(_entries(items, archive: archive), [
       'epic 10',
+      'open 1 of 10',
       'task 13 of 10',
-      'closed 3 of 10',
+      'closed 3 of 10 folded',
       'epic 20',
+      'open 1 of 20',
       'task 21 of 20',
     ], reason: 'no row with nothing closed');
     expect(_entries(items, archive: archive, closedOpen: {10}), [
       'epic 10',
+      'open 1 of 10',
       'task 13 of 10',
-      'closed 3 of 10 shown',
+      'closed 3 of 10',
       'task 11 of 10',
       'archived 12 of 10',
       'archived 14 of 10',
       'epic 20',
+      'open 1 of 20',
       'task 21 of 20',
     ]);
     expect(_entries(items, archive: archive, closedOpen: {10}, folded: {10}), [
       'epic 10 folded',
       'epic 20',
+      'open 1 of 20',
       'task 21 of 20',
     ], reason: 'a folded epic hides the row too');
     expect(
@@ -246,11 +269,13 @@ void main() {
       ),
       [
         'epic 10',
+        'open 1 of 10',
         'task 13 of 10',
-        'closed 2 of 10 shown',
+        'closed 2 of 10',
         'task 11 of 10',
         'archived 12 of 10',
         'epic 20',
+        'open 1 of 20',
         'task 21 of 20',
       ],
       reason: 'the row counts those the filter shows',
@@ -261,13 +286,132 @@ void main() {
         archive: archive,
         filter: const TrackerFilter(search: '12'),
       ),
-      ['epic 10', 'closed 1 of 10'],
+      ['epic 10', 'closed 1 of 10 folded'],
     );
     expect(
       _entries(items, archive: archive, shelf: TrackerShelf.archive),
       isEmpty,
       reason: 'the archived tasks of an epic not closed stand under it',
     );
+  });
+
+  // «сделать возможность сворачивать открытые и отложенные задачи как сейчас
+  // закрытые. но по умолчанию они раскрыты» (the owner, task 245).
+  test('an epic\'s tasks stand by group, open, put off, closed, each under '
+      'a row that folds it', () {
+    final items = [
+      _item(10, isEpic: true),
+      _item(16, epic: 10, status: 'deferred'),
+      _item(14, epic: 10, status: 'done'),
+      _item(13, epic: 10, status: 'working'),
+      _item(11, epic: 10, status: 'deferred'),
+      _item(12, epic: 10, status: 'waiting'),
+      _item(15, epic: 10),
+      _item(20, isEpic: true),
+      _item(21, epic: 20, status: 'deferred'),
+    ];
+    final archive = [_row(17, epic: 10)];
+    expect(_entries(items, archive: archive), [
+      'epic 10',
+      'open 3 of 10',
+      'task 12 of 10',
+      'task 13 of 10',
+      'task 15 of 10',
+      'deferred 2 of 10',
+      'task 11 of 10',
+      'task 16 of 10',
+      'closed 2 of 10 folded',
+      'epic 20',
+      'deferred 1 of 20',
+      'task 21 of 20',
+    ], reason: 'open and put off shown at first, a row only over a group');
+    expect(
+      _entries(items, archive: archive, openFolded: {10}, deferredFolded: {20}),
+      [
+        'epic 10',
+        'open 3 of 10 folded',
+        'deferred 2 of 10',
+        'task 11 of 10',
+        'task 16 of 10',
+        'closed 2 of 10 folded',
+        'epic 20',
+        'deferred 1 of 20 folded',
+      ],
+      reason: 'a group folds alone, in its own epic',
+    );
+    expect(
+      _entries(items, archive: archive, shelf: TrackerShelf.archive),
+      isEmpty,
+      reason: 'an open epic is no archive\'s',
+    );
+  });
+
+  // «при открытии вкладки со свернутой задачей временно разворачивать,
+  // чтобы выделить её. это касается и новой свертки, и свертки закрытых
+  // задач, и самого свернутого эпика. можно показывать не все задачи
+  // свернутого списка, а только этот открытый» (the owner, task 245).
+  test('a folded group or epic keeps the task whose tab is on screen', () {
+    final items = [
+      _item(10, isEpic: true),
+      _item(11, epic: 10),
+      _item(12, epic: 10),
+      _item(13, epic: 10, status: 'deferred'),
+      _item(14, epic: 10, status: 'done'),
+    ];
+    final archive = [_row(15, epic: 10)];
+    expect(_entries(items, archive: archive, openFolded: {10}, here: {12}), [
+      'epic 10',
+      'open 2 of 10 folded',
+      'task 12 of 10',
+      'deferred 1 of 10',
+      'task 13 of 10',
+      'closed 2 of 10 folded',
+    ]);
+    expect(_entries(items, archive: archive, here: {15}), [
+      'epic 10',
+      'open 2 of 10',
+      'task 11 of 10',
+      'task 12 of 10',
+      'deferred 1 of 10',
+      'task 13 of 10',
+      'closed 2 of 10 folded',
+      'archived 15 of 10',
+    ], reason: 'an archived one too');
+    expect(_entries(items, archive: archive, folded: {10}, here: {13}), [
+      'epic 10 folded',
+      'task 13 of 10',
+    ], reason: 'a folded epic: the task alone, no row of a group');
+    expect(_entries(items, archive: archive, folded: {10}, here: {99}), [
+      'epic 10 folded',
+    ]);
+    expect(
+      _entries(
+        items,
+        archive: archive,
+        openFolded: {10},
+        here: {12},
+        filter: const TrackerFilter(search: '11'),
+      ),
+      ['epic 10', 'open 1 of 10 folded'],
+      reason: 'the filter is stronger: a task it hides stays hidden',
+    );
+  });
+
+  test('a closed epic of the archive keeps its task on screen once folded', () {
+    final items = [
+      _item(40, isEpic: true, more: {'closed': '2026-12-07 10:00'}),
+      _item(41, epic: 40, status: 'done'),
+      _item(42, epic: 40, status: 'dropped'),
+    ];
+    expect(
+      _entries(items, shelf: TrackerShelf.archive, folded: {40}, here: {41}),
+      ['epic 40 folded', 'task 41 of 40'],
+    );
+    expect(_entries(items, shelf: TrackerShelf.archive), [
+      'epic 40',
+      'task 42 of 40',
+      'task 41 of 40',
+    ], reason: 'no group in the archive');
   });
 
   test('the archive holds closed epics, archived ones with their tasks', () {
@@ -299,8 +443,9 @@ void main() {
       _entries(items, archive: archive, closedOpen: {20}),
       [
         'epic 20',
+        'open 1 of 20',
         'task 21 of 20',
-        'closed 2 of 20 shown',
+        'closed 2 of 20',
         'task 22 of 20',
         'archived 23 of 20',
       ],
@@ -320,6 +465,7 @@ void main() {
     final archive = [_row(30, isEpic: true)];
     expect(_entries(items, archive: archive), [
       'epic 20',
+      'open 1 of 20',
       'task 21 of 20',
       'epic 25',
       'task 26',
@@ -416,14 +562,12 @@ void main() {
       ], reason: 'those waiting first, then the rest, each by number');
     });
 
-    // A place as words a failure reads: a section its epic, its tasks and
-    // its closed ones.
+    // A place as words a failure reads: a section its epic and its rows.
     List<String> places(List<TrackerWorkingPlace> places) => [
-      for (final (:item, :tasks, :closed) in places)
+      for (final (:item, :entries) in places)
         item.isEpic
             ? 'epic ${item.number}'
-                  '${tasks.isEmpty ? '' : ': ${numbers(tasks).join(', ')}'}'
-                  '${closed.isEmpty ? '' : ' | ${_said(closed).join(', ')}'}'
+                  '${entries.isEmpty ? '' : ': ${_said(entries).join(', ')}'}'
             : '${item.isRelease ? 'release' : 'task'} ${item.number}',
     ];
 
@@ -453,14 +597,15 @@ void main() {
         ),
         [
           'task 3',
-          'epic 8: 11',
+          'epic 8: open 1 of 8, task 11 of 8',
           'release 9',
           'task 12',
           'task 2',
           'task 4',
           'task 13',
           'task 15',
-          'epic 16: 17, 18, 21 | task 19 of 16, archived 20 of 16',
+          'epic 16: open 2 of 16, task 18 of 16, task 21 of 16, '
+              'deferred 1 of 16, task 17 of 16, closed 2 of 16 folded',
         ],
         reason:
             'a task of an epic the list lacks stands alone, a led epic '
@@ -504,13 +649,16 @@ void main() {
       ];
       expect(
         [
-          for (final (:item, :tasks, closed: _) in trackerWorkingPlaces(
+          for (final (:item, :entries) in trackerWorkingPlaces(
             _list(two),
             waitingOnly: false,
           ))
-            '${item.folder}: ${numbers(tasks).join(', ')}',
+            '${item.folder}: ${_said(entries).join(', ')}',
         ],
-        ['50a: 51', '50b: 52'],
+        [
+          '50a: open 1 of 50, task 51 of 50',
+          '50b: open 1 of 50, task 52 of 50',
+        ],
       );
     });
 
@@ -532,13 +680,29 @@ void main() {
             archive: archive,
           ),
         ),
-        ['epic 30: 31, 34 | task 32 of 30, archived 33 of 30'],
+        [
+          'epic 30: open 2 of 30, task 31 of 30, task 34 of 30, closed 2 of 30 folded',
+        ],
+      );
+      expect(
+        places(
+          trackerWorkingPlaces(
+            _list(led),
+            waitingOnly: false,
+            archive: archive,
+            folds: const TrackerEpicFolds(closedShown: {30}),
+          ),
+        ),
+        [
+          'epic 30: open 2 of 30, task 31 of 30, task 34 of 30, '
+              'closed 2 of 30, task 32 of 30, archived 33 of 30',
+        ],
       );
       expect(
         places(
           trackerWorkingPlaces(_list(led), waitingOnly: true, archive: archive),
         ),
-        ['epic 30: 31'],
+        ['epic 30: open 1 of 30, task 31 of 30'],
       );
     });
 

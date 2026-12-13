@@ -154,6 +154,42 @@ void main() {
       expect(question.text, 'A long list is longer, but shows all.');
     });
 
+    test("a judged question keeps its judge's verdict, and a body that "
+        'opens with verdict is the body', () {
+      // Task 266.
+      final judged = trackerQuestionOf(
+        'question 2 by a: Which?\noption: A\noption: B\nrecommend: 2: Why.\n'
+        'verdict:  The owner\'s.  \n\nText.',
+      )!;
+      expect(judged.verdict, "The owner's.");
+      expect(judged.recommended, 2);
+      expect(judged.text, 'Text.');
+      final bare = trackerQuestionOf("question 1 by a: Q\nverdict: V.\n")!;
+      expect(bare.verdict, 'V.');
+      expect(bare.text, isEmpty);
+      final old = trackerQuestionOf('question 1 by a: Q\n\nverdict: mine')!;
+      expect(old.verdict, isNull);
+      expect(old.text, 'verdict: mine');
+      expect(trackerQuestionOf('$_question\n')!.verdict, isNull);
+    });
+
+    test("the judge's option is advised in the judge's words, the "
+        "session's in its own", () {
+      final judged = trackerQuestionOf(
+        'question 2 by a: Which?\noption: A\noption: B\nrecommend: 2: Why.\n'
+        'verdict: V.\n',
+      );
+      expect(
+        trackerQuestionPressTip(ru, judged, 2),
+        ru.trackerOfferJudgeTip('Why.'),
+      );
+      expect(trackerQuestionPressTip(ru, judged, 1), isNull);
+      expect(
+        trackerQuestionPressTip(ru, trackerQuestionOf(_question), 1),
+        ru.trackerOfferRecommendedTip('The findings are in tabs already.'),
+      );
+    });
+
     test('a question of no options, and a recommendation of none of them', () {
       final bare = trackerQuestionOf('question 4 by a: What name?')!;
       expect(bare.options, isEmpty);
@@ -189,10 +225,14 @@ void main() {
           'the owner answered question 2: Tabs, but later',
         ),
         (
+          // The owner's words stand by what the session took them for
+          // (codex review of task 267, finding 6).
           "question 2 answered by claude app on the owner's word: Tabs\n"
-              '«tabs»',
-          'сессия claude app закрыла вопрос 2 по словам владельца: Tabs',
-          "session claude app closed question 2 on the owner's words: Tabs",
+              'only use tabs on narrow screens',
+          'сессия claude app закрыла вопрос 2 по словам владельца '
+              '«only use tabs on narrow screens»: Tabs',
+          "session claude app closed question 2 on the owner's words "
+              '“only use tabs on narrow screens”: Tabs',
         ),
         (
           'question 2 withdrawn by claude app: No list any more',
@@ -309,6 +349,88 @@ void main() {
       expect(trial.accepted, isNotNull);
       expect(trial.skip, isNull);
       expect(trial.acceptedSkipping, isNull);
+    });
+
+    test('the session\'s advice stars «Accept», the reason over it; «Accept '
+        'and skip» is never starred, nor anything not on review', () {
+      TrackerStageActions of(Map<String, Object?> advice, {String? status}) =>
+          trackerStageActions(
+            _of(
+              _item(13, status: status ?? 'review', offers: [], more: advice),
+            ),
+            _ref,
+          );
+      final accept = of({'advice': 'accept', 'advice_reason': 'as asked'});
+      expect(accept.advice, TrackerStageAdvice.accept);
+      expect(accept.acceptLabel(en), '★ Accept');
+      expect(accept.adviceTip(en), en.trackerOfferRecommendedTip('as asked'));
+      expect(accept.acceptLabel(en, skipping: true), 'Accept and skip “Plan”');
+      expect(accept.adviceTip(en, skipping: true), isNull);
+      for (final other in [
+        of({}),
+        of({'advice': 'skip', 'advice_reason': 'x'}),
+        of({'advice': 'accept', 'advice_reason': 'x'}, status: 'working'),
+      ]) {
+        expect(other.advice, isNull);
+        expect(other.acceptLabel(en), 'Accept');
+        expect(other.adviceTip(en), isNull);
+      }
+    });
+
+    test('the advice stars «Accept» beside «Continue» on a call at a gate, '
+        'and nothing on a stage the owner accepted (codex review of task 267, '
+        'round 2)', () {
+      const advice = {'advice': 'accept', 'advice_reason': 'as asked'};
+      final called = trackerStageActions(
+        _of(
+          _item(
+            13,
+            offers: [],
+            more: {
+              ...advice,
+              'limits': {'stage': 'design', 'round': 1, 'over': 'stuck'},
+            },
+          ),
+        ),
+        _ref,
+      );
+      expect(called.over, TrackerOverReason.stuck);
+      expect(called.acceptStage, isTrue);
+      expect(called.acceptLabel(en), '★ Accept');
+      expect(called.adviceTip(en), en.trackerOfferRecommendedTip('as asked'));
+      // A gate the owner accepted already, stopped for its time after, stars
+      // nothing on a handing over again (codex review of task 267, round 3).
+      final accepted = trackerStageActions(
+        _of(
+          _item(
+            13,
+            offers: [],
+            more: {
+              ...advice,
+              'accepted': 'design',
+              'limits': {'stage': 'design', 'round': 1, 'over': 'time'},
+            },
+          ),
+        ),
+        _ref,
+      );
+      expect(accepted.acceptLabel(en), 'Accept');
+      expect(accepted.adviceTip(en), isNull);
+      final last = trackerStageActions(
+        _of(
+          _item(
+            13,
+            stage: 'acceptance',
+            offers: [],
+            more: {...advice, 'accepted': 'acceptance', 'session': 'claude X'},
+          ),
+        ),
+        _ref,
+        heardLive: false,
+      );
+      expect(last.accept, isTrue);
+      expect(last.acceptLabel(en), 'Accept');
+      expect(last.adviceTip(en), isNull);
     });
 
     test('the questions a close takes away: the task\'s own, and an epic\'s '
@@ -681,6 +803,65 @@ void main() {
       await tester.pumpAndSettle();
       expect(_key('tracker-question-2-1').hitTestable(), findsOneWidget);
       expect(field().hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('a card\'s «Answer first» opens the tab at the question it '
+        'names, not at a finding before it (codex review of task 267, '
+        'finding 5)', (tester) async {
+      final book = await pumpTab(
+        tester,
+        item: _item(13, offers: const [(1, 'open'), (2, 'ask')]),
+        notes: [
+          'offer 1 by claude app: The parser drops tabs\n\nNot this task.',
+          for (var i = 0; i < 30; i++) 'stage build by claude app',
+          _question,
+        ],
+      );
+      final tab = trackerTabPath(_project, 13);
+      book.askOffers(tab, question: 2);
+      await settle(tester);
+      expect(_key('tracker-question-2-1').hitTestable(), findsOneWidget);
+      expect(_key('tracker-offer-task-1').hitTestable(), findsNothing);
+      expect(book.offersAsked(tab), isFalse);
+    });
+
+    testWidgets('«Accept» the session advises stands starred on the tab, '
+        'its reason under the pointer (#245\'s note to task 267)', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        item: _item(
+          13,
+          offers: [],
+          more: {'advice': 'accept', 'advice_reason': 'as asked'},
+        ),
+        notes: const [],
+      );
+      expect(
+        tester
+            .widget<TrackerActionWord>(_key('tracker-tab-stage-accept-stage'))
+            .word,
+        '★ Accept',
+      );
+      expect(
+        tester
+            .widget<TrackerActionWord>(_key('tracker-tab-stage-accept-skip'))
+            .word,
+        'Accept and skip “Plan”',
+      );
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Tooltip &&
+              widget.message == en.trackerOfferRecommendedTip('as asked'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(_key('tracker-tab-stage-accept-stage'));
+      await settle(tester);
+      expect(changes().single['kind'], 'accept_stage');
+      expect(changes().single, isNot(contains('skip')));
     });
 
     testWidgets('«Accept and skip» sends the stage let be skipped', (

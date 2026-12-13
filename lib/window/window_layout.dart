@@ -18,7 +18,7 @@ import '../core/model/sign_style.dart';
 import '../markdown/md_doc.dart';
 import '../panel/block_arrangement.dart';
 import '../panel/block_colour.dart';
-import '../tracker/tracker_filter.dart' show TrackerShelf;
+import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
 import '../tracker/tracker_model.dart'
     show TrackerTaskType, trackerPageKey, trackerPageOf, trackerTabOf;
 import '../tracker/tracker_session_offers.dart' show SessionOfferKey;
@@ -217,6 +217,7 @@ final class WindowLayout {
     Map<String, List<String>> todoFolded = const {},
     Map<String, Set<int>> trackerFolded = const {},
     Map<String, Set<int>> trackerClosedShown = const {},
+    Map<String, Set<int>> trackerGroupsFolded = const {},
     Map<String, Map<int, HeldView>> trackerEpicViews = const {},
     Map<String, Set<TrackerTaskType?>> trackerHiddenTypes = const {},
     Map<String, TodoMarks> todoSent = const {},
@@ -265,6 +266,7 @@ final class WindowLayout {
       todoFolded: todoFolded,
       trackerFolded: trackerFolded,
       trackerClosedShown: trackerClosedShown,
+      trackerGroupsFolded: trackerGroupsFolded,
       trackerEpicViews: trackerEpicViews,
       trackerHiddenTypes: trackerHiddenTypes,
       todoSent: todoSent,
@@ -308,6 +310,7 @@ final class WindowLayout {
     required this.todoFolded,
     required this.trackerFolded,
     required this.trackerClosedShown,
+    required this.trackerGroupsFolded,
     required this.trackerEpicViews,
     required this.trackerHiddenTypes,
     required this.todoSent,
@@ -530,6 +533,12 @@ final class WindowLayout {
   /// their section, by the block's key as [trackerFolded]: folded unless
   /// here (task 168, «по умолчанию архивные свёрнуты», the owner).
   final Map<String, Set<int>> trackerClosedShown;
+
+  /// The numbers of the epics whose open or put off tasks the owner folded
+  /// in their section (task 245), by the block's key as [trackerFolded]
+  /// and the group, `'<block>|open'` and `'<block>|deferred'`: shown
+  /// unless here. The closed ones are [trackerClosedShown]'s.
+  final Map<String, Set<int>> trackerGroupsFolded;
 
   /// How the tasks of each epic stand at the top of its page, as the owner
   /// left them with the button of the views ([HeldView], task 261): by the
@@ -855,6 +864,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
@@ -905,6 +915,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
@@ -1074,6 +1085,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
@@ -1117,6 +1129,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
@@ -1161,6 +1174,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
@@ -1204,6 +1218,7 @@ final class WindowLayout {
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
+    trackerGroupsFolded: trackerGroupsFolded,
     trackerEpicViews: trackerEpicViews,
     trackerHiddenTypes: trackerHiddenTypes,
     todoSent: todoSent,
@@ -1711,6 +1726,43 @@ final class WindowLayout {
     );
   }
 
+  /// The key of [group]'s folds of the block kept by [block] in
+  /// [trackerGroupsFolded]: `'<block>|open'` or `'<block>|deferred'`.
+  static String trackerGroupKey(String block, TrackerEpicGroup group) =>
+      '$block|${group.name}';
+
+  /// The [group] of the epic [epic]'s tasks in the block kept by [block]
+  /// [folded] or shown (task 245): the open and put off ones in
+  /// [trackerGroupsFolded], a key with none folded left dropped; the
+  /// closed ones in [trackerClosedShown] ([withTrackerClosedShown]), so
+  /// that what the owner unfolded before stays.
+  WindowLayout withTrackerGroupFolded(
+    String block,
+    TrackerEpicGroup group,
+    int epic, {
+    required bool folded,
+  }) {
+    if (group == TrackerEpicGroup.closed) {
+      return withTrackerClosedShown(block, epic, shown: !folded);
+    }
+    final slot = trackerGroupKey(block, group);
+    final kept = trackerGroupsFolded[slot] ?? const <int>{};
+    if (folded == kept.contains(epic)) return this;
+    final now = {...kept};
+    if (folded) {
+      now.add(epic);
+    } else {
+      now.remove(epic);
+    }
+    return copyWith(
+      trackerGroupsFolded: Map.unmodifiable({
+        for (final MapEntry(:key, :value) in trackerGroupsFolded.entries)
+          if (key != slot) key: value,
+        if (now.isNotEmpty) slot: Set<int>.unmodifiable(now),
+      }),
+    );
+  }
+
   /// The tasks of kind [type] in the tracker of [project] [hidden] from the
   /// panel or shown; a project that hides none is dropped.
   WindowLayout withTrackerTypeHidden(
@@ -1871,6 +1923,7 @@ final class WindowLayout {
     Map<String, List<String>>? todoFolded,
     Map<String, Set<int>>? trackerFolded,
     Map<String, Set<int>>? trackerClosedShown,
+    Map<String, Set<int>>? trackerGroupsFolded,
     Map<String, Map<int, HeldView>>? trackerEpicViews,
     Map<String, Set<TrackerTaskType?>>? trackerHiddenTypes,
     Map<String, TodoMarks>? todoSent,
@@ -1915,6 +1968,7 @@ final class WindowLayout {
       todoFolded: todoFolded ?? this.todoFolded,
       trackerFolded: trackerFolded ?? this.trackerFolded,
       trackerClosedShown: trackerClosedShown ?? this.trackerClosedShown,
+      trackerGroupsFolded: trackerGroupsFolded ?? this.trackerGroupsFolded,
       trackerEpicViews: trackerEpicViews ?? this.trackerEpicViews,
       trackerHiddenTypes: trackerHiddenTypes ?? this.trackerHiddenTypes,
       todoSent: todoSent ?? this.todoSent,
@@ -1974,6 +2028,12 @@ final class WindowLayout {
         for (final MapEntry(key: block, value: epics)
             in trackerClosedShown.entries)
           block: [...epics]..sort(),
+      },
+    if (trackerGroupsFolded.isNotEmpty)
+      'tracker_groups_folded': {
+        for (final MapEntry(key: group, value: epics)
+            in trackerGroupsFolded.entries)
+          group: [...epics]..sort(),
       },
     if (trackerEpicViews.isNotEmpty)
       'tracker_epic_views': {
@@ -2291,6 +2351,14 @@ final class WindowLayout {
               if ({...epics.whereType<int>()} case final kept
                   when kept.isNotEmpty)
                 block: Set<int>.unmodifiable(kept),
+      }),
+      trackerGroupsFolded: Map.unmodifiable({
+        if (value['tracker_groups_folded'] case final Map stored)
+          for (final MapEntry(key: group, value: epics) in stored.entries)
+            if (group is String && epics is List)
+              if ({...epics.whereType<int>()} case final kept
+                  when kept.isNotEmpty)
+                group: Set<int>.unmodifiable(kept),
       }),
       // A view this build does not know, or the full one, is none.
       trackerEpicViews: Map.unmodifiable({

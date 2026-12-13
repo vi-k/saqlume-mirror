@@ -192,7 +192,8 @@ final class TrackerHeldTabs {
   }
 
   /// The tracker's items the centre is at, for their rows' frame
-  /// ([WindowController.trackerHere]).
+  /// ([WindowController.trackerHere]), and the one it shows, which a fold
+  /// keeps in sight ([WindowController.trackerShown], task 245).
   void _tellHere() {
     if (_disposed) return;
     _seeEpics(again: false);
@@ -203,6 +204,7 @@ final class TrackerHeldTabs {
         epicOf: (path) => trackerEpicOf(book, path),
       ),
     );
+    window.showTrackerShown(_shownItem()?.path);
   }
 
   /// The item the centre shows on its tab, and the key of the tabs it

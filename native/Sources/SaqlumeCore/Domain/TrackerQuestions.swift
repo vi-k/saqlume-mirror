@@ -7,7 +7,8 @@ import Foundation
 
 /// A session's question to the owner, as its note in the feed asks it:
 /// `question <number> by <by>: <title>`, an `option:` line for each answer
-/// offered, `recommend: <option>[: <reason>]`, a blank line and the text.
+/// offered, `recommend: <option>[: <reason>]`, `verdict: <words>` when a
+/// judge judged it (task 266), a blank line and the text.
 /// Whether it may go unanswered is the header's word while it is open
 /// (`TrackerOfferState.may`), not the note's.
 struct TrackerQuestion: Equatable, Sendable {
@@ -22,6 +23,9 @@ struct TrackerQuestion: Equatable, Sendable {
     /// The option the session recommends, counted from 1, and why.
     var recommended: Int? = nil
     var reason: String? = nil
+    /// What the judge found of it, one line (task 266): then `recommended`
+    /// is the judge's.
+    var verdict: String? = nil
 
     static let mostOptions = 6
     static let longestOption = 100
@@ -99,6 +103,7 @@ extension TrackerFormat {
             let reason = question.reason.map(line) ?? ""
             note += reason.isEmpty ? "\n" : ": \(reason)\n"
         }
+        if let verdict = question.verdict.map(line), !verdict.isEmpty { note += "\(questionVerdictPrefix)\(verdict)\n" }
         return note + "\n" + question.text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
     }
 
@@ -130,10 +135,16 @@ extension TrackerFormat {
             }
             lines.removeFirst()
         }
+        var verdict: String?
+        if let next = lines.first, next.hasPrefix(questionVerdictPrefix) {
+            let said = next.dropFirst(questionVerdictPrefix.count).trimmingCharacters(in: .whitespaces)
+            if !said.isEmpty { verdict = said }
+            lines.removeFirst()
+        }
         return TrackerQuestion(
             number: number, title: said[2],
             text: lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
-            by: said[1], options: options, recommended: recommended, reason: reason)
+            by: said[1], options: options, recommended: recommended, reason: reason, verdict: verdict)
     }
 
     /// The item's questions in the order their notes stand in the feed,
@@ -220,6 +231,7 @@ extension TrackerFormat {
 
     private static let optionPrefix = "option: "
     private static let questionRecommendPrefix = "recommend: "
+    private static let questionVerdictPrefix = "verdict: "
     private static let questionPattern = try! NSRegularExpression(
         pattern: #"^question ([1-9][0-9]{0,8}) by (.+?): (.*)$"#)
     private static let questionEndPattern = try! NSRegularExpression(

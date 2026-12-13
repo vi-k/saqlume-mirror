@@ -780,6 +780,39 @@ final class TrackerRouteTests: XCTestCase {
             ]))
     }
 
+    /// recommend and recommend_reason go together with review: the session's
+    /// advice to accept (task 267). A skip it asks with ask_owner, the
+    /// judge's verdict with it (the judge on tasks 266 and 267).
+    func testAnAdviceIsStrictlyRead() throws {
+        func task(_ payload: [String: JSONValue]) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(kind: .setTask, payload: payload)
+        }
+        XCTAssertEqual(
+            try task([
+                "task": .number(2), "status": .string("review"), "recommend": .string("accept"),
+                "recommend_reason": .string("as\nwritten"),
+            ]),
+            .setTask(.task(2), status: .review, advice: TrackerStageAdvice(choice: .accept, reason: "as written")))
+        XCTAssertEqual(
+            try task([
+                "release": .number(2), "status": .string("review"), "recommend": .string("accept"),
+                "recommend_reason": .string("all done"),
+            ]),
+            .setTask(.release(2), status: .review, advice: TrackerStageAdvice(choice: .accept, reason: "all done")))
+        for bad: [String: JSONValue] in [
+            ["task": .number(2), "status": .string("review"), "recommend": .string("accept")],
+            ["task": .number(2), "status": .string("review"), "recommend_reason": .string("x")],
+            ["task": .number(2), "status": .string("working"), "recommend": .string("accept"),
+             "recommend_reason": .string("x")],
+            ["task": .number(2), "status": .string("review"), "recommend": .string("skip"),
+             "recommend_reason": .string("x")],
+            ["task": .number(2), "status": .string("review"), "recommend": .string("accept"),
+             "recommend_reason": .string(String(repeating: "x", count: HelperRouteRequest.longestOfferLine + 1))],
+        ] {
+            XCTAssertThrowsError(try task(bad), "\(bad)")
+        }
+    }
+
     /// waits goes with waiting, waiting with waits, on a task alone (task
     /// 135); set_waits and looked_at take no other key.
     func testAWaitIsStrictlyRead() throws {
@@ -1413,17 +1446,39 @@ final class TrackerRouteTests: XCTestCase {
             try ask([
                 "options": .array([.string(" Tabs\n"), .string("List")]), "recommend": .number(2),
                 "reason": .string("Less."), "text": .string("Both fit."), "optional": .bool(true),
+                "verdict": .string(" The owner's:\nthe rules leave it. "),
             ]),
             asked(
                 TrackerQuestion(
                     number: 0, title: "Which?", text: "Both fit.", by: "", options: ["Tabs", "List"],
-                    recommended: 2, reason: "Less."),
+                    recommended: 2, reason: "Less.", verdict: "The owner's: the rules leave it."),
                 optional: true))
+        // Task 266: what the judge did not give, or gave too long, reaches
+        // the route, which says why it refuses it.
         let options = JSONValue.array([.string("Tabs"), .string("List")])
+        XCTAssertEqual(
+            try ask(["options": options, "reason": .string("Why.")]),
+            asked(TrackerQuestion(
+                number: 0, title: "Which?", text: "", by: "", options: ["Tabs", "List"], reason: "Why.")))
+        XCTAssertEqual(
+            try ask(["verdict": .string(String(repeating: "v", count: 301)), "reason": .string("a\u{0}b")]),
+            .askOwner(
+                .task(1), question: TrackerQuestion(number: 0, title: "Which?", text: "", by: ""), optional: false,
+                unfit: ["verdict", "reason"]))
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .askOwner, payload: ["task": .number(1), "show": .bool(true)]),
+            .askOwner(
+                .task(1), question: TrackerQuestion(number: 0, title: "", text: "", by: ""), optional: true,
+                show: []))
+        XCTAssertEqual(
+            try ask(["show": .bool(true), "verdict": .string("V."), "optional": .null]),
+            .askOwner(
+                .task(1), question: TrackerQuestion(number: 0, title: "", text: "", by: ""), optional: true,
+                show: ["question", "verdict"]))
+        XCTAssertEqual(try ask(["show": .bool(false)]), try ask([:]))
         for bad: [String: JSONValue] in [
             ["question": .string(" ")], ["question": .string(String(repeating: "q", count: 301))],
-            ["options": options, "recommend": .number(3)], ["recommend": .number(1)],
-            ["options": options, "reason": .string("Why.")],
+            ["question": .null], ["verdict": .number(1)], ["show": .string("yes")],
             ["options": .array([.string("Tabs"), .string("Tabs")])],
             ["options": .array([.string(String(repeating: "t", count: 101))])],
             ["options": .array((1...7).map { .string("\($0)") })], ["epic": .number(2)],
@@ -1555,13 +1610,19 @@ final class TrackerRouteTests: XCTestCase {
             .offerTask(
                 .task(1), title: "X", text: "Why.",
                 advice: TrackerOfferAdvice(decision: .task, reason: String(repeating: "я", count: 300))))
-        let none: [[String: JSONValue]] = [
-            ["reason": .string("Because.")],
-            ["recommend": .string("task"), "reason": .string(String(repeating: "a", count: 301))],
-            ["recommend": .string("task"), "reason": .string("a\u{0}b")],
-        ]
-        for payload in none {
-            XCTAssertEqual(try decoded(payload), .offerTask(.task(1), title: "X", text: "Why."), "\(payload)")
+        XCTAssertEqual(
+            try decoded(["reason": .string("Because.")]), .offerTask(.task(1), title: "X", text: "Why."))
+        // A reason that does not fit is left out and named, for the route to
+        // refuse in words that say which (codex review of task 266).
+        for reason in [String(repeating: "a", count: 301), "a\u{0}b"] {
+            XCTAssertEqual(
+                try decoded(["recommend": .string("task"), "reason": .string(reason)]),
+                .offerTask(
+                    .task(1), title: "X", text: "Why.", advice: TrackerOfferAdvice(decision: .task),
+                    unfit: ["reason"]))
+            XCTAssertEqual(
+                try decoded(["reason": .string(reason)]),
+                .offerTask(.task(1), title: "X", text: "Why.", unfit: ["reason"]))
         }
         for reason in ["", " \n "] {
             XCTAssertEqual(
@@ -1587,26 +1648,30 @@ final class TrackerRouteTests: XCTestCase {
     /// characters, its breaks made spaces; none, an empty or a longer one
     /// reads as none, however long, for the route to say why.
     func testAnOfferReadsItsVerdict() throws {
-        func verdict(_ given: JSONValue?) throws -> String? {
+        func verdict(_ given: JSONValue?, unfit: [String] = []) throws -> String? {
             var payload: [String: JSONValue] = [
                 "task": .number(1), "title": .string("X"), "text": .string("Why."), "recommend": .string("task"),
             ]
             payload["verdict"] = given
             let request = try HelperRouteRequest.decode(kind: .offerTask, payload: payload)
-            guard case let .offerTask(_, _, _, _, advice, verdict) = request else {
+            guard case let .offerTask(_, _, _, _, advice, verdict, named) = request else {
                 XCTFail("\(request)")
                 return nil
             }
             XCTAssertEqual(advice, TrackerOfferAdvice(decision: .task))
+            XCTAssertEqual(named, unfit, "\(String(describing: given))")
             return verdict
         }
         XCTAssertEqual(try verdict(.string(" A defect:\n\tthe code ")), "A defect:  the code")
         XCTAssertEqual(try verdict(.string(String(repeating: "я", count: 300)))?.count, 300)
-        for none: JSONValue? in [
-            nil, .null, .string(""), .string(" \n "), .string(String(repeating: "a", count: 301)),
-            .string(String(repeating: "a", count: 50_000)), .string("a\u{0}b"),
-        ] {
+        for none: JSONValue? in [nil, .null, .string(""), .string(" \n ")] {
             XCTAssertNil(try verdict(none))
+        }
+        for unfit: JSONValue in [
+            .string(String(repeating: "a", count: 301)), .string(String(repeating: "a", count: 50_000)),
+            .string("a\u{0}b"),
+        ] {
+            XCTAssertNil(try verdict(unfit, unfit: ["verdict"]))
         }
     }
 
@@ -11906,8 +11971,8 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
-    /// An offer with no verdict of a judge, an empty or too long one, or no
-    /// decision the judge recommends, is refused in words that say how to get
+    /// An offer with no verdict of a judge, an empty one, or no decision the
+    /// judge recommends, is refused in words that say how to get
     /// one, and nothing is written (the owner's word 2026-12-11, task 266).
     func testAnOfferWithNoVerdictIsRefused() async throws {
         let own = try Self.projectPath()
@@ -11924,13 +11989,8 @@ extension TrackerRouteTests {
             [:],
             ["recommend": .string("task"), "reason": .string("Big.")],
             ["recommend": .string("task"), "verdict": .string(" ")],
-            ["recommend": .string("task"), "verdict": .string(String(repeating: "a", count: 301))],
             ["verdict": .string("A defect.")],
             ["verdict": .string("A defect."), "reason": .string("Big.")],
-            [
-                "verdict": .string("A defect."), "recommend": .string("task"),
-                "reason": .string(String(repeating: "a", count: 301)),
-            ],
         ] {
             do {
                 _ = try await running.daemon.handle(
@@ -11945,6 +12005,55 @@ extension TrackerRouteTests {
                 for word in ["describe_tracker", "fresh agent", "verdict", "at most 300 characters", "recommend"] {
                     XCTAssertTrue(refusal.routeFailureMessage.contains(word), word)
                 }
+            }
+        }
+        let described = try await running.daemon.handle(
+            try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+        XCTAssertNil(described.payload["offers"], "nothing was written")
+        await running.runtime.shutdown()
+    }
+
+    /// An offer whose verdict or reason does not fit in one line is refused
+    /// in words that name the field and its limit, not sent to find a judge
+    /// it has already; a reason too long is refused even with no verdict, and
+    /// nothing is written (codex review of task 266, finding 2).
+    func testAnOfferWithALineTooLongIsRefusedByName() async throws {
+        let own = try Self.projectPath()
+        defer { Self.removeProject(own) }
+        let (fixture, running) = try await Self.start(agentCwd: own)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(own, running)
+        try await Self.unmark(1, own, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+
+        let long = String(repeating: "a", count: 301)
+        for (fields, field): ([String: JSONValue], String) in [
+            (["recommend": .string("task"), "verdict": .string(long)], "verdict"),
+            (["recommend": .string("task"), "verdict": .string("a\u{0}b")], "verdict"),
+            (
+                ["verdict": .string("A defect."), "recommend": .string("task"), "reason": .string(long)],
+                "reason"
+            ),
+            (["recommend": .string("task"), "reason": .string(long)], "reason"),
+        ] {
+            do {
+                _ = try await running.daemon.handle(
+                    try Self.agent(.offerTask, fields.merging([
+                        "task": .number(1), "title": .string("X"), "text": .string("Why."),
+                    ]) { $1 }),
+                    context: Self.sessionCaller)
+                XCTFail("offered: \(fields)")
+            } catch let refusal as TrackerRefusal {
+                XCTAssertEqual(refusal, .offerLineUnfit(field), "\(fields)")
+                XCTAssertEqual(refusal.routeFailureCode, "tracker_offer_line_unfit")
+                let message = refusal.routeFailureMessage
+                for word in ["The \(field) of an offer", "at most 300 characters", "offer_task again"] {
+                    XCTAssertTrue(message.contains(word), "\(word): \(message)")
+                }
+                XCTAssertEqual(message.contains("leave reason out"), field == "reason", message)
+                XCTAssertFalse(message.contains("fresh agent"), message)
             }
         }
         let described = try await running.daemon.handle(
@@ -12003,15 +12112,37 @@ extension TrackerRouteTests {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         try await Self.heldWithAnOffer(project, into: nil, running)
-        for question in ["Which look?", "What name?"] {
+        for (question, optional) in [("Which look?", false), ("What name?", false), ("Show it?", true)] {
             let asked = try await running.daemon.handle(
                 try Self.agent(.askOwner, [
                     "task": .number(1), "question": .string(question),
                     "options": .array([.string("Tabs"), .string("One list")]), "recommend": .number(1),
+                    "optional": .bool(optional),
+                    "verdict": .string("The owner's: the rules leave it open."),
                 ]),
                 context: Self.sessionCaller)
             XCTAssertEqual(asked.type, "tracker_asked")
         }
+        // What still waits says what each is, as set_task's does (codex
+        // review of task 267, finding 7).
+        let withdrawn = try await running.daemon.handle(
+            try Self.agent(.setQuestion, ["task": .number(1), "question": .number(4), "withdraw": .string("Later.")]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(withdrawn.type, "tracker_question")
+        guard case let .array(left)? = withdrawn.payload["open_offers"] else { return XCTFail("no open_offers") }
+        XCTAssertEqual(left.map { $0.field("kind") }, [.string("finding"), .string("question"), .string("question")])
+        XCTAssertEqual(left.map { $0.field("optional") }, [nil, .bool(false), .bool(false)])
+        let mixed = try await running.daemon.handle(
+            try Self.agent(.askOwner, [
+                "task": .number(1), "question": .string("Now?"), "optional": .bool(true),
+                "verdict": .string("The owner's."),
+            ]),
+            context: Self.sessionCaller)
+        guard case let .array(waiting)? = mixed.payload["open_offers"] else { return XCTFail("no open_offers") }
+        XCTAssertEqual(waiting.map { $0.field("optional") }, [nil, .bool(false), .bool(false), .bool(true)])
+        _ = try await running.daemon.handle(
+            try Self.agent(.setQuestion, ["task": .number(1), "question": .number(5), "withdraw": .string("Later.")]),
+            context: Self.sessionCaller)
         let review = try await running.daemon.handle(
             try Self.agent(.setTask, ["task": .number(1), "status": .string("review")]), context: Self.sessionCaller)
         guard case let .array(open)? = review.payload["open_offers"] else { return XCTFail("no open_offers") }
@@ -12034,7 +12165,8 @@ extension TrackerRouteTests {
         let described = try await running.daemon.handle(
             try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
         guard case let .array(offers)? = described.payload["offers"] else { return XCTFail("no offers") }
-        XCTAssertEqual(offers.map { $0.field("number") }, [.number(1), .number(2), .number(3)])
+        XCTAssertEqual(offers.map { $0.field("number") }, [.number(1), .number(2), .number(3), .number(4), .number(5)])
+        XCTAssertEqual(offers[3].field("state"), .string("withdrawn"))
         XCTAssertEqual(offers[1].field("answer"), .string("One list"))
         XCTAssertEqual(offers[1].field("state"), .string("answered"))
         XCTAssertNil(offers[1].field("optional"))
@@ -12050,7 +12182,9 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.heldWithAnOffer(project, into: nil, running)
         _ = try await running.daemon.handle(
-            try Self.agent(.askOwner, ["task": .number(1), "question": .string("Which?")]),
+            try Self.agent(.askOwner, [
+                "task": .number(1), "question": .string("Which?"), "verdict": .string("The owner's."),
+            ]),
             context: Self.sessionCaller)
         let entries = TrackerFormat.parse(try Self.taskFile(project)).entries
         let place = try XCTUnwrap(entries.firstIndex { TrackerFormat.question(in: $0) != nil })
@@ -12064,6 +12198,75 @@ extension TrackerRouteTests {
 
         let told = await Self.notice(running)
         XCTAssertTrue(told?.contains("the owner deleted question 2 of task 1") == true, told ?? "nil")
+        await running.runtime.shutdown()
+    }
+
+    /// Every question goes to the owner judged, but the tracker's own
+    /// whether to show the change (task 266): a question with no verdict,
+    /// with options and no option the judge recommends, with a reason and no
+    /// recommendation, or with a line too long is refused in words that say
+    /// what to do, and nothing is written; `show` asks in the tracker's words.
+    func testAQuestionGoesJudgedButTheShow() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+        let options = JSONValue.array([.string("Tabs"), .string("List")])
+        let long = String(repeating: "a", count: 301)
+        for (fields, refused): ([String: JSONValue], TrackerRefusal) in [
+            ([:], .questionNoVerdict),
+            (["options": options, "recommend": .number(1)], .questionNoVerdict),
+            (["options": options, "verdict": .string("V.")], .questionNoVerdict),
+            (["options": options, "verdict": .string("V."), "recommend": .number(3)], .questionNoVerdict),
+            (["verdict": .string("V."), "reason": .string("Why.")], .questionNoVerdict),
+            (["verdict": .string(long)], .questionLineUnfit("verdict")),
+            (["options": options, "verdict": .string("V."), "recommend": .number(1), "reason": .string(long)],
+             .questionLineUnfit("reason")),
+            (["show": .bool(true), "text": .string("Look.")], .questionShowAlone(["question", "text"])),
+        ] {
+            do {
+                _ = try await running.daemon.handle(
+                    try Self.agent(.askOwner, fields.merging(["task": .number(1), "question": .string("Which?")]) {
+                        $1
+                    }),
+                    context: Self.sessionCaller)
+                XCTFail("asked: \(fields)")
+            } catch let refusal as TrackerRefusal {
+                XCTAssertEqual(refusal, refused, "\(fields)")
+                let message = refusal.routeFailureMessage
+                XCTAssertTrue(message.contains("ask_owner") || message.contains("show"), message)
+                XCTAssertFalse(message.contains("offer_task"), message)
+                XCTAssertTrue(message.contains("the question was not asked"), message)
+                XCTAssertNotNil(SaqlumeTools.advice(for: refusal.routeFailureCode), refusal.routeFailureCode)
+            }
+        }
+        XCTAssertEqual(TrackerRefusal.questionNoVerdict.routeFailureCode, "tracker_question_no_verdict")
+        XCTAssertTrue(TrackerRefusal.questionNoVerdict.routeFailureMessage.contains("fresh agent"))
+        XCTAssertTrue(TrackerRefusal.questionNoVerdict.routeFailureMessage.contains("show: true"))
+        XCTAssertFalse(SaqlumeTools.advice(for: "tracker_question_no_verdict")!.contains("offer_task"))
+        let unwritten = TrackerFormat.parse(try Self.taskFile(project)).entries
+        XCTAssertFalse(unwritten.contains { TrackerFormat.question(in: $0) != nil }, "nothing was written")
+
+        _ = try await running.daemon.handle(
+            try Self.agent(.askOwner, [
+                "task": .number(1), "question": .string("Which?"), "options": options, "recommend": .number(2),
+                "reason": .string("Less."), "verdict": .string("The owner's: the rules leave it open."),
+            ]),
+            context: Self.sessionCaller)
+        let shown = try await running.daemon.handle(
+            try Self.agent(.askOwner, ["task": .number(1), "show": .bool(true)]), context: Self.sessionCaller)
+        XCTAssertEqual(shown.payload["question"], .number(3))
+        let described = try await running.daemon.handle(
+            try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+        guard case let .array(offers)? = described.payload["offers"] else { return XCTFail("no offers") }
+        XCTAssertEqual(offers[1].field("verdict"), .string("The owner's: the rules leave it open."))
+        XCTAssertEqual(offers[1].field("recommend"), .number(2))
+        XCTAssertEqual(offers[1].field("optional"), .bool(false))
+        XCTAssertEqual(offers[2].field("title"), .string("Show the change in the window?"))
+        XCTAssertEqual(offers[2].field("options"), .array([.string("Show"), .string("Not now")]))
+        XCTAssertEqual(offers[2].field("optional"), .bool(true))
+        XCTAssertNil(offers[2].field("verdict"))
         await running.runtime.shutdown()
     }
 

@@ -664,8 +664,8 @@ final class TrackerWorkflowTests: XCTestCase {
             // it by the version after task 266's.
             XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 19)
             for phrase in [
-                .en: ["ask for it here with ask_owner, optional", "hand over at once"],
-                .ru: ["спроси его здесь же через ask_owner с optional", "и сразу сдай"],
+                .en: ["ask for it here with ask_owner {show: true}", "hand over at once"],
+                .ru: ["спроси его здесь же через ask_owner {show: true}", "и сразу сдай"],
             ][language] ?? [] {
                 XCTAssertTrue(trial.contains(phrase), "\(language) trial: \(phrase)")
             }
@@ -673,6 +673,36 @@ final class TrackerWorkflowTests: XCTestCase {
             // a session gets the text of its own stage alone (round 2, Minor-1).
             let acceptance = flat(try XCTUnwrap(task.stages.first { $0.id == "acceptance" }).text)
             XCTAssertTrue(acceptance.contains(word.acceptance), "\(language) acceptance")
+        }
+    }
+
+    // Every question to the owner is judged as an offer is, but the one
+    // whether to show the change, and a stage is proposed to be skipped by
+    // a judged question (task 266, the owner's words 2026-12-12: «после
+    // задачи #267 нужно, чтобы судья смотрел на все предложения», option Б
+    // of question 6): a copy hears of it by the version after task 267's.
+    func testEveryQuestionIsJudgedButTheShow() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 21)
+        for language in AppLanguage.Resolved.allCases {
+            let text = TrackerWorkflowStandard.text(language)
+            let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let phrases: [String] = switch language {
+            case .en: [
+                "So too every question you ask the owner with ask_owner",
+                "Only whether to show the change goes unjudged: ask it with show: true alone.",
+                "propose to the owner to skip it with ask_owner, optional, the reason and the judge's verdict",
+            ]
+            case .ru: [
+                "Так же и каждый вопрос владельцу через ask_owner",
+                "Без судьи — только вопрос о показе правки: его задают одним show: true.",
+                "предложи владельцу пропустить его через ask_owner с optional, причиной и вердиктом судьи",
+            ]
+            }
+            for phrase in phrases {
+                XCTAssertTrue(flat.contains(phrase), "\(language): \(phrase)")
+            }
+            XCTAssertEqual(flat.components(separatedBy: phrases[2]).count - 1, 2, "\(language): both gates")
+            XCTAssertFalse(flat.contains("Show it\", \"Not now"), "\(language)")
         }
     }
 
@@ -869,8 +899,11 @@ final class TrackerWorkflowTests: XCTestCase {
                     "put a sheet for the owner into the task with put_file, as a picture",
                     "It does not retell the design",
                     "print the steps in the console too: they do not go on the sheet",
-                    "ask each with ask_owner too, the same options and the judge's advice as recommend, then hand over",
-                    "In auto still put the sheet into the task, ask nothing and follow the judge's advice",
+                    "ask each with ask_owner too, the same options, the judge's verdict and its advice as recommend, then hand over",
+                    "In auto still put the sheet into the task and follow the judge's advice",
+                    // A choice it cannot make nor undo it still asks (codex
+                    // review of task 267, finding 8).
+                    "ask with ask_owner only a choice you can neither make yourself nor undo",
                     "under the same letters as in \"Your choice\"",
                 ],
                 sheet: [
@@ -897,8 +930,9 @@ final class TrackerWorkflowTests: XCTestCase {
                     "Владельцу на воротах положи лист — картинку через put_file",
                     "не пересказывает проектное решение",
                     "шаги напечатай ещё и в консоли: на лист она не идёт",
-                    "каждый задай ещё и через ask_owner, с теми же вариантами и советом судьи в recommend, и сдай этап",
-                    "В авто лист всё равно положи в задачу, вопросов не задавай и иди по совету судьи",
+                    "каждый задай ещё и через ask_owner, с теми же вариантами, вердиктом судьи и его советом в recommend, и сдай этап",
+                    "В авто лист всё равно положи в задачу и иди по совету судьи",
+                    "через ask_owner спроси только выбор, который не можешь ни сделать сам, ни отменить",
                     "под теми же буквами, что в «Тебе выбрать»",
                 ],
                 sheet: [

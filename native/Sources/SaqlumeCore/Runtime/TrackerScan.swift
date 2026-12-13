@@ -266,6 +266,10 @@ enum TrackerScan {
         item.closeOrder = doc.closeOrder
         item.sessionProcess = doc.sessionProcess
         item.heardProcess = doc.heardProcess
+        if let advice = doc.advice, doc.waitSince != nil {
+            item.advice = advice.choice.rawValue
+            item.adviceReason = advice.reason
+        }
         return Row(item: item, names: names)
     }
 
@@ -380,6 +384,8 @@ extension TrackerItem {
         item.closeOrder = closeOrder
         item.sessionProcess = sessionProcess
         item.heardProcess = heardProcess
+        item.advice = advice
+        item.adviceReason = adviceReason
         return item
     }
 }

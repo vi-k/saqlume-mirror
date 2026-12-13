@@ -306,7 +306,10 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
 /// Conversation, as [builder] draws them with why a stage was skipped:
 /// the list does not say why, so the task is read once it has a stage
 /// skipped, and again when the stages it skipped change. A refused read
-/// leaves the stages without the reasons.
+/// leaves the stages without the reasons. With [onPointer], as a row of the
+/// panel has them, it reads only once the pointer first comes over them:
+/// a row is built anew as the list scrolls, and reading every task with a
+/// stage skipped would read the lot (task 245).
 class TrackerHeldStages extends StatefulWidget {
   const TrackerHeldStages({
     super.key,
@@ -315,7 +318,11 @@ class TrackerHeldStages extends StatefulWidget {
     required this.cycle,
     required this.item,
     required this.builder,
+    this.onPointer = false,
   });
+
+  /// Whether the read waits for the pointer over the stages.
+  final bool onPointer;
 
   final TrackerBook book;
   final String project;
@@ -335,6 +342,9 @@ class _TrackerHeldStagesState extends State<TrackerHeldStages> {
   List<String> _readFor = const [];
   int _reads = 0;
 
+  /// Whether the pointer came over the stages once ([TrackerHeldStages.onPointer]).
+  bool _pointed = false;
+
   @override
   void initState() {
     super.initState();
@@ -353,6 +363,7 @@ class _TrackerHeldStagesState extends State<TrackerHeldStages> {
   }
 
   void _readIfSkipped() {
+    if (widget.onPointer && !_pointed) return;
     final skipped = widget.item.skipped;
     // None skipped forgets what was: the same stage skipped again, for
     // another reason, is read again (codex review of task 115, finding 8).
@@ -375,7 +386,21 @@ class _TrackerHeldStagesState extends State<TrackerHeldStages> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(_reasons);
+  Widget build(BuildContext context) {
+    final drawn = widget.builder(_reasons);
+    if (!widget.onPointer) return drawn;
+    // Kept once pointed at, so that the cells under it keep their place
+    // and their tips.
+    return MouseRegion(
+      onEnter: _pointed
+          ? null
+          : (_) {
+              _pointed = true;
+              _readIfSkipped();
+            },
+      child: drawn,
+    );
+  }
 }
 
 /// The pill of a held [item], as its row in the panel draws it: a task's
@@ -1793,7 +1818,11 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       final feed = _feed.currentState;
       if (!mounted || !book.offersAsked(tab)) return;
       if (feed == null || !feed.pageUp) return;
-      if (feed.goToOpenOffer()) {
+      // The question a card's «Answer first» named, while it waits; else
+      // the first that waits (codex review of task 267, finding 5).
+      final question = book.questionAsked(tab);
+      if ((question != null && feed.goToQuestion(question)) ||
+          feed.goToOpenOffer()) {
         book.offersShown(tab);
         return;
       }
@@ -4465,6 +4494,20 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               Text.rich(
                 TextSpan(
                   children: [
+                    // The epic's peak, as its band over the Conversation
+                    // has it (task 245).
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 5),
+                        child: AgentMark(
+                          AgentSign.peak,
+                          key: const ValueKey('tracker-heading-epic-sign'),
+                          size: 11,
+                          color: colours.words,
+                        ),
+                      ),
+                    ),
                     TextSpan(
                       text: '#${epic.number}  ',
                       style: style.copyWith(
@@ -4542,6 +4585,29 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 crossAxisAlignment: CrossAxisAlignment.baseline,
                 textBaseline: TextBaseline.alphabetic,
                 children: [
+                  // An epic's peak before its number, as on its band over
+                  // the Conversation (task 245); a release has none.
+                  if (item.isEpic) ...[
+                    // A line of the number's style high, the peak in its
+                    // middle, as the band over a task's tab stands it.
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: AgentMark(
+                              AgentSign.peak,
+                              key: const ValueKey('tracker-heading-sign'),
+                              size: 11,
+                              color: colours.words,
+                            ),
+                          ),
+                        ],
+                      ),
+                      style: trackerPlateType(theme, 13),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
                   Text(
                     '#${item.number}',
                     style: trackerPlateType(theme, 13).copyWith(

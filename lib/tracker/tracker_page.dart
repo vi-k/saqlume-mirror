@@ -984,6 +984,8 @@ String? _stageNoted(
   }
   if (trackerQuestionEndOf(said) case (:final question, :final end)?) {
     return switch (end) {
+      TrackerQuestionAnswered(:final answer, :final by?, :final quote?) =>
+        words.trackerNoteQuestionAnsweredByQuoting(by, question, answer, quote),
       TrackerQuestionAnswered(:final answer, :final by?) =>
         words.trackerNoteQuestionAnsweredBy(by, question, answer),
       TrackerQuestionAnswered(:final answer) =>
@@ -1417,6 +1419,17 @@ const _consoleGreen = 2;
     MdInk.quiet,
   );
   out.write('  \n**${_plain(question.title)}**');
+  // What the judge found, in its own colour, over the session's text (task
+  // 266), as a finding's.
+  if (question.verdict case final verdict?) {
+    out.write('\n\n');
+    final at = out.length;
+    out.write(
+      '**${_plain(words.trackerOfferJudge)}** '
+      '${conversationLinesBroken(verdict)}',
+    );
+    spans.add((start: at, end: out.length, ink: MdInk.judge));
+  }
   if (question.text.isNotEmpty) {
     out.write('\n\n${conversationLinesBroken(question.text)}');
     if (_fence.allMatches(question.text).length.isOdd) out.write('\n```');

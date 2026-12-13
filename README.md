@@ -155,9 +155,9 @@ delete, its words going into the field at the bottom to be changed, and the
 folder's files stand under it. Your entries come with ❯, a session's with ⏺ and
 the tracker's own notes with ◇, read as Markdown with links to files, and the
 pointer over an entry shows reply, edit and delete in the blank line under it.
-A task's number, such as #12, stands before its title in the panel; here and in
-a session's Conversation it is a link to the task, the number alone, and
-⌘-click opens it at its place. A task that another live session works on is not
+A task's number, such as #12, begins its title in the panel, a second line of
+the title starting under it; here and in a session's Conversation it is a link
+to the task, the number alone, and ⌘-click opens it at its place. A task that another live session works on is not
 taken a second time, and `dropped` stays yours. So does `done`, except that a
 task on review you have approved, in its conversation or in its session's
 console, is closed by the session holding it or by the lead of its epic. What
@@ -166,7 +166,9 @@ made while a session was starting, reaches the session that takes the task.
 
 **Kinds and deferred tasks.** Every task is a feature, a bug or tech debt, and
 the block shows its kind as a sign before its number: sky sparkles, a red
-beetle, a yellow wrench. A new task is a feature unless you pick another of its
+beetle, a yellow wrench. An epic wears a peak in its colour there instead, and
+in its card, on its tab and over the Conversation; the epic's sign in a task's
+bar of signs is the same peak, grey for a task in no epic. A new task is a feature unless you pick another of its
 three signs; in a task's card, its tab and the summary over its session's
 Conversation a press on the sign turns the kind to the next one. A task nobody
 is taking up now can be deferred: **DEFERRED** among the statuses its card
@@ -250,6 +252,16 @@ first; its heading counts them and how many wait,
 and the person in it keeps only those waiting. **Backlog** lists the open and
 the waiting tasks, **Deferred** the deferred ones and **Archive** the closed ones, each
 with the epics among the tasks by number, a task of an epic under its epic.
+In an epic's section its tasks stand in groups, **Open** (open, waiting and
+under way), **Deferred** and **Closed** (done and dropped, archived too), each
+under a row with its count that folds it; open and deferred ones are shown at
+first, the closed ones folded, and the window remembers each fold. While a
+task's tab or page is shown, a fold over it, its group's or its epic's, keeps
+that task in sight in its frame; the fold stays as it was. A row under the
+title shows the stages as small cells, as **Compact** does, the current one's
+name after them, and **on its own** after that; a release shows its count of
+tasks after its cells. The session holding a task or leading an epic is named
+in its card, not on its row.
 The + of the Backlog makes an open task, the + of the Deferred a deferred one;
 the Archive has none. The funnel in each heading ticks which tasks it shows: by
 tag, each with its count, and by kind. The magnifier opens a line that finds a
@@ -318,15 +330,16 @@ An epic goes through its Plan, Work and Summary the same way. A session working
 skip, puts there the proposal to skip it or the options for you, and waits;
 only Trial it skips with a reason when there is nothing to look at. One working
 **On its own** passes the gates in between and waits only at the last. In the
-panel a task's status comes with its stage after a dot, as IN PROGRESS · Build,
-an epic at a gate says WAITS FOR YOU, and a task's tab shows its stages as
+panel a task's pill says its status alone and its stages stand as cells under
+the title, an epic at a gate says WAITS FOR YOU, and a task's tab shows its stages as
 pills right under its title, its pill saying the status alone: passed with a
 tick, skipped with a cross and the reason in a tooltip, the current one solid
 and those ahead in a contour. A task or epic waiting at a gate offers
 **Accept** in its card and its tab, which lets the session go on, **Accept and
 skip “Plan”** where the next stage is an optional one, and **Return ▾**, which
 sends it back to the current stage or an earlier one, in the tab with what you
-have typed in its comment field. A task's gate opens on your words too, as the
+have typed in its comment field. When the session advises you to accept,
+**Accept** stands with a star, its reason in a tooltip. A task's gate opens on your words too, as the
 quiet line under **Accept** says: end a line of your last words in the
 session's console or in the task's feed with "accept" and the gate's name, as
 in "accept design", or the words of your language, «проектирование принимаю» in
@@ -502,7 +515,7 @@ instead. ▶ on a task outside an epic sends it **To the current session** or **
 a new session…**, which asks how it works, as ▶ on an epic does; the ⋯ of the
 task's card switches between the two, and a task of an epic works the way its
 epic does. An epic or a task outside an epic working on its own says **on its
-own** on its row, after its stage. A session started on a task or an epic is named after the
+own** on its row, after its stages. A session started on a task or an epic is named after the
 project's folder and the number, as `saqlume#12`. What you write in a task's or an epic's conversation reaches
 the session that works on it: typed into its console when the window shows it,
 otherwise as a note the session gets before its next command.

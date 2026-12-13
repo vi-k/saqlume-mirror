@@ -18,17 +18,19 @@ final class TrackerQuestionsTests: XCTestCase {
     private let workflow = TrackerWorkflowChoice.standard(.en)
     private let clock = Ticks()
 
-    /// A clock a second later on each reading: the feeds tell what came
-    /// first by their times.
+    /// A clock a second later on each reading, or still while [stops]: the
+    /// feeds tell what came first by their times.
     private final class Ticks: @unchecked Sendable {
         private let lock = NSLock()
         private var now = ISO8601DateFormatter().date(from: "2026-12-12T05:00:00Z")!
+        private var still = false
         func next() -> Date {
             lock.withLock {
-                now += 1
+                if !still { now += 1 }
                 return now
             }
         }
+        func stops(_ stops: Bool) { lock.withLock { still = stops } }
     }
 
     override func setUp() {
@@ -127,9 +129,13 @@ final class TrackerQuestionsTests: XCTestCase {
         try await desk.apply(.agentStage(number: 1, by: agent, stage: key, skip: skip, workflow: workflow))
     }
 
-    private func status(_ desk: TrackerDesk, _ status: TrackerStatus) async throws -> TrackerIndex {
+    private func status(
+        _ desk: TrackerDesk, _ status: TrackerStatus, advice: TrackerStageAdvice? = nil
+    ) async throws -> TrackerIndex {
         try await desk.apply(
-            .agentStatus(number: 1, by: agent, status: status, slug: nil, expecting: nil, workflow: workflow))
+            .agentStatus(
+                number: 1, by: agent, status: status, slug: nil, expecting: nil, workflow: workflow,
+                advice: advice))
     }
 
     private func accept(_ desk: TrackerDesk, _ key: String, _ file: String, skip: String? = nil) async throws
@@ -226,6 +232,28 @@ final class TrackerQuestionsTests: XCTestCase {
         try await say(desk, "#2 one list", on: 1)
         _ = try await end("#2 one list")
         XCTAssertEqual(doc(file).value("offers"), "1=answered")
+    }
+
+    /// The epic's feed keeps its times to the second: words of the owner's
+    /// there in the second the question was asked may stand before it, and
+    /// answer nothing (codex review of task 267, finding 2).
+    func testTheEpicsWordsOfTheQuestionsSecondAnswerNothing() async throws {
+        let desk = try await desk()
+        _ = try await desk.apply(.addEpic(title: "Payments", after: nil))
+        let file = try await task(desk, epic: 1, "status: working\nsession: claude A\nstage: build\nentered: build\n")
+        clock.stops(true)
+        try await say(desk, "#2 one list", on: 1)
+        _ = try await desk.apply(
+            .agentAsk(
+                number: 2, by: agent, question: TrackerQuestion(number: 0, title: "Which?", text: "", by: ""),
+                optional: false))
+        clock.stops(false)
+        let same = await refusal {
+            try await desk.apply(
+                .agentEndQuestion(number: 2, by: self.agent, offer: 1, end: .answer("One", quote: "#2 one list")))
+        }
+        XCTAssertEqual(same, .ownerAnswer(2, 1))
+        XCTAssertEqual(doc(file).value("offers"), "1=ask")
     }
 
     func testTheSessionTakesItsQuestionBack() async throws {
@@ -429,5 +457,60 @@ final class TrackerQuestionsTests: XCTestCase {
         let index = try await desk.apply(.reopen(number: 1))
         let back = try XCTUnwrap(index.item(1)?.folder) + "/task.md"
         XCTAssertEqual(doc(back).acceptedSkips, [])
+    }
+
+    // MARK: The session's advice on the acceptance
+
+    func testTheSessionAdvisesTheAcceptanceItHandsOver() async throws {
+        let desk = try await desk()
+        let file = try await taskOn("requirements", desk)
+        var index = try await status(
+            desk, .review, advice: TrackerStageAdvice(choice: .accept, reason: "as written"))
+        XCTAssertEqual(doc(file).advice, TrackerStageAdvice(choice: .accept, reason: "as written"))
+        XCTAssertEqual(index.item(1)?.advice, "accept")
+        XCTAssertEqual(index.item(1)?.adviceReason, "as written")
+        // Handed over again without it, the advice was the earlier wait's.
+        index = try await status(desk, .review)
+        XCTAssertNil(doc(file).advice)
+        XCTAssertNil(index.item(1)?.advice)
+        let advice = TrackerStageAdvice(choice: .accept, reason: "as written")
+        // The owner's acceptance answers it (codex review of task 267, round
+        // 2): a second «Accept» offers none.
+        _ = try await status(desk, .review, advice: advice)
+        _ = try await accept(desk, "requirements", file)
+        XCTAssertNil(doc(file).advice)
+        // So does a withdrawal onto the same stage, and the owner's return
+        // to it.
+        _ = try await stage(desk, "design")
+        _ = try await status(desk, .review, advice: advice)
+        _ = try await stage(desk, "design")
+        XCTAssertNil(doc(file).advice)
+        _ = try await status(desk, .review, advice: advice)
+        _ = try await desk.apply(.returnToStage(number: 1, stage: "design", text: nil, workflow: workflow))
+        XCTAssertNil(doc(file).advice)
+    }
+
+    func testAnAdviceNoWindowKnowsReadsAsNone() async throws {
+        let desk = try await desk()
+        let file = try await task(
+            desk,
+            "status: review\nsession: claude A\nstage: design\nentered: requirements,design\n"
+                + "advice: skip\nadvice_reason: small\n")
+        XCTAssertNil(doc(file).advice)
+        let index = await desk.index()
+        XCTAssertNil(index.item(1)?.advice)
+    }
+
+    func testTheEpicsLeadAdvisesAtItsGate() async throws {
+        let desk = try await desk()
+        _ = try await desk.apply(.addEpic(title: "Payments", after: nil))
+        _ = try await desk.apply(.agentStatus(number: 1, by: lead, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.agentStage(number: 1, by: lead, stage: "plan", skip: nil, workflow: workflow))
+        let index = try await desk.apply(
+            .agentStatus(
+                number: 1, by: lead, status: .review, slug: nil, expecting: nil, workflow: workflow,
+                advice: TrackerStageAdvice(choice: .accept, reason: "the tasks are listed")))
+        XCTAssertEqual(index.item(1)?.advice, "accept")
+        XCTAssertEqual(index.item(1)?.adviceReason, "the tasks are listed")
     }
 }

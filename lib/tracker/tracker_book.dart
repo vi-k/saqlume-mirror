@@ -673,18 +673,25 @@ final class TrackerBook extends ChangeNotifier {
   }
 
   /// The tabs to show their first open offer once their feed is up: an
-  /// offers pill pressed on a row or a card (task 167).
-  final Set<String> _offersAsked = {};
+  /// offers pill pressed on a row or a card (task 167); by tab, the
+  /// question a card's «Answer first» named, else null (codex review of
+  /// task 267, finding 5).
+  final Map<String, int?> _offersAsked = {};
 
-  /// Asks the tracker tab [tab] to show its first open offer.
-  void askOffers(String tab) {
+  /// Asks the tracker tab [tab] to show its first open offer, or
+  /// [question] when it names one.
+  void askOffers(String tab, {int? question}) {
     if (_disposed) return;
-    _offersAsked.add(tab);
+    _offersAsked[tab] = question;
     _notify();
   }
 
   /// Whether [tab] is asked to show its first open offer ([askOffers]).
-  bool offersAsked(String tab) => _offersAsked.contains(tab);
+  bool offersAsked(String tab) => _offersAsked.containsKey(tab);
+
+  /// The question [tab] is asked to show ([askOffers]); null for its first
+  /// open offer.
+  int? questionAsked(String tab) => _offersAsked[tab];
 
   /// [tab] showed its first open offer, as it was asked.
   void offersShown(String tab) => _offersAsked.remove(tab);

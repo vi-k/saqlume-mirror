@@ -104,6 +104,12 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// (`TrackerDocument.sessionProcess`, task 179). On the wire too.
     var sessionProcess: ProcessIdentity? = nil
     var heardProcess: ProcessIdentity? = nil
+    /// What the session advises the owner to press on the wait it handed
+    /// the item over in, `accept` or `skip`, and why
+    /// (`TrackerDocument.advice`, task 267). On the wire too, left out
+    /// while nil.
+    var advice: String? = nil
+    var adviceReason: String? = nil
 
     /// A new field of the item goes here too, or it is lost from the wire.
     private enum CodingKeys: String, CodingKey {
@@ -111,7 +117,7 @@ struct TrackerItem: Equatable, Sendable, Codable {
         case images, headerBroken, duplicate, session, mode, tags, type
         case stage, entered, skipped, accepted, heard, atGate, marked, waitSince, resumedWait
         case isRelease, release, next, foundIn, waits, woke, offers, stamp, limits
-        case heldBy, heldBefore, closeOrder, sessionProcess, heardProcess
+        case heldBy, heldBefore, closeOrder, sessionProcess, heardProcess, advice, adviceReason
     }
 
     /// The numbers of the offers that wait for the owner's decision.

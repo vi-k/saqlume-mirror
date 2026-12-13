@@ -31,7 +31,8 @@ import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk;
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
-import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
+import 'package:saqlume/panel/blocks/agent_marks.dart'
+    show AgentMark, AgentSign;
 import 'package:saqlume/panel/blocks/section_colours.dart'
     show SectionHue, defaultSectionPaint, sectionHueColour;
 import 'package:saqlume/panel/compact_block.dart' show loudIn, tintedGround;
@@ -8269,6 +8270,34 @@ void main() {
       return (views: views, opened: opened);
     }
 
+    // Task 245: the epic's own page wears its peak before its number, in
+    // the number's colour, as its band over the Conversation does; the
+    // peak once stood in the task plate's title, which no epic's page
+    // draws, and nothing saw it missing.
+    testWidgets("an epic's page wears its peak before its number", (
+      tester,
+    ) async {
+      await pumpEpic(tester);
+      final sign = find.descendant(
+        of: _key('tracker-heading-name'),
+        matching: _key('tracker-heading-sign'),
+      );
+      expect(sign, findsOneWidget);
+      expect(tester.widget<AgentMark>(sign).sign, AgentSign.peak);
+      final number = find.descendant(
+        of: _key('tracker-heading-name'),
+        matching: find.textContaining('#'),
+      );
+      expect(
+        tester.getRect(sign).right,
+        lessThanOrEqualTo(tester.getRect(number.first).left),
+      );
+      expect(
+        tester.widget<AgentMark>(sign).color,
+        tester.widget<Text>(number.first).style?.color,
+      );
+    });
+
     // «Свёртка эпика»: the button of the Conversation's views on its band
     // turns its tasks' view, which the window keeps for each epic.
     testWidgets("an epic's tasks stand in the view chosen, the button "
@@ -8363,6 +8392,34 @@ void main() {
       expect(
         find.descendant(of: _key('tracker-tab-epic'), matching: find.text('7')),
         findsOneWidget,
+      );
+      // The epic's peak before its number on its band, and on the bar's
+      // button in the number's colour (task 245).
+      final bandSign = find.descendant(
+        of: _key('tracker-heading-epic-band'),
+        matching: _key('tracker-heading-epic-sign'),
+      );
+      expect(tester.widget<AgentMark>(bandSign).sign, AgentSign.peak);
+      expect(
+        tester.getRect(bandSign).left,
+        lessThan(tester.getRect(_key('tracker-heading-epic-name')).left + 12),
+      );
+      final barSign = find.descendant(
+        of: _key('tracker-tab-epic'),
+        matching: _key('tracker-bar-epic-sign'),
+      );
+      expect(tester.widget<AgentMark>(barSign).sign, AgentSign.peak);
+      expect(
+        tester.widget<AgentMark>(barSign).color,
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: _key('tracker-tab-epic'),
+                matching: find.text('7'),
+              ),
+            )
+            .style
+            ?.color,
       );
       await tester.tap(_key('tracker-heading-epic-name'));
       await tester.pumpAndSettle();

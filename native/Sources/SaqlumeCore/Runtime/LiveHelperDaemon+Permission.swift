@@ -80,10 +80,12 @@ extension LiveHelperDaemon {
     /// needs none. [waits] says whether the row still waits on the question
     /// taken back: for the picker's Esc in the window
     /// (`declinePicker`), its card on the row as well. The row alone: what
-    /// the turn owes the summary is [endTheTurn(_:)]'s.
+    /// the turn owes the summary is [endTheTurn(_:)]'s. [waits] is
+    /// `@Sendable`: [bridgeGone(_:_:)] calls this from outside the actor,
+    /// and Swift 6.1 refuses to send the default closure there otherwise.
     func cutTheTurn(
         _ key: PermissionDesk.Key,
-        waits: (AgentSession) -> Bool = { $0.state == AgentSessionState.waitingPermission.rawValue }
+        waits: @Sendable (AgentSession) -> Bool = { $0.state == AgentSessionState.waitingPermission.rawValue }
     ) async {
         let rows = shared.snapshot()?.agents ?? []
         guard let rowID = leaseHolderNamer(rows: rows)

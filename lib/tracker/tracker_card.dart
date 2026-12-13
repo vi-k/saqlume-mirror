@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/model/agent_session.dart' show AgentVendor;
 import '../l10n/app_localizations.dart';
+import '../panel/blocks/agent_marks.dart';
 import '../panel/compact_block.dart' show panelRule;
 import '../panel/hover_card.dart';
 import 'tracker_model.dart';
@@ -16,7 +17,8 @@ import 'tracker_row_parts.dart'
         TrackerTags,
         TrackerTypeSign,
         trackerCardTheme,
-        trackerTypeColumn;
+        trackerTypeColumn,
+        trackerTypeSignSize;
 import 'tracker_stage_actions.dart';
 import 'tracker_stage_strip.dart' show trackerItemLimitCounts;
 
@@ -127,6 +129,7 @@ class TrackerTaskCard extends StatelessWidget {
     this.epicMenu,
     this.onOpenTask,
     this.onOffers,
+    this.onQuestion,
     this.tint,
     this.ground,
   });
@@ -208,6 +211,11 @@ class TrackerTaskCard extends StatelessWidget {
   /// Opens the task at its first open offer: its offers pill pressed
   /// (task 167).
   final VoidCallback? onOffers;
+
+  /// Opens the item at question [number], which its «Answer first» names
+  /// (codex review of task 267, finding 5); none, it opens at the first
+  /// that waits ([onOffers]).
+  final ValueChanged<int>? onQuestion;
 
   /// The card in its plate's theme ([trackerCardTheme]), as the Agents
   /// block's card draws itself in its section's ([cardTheme]): its paths,
@@ -361,7 +369,13 @@ class TrackerTaskCard extends StatelessWidget {
           returnMenu,
           heardLive: heardLive,
           readOnly: readOnly,
-          onAsked: onOffers,
+          onAsked: switch (onQuestion) {
+            final question? => question,
+            null => switch (onOffers) {
+              final offers? => (_) => offers(),
+              null => null,
+            },
+          },
           // Its epic may take the owner's words naming none as well.
           around: epics ?? const [],
         ),
@@ -483,6 +497,7 @@ class TrackerEpicCard extends StatelessWidget {
     required this.tasks,
     required this.count,
     this.onOffers,
+    this.onQuestion,
     required this.leadName,
     required this.leadVendor,
     this.leadRow,
@@ -520,6 +535,11 @@ class TrackerEpicCard extends StatelessWidget {
   /// Opens the epic at its first open offer: its offers pill pressed
   /// (task 167).
   final VoidCallback? onOffers;
+
+  /// Opens the item at question [number], which its «Answer first» names
+  /// (codex review of task 267, finding 5); none, it opens at the first
+  /// that waits ([onOffers]).
+  final ValueChanged<int>? onQuestion;
 
   /// The tasks of the epic done of all counted, live and archived
   /// ([TrackerList.epicCount]).
@@ -580,7 +600,31 @@ class TrackerEpicCard extends StatelessWidget {
     return HoverCardSurface(
       ground: ground,
       children: [
-        Text(epic.title, style: theme.textTheme.titleSmall),
+        // The epic's peak before the title, where a task's card has the sign
+        // of its kind; it takes no press (task 245).
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: trackerTypeColumn,
+              height:
+                  (theme.textTheme.titleSmall?.fontSize ?? 14) *
+                  (theme.textTheme.titleSmall?.height ?? 1.43),
+              child: Center(
+                child: AgentMark(
+                  AgentSign.peak,
+                  key: const ValueKey('tracker-card-epic-sign'),
+                  size: trackerTypeSignSize,
+                  color: tint ?? cardQuietColour(theme),
+                ),
+              ),
+            ),
+            const SizedBox(width: 2),
+            Expanded(
+              child: Text(epic.title, style: theme.textTheme.titleSmall),
+            ),
+          ],
+        ),
         Text('#${epic.number} · ${epic.folder}', style: cardPathStyle(theme)),
         const SizedBox(height: 6),
         Row(
@@ -623,7 +667,13 @@ class TrackerEpicCard extends StatelessWidget {
           onChange,
           returnMenu,
           readOnly: readOnly,
-          onAsked: onOffers,
+          onAsked: switch (onQuestion) {
+            final question? => question,
+            null => switch (onOffers) {
+              final offers? => (_) => offers(),
+              null => null,
+            },
+          },
           // A task of it on review may take the owner's words naming none
           // as well.
           around: tasks,
@@ -868,7 +918,7 @@ List<Widget> _stageLines(
   List<TrackerReleaseTask>? composition,
   List<int> unfinished = const [],
   void Function(List<TrackerChange> changes)? onMoves,
-  VoidCallback? onAsked,
+  ValueChanged<int>? onAsked,
   bool readOnly = false,
   Iterable<TrackerItem> around = const [],
 }) {
@@ -930,7 +980,10 @@ List<Widget> _stageLines(
           keyPrefix: 'tracker-card',
           menu: returnMenu,
           onMoves: onMoves,
-          onAsked: onAsked,
+          onAsked: switch ((onAsked, actions.asked.firstOrNull)) {
+            (final asked?, final question?) => () => asked(question),
+            _ => null,
+          },
         ),
       ),
     ],

@@ -439,6 +439,7 @@ class TrackerStageCells extends StatelessWidget {
     required this.keyPrefix,
     this.reasons = const {},
     this.calling = false,
+    this.nameStyle,
   });
 
   final List<TrackerStageMark> cycle;
@@ -448,6 +449,11 @@ class TrackerStageCells extends StatelessWidget {
   final String keyPrefix;
   final Map<String, String> reasons;
   final bool calling;
+
+  /// The type of the stage now named after the cells: the compact view's
+  /// 12 points without it; a row of the panel gives its own smaller one,
+  /// so that the row does not grow (task 245).
+  final TextStyle? nameStyle;
 
   /// The room between two cells.
   static const gap = 2.0;
@@ -465,7 +471,7 @@ class TrackerStageCells extends StatelessWidget {
     final side = cellSize.height;
     final width = cellSize.width;
     // The stage now after the cells, and its counts: the mock's 12 points.
-    final named = trackerPlateType(theme, trackerStageNowSize);
+    final named = nameStyle ?? trackerPlateType(theme, trackerStageNowSize);
     final states = trackerStageStates(cycle, item);
     final now = trackerStageNow(cycle, item);
     final mark = style.copyWith(fontSize: side * 0.7, height: 1);

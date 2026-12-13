@@ -10,8 +10,8 @@ import 'tracker_model.dart';
 
 /// A question as its entry in the feed asks it: a note whose first line is
 /// `question <N> by <session>: <title>`, then an `option:` line for each
-/// answer offered, `recommend: <option>[: <reason>]`, a blank line and its
-/// [text]. Whether it may go unanswered is the item's word
+/// answer offered, `recommend: <option>[: <reason>]`, `verdict: <words>`
+/// (what its judge found, task 266), a blank line and its [text]. Whether it may go unanswered is the item's word
 /// ([TrackerOfferState.may]), not the note's.
 final class TrackerQuestion {
   const TrackerQuestion({
@@ -22,6 +22,7 @@ final class TrackerQuestion {
     this.options = const [],
     this.recommended,
     this.reason,
+    this.verdict,
   });
 
   /// Its number among the item's offers and questions, counted from 1.
@@ -40,6 +41,10 @@ final class TrackerQuestion {
   /// says either.
   final int? recommended;
   final String? reason;
+
+  /// What the judge found of it, when one judged it (task 266): then
+  /// [recommended] is the judge's.
+  final String? verdict;
 }
 
 /// The session's name runs to the first «: », as the helper reads it.
@@ -72,6 +77,11 @@ TrackerQuestion? trackerQuestionOf(String text) {
       if (why.isNotEmpty) reason = why;
     }
   }
+  String? verdict;
+  if (at < lines.length && lines[at].startsWith(_verdict)) {
+    final said = lines[at++].substring(_verdict.length).trim();
+    if (said.isNotEmpty) verdict = said;
+  }
   return TrackerQuestion(
     number: int.parse(head[1]!),
     by: head[2]!,
@@ -80,8 +90,11 @@ TrackerQuestion? trackerQuestionOf(String text) {
     options: List.unmodifiable(options),
     recommended: recommended,
     reason: reason,
+    verdict: verdict,
   );
 }
+
+const _verdict = 'verdict: ';
 
 /// How a question ended, as its note in the feed says it.
 sealed class TrackerQuestionEnd {
@@ -99,11 +112,20 @@ sealed class TrackerQuestionEnd {
 /// ([own]), or said it in the feed or a console, and session [by] closed
 /// the question with their words.
 final class TrackerQuestionAnswered extends TrackerQuestionEnd {
-  const TrackerQuestionAnswered(this.answer, {this.own = false, this.by});
+  const TrackerQuestionAnswered(
+    this.answer, {
+    this.own = false,
+    this.by,
+    this.quote,
+  });
 
   final String answer;
   final bool own;
   final String? by;
+
+  /// The owner's words session [by] closed it on, which [answer] tells in
+  /// its words (codex review of task 267, finding 6).
+  final String? quote;
 }
 
 /// Session [by] took the question back, for [reason].
@@ -147,7 +169,12 @@ final _lapsed = RegExp(r'^lapsed: stage (.+) accepted$');
   } else if (_optionAnswer.firstMatch(how) case final option?) {
     end = TrackerQuestionAnswered(option[1]!);
   } else if (_wordAnswer.firstMatch(how) case final word?) {
-    end = TrackerQuestionAnswered(word[2]!, by: word[1]);
+    final quote = cut < 0 ? '' : said.substring(cut + 1).trim();
+    end = TrackerQuestionAnswered(
+      word[2]!,
+      by: word[1],
+      quote: quote.isEmpty ? null : quote,
+    );
   } else if (_withdrawn.firstMatch(how) case final taken?) {
     end = TrackerQuestionWithdrawn(taken[1]!, taken[2]!);
   } else if (how == 'lapsed: closed') {
@@ -231,8 +258,11 @@ String? trackerQuestionPressTip(
   int option,
 ) {
   if (question == null || question.recommended != option) return null;
+  final judged = question.verdict != null;
   return switch (question.reason) {
+    final reason? when judged => words.trackerOfferJudgeTip(reason),
     final reason? => words.trackerOfferRecommendedTip(reason),
+    null when judged => words.trackerOfferJudgeTipBare,
     null => words.trackerOfferRecommendedTipBare,
   };
 }

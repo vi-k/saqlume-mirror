@@ -457,11 +457,19 @@ final class TrackerOffersTests: XCTestCase {
     /// both languages, and a copy hears of it by the new version: in Review
     /// the judge gives one, which goes to an offer and to a question about a
     /// kind of finding and is followed until the owner answers (task 251);
-    /// in Design the judge's advice is the question's recommend (task 267).
+    /// in Design the judge's advice is the question's recommend (task 267);
+    /// handing a stage over, the session's own advice on the acceptance,
+    /// `recommend` and `recommend_reason`, in both languages (task 267);
+    /// every question carries the judge's recommend (task 266).
     func testTheStandardWorkflowAsksForTheRecommendation() {
-        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 9)
-        XCTAssertEqual(TrackerWorkflowStandard.text(.en).components(separatedBy: "recommend").count - 1, 6)
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 22)
+        XCTAssertEqual(TrackerWorkflowStandard.text(.en).components(separatedBy: "recommend").count - 1, 9)
         XCTAssertEqual(TrackerWorkflowStandard.text(.ru).components(separatedBy: "рекомендаци").count - 1, 5)
+        for language in [AppLanguage.Resolved.en, .ru] {
+            let text = TrackerWorkflowStandard.text(language)
+            XCTAssertTrue(text.contains("recommend accept"), "\(language)")
+            XCTAssertTrue(text.contains("recommend_reason"), "\(language)")
+        }
     }
 
     // MARK: No close with an open offer

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show TapGestureRecognizer;
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -166,9 +167,9 @@ int offerPressLines(AppLocalizations words, SessionOffer offer, int columns) =>
 /// It stands over the text, which scrolls and gives way first.
 List<String> offerVerdictLines(
   AppLocalizations words,
-  TrackerOffer? note,
+  SessionOffer offer,
   int columns,
-) => switch (note?.verdict) {
+) => switch (offer.note?.verdict ?? offer.question?.verdict) {
   final verdict? => consoleWrap(
     '${words.trackerOfferJudge} ${verdict.replaceAll('`', '')}',
     columns,
@@ -215,7 +216,7 @@ int offersHeight({
           final aside? => consoleWrap(aside, wide).length,
           null => 0,
         } +
-        offerVerdictLines(words, offer.note, wide).length +
+        offerVerdictLines(words, offer, wide).length +
         offerTextLines(offerText(offer), textColumns) +
         presses +
         switch (refused[offer.key]) {
@@ -347,6 +348,49 @@ class _ConversationOffersState extends State<ConversationOffers> {
   /// The press the keys lit, by its place among those of the tab shown.
   int? _lit;
 
+  /// The tab higher than its room, scrolled: a press the keys light is
+  /// brought into sight with its foot (codex review of task 267, round 2).
+  final _scroll = ScrollController();
+
+  /// Lights the press at [to] in sight: Enter presses what is seen.
+  void _light(int to) {
+    setState(() => _lit = to);
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reveal();
+    });
+  }
+
+  /// Scrolls the tab as little as brings the press lit whole into sight, a
+  /// press higher than the room from its top: an answer high in a long
+  /// list as much as one at the foot (codex review of task 267, round 3).
+  void _reveal() {
+    if (!_scroll.hasClients) return;
+    RenderObject? lit;
+    void visit(Element element) {
+      if (lit != null) return;
+      final widget = element.widget;
+      if (widget is TrackerActionWord && widget.lit) {
+        lit = element.renderObject;
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    (context as Element).visitChildren(visit);
+    final press = lit;
+    if (press == null || !press.attached) return;
+    final viewport = RenderAbstractViewport.maybeOf(press);
+    if (viewport == null) return;
+    final position = _scroll.position;
+    final start = viewport.getOffsetToReveal(press, 0).offset;
+    final end = viewport.getOffsetToReveal(press, 1).offset;
+    final to = position.pixels
+        .clamp(math.min(start, end), math.max(start, end))
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if (to != position.pixels) position.jumpTo(to);
+  }
+
   /// The offers as they were told last: the tab that stood right of one
   /// gone is found here.
   List<SessionOfferKey> _order = const [];
@@ -354,6 +398,11 @@ class _ConversationOffersState extends State<ConversationOffers> {
   /// The tab shown after the one shown went, till [ConversationOffers.place]
   /// says it.
   SessionOfferKey? _shownNow;
+
+  /// The question whose field took the keys last: an answer sent hands the
+  /// keys back to the list only from its own field, not from the next
+  /// question's the owner went on to (codex review of task 267, finding 4).
+  SessionOfferKey? _typingFor;
 
   @override
   void initState() {
@@ -389,6 +438,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     _focus.removeListener(_keysMoved);
     _ownFocus?.dispose();
     _typing.dispose();
+    _scroll.dispose();
     _chosen.dispose();
     _itemLink.dispose();
     super.dispose();
@@ -397,6 +447,10 @@ class _ConversationOffersState extends State<ConversationOffers> {
   void _keysMoved() {
     if (!mounted) return;
     if (!_focus.hasFocus || _typing.hasFocus) _lit = null;
+    final offers = widget.offers.offers;
+    if (_typing.hasFocus && offers.isNotEmpty) {
+      _typingFor = offers[_shownIn(offers)].key;
+    }
     setState(() {});
   }
 
@@ -408,6 +462,10 @@ class _ConversationOffersState extends State<ConversationOffers> {
     final keys = [for (final offer in widget.offers.offers) offer.key];
     final was = _order;
     _order = keys;
+    // The press lit was of the tab shown: by its place it would light one
+    // of another, and a key held would press it (codex review of task 267,
+    // finding 1).
+    final before = _shownKeyIn(was);
     _refused.removeWhere((key, _) => !keys.contains(key));
     _deciding.removeWhere((key) => !keys.contains(key));
     final place = widget.place;
@@ -427,7 +485,16 @@ class _ConversationOffersState extends State<ConversationOffers> {
         building: building,
       );
     }
+    if (_shownKeyIn(keys) != before) _lit = null;
     if (!building) setState(() {});
+  }
+
+  /// The key of the tab shown among [keys], as [_shownIn] finds it.
+  SessionOfferKey? _shownKeyIn(List<SessionOfferKey> keys) {
+    for (final key in [widget.place.shown, _shownNow]) {
+      if (key != null && keys.contains(key)) return key;
+    }
+    return keys.firstOrNull;
   }
 
   /// Whether none is left of the lists read while the session keeps them
@@ -535,7 +602,10 @@ class _ConversationOffersState extends State<ConversationOffers> {
   Future<void> _answer(SessionOffer offer, int? option, String said) async {
     await _send(offer, () => widget.offers.answer(offer, option, said));
     // The field goes with its question: the keys stay in the list.
-    if (mounted && _typing.hasFocus && !_refused.containsKey(offer.key)) {
+    if (mounted &&
+        _typing.hasFocus &&
+        _typingFor == offer.key &&
+        !_refused.containsKey(offer.key)) {
       _focus.requestFocus();
     }
   }
@@ -639,17 +709,20 @@ class _ConversationOffersState extends State<ConversationOffers> {
       if (!open) return KeyEventResult.handled;
       final next = (_lit ?? -1) + 1;
       if (next < presses.length) {
-        setState(() => _lit = next);
+        _light(next);
       } else if (asks) {
         _typing.requestFocus();
       }
     } else if (key == LogicalKeyboardKey.arrowUp) {
       if (!open) return KeyEventResult.handled;
       if (presses.isEmpty) return KeyEventResult.handled;
-      setState(() => _lit = math.max(0, (_lit ?? presses.length) - 1));
+      _light(math.max(0, (_lit ?? presses.length) - 1));
     } else if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.space) {
+      // A press is a key gone down, never one held: what it pressed may
+      // have taken the tab away (codex review of task 267, finding 1).
+      if (event is KeyRepeatEvent) return KeyEventResult.handled;
       final lit = _lit;
       if (lit != null && lit < presses.length) presses[lit]();
     } else if (key == LogicalKeyboardKey.escape) {
@@ -790,7 +863,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     _itemLink.onTap = () => widget.offers.open(offer.project, offer.item);
     final number = '#${offer.item}';
     final from = consoleWrap(offerFrom(words, offer), wide);
-    final verdict = offerVerdictLines(words, offer.note, wide);
+    final verdict = offerVerdictLines(words, offer, wide);
     final presses = offersPressLines(offers, wide, words);
     final labels = [for (final each in offers) offerTabLabel(each)];
     final tabKeys = <String>[];
@@ -798,6 +871,22 @@ class _ConversationOffersState extends State<ConversationOffers> {
       final key = '${each.item}-${each.offer}';
       tabKeys.add(tabKeys.contains(key) ? '$key-$index' : key);
     }
+    // What stands whatever the text, in lines: the text gives way first,
+    // then the verdict, which scrolls in the lines left to it, then what is
+    // over it, the presses keeping the foot. A long verdict in a low room
+    // would else push the title and the task's link out (codex review of
+    // task 266, finding 1).
+    final over =
+        (offers.length > 1 ? consoleTabsLines(labels, columns) : 0) +
+        consoleWrap(offerTitle(words, offer), wide).length +
+        from.length +
+        (aside == null ? 0 : consoleWrap(aside, wide).length) +
+        presses +
+        (refused == null ? 0 : consoleWrap(refused, wide).length);
+    final verdictShown = verdict.isEmpty
+        ? 0
+        : math.max(1, math.min(verdict.length, lines - over));
+    final least = (over + verdictShown) * cell.height;
     final fixed = <Widget>[
       if (offers.length > 1)
         ConsoleTabs(
@@ -852,12 +941,22 @@ class _ConversationOffersState extends State<ConversationOffers> {
       ),
       if (aside != null) plain(consoleWrap(aside, wide), ink.quiet),
       if (verdict.isNotEmpty)
-        plain(
-          verdict,
-          ink.type.copyWith(
-            color: trackerJudgeColour(Theme.of(context).brightness),
+        SizedBox(
+          key: const ValueKey('conversation-offer-verdict-scroll'),
+          height: verdictShown * cell.height,
+          // Each offer's own, opening at its verdict's start: a key shared
+          // by the tabs carried one's scroll to the next (codex review of
+          // task 266, round 2).
+          child: SingleChildScrollView(
+            key: ValueKey(('conversation-offer-verdict-scroll', offer.key)),
+            child: plain(
+              verdict,
+              ink.type.copyWith(
+                color: trackerJudgeColour(Theme.of(context).brightness),
+              ),
+              key: const ValueKey('conversation-offer-verdict'),
+            ),
           ),
-          key: const ValueKey('conversation-offer-verdict'),
         ),
     ];
     final foot = <Widget>[
@@ -897,34 +996,43 @@ class _ConversationOffersState extends State<ConversationOffers> {
             ),
           );
     final height = lines * cell.height;
-    // What stands whatever the text: the text gives way first, then what
-    // is over it, the presses keeping the foot.
-    final least =
-        (offers.length > 1
-            ? consoleTabsLines(labels, columns) * cell.height
-            : 0) +
-        (consoleWrap(offerTitle(words, offer), wide).length +
-                from.length +
-                (aside == null ? 0 : consoleWrap(aside, wide).length) +
-                verdict.length +
-                presses +
-                (refused == null ? 0 : consoleWrap(refused, wide).length)) *
-            cell.height;
+    // The text at its own height: scrolled, the tab shows it whole, never
+    // squeezed to nothing by what stands over and under it (codex review of
+    // task 267, round 2).
+    final textHeight = offerTextLines(text, textColumns) * cell.height;
+    // Room for a few of its lines, the text scrolls in it as before; less,
+    // and it takes its own height in the tab's scroll. A verdict takes the
+    // lines left first, the text giving way to it (task 266), unless the
+    // tab scrolls anyway.
+    final squeezed =
+        least > height ||
+        (verdict.isEmpty &&
+            height - least < math.min(textHeight, 3 * cell.height));
+    final whole = squeezed ? least + textHeight : least;
+    // Higher than its room, the tab scrolls, its foot in sight first: the
+    // tabs and the answers over it stay within reach (codex review of task
+    // 267, finding 3). Each tab scrolls on its own, from its foot.
     return SizedBox(
       key: const ValueKey('conversation-offers-open'),
       height: height,
       child: ClipRect(
-        child: OverflowBox(
-          alignment: Alignment.bottomCenter,
-          minHeight: math.max(height, least),
-          maxHeight: math.max(height, least),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ...fixed,
-              Expanded(child: body),
-              ...foot,
-            ],
+        child: SingleChildScrollView(
+          key: ValueKey(('conversation-offers-scroll', offer.key)),
+          controller: _scroll,
+          reverse: true,
+          physics: whole > height
+              ? const ClampingScrollPhysics()
+              : const NeverScrollableScrollPhysics(),
+          child: SizedBox(
+            height: math.max(height, whole),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ...fixed,
+                Expanded(child: body),
+                ...foot,
+              ],
+            ),
           ),
         ),
       ),
@@ -1012,14 +1120,22 @@ class _ConversationOffersState extends State<ConversationOffers> {
             at(
               press.column,
               press.line,
-              TrackerActionWord(
-                key: ValueKey('conversation-accept-${press.kind.name}'),
-                word: press.label,
-                lit: press.enabled && lit == index,
-                enabled: press.enabled && !deciding,
-                onPressed: press.enabled && !deciding
-                    ? () => _accept(offer, press.kind)
-                    : null,
+              trackerOfferTipped(
+                press.kind == TrackerAcceptance.answerFirst
+                    ? null
+                    : (offer.actions ?? TrackerStageActions.none).adviceTip(
+                        words,
+                        skipping: press.kind == TrackerAcceptance.acceptSkip,
+                      ),
+                TrackerActionWord(
+                  key: ValueKey('conversation-accept-${press.kind.name}'),
+                  word: press.label,
+                  lit: press.enabled && lit == index,
+                  enabled: press.enabled && !deciding,
+                  onPressed: press.enabled && !deciding
+                      ? () => _accept(offer, press.kind)
+                      : null,
+                ),
               ),
             ),
         ];

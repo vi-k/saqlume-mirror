@@ -477,7 +477,10 @@ enum SaqlumeTools {
             + "open_offers, when there, are your findings and questions the owner has not decided, each with "
             + "recommend and reason when named, and a finding with its judge's verdict: list them to the "
             + "owner when you hand over, saying those too. The task does not close with them, but for a "
-            + "question that is optional.",
+            + "question that is optional. "
+            + "With review, pass recommend accept and recommend_reason, why you advise the owner to "
+            + "accept, in one line: the window stars Accept, as it stars a question's advised answer. "
+            + "To advise skipping the optional stage after, ask the owner with ask_owner instead.",
         properties: [
             "task": taskNumber,
             "epic": epicNumber,
@@ -511,6 +514,18 @@ enum SaqlumeTools {
                 "description": .string(
                     "With review of a task, and only with it: why you are stuck and call the owner, one "
                         + "line the feed shows them."),
+            ]),
+            "recommend": .object([
+                "type": .string("string"),
+                "enum": .array([.string("accept")]),
+                "description": .string(
+                    "With review, and only with it: accept, the press you advise the owner on the "
+                        + "acceptance. With recommend_reason."),
+            ]),
+            "recommend_reason": .object([
+                "type": .string("string"),
+                "maxLength": .number(Double(HelperRouteRequest.longestOfferLine)),
+                "description": .string("With recommend: why, one line the owner sees under the press."),
             ]),
         ],
         required: ["status"]
@@ -930,8 +945,14 @@ enum SaqlumeTools {
             + "The answers come one by one, typed into your console or left as a note, each saying which "
             + "still wait: wait for the last, take them in together, and withdraw your handover (set_stage "
             + "to the gate) only if they change what you handed over. "
-            + "optional: a question the owner may leave, such as whether to show the change in the window: "
-            + "it holds nothing, and their next acceptance takes it away; ask it and hand the stage over at once. "
+            + "Every question is judged first (tracker_question_no_verdict), as a finding is: see whether the "
+            + "rules, the request or the design decide it, and if not give a fresh agent, neither you nor "
+            + "whoever asked it, the question, its options and text, the rules, the code and the project's "
+            + "bar; ask only if the judge says to, with verdict, what it found, and recommend, the option it "
+            + "recommends. Whether to show the change in the window is asked with show: true alone: the "
+            + "tracker asks it in its own words, optional; ask it and hand the stage over at once. "
+            + "optional: a question the owner may leave, such as which class of finding the bar is to "
+            + "call: it holds nothing, and their next acceptance takes it away. "
             + "In auto mode ask only what you cannot decide and cannot undo. An answer given in words you "
             + "close with set_question. A finding beyond your task is offer_task; a stop at a stage's limit "
             + "is lifted by the owner's Continue, not by an answer. Give exactly one of task, which "
@@ -965,20 +986,34 @@ enum SaqlumeTools {
             "recommend": .object([
                 "type": .string("integer"),
                 "minimum": .number(1),
-                "description": .string("The number of the option you recommend, counted from 1, whenever you have a view."),
+                "description": .string(
+                    "The number of the option the judge recommends, counted from 1: needed with options."),
             ]),
             "reason": .object([
                 "type": .string("string"),
                 "minLength": .number(1),
                 "maxLength": .number(Double(HelperRouteRequest.longestOfferLine)),
-                "description": .string("Why you recommend it, one short line; only with recommend."),
+                "description": .string("Why the judge recommends it, one short line; only with recommend."),
+            ]),
+            "verdict": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(Double(HelperRouteRequest.longestOfferLine)),
+                "description": .string(
+                    "What the judge found of the question, one line: whether it is the owner's to decide "
+                        + "and whether the options are right and whole. Needed but with show."),
             ]),
             "optional": .object([
                 "type": .string("boolean"),
                 "description": .string("Whether the owner may leave it unanswered; false when left out."),
             ]),
-        ],
-        required: ["question"]
+            "show": .object([
+                "type": .string("boolean"),
+                "description": .string(
+                    "true: ask whether to show the change in the window, in the tracker's words, optional; "
+                        + "with task or epic alone, no question and no verdict."),
+            ]),
+        ]
     )
 
     /// `set_question`: the session closes a question the owner answered in
@@ -1372,6 +1407,17 @@ enum SaqlumeTools {
         case "tracker_no_verdict":
             "Have a fresh agent judge the finding, then call offer_task again with its verdict and the "
                 + "decision it recommends."
+        case "tracker_offer_line_unfit":
+            "Shorten the field the refusal names to one line of at most 300 characters, then call "
+                + "offer_task again with the same verdict and recommend."
+        case "tracker_question_no_verdict":
+            "Have a fresh agent judge the question, then call ask_owner again with its verdict and, with "
+                + "options, the option it recommends."
+        case "tracker_question_line_unfit":
+            "Shorten the field the refusal names to one line of at most 300 characters, then call "
+                + "ask_owner again with the rest as it was."
+        case "tracker_question_show_alone":
+            "Call ask_owner with show: true and task or epic alone."
         case "tracker_offer_decided":
             "Read the item again with describe_tracker: the owner's decision stands."
         case "tracker_review_owed":

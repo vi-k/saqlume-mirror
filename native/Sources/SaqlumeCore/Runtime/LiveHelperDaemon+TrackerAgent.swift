@@ -44,7 +44,8 @@ extension LiveHelperDaemon {
     /// by `heldBy`: its process's under any id (tool/tracker_model).
     func setTaskStatus(
         _ target: TrackerTarget, status: TrackerStatus, slug: String?, quote: String? = nil,
-        waits: [Int] = [], reason: String? = nil, context: RequestContext
+        waits: [Int] = [], reason: String? = nil, advice: TrackerStageAdvice? = nil,
+        context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = target.number
         let agent = try await trackerAgent(context)
@@ -57,7 +58,7 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .agentStatus(
                 number: number, by: agent, status: status, slug: slug, expecting: held, workflow: workflow,
-                quote: quote, waits: waits, reason: reason),
+                quote: quote, waits: waits, reason: reason, advice: advice),
             number: number, place: place, answering: agent
         )
         var payload: [String: JSONValue] = [
@@ -495,12 +496,15 @@ extension LiveHelperDaemon {
     /// one. An offer goes to the owner only judged: without `verdict`, what
     /// a fresh agent found of it, and `advice`, the decision that judge
     /// recommends (task 185), it is refused before anything else is read,
-    /// and the refusal says how to get one (task 266). The answer names the
+    /// and the refusal says how to get one (task 266); a verdict or a reason
+    /// that does not fit in one line is refused first, naming the field
+    /// (`unfit`), as the session has its verdict already. The answer names the
     /// offer and every offer of the item still waiting for the owner.
     func offerTask(
         _ target: TrackerTarget, title: String, text: String, project: String?, advice: TrackerOfferAdvice?,
-        verdict: String?, context: RequestContext
+        verdict: String?, unfit: [String] = [], context: RequestContext
     ) async throws -> HelperRouteResponse {
+        if let field = unfit.first { throw TrackerRefusal.offerLineUnfit(field) }
         guard let verdict, let advice else { throw TrackerRefusal.noVerdict }
         let number = target.number
         let agent = try await trackerAgent(context)
@@ -533,7 +537,9 @@ extension LiveHelperDaemon {
     }
 
     /// The numbers of all that waits for the owner's decision on [doc], its
-    /// findings and questions, those that may go unanswered too.
+    /// findings and questions, those that may go unanswered too: what
+    /// `offer_task` answers. A question's tools answer each with its kind
+    /// (`openOfferObjects`, codex review of task 267, finding 7).
     private static func openNumbers(of doc: TrackerDocument) -> [JSONValue] {
         doc.offers.filter(\.value.isOpen).keys.sorted().map { .number(Double($0)) }
     }
@@ -541,9 +547,27 @@ extension LiveHelperDaemon {
     /// `ask_owner`: a question to the owner on the task the session holds,
     /// or the epic it leads, with the answers to press (task 267). The
     /// answer names the question and all that waits for the owner.
+    /// Task 266: each question carries its judge's verdict and, with
+    /// options, the option the judge recommends, but for the tracker's own
+    /// whether to show the change (`show`), which it asks in the owner's
+    /// language, optional.
     func askOwner(
-        _ target: TrackerTarget, question: TrackerQuestion, optional: Bool, context: RequestContext
+        _ target: TrackerTarget, question: TrackerQuestion, optional: Bool, show: [String]? = nil,
+        unfit: [String] = [], context: RequestContext
     ) async throws -> HelperRouteResponse {
+        if let field = unfit.first { throw TrackerRefusal.questionLineUnfit(field) }
+        var question = question
+        var optional = optional
+        if let stray = show {
+            guard stray.isEmpty else { throw TrackerRefusal.questionShowAlone(stray) }
+            question = Self.showQuestion(trackerLanguage()())
+            optional = true
+        } else {
+            let options = question.options.count
+            guard question.verdict != nil,
+                  question.recommended.map({ $0 <= options }) ?? (options == 0 && question.reason == nil)
+            else { throw TrackerRefusal.questionNoVerdict }
+        }
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
@@ -554,8 +578,21 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: "tracker_asked", payload: [
             "number": .number(Double(written.item.number)),
             "question": .number(Double(written.doc.offers.keys.max() ?? 0)),
-            "open_offers": .array(Self.openNumbers(of: written.doc)),
+            "open_offers": .array(Self.openOfferObjects(of: written.doc)),
         ])
+    }
+
+    /// The question whether to show the change in the window, the tracker's
+    /// own words in the owner's [language] (task 266).
+    static func showQuestion(_ language: AppLanguage.Resolved) -> TrackerQuestion {
+        switch language {
+        case .en:
+            TrackerQuestion(
+                number: 0, title: "Show the change in the window?", text: "", by: "", options: ["Show", "Not now"])
+        case .ru:
+            TrackerQuestion(
+                number: 0, title: "Показать правку в окне?", text: "", by: "", options: ["Показать", "Не сейчас"])
+        }
     }
 
     /// `set_question`: the session closes its question with the owner's
@@ -573,7 +610,7 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: "tracker_question", payload: [
             "number": .number(Double(written.item.number)),
             "question": .number(Double(question)),
-            "open_offers": .array(Self.openNumbers(of: written.doc)),
+            "open_offers": .array(Self.openOfferObjects(of: written.doc)),
         ])
     }
 

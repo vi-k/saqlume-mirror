@@ -4,6 +4,7 @@ import '../app/formatting.dart' show formatDuration;
 import '../console/console_font.dart';
 import '../console/drawer_colour.dart' show historyPaint;
 import '../console/drawer_line.dart' show drawerLineColours;
+import '../console/session_words.dart' show recommendedSign;
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../markdown/md_text.dart' show mdColumns;
@@ -12,7 +13,7 @@ import '../panel/blocks/agents_block.dart' show markCalling;
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_grid.dart';
 import 'tracker_model.dart';
-import 'tracker_offers.dart' show trackerOfferPressGap;
+import 'tracker_offers.dart' show trackerOfferPressGap, trackerOfferTipped;
 import 'tracker_pill.dart' show trackerStatusClosed;
 
 // The owner's word on a stage: which of «Accept», «Accept stage» and
@@ -63,6 +64,8 @@ final class TrackerStageActions {
     this.limit,
     this.asked = const [],
     this.skip,
+    this.advice,
+    this.adviceReason,
   });
 
   /// Nothing to press.
@@ -154,6 +157,36 @@ final class TrackerStageActions {
   /// over as they accept this one: an optional one, not the last (task
   /// 267).
   final String? skip;
+
+  /// The press the session advises on the acceptance, and why
+  /// ([adviceReason], task 267): starred as a question's advised answer is.
+  /// None while nothing is accepted. «Accept and skip» has none: a skip
+  /// the session advises with a question, a judge's verdict with it.
+  final TrackerStageAdvice? advice;
+  final String? adviceReason;
+
+  /// The label of «Accept», or of «Accept and skip» the next stage with
+  /// [skipping], after [recommendedSign] when the session advises it.
+  String acceptLabel(AppLocalizations words, {bool skipping = false}) {
+    final label = switch ((skipping, skip)) {
+      (true, final skip?) => words.trackerStageAcceptSkip(nameOf(skip)),
+      _ => words.trackerStageAccept,
+    };
+    return _advised(skipping) ? '$recommendedSign $label' : label;
+  }
+
+  /// The tip over the press the session advises: its reason, as over a
+  /// question's advised answer; none over any other.
+  String? adviceTip(AppLocalizations words, {bool skipping = false}) {
+    if (!_advised(skipping)) return null;
+    return switch (adviceReason) {
+      final reason? => words.trackerOfferRecommendedTip(reason),
+      null => words.trackerOfferRecommendedTipBare,
+    };
+  }
+
+  bool _advised(bool skipping) =>
+      !skipping && advice == TrackerStageAdvice.accept;
 
   /// Whether the item waits for the owner's acceptance, [held] or not.
   bool get accepts => (accept || acceptStage) && stage != null && since != null;
@@ -307,6 +340,9 @@ TrackerStageActions trackerStageActions(
   // stage too, «задачу принимаю» (task 256); an epic's gate before its
   // last stage (task 213), its last the owner closes.
   final phrase = inCycle ? cycle[at].accept : null;
+  final skip = accepts && !last && !item.isRelease && inCycle
+      ? _skippable(cycle, at)
+      : null;
   final byWord =
       !item.isRelease &&
       inCycle &&
@@ -340,9 +376,13 @@ TrackerStageActions trackerStageActions(
     composition: publishes ? composition : null,
     unfinished: moving,
     asked: item.openQuestions,
-    skip: accepts && !last && !item.isRelease && inCycle
-        ? _skippable(cycle, at)
+    skip: skip,
+    // An advice the owner answered already, from a helper that kept it,
+    // stars nothing (codex review of task 267, round 2).
+    advice: accepts && trackerStageKey(item.accepted) != key
+        ? item.advice
         : null,
+    adviceReason: item.adviceReason,
   );
 }
 
@@ -472,6 +512,14 @@ TrackerStageActions _limitActions(
     phrase: phrase,
     // A question open holds the acceptance as at any gate (task 267).
     asked: acceptable ? item.openQuestions : const [],
+    // So does the session's advice show by «Accept» (codex review of task
+    // 267, round 2).
+    // An advice on a gate the owner accepted already stars nothing (codex
+    // review of task 267, round 3).
+    advice: acceptable && trackerStageKey(item.accepted) != limits.stage
+        ? item.advice
+        : null,
+    adviceReason: item.adviceReason,
     returnTo: [
       for (final stage in at >= 0 ? cycle.take(at + 1) : cycle) stage.id,
     ],
@@ -664,7 +712,14 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
     if (press != null) widget.onChange(press);
   }
 
-  Widget _button(String key, String label, VoidCallback? onPressed) {
+  Widget _button(
+    String key,
+    String label,
+    VoidCallback? onPressed, {
+    String? tip,
+  }) => trackerOfferTipped(tip, _press(key, label, onPressed));
+
+  Widget _press(String key, String label, VoidCallback? onPressed) {
     if (widget.onGrid) {
       return TrackerActionWord(
         key: ValueKey(key),
@@ -710,14 +765,16 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
           actions.accept
               ? '$prefix-stage-accept'
               : '$prefix-stage-accept-stage',
-          words.trackerStageAccept,
+          actions.acceptLabel(words),
           accepted == null ? null : () => widget.onChange(accepted),
+          tip: actions.adviceTip(words),
         ),
-      if (actions.skip case final skip?)
+      if (actions.skip != null)
         _button(
           '$prefix-stage-accept-skip',
-          words.trackerStageAcceptSkip(actions.nameOf(skip)),
+          actions.acceptLabel(words, skipping: true),
           skipping == null ? null : () => widget.onChange(skipping),
+          tip: actions.adviceTip(words, skipping: true),
         ),
       if (actions.stop)
         _button(
@@ -930,11 +987,11 @@ trackerAcceptancePresses(
   }
   var column = 0;
   for (final (kind, label) in [
-    (TrackerAcceptance.accept, words.trackerStageAccept),
-    if (actions.skip case final skip?)
+    (TrackerAcceptance.accept, actions.acceptLabel(words)),
+    if (actions.skip != null)
       (
         TrackerAcceptance.acceptSkip,
-        words.trackerStageAcceptSkip(actions.nameOf(skip)),
+        actions.acceptLabel(words, skipping: true),
       ),
   ]) {
     final width = mdColumns(label);

@@ -155,29 +155,10 @@ Widget trackerBarSeparator(Color quiet) => Container(
   color: quiet.withValues(alpha: 0.35),
 );
 
-/// An epic's diamond on the bar, drawn in [colour]: the face has no ◆ of
-/// its own.
-class TrackerEpicDiamond extends StatelessWidget {
-  const TrackerEpicDiamond({super.key, required this.colour});
-
-  final Color colour;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 10,
-    height: 10,
-    child: Center(
-      child: Transform.rotate(
-        angle: 0.785398,
-        child: Container(width: 6.5, height: 6.5, color: colour),
-      ),
-    ),
-  );
-}
-
-/// The epic's button of the bar: its diamond and number in the epic's
-/// colour [epicColour], a grey diamond alone for a task in none; [tip]
-/// over it. A press opens [onTap]'s menu.
+/// The epic's button of the bar: its peak and number in the epic's colour
+/// [epicColour], a grey peak alone for a task in none (task 245: «Да, тем
+/// же знаком», the diamond having gone for the ◆ of the Conversation);
+/// [tip] over it. A press opens [onTap]'s menu.
 Widget trackerBarEpicButton({
   Key? key,
   required TrackerBarLook look,
@@ -196,7 +177,12 @@ Widget trackerBarEpicButton({
     lit: lit,
     onTap: onTap,
     children: [
-      TrackerEpicDiamond(colour: colour),
+      AgentMark(
+        AgentSign.peak,
+        key: const ValueKey('tracker-bar-epic-sign'),
+        size: 10,
+        color: colour,
+      ),
       if (epic != null) ...[
         const SizedBox(width: 3),
         Text(

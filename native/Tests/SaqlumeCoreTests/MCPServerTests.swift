@@ -352,6 +352,8 @@ final class MCPServerTests: XCTestCase {
         for code in [
             "tracker_offers_open", "tracker_owner_word", "tracker_offer_decided", "tracker_no_verdict",
             "tracker_question_open",
+            "tracker_offer_line_unfit", "tracker_question_no_verdict", "tracker_question_line_unfit",
+            "tracker_question_show_alone",
         ] {
             XCTAssertNotNil(SaqlumeTools.advice(for: code), code)
         }
@@ -378,7 +380,7 @@ final class MCPServerTests: XCTestCase {
         let properties = try XCTUnwrap((ask["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
         XCTAssertEqual(
             Set(properties.keys),
-            ["task", "epic", "question", "options", "text", "recommend", "reason", "optional"])
+            ["task", "epic", "question", "options", "text", "recommend", "reason", "verdict", "optional", "show"])
         XCTAssertEqual((properties["options"] as? [String: Any])?["maxItems"] as? Int, 6)
     }
 
@@ -586,7 +588,7 @@ final class MCPServerTests: XCTestCase {
             "set_stage": ["stage"],
             "add_task": ["title"],
             "offer_task": ["title", "text", "verdict", "recommend"],
-            "ask_owner": ["question"],
+            "ask_owner": [],
             "set_question": ["question"],
             "add_epic": ["title"],
             "move_task": ["task", "epic"],

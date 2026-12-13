@@ -979,4 +979,63 @@ void main() {
     expect(shown.entries[2].quoted, 0);
     expect(shown.entries[3].quoted, 1);
   });
+
+  test("an offer's verdict stands over its text in the judge's ink", () {
+    // Task 266: what the judge found is seen, in yellow, before the text of
+    // the session that offers.
+    const note =
+        'offer 1 by claude app: The parser drops tabs\n'
+        'recommend: task\n'
+        'verdict: A defect, the code bears it out.\n'
+        '\n'
+        'The text of the session.';
+    final shown = page(task([said('note', note)]), columns: 80);
+    final text = shown.text;
+    final judged = [
+      for (final frame in shown.frames)
+        for (final span in frame.spans)
+          if (span.ink & MdInk.judge != 0) text.substring(span.start, span.end),
+    ];
+    expect(judged, ['**Judge:** A defect, the code bears it out.']);
+    expect(
+      text.indexOf('A defect'),
+      lessThan(text.indexOf('The text of the session.')),
+    );
+    // An offer with no verdict has no judge's words.
+    final bare = page(
+      task([said('note', 'offer 1 by claude app: T\nrecommend: task\n\nX.')]),
+      columns: 80,
+    );
+    expect(bare.text, isNot(contains('Judge:')));
+    expect([
+      for (final frame in bare.frames)
+        for (final span in frame.spans)
+          if (span.ink & MdInk.judge != 0) span,
+    ], isEmpty);
+  });
+
+  test("a question's verdict stands over its text in the judge's ink", () {
+    // Task 266: a question is judged as an offer is, and shows it so.
+    const note =
+        'question 2 by claude app: Which look?\n'
+        'option: Tabs\n'
+        'option: List\n'
+        'recommend: 2: Less.\n'
+        "verdict: The owner's: the rules leave it open.\n"
+        '\n'
+        'The text of the session.';
+    final shown = page(task([said('note', note)]), columns: 80);
+    final text = shown.text;
+    final judged = [
+      for (final frame in shown.frames)
+        for (final span in frame.spans)
+          if (span.ink & MdInk.judge != 0) text.substring(span.start, span.end),
+    ];
+    expect(judged, ["**Judge:** The owner's: the rules leave it open."]);
+    expect(
+      text.indexOf('The owner'),
+      lessThan(text.indexOf('The text of the session.')),
+    );
+    expect(text.indexOf('Which look?'), lessThan(text.indexOf('The owner')));
+  });
 }

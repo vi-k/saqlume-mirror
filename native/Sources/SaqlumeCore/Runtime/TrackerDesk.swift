@@ -271,11 +271,13 @@ enum TrackerChange: Equatable, Sendable {
     /// since the handing over, for a task on review, and nothing else.
     /// `reason`, with review, is why the session calls the owner: it hands
     /// the task over on any stage and in any mode, and the task stops there
-    /// (`over: <stage> stuck`, task 72).
+    /// (`over: <stage> stuck`, task 72). `advice`, with review, is what the
+    /// session advises the owner to press on the acceptance, and why (task
+    /// 267).
     case agentStatus(
         number: Int, by: TrackerAgent, status: TrackerStatus, slug: String?, expecting: TrackerHeld?,
         workflow: TrackerWorkflowChoice? = nil, quote: String? = nil, waits: [Int] = [],
-        reason: String? = nil)
+        reason: String? = nil, advice: TrackerStageAdvice? = nil)
     /// `set_stage` of a session: the item goes onto stage `stage` of its
     /// cycle in `workflow` by the stage rules (`TrackerStageRules.move`),
     /// stages passed over skipped for the reason `skip`. Only the holder
@@ -511,7 +513,7 @@ extension TrackerChange {
         case .rekeyHolder, .rekeyHolders: "Hand #… to another session"
         case let .post(number, _, _, _): "Session post on #\(number)"
         case let .ownerSaid(number, _, _, _, _, _): "Owner's words in #\(number)"
-        case let .agentStatus(number, _, status, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
+        case let .agentStatus(number, _, status, _, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
         case let .agentStage(number, _, stage, _, _, _, _): "#\(number) on stage \(stage) by a session"
         case let .acceptStage(number, stage, _, _, _, _): "Stage \(stage) of #\(number) accepted"
         case let .closeRelease(number, _, _): "Close release #\(number) by a session"
@@ -809,9 +811,21 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// words to the session that ask for it (LaterOnlyOnOwnersWord, task
     /// 167).
     case ownerWord
-    /// An offer with no judge's verdict or no decision the judge recommends,
-    /// or with a line that does not fit (task 266).
+    /// An offer with no judge's verdict or no decision the judge recommends
+    /// (task 266).
     case noVerdict
+    /// An offer whose verdict or reason, the field named, does not fit in
+    /// one line of `HelperRouteRequest.longestOfferLine` characters
+    /// (task 266).
+    case offerLineUnfit(String)
+    /// A question with no judge's verdict, or with options and no option
+    /// the judge recommends, or a reason with none (task 266).
+    case questionNoVerdict
+    /// A question whose verdict or reason, the field named, does not fit in
+    /// one line (task 266).
+    case questionLineUnfit(String)
+    /// `show` asked with the session's own words, the keys named (task 266).
+    case questionShowAlone([String])
 
     /// `#10`, `#10 and #12`, `#10, #12 and #14`.
     static func numbers(_ list: [Int]) -> String {
@@ -894,6 +908,10 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .questionEnded: "tracker_offer_decided"
         case .ownerWord, .ownerAnswer: "tracker_owner_word"
         case .noVerdict: "tracker_no_verdict"
+        case .offerLineUnfit: "tracker_offer_line_unfit"
+        case .questionNoVerdict: "tracker_question_no_verdict"
+        case .questionLineUnfit: "tracker_question_line_unfit"
+        case .questionShowAlone: "tracker_question_show_alone"
         }
     }
 
@@ -1234,8 +1252,34 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "says to, your text corrected by what the judge found, and call offer_task again with "
                 + "verdict, what the judge found, in one line of at most "
                 + "\(HelperRouteRequest.longestOfferLine) characters, recommend, the decision the judge "
-                + "recommends (task, fix or drop), and, if you like, reason, why, no longer than verdict. Pass "
-                + "them even if your tool's description does not list them."
+                + "recommends (task, fix or drop), and, if you like, reason, why, in at most as many. Pass them "
+                + "even if your tool's description does not list them."
+        case let .offerLineUnfit(field):
+            "The \(field) of an offer is one line of at most \(HelperRouteRequest.longestOfferLine) "
+                + "characters, with no NUL, and this one does not fit. Shorten it"
+                + (field == "reason" ? ", or leave reason out: it is optional," : "")
+                + " and call offer_task again with the rest as it was: the offer was not made."
+        case .questionNoVerdict:
+            "A question goes to the owner only with a judge's verdict, but for the one whether to show the "
+                + "change in the window: ask that with show: true alone. First see whether the rules, the "
+                + "request or the design already decide it: then do so and ask nothing. Then give a fresh "
+                + "agent, neither you nor whoever asked it, the question with its options and text, the "
+                + "rules, the code and the bar of the project: is it the owner's to decide, are the options "
+                + "right and whole, which one does it recommend. Ask only if the judge says to, your words "
+                + "corrected by what the judge found, and call ask_owner again with verdict, what the judge "
+                + "found, in one line of at most \(HelperRouteRequest.longestOfferLine) characters, and, "
+                + "with options, recommend, the number of the option the judge recommends, counted from 1, "
+                + "and if you like reason, why, in at most as many; reason goes only with recommend. Pass "
+                + "them even if your tool's description does not list them: the question was not asked."
+        case let .questionLineUnfit(field):
+            "The \(field) of a question is one line of at most \(HelperRouteRequest.longestOfferLine) "
+                + "characters, with no NUL, and this one does not fit. Shorten it"
+                + (field == "reason" ? ", or leave reason out: it is optional," : "")
+                + " and call ask_owner again with the rest as it was: the question was not asked."
+        case let .questionShowAlone(keys):
+            "show: true asks the owner whether to show the change in the window, in the tracker's own "
+                + "words: give it with task or epic alone, without \(keys.joined(separator: ", ")). Ask "
+                + "anything else without show, with a judge's verdict: the question was not asked."
         }
     }
 }
@@ -2209,13 +2253,13 @@ actor TrackerDesk {
             return try ownerSaid(
                 number: number, holder: holder, text: text, addressee: addressee, process: process,
                 workflow: workflow)
-        case let .agentStatus(number, by, status, slug, expecting, workflow, quote, waits, reason):
+        case let .agentStatus(number, by, status, slug, expecting, workflow, quote, waits, reason, advice):
             if status == .waiting {
                 try agentWait(number: number, by: by, waits: waits, expecting: expecting, quote: quote)
             } else {
                 try agentStatus(
                     number: number, by: by, status: status, slug: slug, expecting: expecting,
-                    workflow: workflow, quote: quote, reason: reason)
+                    workflow: workflow, quote: quote, reason: reason, advice: advice)
             }
             return true
         case let .setWaits(number, waits):
@@ -3918,7 +3962,8 @@ actor TrackerDesk {
 
     private func agentStatus(
         number: Int, by caller: TrackerAgent, status: TrackerStatus, slug: String?, expecting: TrackerHeld?,
-        workflow: TrackerWorkflowChoice?, quote: String? = nil, reason: String? = nil
+        workflow: TrackerWorkflowChoice?, quote: String? = nil, reason: String? = nil,
+        advice: TrackerStageAdvice? = nil
     ) throws {
         let reason = reason.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
         let by = caller
@@ -4032,6 +4077,7 @@ actor TrackerDesk {
             changed.set("wait", String(doc.wait + 1))
             // An acceptance belongs to the wait it was pressed in.
             changed.dropAcceptance()
+            changed.advice = advice
             note = "at gate \(next.atGate ?? "") by \(by.name)"
         case .review:
             // A session hands over only what it holds (the model's
@@ -4066,6 +4112,9 @@ actor TrackerDesk {
                     && (stop.stage != doc.accepted || (stop.reason == .time && reason == nil))
             } ?? false
             if !keptAtStop { changed.dropAcceptance() }
+            // An acceptance kept is the owner's answer already: an advice to
+            // accept it again is none (codex review of task 267, round 3).
+            changed.advice = keptAtStop ? nil : advice
             if let reason {
                 // A stop the owner has not answered stays the stop: the
                 // call does not take its time or its Stop away (the codex
@@ -5039,6 +5088,9 @@ actor TrackerDesk {
         }
         var changed = doc
         Self.write(after, over: before, into: &changed)
+        // The session's advice was on the handing over this step ends, on the
+        // same stage too: a withdrawal (codex review of task 267, round 2).
+        changed.advice = nil
         if isTask {
             foldClock(number, into: &counts, dropping: anewStage)
             // A task from before the limits leaving the stage it stood on
@@ -5707,6 +5759,10 @@ actor TrackerDesk {
         var changed = doc
         changed.set("accepted", key)
         changed.acceptedSkips = skip.map { [$0] } ?? []
+        // Accepted, the advice is answered: a second «Accept» after the
+        // session that heard it went offers none (codex review of task 267,
+        // round 2).
+        changed.advice = nil
         let lapsed = Self.lapse(&changed, lastOfTask ? .closed : .accepted(stage: key))
         // The owner's acceptance answers a stop at the gate too (task 72):
         // the session that called them goes on.
@@ -5801,6 +5857,8 @@ actor TrackerDesk {
             TrackerStageRules.returning(from: before, to: key, cycle: cycle), number, kind: Self.kind(of: item))
         var changed = doc
         Self.write(after, over: before, into: &changed)
+        // Returned, to the same stage too, the advice is answered.
+        changed.advice = nil
         if isTask {
             changed.set("status", TrackerStatus.returned.rawValue)
             // The owner's Return begins the counts anew from its stage on
@@ -6022,7 +6080,11 @@ actor TrackerDesk {
         func put(_ key: String, _ value: String?) {
             if let value { doc.set(key, value) } else { doc.header.removeAll { $0.key == key } }
         }
-        if state.stage != old.stage { put("stage", state.stage) }
+        if state.stage != old.stage {
+            put("stage", state.stage)
+            // The session's advice was on the stage it handed over (task 267).
+            doc.advice = nil
+        }
         if state.entered != old.entered { doc.setKeys("entered", state.entered) }
         if state.skipped != old.skipped { doc.setKeys("skipped", state.skipped) }
         if state.cleared != old.cleared { doc.setKeys("cleared", state.cleared) }

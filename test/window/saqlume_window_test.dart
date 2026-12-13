@@ -538,8 +538,11 @@ void main() {
           opened.window.layout.fileTabs[job],
           FileTabs(files: [task], held: [task]),
         );
-        // The session's page in the centre: its task is here (task 125).
+        // The session's page in the centre: its task is here (task 125),
+        // its tab not shown: no fold keeps it in sight (task 245's design
+        // review, finding 1).
         expect(opened.window.trackerHere.value, {task});
+        expect(opened.window.trackerShown.value, isNull);
 
         helper.reply('tracker_list', listOf(2));
         helper.publish(snapshot(2, later(5)));
@@ -565,6 +568,7 @@ void main() {
         );
         opened.window.showFileTab(job, task);
         await tester.pumpAndSettle();
+        expect(opened.window.trackerShown.value, task, reason: 'its tab shown');
 
         helper.reply('tracker_list', listOf(2));
         helper.publish(snapshot(2, later(5)));
@@ -574,6 +578,7 @@ void main() {
         expect(opened.controller.centreJob, isNull);
         expect(opened.window.layout.centreItem, task);
         expect(opened.window.trackerHere.value, {task});
+        expect(opened.window.trackerShown.value, task, reason: 'its page');
 
         // The session gone, the page stays.
         helper.publish(snapshot(2, later(120))..['agents'] = <Object?>[]);
@@ -1146,8 +1151,10 @@ void main() {
           FileTabs(files: [task], shown: task),
         );
         expect(opened.controller.centreItem, eleven);
-        // The epic's page, its task shown on it: both are here.
+        // The epic's page, its task shown on it: both are here, the task
+        // shown (task 245).
         expect(opened.window.trackerHere.value, {eleven, task});
+        expect(opened.window.trackerShown.value, task);
         await closeTodoBook(tester, book);
       });
 

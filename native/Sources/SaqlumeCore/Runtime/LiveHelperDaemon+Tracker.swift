@@ -771,6 +771,7 @@ extension LiveHelperDaemon {
         if !question.options.isEmpty { fields["options"] = .array(question.options.map(JSONValue.string)) }
         if let recommended = question.recommended { fields["recommend"] = .number(Double(recommended)) }
         if let reason = question.reason { fields["reason"] = .string(reason) }
+        if let verdict = question.verdict { fields["verdict"] = .string(verdict) }
         if state.isOpen { fields["optional"] = .bool(state == .may) }
         switch end {
         case .option(_, let option): fields["answer"] = .string(option)

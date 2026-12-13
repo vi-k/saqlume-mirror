@@ -115,6 +115,7 @@ class TrackerQuestionAnswers extends StatelessWidget {
                   key: ValueKey('tracker-question-$number-${press.option}'),
                   word: press.lines.join('\n'),
                   lines: press.lines.length,
+                  judged: question?.verdict != null,
                   lit: lit == press.option,
                   onPressed: answering
                       ? null

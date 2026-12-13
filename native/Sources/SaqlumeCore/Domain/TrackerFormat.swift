@@ -466,7 +466,29 @@ struct TrackerDocument: Equatable, Sendable {
     /// Drops the owner's acceptance: `accepted`, and with it the stage they
     /// let pass (`acceptedSkip`) and `heard`, the session told of it.
     mutating func dropAcceptance() {
-        header.removeAll { ["accepted", "accepted_skips", "heard", "heard_process"].contains($0.key) }
+        header.removeAll {
+            ["accepted", "accepted_skips", "heard", "heard_process", "advice", "advice_reason"].contains($0.key)
+        }
+    }
+
+    /// What the session that handed the item over advises the owner to
+    /// press, and why (the header's `advice` and `advice_reason`, task
+    /// 267): it belongs to the wait it was handed over in, and goes with
+    /// its acceptance. Nil for none, and for a value no window knows.
+    var advice: TrackerStageAdvice? {
+        get {
+            guard let choice = nonEmpty("advice").flatMap(TrackerStageAdvice.Choice.init(rawValue:)),
+                  let reason = nonEmpty("advice_reason")
+            else { return nil }
+            return TrackerStageAdvice(choice: choice, reason: reason)
+        }
+        set {
+            header.removeAll { ["advice", "advice_reason"].contains($0.key) }
+            if let newValue {
+                set("advice", newValue.choice.rawValue)
+                set("advice_reason", newValue.reason)
+            }
+        }
     }
 
     /// The stages after the accepted one that the owner let the session pass
@@ -1067,4 +1089,16 @@ extension TrackerFormat {
     private static let offerPattern = try! NSRegularExpression(pattern: #"^offer ([1-9][0-9]{0,8}) by (.+?): (.*)$"#)
     private static let decisionPattern = try! NSRegularExpression(
         pattern: #"^offer ([1-9][0-9]{0,8}) decided by the owner: (.+)$"#)
+}
+
+/// A session's advice on the acceptance it hands over (task 267): «Accept»,
+/// with one line why. The window stars the press it names, as it stars a
+/// question's advised answer. A skip of the stage after is no advice: the
+/// session asks it with ask_owner, a judge's verdict with it, as every
+/// offer goes (task 266; the judge on the meeting of tasks 266 and 267).
+struct TrackerStageAdvice: Equatable, Sendable {
+    enum Choice: String, Sendable { case accept }
+
+    let choice: Choice
+    let reason: String
 }

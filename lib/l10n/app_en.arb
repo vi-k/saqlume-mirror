@@ -2400,6 +2400,10 @@
       }
     }
   },
+  "trackerEpicSign": "Epic",
+  "@trackerEpicSign": {
+    "description": "The tip of an epic's peak, the sign it wears where a task wears the sign of its kind: on the panel's row."
+  },
   "trackerTaskType": "{type, select, feature{Feature} bug{Bug} debt{Tech debt} other{?}}",
   "@trackerTaskType": {
     "description": "The name of a tracker task's kind, as the tip of a sign that takes no press, the items of a task's «Type ▾» and the panel's filter say it. The keys are the kinds the task file keeps: a feature, a bug, tech debt.",
@@ -2598,6 +2602,10 @@
   "@blockTrackerWorking": {"description": "Name of the panel's block, over the tracker block in the To Do tab, that lists the tasks at work, waiting for the owner and returned, and the epics and releases waiting at a gate."},
   "trackerWorkingBlock": "In Progress · {count}",
   "@trackerWorkingBlock": {"description": "The heading of the In Progress block: how many tasks, epics and releases it holds, those waiting for the owner too.", "placeholders": {"count": {"type": "int"}}},
+  "trackerOpenFold": "Open · {count}",
+  "@trackerOpenFold": {"description": "The row in an epic's section of the tracker that folds its open tasks, those neither put off nor closed (open, waiting, under way), over them: how many. A press folds or shows them; they are shown at first.", "placeholders": {"count": {"type": "int"}}},
+  "trackerDeferredFold": "Deferred · {count}",
+  "@trackerDeferredFold": {"description": "The row in an epic's section of the tracker that folds its put off tasks, between its open and its closed ones: how many. A press folds or shows them; they are shown at first.", "placeholders": {"count": {"type": "int"}}},
   "trackerClosedFold": "Closed · {count}",
   "@trackerClosedFold": {"description": "The row in an epic's section of the tracker that folds its closed tasks, done and dropped, archived or not yet, under its other tasks: how many. A press shows or folds them; they are folded at first.", "placeholders": {"count": {"type": "int"}}},
   "trackerWorkingWaiting": "· {count} waiting",
@@ -8783,6 +8791,16 @@
       "name": {"type": "String"},
       "question": {"type": "int"},
       "answer": {"type": "String"}
+    }
+  },
+  "trackerNoteQuestionAnsweredByQuoting": "session {name} closed question {question} on the owner's words “{quote}”: {answer}",
+  "@trackerNoteQuestionAnsweredByQuoting": {
+    "description": "A service entry of a tracker feed: as trackerNoteQuestionAnsweredBy, with {quote}, the owner's own words the session closed the question on, so the owner can check what it took them for.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "question": {"type": "int"},
+      "answer": {"type": "String"},
+      "quote": {"type": "String"}
     }
   },
   "trackerNoteQuestionWithdrawn": "session {name} took back question {question}: {reason}",

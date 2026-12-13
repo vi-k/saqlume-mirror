@@ -109,6 +109,7 @@ SessionOffer _offer(
   String text = 'One line of text.',
   TrackerOfferAdvice? advice,
   String? into,
+  String? verdict,
   bool read = true,
 }) => SessionOffer(
   project: _project,
@@ -123,6 +124,7 @@ SessionOffer _offer(
           text: text,
           project: into,
           advice: advice,
+          verdict: verdict,
         )
       : null,
 );
@@ -154,7 +156,12 @@ SessionOffer _asked(
 
 /// The acceptance of task [item] at «Design», before the optional «Plan»,
 /// the questions [asked] holding it.
-SessionOffer _handed(int item, {List<int> asked = const [], String? by}) {
+SessionOffer _handed(
+  int item, {
+  List<int> asked = const [],
+  String? by,
+  Map<String, Object?> advice = const {},
+}) {
   final actions = trackerStageActions(
     TrackerItem.fromJson({
       'number': item,
@@ -171,6 +178,7 @@ SessionOffer _handed(int item, {List<int> asked = const [], String? by}) {
       'offers': [
         for (final number in asked) {'number': number, 'state': 'ask'},
       ],
+      ...advice,
     }),
     TrackerWorkflowRef.fromJson({
       'origin': 'standard',
@@ -199,6 +207,18 @@ SessionOffer _handed(int item, {List<int> asked = const [], String? by}) {
     by: by,
   );
 }
+
+/// An offer its judge has seen: the verdict and the judge's advice (task 266).
+SessionOffer _judged({String? reason = 'The model is to fix.'}) => _offer(
+  266,
+  1,
+  verdict: 'A defect: `check.sh` is red on every branch.',
+  advice: TrackerOfferAdvice(
+    TrackerOfferDecision.task,
+    reason: reason,
+    judged: true,
+  ),
+);
 
 final _long = List.filled(14, 'A line of the long text.').join('\n\n');
 
@@ -286,6 +306,8 @@ void main() {
   }
 
   double lineHeight() => TrackerGrid.of(consoleTextStyle).cell.height;
+
+  Size lineCell(WidgetTester tester) => TrackerGrid.of(consoleTextStyle).cell;
 
   Rect line(WidgetTester tester) =>
       tester.getRect(_key('conversation-offers-line'));
@@ -934,6 +956,64 @@ void main() {
       );
     });
 
+    testWidgets('the Enter held past the answer presses nothing of the tab '
+        'that comes next (codex review of task 267, finding 1)', (
+      tester,
+    ) async {
+      await show(tester, [
+        _asked(267, 2, optional: true),
+        _handed(267),
+      ], start: open);
+      await tester.tap(find.text('How to show the list?'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(offers.answered.single.$2, 1);
+      offers.offers = [_handed(267)];
+      await tester.pump();
+      await tester.pump();
+      expect(_key('conversation-accept-accept'), findsOneWidget);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(offers.accepted, isEmpty);
+      expect(
+        tester
+            .widget<TrackerActionWord>(_key('conversation-accept-accept'))
+            .lit,
+        isFalse,
+      );
+    });
+
+    testWidgets('an answer sent leaves the field of the next question its '
+        'keys (codex review of task 267, finding 4)', (tester) async {
+      Finder next() => find.descendant(
+        of: _key('tracker-question-3-own'),
+        matching: find.byType(EditableText),
+      );
+      await show(tester, [_asked(267, 2), _asked(267, 3)], start: open);
+      await tester.tap(field());
+      await tester.enterText(field(), 'Tabs');
+      offers.going = Completer();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.tap(next());
+      await tester.pump();
+      await tester.enterText(next(), 'Half');
+      expect(tester.widget<EditableText>(next()).focusNode.hasFocus, isTrue);
+      offers.offers = [_asked(267, 3)];
+      offers.going!.complete(null);
+      await tester.pump();
+      await tester.pump();
+      expect(tester.widget<EditableText>(next()).focusNode.hasFocus, isTrue);
+    });
+
     testWidgets('refused, the words stay and it says why', (tester) async {
       await show(tester, [_asked(267, 2)], start: open);
       offers.going = Completer();
@@ -971,6 +1051,156 @@ void main() {
       await tester.pump();
       expect(told.last, const OffersPlace());
       expect(keysBack, 1);
+    });
+
+    testWidgets('higher than its room, the tab scrolls to its first answer '
+        'and its tabs (codex review of task 267, finding 3)', (tester) async {
+      await show(
+        tester,
+        [
+          _asked(
+            267,
+            2,
+            question: TrackerQuestion(
+              number: 2,
+              by: 'saqlume#207',
+              title: 'How to show the list?',
+              text: _long,
+              options: [
+                for (var i = 1; i <= 6; i++)
+                  '$i. An answer which takes more than one line here',
+              ],
+            ),
+          ),
+          _handed(267),
+        ],
+        start: open,
+        width: 300,
+        room: 200,
+      );
+      expect(tester.takeException(), isNull);
+      expect(_key('tracker-question-2-own').hitTestable(), findsOneWidget);
+      expect(_key('tracker-question-2-1').hitTestable(), findsNothing);
+      final scroll = find.byWidgetPredicate(
+        (widget) =>
+            widget is SingleChildScrollView &&
+            widget.key is ValueKey<(String, SessionOfferKey)>,
+      );
+      for (var i = 0; i < 40; i++) {
+        if (_key('tracker-question-2-1').hitTestable().evaluate().isNotEmpty) {
+          break;
+        }
+        await tester.drag(scroll, const Offset(0, 40));
+        await tester.pumpAndSettle();
+      }
+      expect(_key('tracker-question-2-1').hitTestable(), findsOneWidget);
+      await tester.tap(_key('tracker-question-2-1'));
+      await tester.pump();
+      expect(offers.answered.single.$2, 1);
+      await tester.drag(scroll, const Offset(0, 5000));
+      await tester.pumpAndSettle();
+      expect(
+        _key('conversation-offers-tab-267-0').hitTestable(),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('scrolled, the tab shows its text, and the press the keys '
+        'light on the next tab stands in sight (codex review of task 267, '
+        'round 2)', (tester) async {
+      await show(
+        tester,
+        [
+          _asked(
+            267,
+            2,
+            question: TrackerQuestion(
+              number: 2,
+              by: 'saqlume#207',
+              title: 'How to show the list?',
+              text: _long,
+              options: [
+                for (var i = 1; i <= 6; i++)
+                  '$i. An answer which takes more than one line here',
+              ],
+            ),
+          ),
+          _handed(267),
+        ],
+        start: open,
+        width: 300,
+        room: 200,
+      );
+      await tester.drag(_key('tracker-question-2-own'), const Offset(0, 5000));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(MdGridView)).height, greaterThan(0));
+      await tester.tap(_key('conversation-offers-tab-267-0'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(
+        tester
+            .widget<TrackerActionWord>(_key('conversation-accept-accept'))
+            .lit,
+        isTrue,
+      );
+      expect(_key('conversation-accept-accept').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('each answer the keys light stands in sight, the first high '
+        'in a long list as much as the last (codex review of task 267, '
+        'round 3)', (tester) async {
+      await show(
+        tester,
+        [
+          _asked(
+            267,
+            2,
+            question: TrackerQuestion(
+              number: 2,
+              by: 'saqlume#207',
+              title: 'How to show the list?',
+              options: [
+                for (var i = 1; i <= 6; i++)
+                  '$i. An answer which takes more than one line here',
+              ],
+            ),
+          ),
+        ],
+        start: open,
+        width: 300,
+        room: 200,
+      );
+      final scroll = find.byWidgetPredicate(
+        (widget) =>
+            widget is SingleChildScrollView &&
+            widget.key is ValueKey<(String, SessionOfferKey)>,
+      );
+      await tester.drag(scroll, const Offset(0, 5000));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('How to show the list?'));
+      await tester.pump();
+      for (var i = 1; i <= 6; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        await tester.pump();
+        final answer = _key('tracker-question-2-$i');
+        expect(tester.widget<TrackerActionWord>(answer).lit, isTrue);
+        expect(answer.hitTestable(), findsOneWidget, reason: 'answer $i');
+      }
+      for (var i = 5; i >= 1; i--) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        await tester.pump();
+        expect(
+          _key('tracker-question-2-$i').hitTestable(),
+          findsOneWidget,
+          reason: 'answer $i',
+        );
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(offers.answered.single.$2, 1);
     });
 
     for (final locale in AppLocalizations.supportedLocales) {
@@ -1016,6 +1246,32 @@ void main() {
 
   group('the acceptance of a stage', () {
     const open = OffersPlace(open: true);
+
+    testWidgets('«Accept» the session advises is starred, its reason '
+        'under the pointer (#245\'s note to task 267)', (tester) async {
+      await show(tester, [
+        _handed(267, advice: {'advice': 'accept', 'advice_reason': 'as asked'}),
+      ], start: open);
+      expect(
+        tester
+            .widget<TrackerActionWord>(_key('conversation-accept-acceptSkip'))
+            .word,
+        'Принять и пропустить «Plan»',
+      );
+      expect(
+        tester
+            .widget<TrackerActionWord>(_key('conversation-accept-accept'))
+            .word,
+        '★ Принять',
+      );
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Tooltip && (widget.message ?? '').contains('as asked'),
+        ),
+        findsOneWidget,
+      );
+    });
 
     testWidgets('says the stage, who handed it over and the words that '
         'accept it; a press accepts, the other lets the next be skipped', (
@@ -1066,6 +1322,219 @@ void main() {
       await tester.pump();
       expect(told.last.shown, (project: _project, item: 267, offer: 2));
       expect(find.text('How to show the list?'), findsOneWidget);
+    });
+  });
+
+  group('the judge (task 266)', () {
+    final words = lookupAppLocalizations(const Locale('ru'));
+    // The panels' yellow in the light theme: «пусть пока будет жёлтый цвет»
+    // (the owner, 2026-12-12).
+    const yellow = Color(0xFF826819);
+
+    test("a question's verdict is a line of its tab too", () {
+      const judged = TrackerQuestion(
+        number: 2,
+        by: 'saqlume#207',
+        title: 'How to show the list?',
+        options: ['Tabs', 'One long list'],
+        recommended: 1,
+        verdict: "The owner's: the rules leave it open.",
+      );
+      expect(offerVerdictLines(words, _asked(5, 2), 76), isEmpty);
+      expect(offerVerdictLines(words, _asked(5, 2, question: judged), 76), [
+        "${words.trackerOfferJudge} The owner's: the rules leave it open.",
+      ]);
+    });
+
+    test('its verdict is a line more of the tab, wrapped as the text is', () {
+      int height(List<SessionOffer> offers, {int columns = 80}) => offersHeight(
+        offers: offers,
+        columns: columns,
+        textColumns: columns - 4,
+        words: words,
+        refused: const {},
+      );
+      // Title, from, one line of text, the presses; and the verdict.
+      expect(height([_judged()]), 4 + 1);
+      final lines = offerVerdictLines(words, _judged(), 20);
+      expect(lines.length, greaterThan(1));
+      expect(height([_judged()], columns: 24), greaterThan(4 + 1));
+      expect(offerVerdictLines(words, _three[0], 76), isEmpty);
+    });
+
+    testWidgets('a long verdict in a low room scrolls in the lines left to '
+        'it: the title and the task\'s link stay seen', (tester) async {
+      // The codex review of task 266, finding 1: at 400 by 160 a verdict of
+      // 264 characters pushed its own start, the title and the link out.
+      final verdict = List.filled(
+        6,
+        'The judge found this, and more.',
+      ).join(' ');
+      expect(verdict.length, greaterThan(180));
+      final long = _offer(
+        266,
+        1,
+        verdict: verdict,
+        advice: const TrackerOfferAdvice(
+          TrackerOfferDecision.task,
+          judged: true,
+        ),
+      );
+      await show(
+        tester,
+        [long],
+        start: const OffersPlace(open: true),
+        room: 160,
+        width: 400,
+      );
+      final block = tester.getRect(
+        find.byKey(const ValueKey('conversation-offers-open')),
+      );
+      for (final part in ['title', 'item', 'presses']) {
+        final rect = tester.getRect(_key('conversation-offer-$part'));
+        expect(rect.top, greaterThanOrEqualTo(block.top), reason: part);
+        expect(rect.bottom, lessThanOrEqualTo(block.bottom), reason: part);
+      }
+      final scroll = tester.getRect(_key('conversation-offer-verdict-scroll'));
+      expect(scroll.top, greaterThanOrEqualTo(block.top));
+      expect(scroll.height, greaterThan(0));
+      final lines = offerVerdictLines(
+        words,
+        long,
+        (400 / lineCell(tester).width).floor() - 2,
+      );
+      expect(
+        scroll.height,
+        lessThan(lines.length * lineHeight()),
+        reason: 'the verdict scrolls, it does not stand whole',
+      );
+      await tester.drag(
+        _key('conversation-offer-verdict-scroll'),
+        const Offset(0, -400),
+      );
+      await tester.pump();
+      expect(
+        tester.getRect(_key('conversation-offer-verdict')).bottom,
+        moreOrLessEquals(scroll.bottom, epsilon: 0.5),
+        reason: 'its last line comes up into the lines it has',
+      );
+    });
+
+    testWidgets('another tab\'s verdict opens at its start, whatever the '
+        'scroll of the one before', (tester) async {
+      // The codex review of task 266, round 2: one key for the tabs' scroll
+      // opened the next verdict where the last was left.
+      final verdict = List.filled(
+        6,
+        'The judge found this, and more.',
+      ).join(' ');
+      SessionOffer long(int item) => _offer(
+        item,
+        1,
+        verdict: verdict,
+        advice: const TrackerOfferAdvice(
+          TrackerOfferDecision.task,
+          judged: true,
+        ),
+      );
+      await show(
+        tester,
+        [long(266), long(267)],
+        start: OffersPlace(open: true, shown: long(266).key),
+        room: 176,
+        width: 400,
+      );
+      final scroll = tester.getRect(_key('conversation-offer-verdict-scroll'));
+      await tester.drag(
+        _key('conversation-offer-verdict-scroll'),
+        const Offset(0, -400),
+      );
+      await tester.pump();
+      expect(
+        tester.getRect(_key('conversation-offer-verdict')).top,
+        lessThan(scroll.top),
+        reason: 'the first verdict is scrolled',
+      );
+      await tester.tap(_key('conversation-offers-tab-267-1'));
+      await tester.pump();
+      expect(told.last.shown, long(267).key);
+      expect(
+        tester.getRect(_key('conversation-offer-verdict')).top,
+        tester.getRect(_key('conversation-offer-verdict-scroll')).top,
+      );
+    });
+
+    testWidgets('its verdict stands over the text, in yellow, with no '
+        "code's marks", (tester) async {
+      await show(tester, [_judged()], start: const OffersPlace(open: true));
+      final line = tester.widget<Text>(
+        find.descendant(
+          of: _key('conversation-offer-verdict'),
+          matching: find.byType(Text),
+        ),
+      );
+      expect(line.data, 'Судья: A defect: check.sh is red on every branch.');
+      expect(line.style?.color, yellow);
+      // Under the title and whose it is, over the text and the presses.
+      final verdict = tester.getRect(_key('conversation-offer-verdict'));
+      expect(
+        verdict.top,
+        greaterThanOrEqualTo(
+          tester.getRect(_key('conversation-offer-from')).bottom,
+        ),
+      );
+      expect(
+        tester.getRect(find.byType(MdGridView)).top,
+        greaterThanOrEqualTo(verdict.bottom),
+      );
+      await show(tester, _three, start: const OffersPlace(open: true));
+      expect(_key('conversation-offer-verdict'), findsNothing);
+    });
+
+    TextSpan press(WidgetTester tester, String decision) =>
+        tester
+                .widget<Text>(
+                  find.descendant(
+                    of: _key('conversation-offer-$decision'),
+                    matching: find.byType(Text),
+                  ),
+                )
+                .textSpan!
+            as TextSpan;
+
+    testWidgets("the judge's press wears a yellow star; a session's own "
+        'advice keeps its star in the press\'s colour', (tester) async {
+      await show(tester, [_judged()], start: const OffersPlace(open: true));
+      final judged = press(tester, 'task');
+      expect(judged.toPlainText(), '$recommendedSign Завести задачу');
+      final star = judged.children!.first as TextSpan;
+      expect(star.text, recommendedSign);
+      expect(star.style?.color, yellow);
+      expect(press(tester, 'drop').children, isNull);
+      await show(tester, _three, start: const OffersPlace(open: true));
+      final own = press(tester, 'task');
+      expect(own.toPlainText(), '$recommendedSign Завести задачу');
+      expect(own.children, isNull, reason: 'no star of its own colour');
+    });
+
+    testWidgets('its tip says the judge advises, with the reason or '
+        'without', (tester) async {
+      String? tip() => tester
+          .widget<Tooltip>(
+            find.ancestor(
+              of: _key('conversation-offer-task'),
+              matching: find.byType(Tooltip),
+            ),
+          )
+          .message;
+      await show(tester, [_judged()], start: const OffersPlace(open: true));
+      expect(tip(), 'Судья советует: The model is to fix.');
+      await show(tester, [
+        _judged(reason: null),
+      ], start: const OffersPlace(open: true));
+      expect(tip(), 'Судья советует этот вариант');
+      await show(tester, _three, start: const OffersPlace(open: true));
+      expect(tip(), isNot(startsWith('Судья')));
     });
   });
 }

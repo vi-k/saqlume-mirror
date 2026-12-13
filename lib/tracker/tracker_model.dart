@@ -309,6 +309,8 @@ final class TrackerItem {
     this.accepted,
     this.heard,
     this.heardProcess,
+    this.advice,
+    this.adviceReason,
     this.atGate,
     this.marked = false,
     this.waitSince,
@@ -360,6 +362,9 @@ final class TrackerItem {
     // None from a helper from before it: the holder is taken to have heard.
     heard: json['heard'] as String?,
     heardProcess: TrackerProcess.fromJson(json['heard_process']),
+    // None from a helper from before task 267's advice: nothing starred.
+    advice: TrackerStageAdvice.fromWire(json['advice']),
+    adviceReason: json['advice_reason'] as String?,
     atGate: json['at_gate'] as String?,
     marked: json['marked'] == true,
     waitSince: (json['wait_since'] as num?)?.toInt(),
@@ -469,6 +474,12 @@ final class TrackerItem {
   /// that process's row, not another row of the same conversation (task
   /// 179).
   final TrackerProcess? heardProcess;
+
+  /// What the session that handed the item over advises the owner to press
+  /// on its acceptance, and why ([adviceReason], task 267): the window
+  /// stars that press. None for no advice, or one from an older helper.
+  final TrackerStageAdvice? advice;
+  final String? adviceReason;
 
   /// The gate an epic waits for the owner at, by key.
   final String? atGate;
@@ -2305,5 +2316,19 @@ final class TrackerImportTodo extends TrackerChange {
     'kind': 'import_todo',
     'epics': [for (final epic in epics) epic.toJson()],
     'tasks': [for (final task in tasks) task.toJson()],
+  };
+}
+
+/// A session's advice on the acceptance it hands over (task 267):
+/// «Accept». A skip of the stage after the session asks with a question,
+/// a judge's verdict with it (task 266).
+enum TrackerStageAdvice {
+  accept;
+
+  /// The advice the helper sends as [wire]; none for none, or one this
+  /// window does not know.
+  static TrackerStageAdvice? fromWire(Object? wire) => switch (wire) {
+    'accept' => accept,
+    _ => null,
   };
 }

@@ -407,7 +407,11 @@ and this project uses
   judge recommends is yellow too. A task you make of the offer opens with the
   judge's words. The tracker refuses an offer that comes without them, and the
   standard workflow (version 18) says so for every stage. Offers made before
-  stay as they were.
+  stay as they were. A session's questions are judged too (version 22): the
+  judge's words stand in yellow over the question and its ★ is yellow, a
+  question with no verdict is refused, and a session proposes to skip a stage
+  by such a question. Only whether to show the change is asked unjudged, in
+  the tracker's own words.
 - **A design is reviewed before you see it, and you get a sheet.** In the
   standard workflow (version 17) a session gives its design to a fresh
   reviewer and the findings to a fresh judge by the project's bar, as at

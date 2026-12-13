@@ -46,7 +46,8 @@ extension TrackerDesk {
         try requireOffering(item, doc, by: by, expecting: expecting)
         let asked = TrackerQuestion(
             number: Self.nextOffer(in: doc), title: question.title, text: question.text, by: by.name,
-            options: question.options, recommended: question.recommended, reason: question.reason)
+            options: question.options, recommended: question.recommended, reason: question.reason,
+            verdict: question.verdict)
         var changed = doc
         var states = doc.offers
         states[asked.number] = optional ? .may : .ask
@@ -79,7 +80,9 @@ extension TrackerDesk {
     /// `set_question`: the session closes question [offer] with the owner's
     /// words said after it was asked, or takes it back. The words are an
     /// entry of the owner's that stands after the question in the item's
-    /// feed, or in its epic's is not of an earlier moment.
+    /// feed, or in its epic's is of a later second: the feeds keep their
+    /// times to the second, and words of the question's own second may stand
+    /// before it (codex review of task 267, finding 2).
     func agentEndQuestion(
         number: Int, by: TrackerAgent, offer: Int, end: TrackerSessionsEnd, expecting: TrackerHeld?
     ) throws {
@@ -97,7 +100,7 @@ extension TrackerDesk {
             if let asked, let since = TrackerFormat.moment(doc.entries[asked].at, zone: zone),
                let epic = item.epic, let lead = try? readHeader(of: self.item(epic)).doc {
                 said += Self.ownersSaid(
-                    in: lead.entries.filter { (TrackerFormat.moment($0.at, zone: zone) ?? .distantPast) >= since })
+                    in: lead.entries.filter { (TrackerFormat.moment($0.at, zone: zone) ?? .distantPast) > since })
             }
             guard let quoted = Self.quoted(quote, in: said) else { throw TrackerRefusal.ownerAnswer(number, offer) }
             try endQuestion(

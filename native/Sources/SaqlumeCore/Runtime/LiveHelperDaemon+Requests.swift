@@ -537,10 +537,10 @@ extension LiveHelperDaemon {
             return try await postTask(target, text: text, context: context)
         case let .takeTask(target, slug):
             return try await setTaskStatus(target, status: .working, slug: slug, context: context)
-        case let .setTask(target, status, quote, waits, reason):
+        case let .setTask(target, status, quote, waits, reason, advice):
             return try await setTaskStatus(
                 target, status: status, slug: nil, quote: quote, waits: waits, reason: reason,
-                context: context)
+                advice: advice, context: context)
         case let .setStage(target, stage, skip, rework):
             return try await setStage(target, stage: stage, skip: skip, rework: rework, context: context)
         case let .postReview(task, review):
@@ -549,12 +549,13 @@ extension LiveHelperDaemon {
             return try await addTask(
                 epic: epic, title: title, text: text, slug: slug, type: type, tags: tags, deferred: deferred,
                 project: project, quote: quote, context: context)
-        case let .offerTask(target, title, text, project, advice, verdict):
+        case let .offerTask(target, title, text, project, advice, verdict, unfit):
             return try await offerTask(
                 target, title: title, text: text, project: project, advice: advice, verdict: verdict,
-                context: context)
-        case let .askOwner(target, question, optional):
-            return try await askOwner(target, question: question, optional: optional, context: context)
+                unfit: unfit, context: context)
+        case let .askOwner(target, question, optional, show, unfit):
+            return try await askOwner(
+                target, question: question, optional: optional, show: show, unfit: unfit, context: context)
         case let .setQuestion(target, number, end):
             return try await setQuestion(target, question: number, end: end, context: context)
         case let .putFile(target, name, source, project):

@@ -199,6 +199,8 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
       ('', trackerTypeColour(TrackerTaskType.feature, b), null),
     ],
     AgentSign.bug => [('', trackerTypeColour(TrackerTaskType.bug, b), null)],
+    // An epic, in its colour: here a blue one, of its own section (task 245).
+    AgentSign.peak => [('', sectionHueColour(SectionHue.blue, b), null)],
     AgentSign.wrench => [
       ('', grey, null),
       ('техдолг', trackerTypeColour(TrackerTaskType.debt, b), null),

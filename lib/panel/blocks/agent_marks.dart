@@ -352,6 +352,16 @@ enum AgentSign {
   /// task that is a bug (task 76).
   bug,
 
+  /// Two mountains on one foot, a small one before a large one whose summit
+  /// stands right of the middle: a tracker's epic, where a task wears the
+  /// sign of its kind, in the epic's colour (task 245). The owner chose it
+  /// from four on 2026-12-12, «В. Вершина», after turning down the folder,
+  /// which is a section of sessions and the button of a task's folder
+  /// already, and the diamond: «а ромб не спорит с целями в Беседе?», the
+  /// ◆ of a session's task there. The epic's button of a task's bar wears
+  /// it too, grey for a task in no epic: «Да, тем же знаком».
+  peak,
+
   /// A magnifier: the button that looks for a remembered phone at its address
   /// again. Bare, by the owner's word of 2026-10-13 looking at Wi-Fi with a
   /// lens three ways: «давай попробуем просто лупу».
@@ -910,7 +920,7 @@ class _SignPainter extends CustomPainter {
   /// swings over at one and back at the next.
   static Duration? periodOf(AgentSign sign, SignStyle style) => switch (sign) {
     AgentSign.waiting ||
-        AgentSign.failed when style == SignStyle.robots => _beat * 2,
+    AgentSign.failed when style == SignStyle.robots => _beat * 2,
     _ when movesOf(sign, style).isNotEmpty => _beat,
     _ => null,
   };
@@ -1535,6 +1545,15 @@ class _SignPainter extends CustomPainter {
     ..arcToPoint(const Offset(62, 136), radius: const Radius.circular(26))
     ..lineTo(62, 86)
     ..arcToPoint(const Offset(88, 60), radius: const Radius.circular(26))
+    ..close();
+
+  /// The two mountains of [AgentSign.peak], on the foot of the frame.
+  static final _peak = Path()
+    ..moveTo(62, 196)
+    ..lineTo(106, 108)
+    ..lineTo(134, 150)
+    ..lineTo(168, 46)
+    ..lineTo(218, 196)
     ..close();
 
   static final _play = Path()
@@ -2394,6 +2413,11 @@ class _SignPainter extends CustomPainter {
         canvas
           ..drawPath(_sparkleLarge, _fill)
           ..drawPath(_sparkleSmall, _fill);
+      case AgentSign.peak:
+        // Filled and outlined both, so that its corners are round.
+        canvas
+          ..drawPath(_peak, _fill)
+          ..drawPath(_peak, _stroke(16));
       case AgentSign.bug:
         final cut = _stroke(10)
           ..blendMode = BlendMode.clear
@@ -2745,7 +2769,11 @@ class _SignPainter extends CustomPainter {
         (Matrix4.translationValues(at.dx, at.dy, 0)..rotateZ(angle)).storage,
       );
       into.addPath(
-        Path.combine(PathOperation.union, turned(math.pi / 4), turned(-math.pi / 4)),
+        Path.combine(
+          PathOperation.union,
+          turned(math.pi / 4),
+          turned(-math.pi / 4),
+        ),
         Offset.zero,
       );
     }

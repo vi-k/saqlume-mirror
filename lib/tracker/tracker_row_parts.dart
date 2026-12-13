@@ -314,8 +314,9 @@ TextStyle? trackerName(ThemeData theme, Color tint, [TextStyle? style]) =>
     );
 
 /// [child], a task's or an epic's title, after its number `#12` in [style]
-/// made quiet, the title's lines standing clear of it: «показывай номера
-/// задач и эпиков в панели» (the owner, 2026-11-29).
+/// made quiet: «показывай номера задач и эпиков в панели» (the owner,
+/// 2026-11-29). The number is the title's first words, its second line
+/// under the number (task 245): [child] lays it with [TrackerLead].
 class TrackerNumbered extends StatelessWidget {
   const TrackerNumbered({
     super.key,
@@ -326,6 +327,7 @@ class TrackerNumbered extends StatelessWidget {
     this.typed = false,
     this.type,
     this.tint,
+    this.epic,
   });
 
   final int number;
@@ -347,28 +349,36 @@ class TrackerNumbered extends StatelessWidget {
   /// The task's kind, whose sign the column shows.
   final TrackerTaskType? type;
 
+  /// An epic's colour: the row is an epic's, and its column, there whether
+  /// or not [typed], shows the epic's peak in it (task 245).
+  final Color? epic;
+
   @override
   Widget build(BuildContext context) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (typed)
+      if (typed || epic != null)
         TrackerTypeMark(
           key: ValueKey('tracker-type-$number'),
           type: type,
+          epic: epic,
           style: style,
           dim: dim,
         ),
-      Text(
-        '#$number ',
-        key: ValueKey('tracker-number-$number'),
-        style: (style ?? const TextStyle()).copyWith(
-          color: trackerQuiet(
-            Theme.of(context),
-            tint,
-          ).withValues(alpha: dim ? 0.5 : 1),
+      // The number is the title's first words, its lines under it
+      // ([TrackerLead], task 245).
+      Expanded(
+        child: TrackerLead(
+          number: number,
+          style: (style ?? const TextStyle()).copyWith(
+            color: trackerQuiet(
+              Theme.of(context),
+              tint,
+            ).withValues(alpha: dim ? 0.5 : 1),
+          ),
+          child: child,
         ),
       ),
-      Expanded(child: child),
     ],
   );
 }
@@ -570,24 +580,57 @@ class TrackerTags extends StatelessWidget {
 
 /// The column of a task's kind before its number: its sign in the kind's
 /// colour ([trackerTypeColour]), the kind's name under the pointer, or the
-/// column empty for a task of none. A line of [style] high, so that the sign
-/// stands in the middle of the title's first line.
+/// column empty for a task of none; for an epic, its peak in [epic], its
+/// colour, «Эпик» under the pointer (task 245). A line of [style] high, so
+/// that the sign stands in the middle of the title's first line.
 class TrackerTypeMark extends StatelessWidget {
   const TrackerTypeMark({
     super.key,
     required this.type,
     required this.style,
     this.dim = false,
+    this.epic,
   });
 
   final TrackerTaskType? type;
   final TextStyle? style;
   final bool dim;
+  final Color? epic;
 
   @override
   Widget build(BuildContext context) {
     final type = this.type;
+    final epic = this.epic;
     final brightness = Theme.of(context).brightness;
+    if (epic != null) {
+      return Tooltip(
+        message: AppLocalizations.of(context)!.trackerEpicSign,
+        waitDuration: const Duration(milliseconds: 600),
+        child: Text.rich(
+          TextSpan(
+            children: [
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: SizedBox(
+                  width: trackerTypeColumn,
+                  height: trackerTypeSignSize,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: AgentMark(
+                      AgentSign.peak,
+                      key: const ValueKey('tracker-epic-sign'),
+                      size: trackerTypeSignSize,
+                      color: epic.withValues(alpha: dim ? 0.5 : 1),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          style: style,
+        ),
+      );
+    }
     final line = Text.rich(
       TextSpan(
         children: [

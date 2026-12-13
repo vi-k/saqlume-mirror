@@ -56,6 +56,29 @@ bool trackerUnderWay(TrackerItem task) => switch (task.status) {
 bool trackerTaskClosed(TrackerItem task) =>
     task.status == TrackerStatus.done || task.status == TrackerStatus.dropped;
 
+/// The groups the tasks of an epic's section stand in, in this order, each
+/// folding under a row of its own (task 245): «сделать возможность
+/// сворачивать открытые и отложенные задачи как сейчас закрытые. но по
+/// умолчанию они раскрыты» (the owner).
+enum TrackerEpicGroup {
+  /// Neither put off nor closed: open, waiting, under way.
+  open,
+
+  /// Put off.
+  deferred,
+
+  /// Done or dropped, live or archived.
+  closed,
+}
+
+/// The group of [task] in its epic's section ([TrackerEpicGroup]).
+TrackerEpicGroup trackerEpicGroupOf(TrackerItem task) =>
+    trackerTaskClosed(task)
+    ? TrackerEpicGroup.closed
+    : task.status == TrackerStatus.deferred
+    ? TrackerEpicGroup.deferred
+    : TrackerEpicGroup.open;
+
 /// Where the blocks of the tracker's tab stand the things of a list (task
 /// 168): an epic by its own state ([trackerEpicShelf]), every task of a
 /// live epic with it, whatever its status, «все задачи эпика, вне

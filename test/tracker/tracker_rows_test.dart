@@ -37,7 +37,7 @@ import 'package:saqlume/panel/compact_block.dart'
         tintedGround,
         tintedOutline;
 import 'package:saqlume/panel/hover_card.dart'
-    show HoverCardButtons, HoverCardSurface, SessionName;
+    show HoverCardButtons, HoverCardSurface;
 import 'package:saqlume/panel/side_fit.dart';
 import 'package:saqlume/todo/todo_book.dart' show TodoSend;
 import 'package:saqlume/tracker/tracker_book.dart';
@@ -50,6 +50,7 @@ import 'package:saqlume/tracker/tracker_row_parts.dart'
 import 'package:saqlume/tracker/tracker_rows.dart';
 import 'package:saqlume/tracker/tracker_sessions.dart';
 import 'package:saqlume/window/window_controller.dart';
+import 'package:saqlume/window/window_layout.dart' show WindowLayout;
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
@@ -270,6 +271,11 @@ class _Panel extends ChangeNotifier {
 
 /// The card beside the rows, as the panel draws it.
 Finder _card() => _key('panel-card');
+
+/// The stage now a row names after its cells ([TrackerStageCells], task
+/// 245), its counts with it.
+String stageNow(WidgetTester tester, String key) =>
+    tester.widget<Text>(_key('$key-now')).textSpan!.toPlainText();
 
 /// The [row] of a task of the tracker's blocks, not lit, is words on the
 /// ground it stands on: nothing as wide as the row in it has a ground or a
@@ -733,6 +739,33 @@ void main() {
         tester.widget<Text>(mark).style?.color,
         trackerQuiet(theme, paint.colour(theme.brightness)),
         reason: title,
+      );
+    }
+  });
+
+  // The number is the title's first words: the second line starts under
+  // it, not under the title's first word (task 245: «вторая строка
+  // начинается под номером»).
+  testWidgets("a title's second line starts under its number", (tester) async {
+    await pumpRows(tester, [
+      _item(4, title: 'A title long enough to take a second line in the panel'),
+      _item(1, isEpic: true, title: 'An epic whose title is long as well'),
+    ], width: 220);
+    for (final (number, rest) in [(4, 'panel'), (1, 'well')]) {
+      final lines = find.descendant(
+        of: find
+            .ancestor(
+              of: _key('tracker-number-$number'),
+              matching: find.byType(Column),
+            )
+            .first,
+        matching: find.textContaining(rest),
+      );
+      expect(lines, findsOneWidget, reason: '#$number has a second line');
+      expect(
+        tester.getTopLeft(lines).dx,
+        tester.getTopLeft(_key('tracker-number-$number')).dx,
+        reason: '#$number',
       );
     }
   });
@@ -1363,8 +1396,9 @@ void main() {
       );
     }
 
-    /// [tasks], the rows of the tasks of an epic's section keyed [section]
-    /// under its heading keyed [head], stand right under it and one another;
+    /// [tasks], the rows of an epic's section keyed [section] under its
+    /// heading keyed [head], its group's and its tasks' (task 245), stand
+    /// right under it and one another;
     /// the last [sectionInset] over the section's bottom, unless the section
     /// is a sliver's, which has no box to measure.
     void expectRows(
@@ -1409,7 +1443,11 @@ void main() {
       expectRows(
         tester,
         head: 'tracker-epic-head-1-epic',
-        tasks: ['tracker-row-1-epic/2-task', 'tracker-row-1-epic/3-task'],
+        tasks: [
+          'tracker-group-fold-open-1-epic',
+          'tracker-row-1-epic/2-task',
+          'tracker-row-1-epic/3-task',
+        ],
         section: 'tracker-epic-1-epic',
       );
     });
@@ -1428,7 +1466,11 @@ void main() {
         expectRows(
           tester,
           head: 'tracker-epic-head-1-epic',
-          tasks: ['tracker-row-1-epic/2-task', 'tracker-row-1-epic/3-task'],
+          tasks: [
+            'tracker-group-fold-open-1-epic',
+            'tracker-row-1-epic/2-task',
+            'tracker-row-1-epic/3-task',
+          ],
           section: lazy ? null : 'tracker-epic-1-epic',
         );
       });
@@ -1512,21 +1554,22 @@ void main() {
       );
     }
 
-    // The number first in the row, a section's inset in from its side.
+    // The number first in the row after the column of signs, which the
+    // epic's peak puts there (task 245), a section's inset in from its side.
     testWidgets('inset, the Archive', (tester) async {
       await archived(tester);
       for (final n in [6, 7]) {
         expect(
           tester.getRect(_key('tracker-number-$n')).left -
               tester.getRect(_key('tracker-archived-row-$n')).left,
-          sectionInset,
+          sectionInset + trackerTypeColumn,
           reason: 'task $n',
         );
       }
     });
   });
 
-  testWidgets('an epic\'s heading: pill, lead, count by the bar', (
+  testWidgets('an epic\'s heading: pill, no lead, count by the bar', (
     tester,
   ) async {
     // Led, it stands in In progress (task 168).
@@ -1557,23 +1600,17 @@ void main() {
       ),
       findsOneWidget,
     );
-    final holder = _key('tracker-holder-1');
-    expect(
-      find.descendant(of: holder, matching: find.text('saqlume-x')),
-      findsOneWidget,
-    );
+    // Its lead is in its card alone; «on its own» under the title (task
+    // 245).
+    expect(_key('tracker-holder-1'), findsNothing);
+    expect(find.text('saqlume-x'), findsNothing);
     expect(find.textContaining('lead'), findsNothing);
+    final auto = find.text(words.trackerModeAutoMark);
+    expect(auto, findsOneWidget);
     expect(
-      find.descendant(
-        of: holder,
-        matching: find.text(words.trackerModeAutoMark),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      tester.getTopLeft(holder).dy,
+      tester.getTopLeft(auto).dy,
       greaterThanOrEqualTo(tester.getBottomLeft(find.text('Storage')).dy),
-      reason: 'the lead stands under the title',
+      reason: 'it stands under the title',
     );
 
     final bar = _key('tracker-epic-bar-1-epic');
@@ -1736,6 +1773,156 @@ void main() {
     expect(find.text('Task 2'), findsNothing);
   });
 
+  // «сделать возможность сворачивать открытые и отложенные задачи как сейчас
+  // закрытые. но по умолчанию они раскрыты» (the owner, task 245).
+  testWidgets('the rows of an epic\'s open and put off tasks fold them, '
+      'shown at first, the fold kept by the window', (tester) async {
+    await pumpRows(tester, [
+      _item(1, isEpic: true, title: 'Storage'),
+      _item(2, epic: 1),
+      _item(3, epic: 1, status: 'deferred'),
+      _item(4, epic: 1, status: 'done', closed: '2026-11-19 11:00'),
+    ]);
+
+    final open = _key('tracker-group-fold-open-1-epic');
+    final deferred = _key('tracker-group-fold-deferred-1-epic');
+    expect(
+      find.descendant(of: open, matching: find.text(words.trackerOpenFold(1))),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: deferred,
+        matching: find.text(words.trackerDeferredFold(1)),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Task 2'), findsOneWidget);
+    expect(find.text('Task 3'), findsOneWidget);
+    expect(find.text('Task 4'), findsNothing, reason: 'the closed folded');
+    final top = [
+      for (final key in [open, deferred, _key('tracker-closed-fold-1-epic')])
+        tester.getTopLeft(key).dy,
+    ];
+    expect(
+      top,
+      orderedEquals([...top]..sort()),
+      reason: 'open, put off, closed',
+    );
+    expect(
+      tester.getTopLeft(find.text('Task 2')).dy,
+      allOf(greaterThan(top[0]), lessThan(top[1])),
+    );
+
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(find.text('Task 2'), findsNothing);
+    expect(find.text('Task 3'), findsOneWidget, reason: 'its own group alone');
+    expect(window.layout.trackerGroupsFolded, {
+      WindowLayout.trackerGroupKey(_project, TrackerEpicGroup.open): {1},
+    });
+
+    await tester.tap(deferred);
+    await tester.pumpAndSettle();
+    expect(find.text('Task 3'), findsNothing);
+
+    // Built anew from another block, the folds stay.
+    shownView.value = TrackerRowsView.archive;
+    await tester.pumpAndSettle();
+    shownView.value = TrackerRowsView.backlog;
+    await tester.pumpAndSettle();
+    expect(find.text('Task 2'), findsNothing);
+    expect(find.text('Task 3'), findsNothing);
+    expect(open, findsOneWidget);
+
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(find.text('Task 2'), findsOneWidget);
+    expect(window.layout.trackerGroupsFolded, {
+      WindowLayout.trackerGroupKey(_project, TrackerEpicGroup.deferred): {1},
+    });
+  });
+
+  // «при открытии вкладки со свернутой задачей временно разворачивать,
+  // чтобы выделить её … можно показывать не все задачи свернутого списка,
+  // а только этот открытый» (the owner, task 245).
+  for (final view in [TrackerRowsView.backlog, TrackerRowsView.working]) {
+    testWidgets('a folded group or epic keeps the task whose tab is shown, '
+        'framed, while it is, ${view.name}', (tester) async {
+      rowsView = view;
+      final working = view == TrackerRowsView.working;
+      await pumpRows(tester, [
+        _item(
+          1,
+          isEpic: true,
+          title: 'Storage',
+          session: working ? 'claude abc' : null,
+        ),
+        _item(2, epic: 1),
+        _item(3, epic: 1),
+        _item(4, epic: 1, status: 'done', closed: '2026-11-19 11:00'),
+      ]);
+      window.setTrackerGroupFolded(
+        _project,
+        TrackerEpicGroup.open,
+        1,
+        folded: true,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Task 2'), findsNothing);
+
+      final two = trackerTabPath(_project, 2);
+      // A console in the centre holds it, its tab not shown: it stays
+      // folded (the design review, finding 1).
+      window.showTrackerHere({two});
+      await tester.pumpAndSettle();
+      expect(find.text('Task 2'), findsNothing);
+
+      window.showTrackerShown(two);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: _key('tracker-here-2'),
+          matching: find.text('Task 2'),
+        ),
+        findsOneWidget,
+        reason: 'shown, in the frame',
+      );
+      expect(find.text('Task 3'), findsNothing, reason: 'the rest folded');
+      final open = _key('tracker-group-fold-open-1-epic');
+      expect(
+        tester.getTopLeft(find.text('Task 2')).dy,
+        greaterThan(tester.getTopLeft(open).dy),
+        reason: 'under its group',
+      );
+
+      // The closed one, its tab shown.
+      final four = trackerTabPath(_project, 4);
+      window
+        ..showTrackerHere({four})
+        ..showTrackerShown(four);
+      await tester.pumpAndSettle();
+      expect(find.text('Task 2'), findsNothing, reason: 'its tab left');
+      expect(find.text('Task 4'), findsOneWidget);
+
+      // The epic folded: its heading and the task shown alone.
+      window.setTrackerFolded(_project, 1, folded: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Task 4'), findsOneWidget);
+      expect(open, findsNothing, reason: 'no row of a group');
+
+      window
+        ..showTrackerHere(const {})
+        ..showTrackerShown(null);
+      await tester.pumpAndSettle();
+      expect(find.text('Task 4'), findsNothing);
+      expect(window.layout.trackerFolded[_project], {1});
+      expect(window.layout.trackerGroupsFolded, {
+        WindowLayout.trackerGroupKey(_project, TrackerEpicGroup.open): {1},
+      }, reason: 'the folds as they were');
+    });
+  }
+
   // «Панель» of `docs/records/2026-11-30-tracker-archive-design.md`: the
   // count of an epic is of its tasks live and archived.
   testWidgets('epic count includes archived done', (tester) async {
@@ -1778,6 +1965,61 @@ void main() {
           .widget<LinearProgressIndicator>(_key('tracker-card-epic-bar'))
           .value,
       3 / 4,
+    );
+  });
+
+  // Task 245: an epic wears its peak where a task wears the sign of its
+  // kind — on its row in the epic's tint, on its card, and on an archived
+  // epic's row.
+  testWidgets("an epic's row, its card and an archived epic wear the peak", (
+    tester,
+  ) async {
+    await pumpRows(tester, [
+      _item(1, isEpic: true, title: 'Storage'),
+      _item(2, epic: 1, type: 'bug'),
+    ]);
+    final sign = find.descendant(
+      of: _key('tracker-epic-head-1-epic'),
+      matching: _key('tracker-epic-sign'),
+    );
+    expect(tester.widget<AgentMark>(sign).sign, AgentSign.peak);
+    // In the column of the kinds' signs: before the number, as the bug's.
+    final kind = find.descendant(
+      of: _key('tracker-row-1-epic/2-task'),
+      matching: find.byType(AgentMark),
+    );
+    expect(
+      tester.getRect(sign).right,
+      lessThanOrEqualTo(tester.getRect(_key('tracker-number-1')).left),
+    );
+    expect(tester.getRect(kind.first).width, tester.getRect(sign).width);
+    await mouseOver(tester, _key('tracker-epic-head-1-epic'));
+    final card = find.descendant(
+      of: _card(),
+      matching: _key('tracker-card-epic-sign'),
+    );
+    expect(tester.widget<AgentMark>(card).sign, AgentSign.peak);
+
+    rowsView = TrackerRowsView.archive;
+    await pumpRows(
+      tester,
+      [_item(5)],
+      archive: _archive,
+      archived: [
+        _archived(6, epic: 3),
+        _archived(3, kind: 'epic', type: null),
+      ],
+    );
+    expect(
+      tester
+          .widget<AgentMark>(
+            find.descendant(
+              of: _key('tracker-archived-epic-head-3'),
+              matching: _key('tracker-epic-sign'),
+            ),
+          )
+          .sign,
+      AgentSign.peak,
     );
   });
 
@@ -2293,7 +2535,7 @@ void main() {
     expect(
       find.descendant(
         of: _key('tracker-epic-1-epic'),
-        matching: find.text('Epic put off'),
+        matching: _key('tracker-pill-2'),
       ),
       findsOneWidget,
     );
@@ -2684,6 +2926,40 @@ void main() {
       expect(rowsScroll(tester).pixels, greaterThan(0));
       expect(shown.book.justAdded(_project), isNull, reason: 'brought');
     });
+
+    // A new task stands in the open or the put off group of its epic: one
+    // folded unfolds as a folded epic does (task 245).
+    for (final view in [TrackerRowsView.backlog, TrackerRowsView.working]) {
+      testWidgets('a new task in a folded group unfolds it, ${view.name}', (
+        tester,
+      ) async {
+        rowsView = view;
+        final working = view == TrackerRowsView.working;
+        final items = [
+          for (var number = 1; number <= 200; number++)
+            _item(number, status: working ? 'working' : 'open'),
+          _item(201, isEpic: true, session: working ? 'claude abc' : null),
+          _item(202, epic: 201),
+        ];
+        window.setTrackerGroupFolded(
+          _project,
+          TrackerEpicGroup.open,
+          201,
+          folded: true,
+        );
+        final shown = await pumpRows(tester, items, side: 400);
+        expect(find.text('Task 202'), findsNothing);
+
+        await addTask(tester, shown.book, items, _item(203, epic: 201));
+
+        expect(
+          window.layout.trackerGroupsFolded.values.expand((each) => each),
+          isNot(contains(201)),
+        );
+        expect(find.text('Task 203').hitTestable(), findsOneWidget);
+        expect(shown.book.justAdded(_project), isNull, reason: 'brought');
+      });
+    }
 
     testWidgets("a session's new task does not scroll", (tester) async {
       final shown = await pumpRows(tester, many, side: 400);
@@ -3640,8 +3916,11 @@ void main() {
     expect(changes(), isEmpty);
   });
 
-  testWidgets('a task says its status on a pill and its holder under the '
-      'title', (tester) async {
+  // The session that holds a task is named in its card alone, the row's
+  // line under the title its stages (task 245: «и у эпиков, и у задач
+  // убрать сессию (в карточке остаётся)»).
+  testWidgets('a task says its status on a pill, its holder in its card '
+      'and not in its row', (tester) async {
     // A task under way stands in In progress (task 125).
     rowsView = TrackerRowsView.working;
     await pumpRows(
@@ -3661,31 +3940,29 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('IN PROGRESS'), findsOneWidget);
-    final holder = _key('tracker-holder-1');
-    expect(
-      find.descendant(of: holder, matching: find.text('saqlume-x')),
-      findsOneWidget,
+    expect(_key('tracker-holder-1'), findsNothing);
+    expect(find.text('saqlume-x'), findsNothing, reason: 'not in the row');
+
+    await mouseOver(tester, _key('tracker-number-1'));
+    final name = find.descendant(of: _card(), matching: find.text('saqlume-x'));
+    expect(name, findsOneWidget);
+    final mark = find.descendant(
+      of: _card(),
+      matching: find.byType(VendorMark),
     );
-    final mark = find.descendant(of: holder, matching: find.byType(VendorMark));
     expect(mark, findsOneWidget);
     // Task 34: the sign in Claude's own colour, as everywhere a session is
     // named, not in the colour of the name.
     expect(tester.widget<VendorMark>(mark).color, claudeColour);
-    expect(
-      tester.widget<Text>(find.text('saqlume-x')).style?.color,
-      isNot(claudeColour),
-    );
-    expect(
-      tester.getTopLeft(holder).dy,
-      greaterThanOrEqualTo(tester.getBottomLeft(find.text('Task 1')).dy),
-      reason: 'the holder stands under the title',
-    );
+    expect(tester.widget<Text>(name).style?.color, isNot(claudeColour));
   });
 
   // The owner's word of 2026-11-30: «сделай имя держателя в задаче ссылкой
-  // на сессию, как в карточках».
-  testWidgets("a live holder's name is a link to its row, as a card's name "
-      'of a session', (tester) async {
+  // на сессию, как в карточках»; the name stands in the card alone now
+  // (task 245).
+  testWidgets("a live holder's name in a task's card is a link to its row", (
+    tester,
+  ) async {
     final rows = <String>[];
     // A task under way stands in In progress (task 125).
     rowsView = TrackerRowsView.working;
@@ -3704,31 +3981,38 @@ void main() {
       ),
     );
 
-    Finder links(int task) => find.descendant(
-      of: _key('tracker-holder-$task'),
+    final links = find.descendant(
+      of: _card(),
       matching: find.byWidgetPredicate(
         (widget) =>
             widget is Text &&
             widget.style?.decoration == TextDecoration.underline,
       ),
     );
-    expect(links(1), findsOneWidget);
-    expect(links(2), findsNothing, reason: 'the session is not live');
-    expect(links(3), findsNothing, reason: 'the panel has no row for it');
+    await mouseOver(tester, _key('tracker-number-2'));
+    expect(links, findsNothing, reason: 'the session is not live');
+    await tester.tap(
+      find.descendant(of: _card(), matching: find.text('gone-one')),
+    );
+    await tester.pump();
+    expect(rows, isEmpty);
 
-    await tester.tap(find.text('live-one'));
+    await mouseOver(tester, _key('tracker-number-3'));
+    expect(links, findsNothing, reason: 'the panel has no row for it');
+
+    await mouseOver(tester, _key('tracker-number-1'));
+    expect(links, findsOneWidget);
+    await tester.tap(
+      find.descendant(of: _card(), matching: find.text('live-one')),
+    );
     await tester.pump();
     expect(rows, ['row-abc']);
     expect(rowsOf.opened, isEmpty, reason: 'the task is not opened');
-
-    await tester.tap(find.text('gone-one'));
-    await tester.pump();
-    expect(rows, ['row-abc']);
   });
 
   // The name of a holder another row of whose conversation runs in another
   // process opens the row of the holder's process, as its ▶ does (the
-  // fifth review of task 179).
+  // fifth review of task 179); in the task's card (task 245).
   testWidgets("a holder's name opens the row of its process", (tester) async {
     final rows = <String>[];
     rowsView = TrackerRowsView.working;
@@ -3749,7 +4033,10 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('live-one'));
+    await mouseOver(tester, _key('tracker-number-1'));
+    await tester.tap(
+      find.descendant(of: _card(), matching: find.text('live-one')),
+    );
     await tester.pump();
 
     expect(rows, ['row-own']);
@@ -4607,7 +4894,7 @@ void main() {
         ),
         findsNothing,
       );
-      expect(tester.widget<Text>(_key('tracker-stage-4')).data, 'Design');
+      expect(stageNow(tester, 'tracker-stage-4'), 'Design');
       expect(
         tester.getTopLeft(_key('tracker-stage-4')).dy,
         greaterThan(tester.getBottomLeft(find.text('Login')).dy - 0.5),
@@ -4910,8 +5197,8 @@ void main() {
       expect(again.colour, markCalling(brightness));
     });
 
-    testWidgets('the stage follows who holds the task, the pill leaves the '
-        'title its line', (tester) async {
+    testWidgets('the stages stand under the title with no holder, the pill '
+        'leaves the title its line', (tester) async {
       const title = 'Stricter approval check: the task number and the quote';
       // The task under way stands in In progress (task 125), over the
       // Backlog, which has the epic.
@@ -4942,14 +5229,9 @@ void main() {
         above: [TrackerRowsView.working],
       );
 
-      expect(tester.widget<Text>(_key('tracker-stage-4')).data, '· Build');
-      expect(
-        find.descendant(
-          of: _key('tracker-holder-4'),
-          matching: _key('tracker-stage-4'),
-        ),
-        findsOneWidget,
-      );
+      expect(stageNow(tester, 'tracker-stage-4'), 'Build');
+      // The holder is in the card alone (task 245).
+      expect(_key('tracker-holder-4'), findsNothing);
       // As wide as its status: the title's words have the rest of the line.
       final pill = _key('tracker-pill-4');
       expect(
@@ -4969,21 +5251,76 @@ void main() {
         moreOrLessEquals(tester.getTopLeft(pill).dy - 1, epsilon: 2),
       );
 
-      // An epic's stage follows its lead, before «on its own».
-      expect(tester.widget<Text>(_key('tracker-epic-stage-1')).data, '· Plan');
-      final lead = _key('tracker-holder-1');
-      expect(
-        find.descendant(of: lead, matching: _key('tracker-epic-stage-1')),
-        findsOneWidget,
-      );
+      // An epic's stages, before «on its own»; its lead is in its card.
+      expect(stageNow(tester, 'tracker-epic-stage-1'), 'Plan');
+      expect(_key('tracker-holder-1'), findsNothing);
       expect(
         tester.getTopLeft(_key('tracker-epic-stage-1')).dx,
         lessThan(tester.getTopLeft(_key('tracker-epic-mode-1-epic')).dx),
       );
     });
 
+    // «можно будет полностью разместить все этапы в сжатом виде как сейчас
+    // в "Компактно"» (the owner, task 245): every stage of the cycle a cell;
+    // why one was skipped is read once the pointer comes over the cells,
+    // not for every row the list builds.
+    testWidgets('a row says its stages as cells and reads why one was '
+        'skipped once pointed at', (tester) async {
+      helper.reply('tracker_task', {
+        'item': _item(
+          4,
+          stage: 'build',
+          entered: const ['build'],
+          skipped: const ['design'],
+          marked: true,
+        ),
+        'request': '',
+        'conversation': <Object?>[],
+        'skip_reasons': {'design': 'nothing to design'},
+      });
+      await pumpRows(tester, [
+        _item(
+          4,
+          title: 'Login',
+          stage: 'build',
+          entered: const ['build'],
+          skipped: const ['design'],
+          marked: true,
+        ),
+      ], workflow: _workflow);
+      int reads() => helper.requests
+          .where((request) => request.type == 'tracker_task')
+          .length;
+
+      for (final stage in ['design', 'build', 'acceptance']) {
+        expect(_key('tracker-stage-4-$stage'), findsOneWidget, reason: stage);
+      }
+      expect(stageNow(tester, 'tracker-stage-4'), 'Build');
+      expect(
+        tester.getTopLeft(_key('tracker-stage-4')).dy,
+        greaterThan(tester.getBottomLeft(find.text('Login')).dy - 0.5),
+        reason: 'under the title',
+      );
+      expect(reads(), 0, reason: 'not read before the pointer comes');
+
+      await mouseOver(tester, _key('tracker-stage-4'));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(reads(), 1);
+      final tip = find.descendant(
+        of: _key('tracker-stage-4'),
+        matching: find.byTooltip(
+          'Design · ${words.trackerStageSkippedTip('nothing to design')}',
+        ),
+      );
+      expect(tip, findsOneWidget);
+
+      await mouseOver(tester, _key('tracker-stage-4'));
+      expect(reads(), 1, reason: 'read once');
+    });
+
     // A project's workflow names its stages as it likes: a long name is cut
-    // on the holder's line, as it was on the pill, and never runs past it.
+    // after the cells, as it was on the pill, and never runs past the line.
     testWidgets('a long stage name keeps to its line', (tester) async {
       const long = 'Approval by the customer and the lawyers of both sides';
       final workflow = {
@@ -5047,17 +5384,10 @@ void main() {
           reason: key,
         );
       }
-      // The holder's name keeps room to be read beside it.
+      // The stage now is cut, the cells before it whole (task 245).
       expect(
-        tester
-            .getSize(
-              find.descendant(
-                of: _key('tracker-holder-4'),
-                matching: find.byType(SessionName),
-              ),
-            )
-            .width,
-        greaterThan(40),
+        tester.widget<Text>(_key('tracker-stage-4-now')).overflow,
+        TextOverflow.ellipsis,
       );
     });
 
@@ -5113,7 +5443,9 @@ void main() {
         ('tracker-epic-stage-1', 'tracker-epic-mode-1-epic'),
       ]) {
         expect(
-          tester.renderObject<RenderParagraph>(_key(stage)).didExceedMaxLines,
+          tester
+              .renderObject<RenderParagraph>(_key('$stage-now'))
+              .didExceedMaxLines,
           isFalse,
           reason: '$stage is cut',
         );
@@ -5171,12 +5503,10 @@ void main() {
         workflow: _workflow,
       );
 
-      // After the holder and the stage, on the holder's line.
+      // After the stages, under the title, held or not: the holder is in
+      // the card alone (task 245).
       final held = _key('tracker-task-mode-4');
-      expect(
-        find.descendant(of: _key('tracker-holder-4'), matching: held),
-        findsOneWidget,
-      );
+      expect(_key('tracker-holder-4'), findsNothing);
       expect(tester.widget<Text>(held).data, words.trackerModeAutoMark);
       expect(
         tester.getTopLeft(_key('tracker-stage-4')).dx,
@@ -5280,7 +5610,7 @@ void main() {
         ),
         findsNothing,
       );
-      expect(tester.widget<Text>(_key('tracker-epic-stage-1')).data, 'Plan');
+      expect(stageNow(tester, 'tracker-epic-stage-1'), 'Plan');
 
       await mouseOver(tester, _key('tracker-epic-head-1-epic'));
       await tester.tap(_key('tracker-card-stage-accept-stage'));
@@ -5535,13 +5865,14 @@ void main() {
       expect(find.text('release'), findsNothing);
       expect(
         tester.widget<Text>(_key('tracker-release-count-9')).data,
-        words.trackerReleaseCount(3),
+        '· ${words.trackerReleaseCount(3)}',
         reason: 'two archived and one live, the dropped one not',
       );
+      // The stages as cells first, the count after them (task 245).
+      expect(stageNow(tester, 'tracker-release-stage-9'), 'Changes');
       expect(
-        tester.widget<Text>(_key('tracker-release-stage-9')).data,
-        '· Changes',
-        reason: 'after the count',
+        tester.getTopLeft(_key('tracker-release-count-9')).dx,
+        greaterThan(tester.getTopLeft(_key('tracker-release-stage-9')).dx),
       );
       expect(
         find.descendant(
@@ -5905,7 +6236,9 @@ void main() {
       expect(_key('tracker-card-release-remove-9-0-6'), findsOneWidget);
     });
 
-    testWidgets('a narrow row cuts its stage first, the count whole', (
+    // The cells take their room, the count after them is cut first, then
+    // the stage named after the cells (task 245).
+    testWidgets('a narrow row cuts its count first, then its stage', (
       tester,
     ) async {
       const long = 'Changes gathered from every task done since the last one';
@@ -5934,11 +6267,17 @@ void main() {
       RenderParagraph paragraph(Finder of) => tester.renderObject(
         find.descendant(of: of, matching: find.byType(RichText)).first,
       );
-      expect(paragraph(stage).didExceedMaxLines, isTrue, reason: 'cut');
+      expect(
+        tester
+            .renderObject<RenderParagraph>(_key('tracker-release-stage-9-now'))
+            .didExceedMaxLines,
+        isTrue,
+        reason: 'the stage cut',
+      );
       expect(
         paragraph(_key('tracker-release-count-9')).didExceedMaxLines,
-        isFalse,
-        reason: 'whole',
+        isTrue,
+        reason: 'the count cut',
       );
     });
   });
@@ -6230,6 +6569,35 @@ void main() {
       await tester.pumpAndSettle();
       expect(shown.opened, [1, 1]);
       expect(shown.book.offersAsked(tab), isTrue);
+    });
+
+    testWidgets('a card\'s «Answer first» asks the tab for the question it '
+        'names (codex review of task 267, finding 5)', (tester) async {
+      rowsView = TrackerRowsView.working;
+      final shown = await pumpRows(tester, [
+        {
+          ..._item(
+            4,
+            title: 'Login',
+            status: 'review',
+            stage: 'design',
+            entered: const ['design'],
+            marked: true,
+            waitSince: 5,
+          ),
+          'offers': const [
+            {'number': 1, 'state': 'open'},
+            {'number': 2, 'state': 'ask'},
+          ],
+        },
+      ], workflow: _workflow);
+      final tab = trackerTabPath(_project, 4);
+      await mouseOver(tester, find.text('Login'));
+      await tester.tap(_key('tracker-card-stage-answer-first'));
+      await tester.pumpAndSettle();
+      expect(shown.opened, [4]);
+      expect(shown.book.offersAsked(tab), isTrue);
+      expect(shown.book.questionAsked(tab), 2);
     });
 
     testWidgets('the offers pill of a held card opens the task at its first '

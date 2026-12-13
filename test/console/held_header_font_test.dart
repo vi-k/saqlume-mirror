@@ -12,6 +12,8 @@ import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/session_words.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
+import 'package:saqlume/panel/blocks/agent_marks.dart'
+    show AgentMark, AgentSign;
 import 'package:saqlume/tracker/tracker_grid.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
@@ -275,4 +277,45 @@ void main() {
       }
     });
   }
+
+  // Task 245: an epic's band over the Conversation wears its peak before
+  // its number, in the band's words; a task's plate has none.
+  testWidgets("an epic's band wears its peak, a task's plate none", (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: saqlumeDarkTheme,
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Material(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 472,
+              child: HeldHeader(
+                view: HeldView.full,
+                tasks: [
+                  _held(207, 'Rework', kind: HeldKind.epic, stage: 'work'),
+                  _held(80, 'the header', within: 207),
+                  _held(90, 'a task of its own'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final sign = find.byKey(const ValueKey('held-207-epic-sign'));
+    expect(tester.widget<AgentMark>(sign).sign, AgentSign.peak);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('held-207-band')),
+        matching: sign,
+      ),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('held-80-epic-sign')), findsNothing);
+    expect(find.byKey(const ValueKey('held-90-epic-sign')), findsNothing);
+  });
 }

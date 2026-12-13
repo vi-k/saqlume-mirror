@@ -269,4 +269,24 @@ void main() {
       FontVariation.weight(600),
     ]);
   });
+
+  test("the judge's words are in the panels' yellow, in either theme, "
+      'over bold and quiet ink too', () {
+    // Task 266: «пусть пока будет жёлтый цвет» (the owner, 2026-12-12).
+    for (final (brightness, yellow) in [
+      (Brightness.light, const Color(0xFF826819)),
+      (Brightness.dark, const Color(0xFFD9B23A)),
+    ]) {
+      final each = glyphs(brightness);
+      addTearDown(each.dispose);
+      for (final ink in [
+        MdInk.judge,
+        MdInk.judge | MdInk.bold,
+        MdInk.judge | MdInk.quiet,
+      ]) {
+        expect(each.styleOf(ink).color, yellow, reason: '$brightness $ink');
+      }
+      expect(each.styleOf(0).color, isNot(yellow), reason: '$brightness');
+    }
+  });
 }

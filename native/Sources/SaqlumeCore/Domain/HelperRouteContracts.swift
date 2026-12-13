@@ -627,9 +627,11 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// waiting on a task on review, is the owner's words it waits on; done
     /// goes on the owner's words the tracker reads itself (task 170). `waits`,
     /// with waiting alone, is the tasks the task waits on (task 135).
+    /// `advice`, with review, is what the session advises the owner to
+    /// press on the acceptance, and why (task 267).
     case setTask(
         TrackerTarget, status: TrackerStatus, quote: String? = nil, waits: [Int] = [],
-        reason: String? = nil)
+        reason: String? = nil, advice: TrackerStageAdvice? = nil)
     /// A session moves a task or an epic it holds (or a task of the epic it
     /// leads) onto stage `stage` of its workflow; the optional stages passed
     /// over are skipped for the reason `skip`. The owner's words that pass
@@ -674,10 +676,15 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// does not fit: the route refuses such an offer and says why.
     case offerTask(
         TrackerTarget, title: String, text: String, project: String? = nil, advice: TrackerOfferAdvice? = nil,
-        verdict: String? = nil)
+        verdict: String? = nil, unfit: [String] = [])
     /// A session's question to the owner (task 267): its number and its
     /// author are the helper's to fill in. `optional` may go unanswered.
-    case askOwner(TrackerTarget, question: TrackerQuestion, optional: Bool)
+    /// Task 266: `show`, when given, asks the tracker's own question whether
+    /// to show the change, and lists the keys given with it that it does not
+    /// take; `unfit`, the verdict or reason that does not fit one line. The
+    /// route refuses a question with no verdict and says why.
+    case askOwner(
+        TrackerTarget, question: TrackerQuestion, optional: Bool, show: [String]? = nil, unfit: [String] = [])
     /// A session closes its question `number` with the owner's words, or
     /// takes it back (task 267).
     case setQuestion(TrackerTarget, number: Int, end: TrackerSessionsEnd)

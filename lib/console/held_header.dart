@@ -320,6 +320,7 @@ class _EpicSection extends StatelessWidget {
                         words: words,
                         text: words,
                         wraps: false,
+                        epic: section.kind == HeldKind.epic,
                       ),
                     ),
                   ),

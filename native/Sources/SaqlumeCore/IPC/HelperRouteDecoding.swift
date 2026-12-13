@@ -742,7 +742,7 @@ extension HelperRouteRequest {
         case .setTask:
             try requireKeys(
                 payload, kind: kind, required: ["status"],
-                optional: ["task", "epic", "release", "quote", "waits", "reason"])
+                optional: ["task", "epic", "release", "quote", "waits", "reason", "recommend", "recommend_reason"])
             guard let status = TrackerStatus(rawValue: try string(payload["status"], maximum: 16)) else {
                 throw HelperRouteValidationError.invalidPayload
             }
@@ -769,7 +769,18 @@ extension HelperRouteRequest {
             // still send one with done, left unread whatever it holds (the
             // codex review of task 170).
             let quote = status == .waiting ? try nullable(payload["quote"], skipReason) : nil
-            return .setTask(target, status: status, quote: quote, waits: waits, reason: reason)
+            // recommend and recommend_reason go together with review: what
+            // the session advises the owner to press, and why (task 267).
+            let advised = try nullable(payload["recommend"]) { try string($0, maximum: 16) }
+            let why = try nullable(payload["recommend_reason"], questionLine)
+            var advice: TrackerStageAdvice?
+            if advised != nil || why != nil {
+                guard status == .review, let advised, let why,
+                      let choice = TrackerStageAdvice.Choice(rawValue: advised)
+                else { throw HelperRouteValidationError.invalidPayload }
+                advice = TrackerStageAdvice(choice: choice, reason: why)
+            }
+            return .setTask(target, status: status, quote: quote, waits: waits, reason: reason, advice: advice)
         case .takeRelease:
             try requireKeys(payload, kind: kind, required: ["release"])
             return .takeRelease(release: try itemNumber(payload["release"]))
@@ -826,28 +837,40 @@ extension HelperRouteRequest {
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw HelperRouteValidationError.invalidPayload
             }
+            let (advice, reasonFits) = try offerAdvice(payload)
+            let verdict = try offerLine(payload["verdict"])
             return .offerTask(
                 target, title: try trackerTitle(payload["title"]), text: text,
-                project: try nullable(payload["project"], anotherProject), advice: try offerAdvice(payload),
-                verdict: try offerLine(payload["verdict"]).line)
+                project: try nullable(payload["project"], anotherProject), advice: advice,
+                verdict: verdict.line,
+                unfit: (verdict.fits ? [] : ["verdict"]) + (reasonFits ? [] : ["reason"]))
         case .askOwner:
-            try requireKeys(
-                payload, kind: kind, required: ["question"],
-                optional: ["task", "epic", "text", "options", "recommend", "reason", "optional"])
+            let asked = ["question", "text", "options", "recommend", "reason", "verdict", "optional"]
+            try requireKeys(payload, kind: kind, required: [], optional: Set(asked + ["task", "epic", "show"]))
             let target = try trackerTarget(payload)
             if case .release = target { throw HelperRouteValidationError.invalidPayload }
-            let options = try nullable(payload["options"], questionOptions) ?? []
-            let recommended = try nullable(payload["recommend"], itemNumber)
-            let reason = try nullable(payload["reason"], questionLine)
-            guard recommended.map({ $0 <= options.count }) ?? (reason == nil)
-            else { throw HelperRouteValidationError.invalidPayload }
+            // The tracker's own question whether to show the change (task
+            // 266): the route refuses it with any of the session's words.
+            if try nullable(payload["show"], flag) == true {
+                return .askOwner(
+                    target, question: TrackerQuestion(number: 0, title: "", text: "", by: ""), optional: true,
+                    show: asked.filter { payload[$0].map { $0 != .null } ?? false })
+            }
+            guard payload["question"] != nil else { throw HelperRouteValidationError.invalidPayload }
+            // A recommendation the question cannot bear, and a verdict or
+            // reason too long, reach the route, which says why it refuses
+            // them (task 266).
+            let (reason, reasonFits) = try offerLine(payload["reason"])
+            let (verdict, verdictFits) = try offerLine(payload["verdict"])
             return .askOwner(
                 target,
                 question: TrackerQuestion(
                     number: 0, title: try oneLineReason(payload["question"], longest: longestQuestion),
-                    text: try nullable(payload["text"], trackerText) ?? "", by: "", options: options,
-                    recommended: recommended, reason: reason),
-                optional: try nullable(payload["optional"], flag) ?? false)
+                    text: try nullable(payload["text"], trackerText) ?? "", by: "",
+                    options: try nullable(payload["options"], questionOptions) ?? [],
+                    recommended: try nullable(payload["recommend"], itemNumber), reason: reason, verdict: verdict),
+                optional: try nullable(payload["optional"], flag) ?? false,
+                unfit: (verdictFits ? [] : ["verdict"]) + (reasonFits ? [] : ["reason"]))
         case .setQuestion:
             // The owner's words close it, or the session takes it back: one
             // of the two.
@@ -1211,19 +1234,24 @@ extension HelperRouteRequest {
 
     /// The recommendation of `offer_task` (task 185): `recommend`, one of
     /// the owner's three decisions, and `reason` (`offerLine`), empty the
-    /// same as not given. Nil with no decision, a reason alone among them,
-    /// and with a reason that does not fit: the route refuses the offer in
-    /// words (`TrackerRefusal.noVerdict`), where an invalid payload would
+    /// same as not given. Nil with no decision and with a reason alone; a
+    /// reason that does not fit is left out, and `fits` says so: the route
+    /// refuses the offer in words that name the field
+    /// (`TrackerRefusal.offerLineUnfit`), where an invalid payload would
     /// leave the session guessing (task 266).
-    private static func offerAdvice(_ payload: [String: JSONValue]) throws -> TrackerOfferAdvice? {
+    private static func offerAdvice(
+        _ payload: [String: JSONValue]
+    ) throws -> (advice: TrackerOfferAdvice?, fits: Bool) {
         let (reason, fits) = try offerLine(payload["reason"])
-        guard let recommend = try nullable(payload["recommend"], { try string($0, maximum: 16) }) else { return nil }
+        guard let recommend = try nullable(payload["recommend"], { try string($0, maximum: 16) }) else {
+            return (nil, fits)
+        }
         guard let decision = TrackerOfferState(rawValue: recommend),
               TrackerOfferState.decisions.contains(decision)
         else {
             throw HelperRouteValidationError.invalidPayload
         }
-        return fits ? TrackerOfferAdvice(decision: decision, reason: reason) : nil
+        return (TrackerOfferAdvice(decision: decision, reason: reason), fits)
     }
 
     /// A line an offer carries, its judge's verdict or the reason of its

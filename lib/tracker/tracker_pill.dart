@@ -442,37 +442,14 @@ class TrackerFirstLineBeside extends StatelessWidget {
               math.max(atLeast, constraints.maxWidth / 2),
             );
       final room = constraints.maxWidth - besideWidth - _gap;
-      final painter = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: DefaultTextStyle.of(context).style.merge(style),
-        ),
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-      )..layout(maxWidth: math.max(0, room));
-      // An empty title has no line to measure.
-      var end = text.isEmpty
-          ? 0
-          : painter.getLineBoundary(const TextPosition(offset: 0)).end;
-      painter.dispose();
-      // The painter breaks a word longer than the line in the middle; the
-      // word goes whole to the next line instead.
-      if (end < text.length &&
-          text[end] != ' ' &&
-          end > 0 &&
-          text[end - 1] != ' ') {
-        final space = text.lastIndexOf(' ', end - 1);
-        end = space < 0 ? 0 : space;
-      }
-      final first = text.substring(0, end).trimRight();
-      final rest = text.substring(end).trimLeft();
+      final (:first, :rest) = _split(context, text, style, room);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: Text(first, style: style, maxLines: 1)),
+              Expanded(child: first),
               const SizedBox(width: _gap),
               // An explicit width, not Flexible: next to the Expanded it would
               // split the row evenly. A beside wider than the line is cut to
@@ -493,5 +470,126 @@ class TrackerFirstLineBeside extends StatelessWidget {
         ],
       );
     },
+  );
+}
+
+/// A row's title [text] in [style] with no pill beside it: after the
+/// number of the row it stands in ([TrackerLead]), its lines under the
+/// number, as [TrackerFirstLineBeside] lays them.
+class TrackerLeadTitle extends StatelessWidget {
+  const TrackerLeadTitle({super.key, required this.text, required this.style});
+
+  final String text;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final (:first, :rest) = _split(
+        context,
+        text,
+        style,
+        constraints.maxWidth,
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          first,
+          if (rest.trim().isNotEmpty) Text(rest, style: style),
+        ],
+      );
+    },
+  );
+}
+
+/// The number of the row a title stands in, `#12 ` in its [style] keyed
+/// [key]: [TrackerNumbered] hands it down, and the title's first line
+/// ([TrackerFirstLineBeside], [TrackerLeadTitle]) starts with it, the lines
+/// after it under it: «номер задачи пусть становится часть названия. т.е.
+/// вторая строка начинается под номером» (the owner, task 245).
+class TrackerLead extends InheritedWidget {
+  const TrackerLead({
+    super.key,
+    required this.number,
+    required this.style,
+    required super.child,
+  });
+
+  final int number;
+  final TextStyle? style;
+
+  String get text => '#$number ';
+
+  static TrackerLead? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TrackerLead>();
+
+  @override
+  bool updateShouldNotify(TrackerLead old) =>
+      old.number != number || old.style != style;
+}
+
+/// The first line of [text] in [style] that fits [room] after the row's
+/// number ([TrackerLead]), as a widget: the number, then the words; and the
+/// words left for the lines under it. The painter breaks a word longer than
+/// the line in the middle; the word goes whole to the next line instead.
+/// The number is never broken: one wider than [room] stands alone.
+({Widget first, String rest}) _split(
+  BuildContext context,
+  String text,
+  TextStyle? style,
+  double room,
+) {
+  final lead = TrackerLead.maybeOf(context);
+  final base = DefaultTextStyle.of(context).style;
+  final leading = lead?.text ?? '';
+  final painter = TextPainter(
+    text: TextSpan(
+      children: [
+        if (lead != null)
+          TextSpan(text: leading, style: base.merge(lead.style)),
+        TextSpan(text: text, style: base.merge(style)),
+      ],
+    ),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout(maxWidth: math.max(0, room));
+  // An empty title has no line to measure.
+  var end = text.isEmpty
+      ? 0
+      : math.max(
+          0,
+          painter.getLineBoundary(const TextPosition(offset: 0)).end -
+              leading.length,
+        );
+  painter.dispose();
+  if (end < text.length &&
+      text[end] != ' ' &&
+      end > 0 &&
+      text[end - 1] != ' ') {
+    final space = text.lastIndexOf(' ', end - 1);
+    end = space < 0 ? 0 : space;
+  }
+  final words = Text(
+    text.substring(0, end).trimRight(),
+    style: style,
+    maxLines: 1,
+  );
+  final rest = text.substring(end).trimLeft();
+  if (lead == null) return (first: words, rest: rest);
+  return (
+    first: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          leading,
+          key: ValueKey('tracker-number-${lead.number}'),
+          maxLines: 1,
+          softWrap: false,
+          style: lead.style,
+        ),
+        Expanded(child: words),
+      ],
+    ),
+    rest: rest,
   );
 }

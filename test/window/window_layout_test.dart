@@ -642,6 +642,108 @@ void main() {
       });
     });
 
+    // An epic's «Open · N» and «Put off · N», shown unless folded (task
+    // 245); its «Closed · N» kept where it was.
+    test('the epics whose open or put off tasks are folded are kept by '
+        'block and group', () {
+      final folded = layout()
+          .withTrackerGroupFolded(
+            '/dev/a',
+            TrackerEpicGroup.open,
+            3,
+            folded: true,
+          )
+          .withTrackerGroupFolded(
+            '/dev/a',
+            TrackerEpicGroup.open,
+            1,
+            folded: true,
+          )
+          .withTrackerGroupFolded(
+            '/dev/a',
+            TrackerEpicGroup.deferred,
+            3,
+            folded: true,
+          )
+          .withTrackerGroupFolded(
+            '/dev/a',
+            TrackerEpicGroup.closed,
+            5,
+            folded: false,
+          );
+      expect(folded.trackerGroupsFolded, {
+        '/dev/a|open': {1, 3},
+        '/dev/a|deferred': {3},
+      });
+      expect(folded.trackerClosedShown, {
+        '/dev/a': {5},
+      }, reason: 'the closed ones where they were kept before the groups');
+      expect(folded.toJson()['tracker_groups_folded'], {
+        '/dev/a|open': [1, 3],
+        '/dev/a|deferred': [3],
+      });
+      final read = WindowLayout.decode(folded.encode())!;
+      expect(read.trackerGroupsFolded, folded.trackerGroupsFolded);
+      expect(read.trackerClosedShown, folded.trackerClosedShown);
+      expect(
+        identical(
+          folded.withTrackerGroupFolded(
+            '/dev/a',
+            TrackerEpicGroup.open,
+            1,
+            folded: true,
+          ),
+          folded,
+        ),
+        isTrue,
+      );
+      final shown = read
+          .withTrackerGroupFolded(
+            '/dev/a',
+            TrackerEpicGroup.deferred,
+            3,
+            folded: false,
+          )
+          .withTrackerGroupFolded(
+            '/dev/a',
+            TrackerEpicGroup.open,
+            3,
+            folded: false,
+          );
+      expect(shown.trackerGroupsFolded, {
+        '/dev/a|open': {1},
+      });
+      expect(layout().toJson(), isNot(contains('tracker_groups_folded')));
+      final old = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'tracker_closed_shown': {
+            '/dev/a': [4],
+          },
+        }),
+      )!;
+      expect(
+        old.trackerGroupsFolded,
+        isEmpty,
+        reason: 'a file of before the groups folds none',
+      );
+      expect(old.trackerClosedShown, {
+        '/dev/a': {4},
+      });
+      final odd = WindowLayout.decode(
+        jsonEncode({
+          'left': [],
+          'tracker_groups_folded': {
+            '/dev/a|open': ['x', 4],
+            '/dev/b|open': 'no',
+          },
+        }),
+      )!;
+      expect(odd.trackerGroupsFolded, {
+        '/dev/a|open': {4},
+      });
+    });
+
     // The button of the views on an epic's page (task 261): each epic's
     // view kept over a restart, the full one not written.
     test("each epic's view of its tasks is kept by project", () {

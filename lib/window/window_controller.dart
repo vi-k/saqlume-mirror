@@ -11,7 +11,7 @@ import '../core/model/settings.dart';
 import '../core/model/sign_style.dart';
 import '../markdown/md_doc.dart';
 import '../panel/block_arrangement.dart';
-import '../tracker/tracker_filter.dart' show TrackerShelf;
+import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
 import '../tracker/tracker_model.dart' show TrackerTaskType;
 import 'panel_tab.dart';
 import 'window_layout.dart';
@@ -179,6 +179,18 @@ final class WindowController extends ChangeNotifier {
   /// ([WindowLayout.trackerClosedShown], task 168).
   void setTrackerClosedShown(String block, int epic, {required bool shown}) =>
       _change(_layout.withTrackerClosedShown(block, epic, shown: shown));
+
+  /// The [group] of the epic [epic]'s tasks in the block kept by [block]
+  /// ([TrackerShelf.keyOf]) folded under its row or shown
+  /// ([WindowLayout.withTrackerGroupFolded], task 245).
+  void setTrackerGroupFolded(
+    String block,
+    TrackerEpicGroup group,
+    int epic, {
+    required bool folded,
+  }) => _change(
+    _layout.withTrackerGroupFolded(block, group, epic, folded: folded),
+  );
 
   /// The tasks of kind [type] in the block of the tracker kept by [block]
   /// ([TrackerShelf.keyOf]) hidden or shown again
@@ -353,9 +365,21 @@ final class WindowController extends ChangeNotifier {
     _trackerHere.value = Set.unmodifiable(paths);
   }
 
+  /// The path of the tracker's item whose tab or page the centre shows
+  /// now, of [trackerHere] the one on screen: a folded group or epic keeps
+  /// its row in sight (task 245), not a task a console in the centre only
+  /// holds. Null for none. Not kept: the window tells it with
+  /// [trackerHere] ([showTrackerShown]).
+  ValueListenable<String?> get trackerShown => _trackerShown;
+  final _trackerShown = ValueNotifier<String?>(null);
+
+  /// The tracker's item shown now: see [trackerShown].
+  void showTrackerShown(String? path) => _trackerShown.value = path;
+
   @override
   void dispose() {
     _trackerHere.dispose();
+    _trackerShown.dispose();
     super.dispose();
   }
 

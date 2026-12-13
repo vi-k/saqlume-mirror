@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/block_colour.dart' show blockPaint;
+import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart'
     show headingBand, loudIn, quietIn, tintedGround, tintedOutline;
@@ -51,17 +52,43 @@ Widget heldOpening(VoidCallback open, Widget child) => MouseRegion(
 
 /// An item's number, `#237`, bold (w700, as the mock) in its block's
 /// words, with no part in the words chosen; and its title in the text's
-/// colour, chosen and copied as words are.
+/// colour, chosen and copied as words are. An [epic]'s has its peak before
+/// it.
 Widget heldNumbered(
   HeldTask task, {
   required TextStyle style,
   required Color words,
   required Color text,
   bool wraps = true,
+  bool epic = false,
 }) => Row(
   mainAxisSize: MainAxisSize.min,
   crossAxisAlignment: CrossAxisAlignment.start,
   children: [
+    // An epic's band has its peak before the number, in the number's
+    // colour, where a task wears the sign of its kind (task 245).
+    if (epic) ...[
+      // A line of the title's style high, so that it stands in the middle
+      // of the first line and the band keeps its height.
+      Text.rich(
+        TextSpan(
+          children: [
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: AgentMark(
+                AgentSign.peak,
+                key: ValueKey('held-${task.number}-epic-sign'),
+                size: 11,
+                color: words,
+              ),
+            ),
+          ],
+        ),
+        maxLines: 1,
+        style: style,
+      ),
+      const SizedBox(width: 5),
+    ],
     SelectionContainer.disabled(
       child: Text(
         '#${task.number}',

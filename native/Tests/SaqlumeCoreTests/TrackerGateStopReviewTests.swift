@@ -107,9 +107,10 @@ final class TrackerGateStopReviewTests: XCTestCase {
         .agentStage(number: 1, by: a, stage: key, skip: nil, workflow: workflow, expecting: nil)
     }
 
-    private func handOver(reason: String? = nil) -> TrackerChange {
+    private func handOver(reason: String? = nil, advice: TrackerStageAdvice? = nil) -> TrackerChange {
         .agentStatus(
-            number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: workflow, reason: reason)
+            number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: workflow, reason: reason,
+            advice: advice)
     }
 
     private func say(_ desk: TrackerDesk, _ text: String) async throws {
@@ -462,7 +463,14 @@ final class TrackerGateStopReviewTests: XCTestCase {
                 try await say(desk, "#1 accept trial")
             }
             try await runOutTheTrial(desk, clock)
-            _ = try await desk.apply(handOver())
+            // The advice to accept what the owner's press accepted already
+            // is none (codex review of task 267, round 3); their words wait
+            // in the feed, and the window offers «Accept» on.
+            _ = try await desk.apply(handOver(advice: TrackerStageAdvice(choice: .accept, reason: "as shown")))
+            if byButton {
+                XCTAssertEqual(value("accepted"), "trial")
+                XCTAssertNil(value("advice"))
+            }
             let after = await refusal(desk, step("review"))
             XCTAssertNil(after, "byButton=\(byButton)")
             XCTAssertEqual(value("stage"), "review", "byButton=\(byButton)")

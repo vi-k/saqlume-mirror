@@ -34,6 +34,31 @@ final class TrackerQuestionsFormatTests: XCTestCase {
         XCTAssertNil(TrackerFormat.questionEnd(in: note(said)))
     }
 
+    func testAJudgedQuestionKeepsItsVerdict() {
+        // Task 266: the judge's words are the header's last line, after the
+        // recommendation, and right after the title with no options.
+        let question = TrackerQuestion(
+            number: 2, title: "Which?", text: "Text.", by: "app", options: ["A", "B"], recommended: 2,
+            reason: "the judge's", verdict: "the owner's: the rules leave it open")
+        let said = TrackerFormat.questionNote(question)
+        XCTAssertEqual(
+            said,
+            "question 2 by app: Which?\noption: A\noption: B\nrecommend: 2: the judge's\n"
+                + "verdict: the owner's: the rules leave it open\n\nText.\n")
+        XCTAssertEqual(TrackerFormat.question(in: note(said)), question)
+        let bare = TrackerQuestion(number: 1, title: "What name?", text: "", by: "app", verdict: "the owner's")
+        XCTAssertEqual(
+            TrackerFormat.questionNote(bare), "question 1 by app: What name?\nverdict: the owner's\n\n\n")
+        XCTAssertEqual(TrackerFormat.question(in: note(TrackerFormat.questionNote(bare))), bare)
+    }
+
+    func testABodyThatOpensWithVerdictIsTheBody() {
+        // A question asked before task 266: the blank line keeps its text.
+        let read = TrackerFormat.question(in: note("question 1 by app: Q\noption: A\n\nverdict: mine\n"))
+        XCTAssertNil(read?.verdict)
+        XCTAssertEqual(read?.text, "verdict: mine")
+    }
+
     func testAQuestionWithNoOptionsAndNoText() {
         let question = TrackerQuestion(number: 1, title: "What name?", text: "", by: "app")
         XCTAssertEqual(TrackerFormat.question(in: note(TrackerFormat.questionNote(question))), question)
