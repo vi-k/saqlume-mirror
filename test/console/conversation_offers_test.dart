@@ -697,6 +697,22 @@ void main() {
       expect(find.text('Offer 209/1'), findsOneWidget);
     });
 
+    // Opened with a press, the place names no tab: one coming before the
+    // first shown stood in its place (the comparison of reviewers, N10).
+    testWidgets('opened with a press, one coming before the tab shown does '
+        'not take its place', (tester) async {
+      await show(tester, _three, start: const OffersPlace());
+      await tester.tap(find.byKey(const ValueKey('conversation-offers-line')));
+      await tester.pump();
+      expect(find.text('Offer 209/1'), findsOneWidget);
+      offers.offers = [_offer(300, 1), ..._three];
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Offer 209/1'), findsOneWidget);
+      expect(find.text('Offer 300/1'), findsNothing);
+      expect(told.last, OffersPlace(open: true, shown: _three[0].key));
+    });
+
     // Codex review of task 283, finding 2: every stage's acceptance of a
     // task has the same key.
     testWidgets('the acceptance chosen comes back at its stage, not at the '

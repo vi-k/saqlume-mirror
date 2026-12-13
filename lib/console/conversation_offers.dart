@@ -523,6 +523,15 @@ class _ConversationOffersState extends State<ConversationOffers> {
         ),
         building: building,
       );
+    } else if (place.open &&
+        place.shown == null &&
+        before != null &&
+        keys.contains(before) &&
+        keys.first != before) {
+      // Opened with a press the place names no tab, and the first stood
+      // shown by its place: one coming before it took that place (the
+      // comparison of reviewers, N10). The one seen stays shown.
+      _tell(OffersPlace(open: true, shown: before), building: building);
     }
     if (_shownKeyIn(offers) != before) _lit = null;
     if (!building) setState(() {});

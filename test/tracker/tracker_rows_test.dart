@@ -2844,6 +2844,37 @@ void main() {
       expect(_card(), findsNothing);
     });
 
+    // An epic's card from the row of a group of its tasks stays while that
+    // row stands built, its epic's heading scrolled away (the comparison of
+    // reviewers, N7).
+    testWidgets('an epic\'s card from its group\'s row stays with the '
+        'heading scrolled away', (tester) async {
+      final shown = await pumpRows(tester, [
+        _item(1, isEpic: true, title: 'Storage'),
+        for (var number = 2; number <= 200; number++) _item(number, epic: 1),
+        _item(201, epic: 1, status: 'deferred'),
+      ], side: 400);
+      final scroll = rowsScroll(tester);
+      scroll.jumpTo(scroll.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(
+        standing('tracker-epic-head-'),
+        isEmpty,
+        reason: 'the heading scrolled away',
+      );
+      final fold = _key('tracker-group-fold-deferred-1-epic');
+      await mouseOver(tester, fold);
+      expect(_card(), findsOneWidget);
+      expect(shown.panel.id, contains('1-epic'));
+
+      // A row more built or gone checks the card's row again.
+      scroll.jumpTo(scroll.maxScrollExtent - 40);
+      await tester.pumpAndSettle();
+      expect(fold, findsOneWidget, reason: 'the group\'s row still built');
+      expect(shown.panel.closed, 0);
+      expect(_card(), findsOneWidget);
+    });
+
     testWidgets('rows held under the pointer keep their order however many '
         'are built', (tester) async {
       final frozen = ValueNotifier(false);

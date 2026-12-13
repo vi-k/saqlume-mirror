@@ -394,9 +394,11 @@ session that sees it will not finish within the limits calls you itself, and
 or the session's console with «continue» (in Russian «продолжай» or «продолжи»)
 works as **Anew**, as the quiet line under **Continue** says, and **Return ▾**
 counts the stage anew too. Accepting a gate and going on past a limit are two
-words, each said once, in either order, even in one line («accept trial,
-continue»): a trial you accepted stays accepted when the stage after it, one not
-marked `findings`, is out of rounds, and only «continue» is left. Out of rounds,
+words. When a session calls you at a gate, they count in either order, even in
+one line («accept trial, continue»). Said before the stage after the gate stops,
+«continue» counts for nothing: a trial you accepted stays accepted when the
+stage after it, one not marked `findings`, is out of rounds, and you say
+«continue» once it stops. Out of rounds,
 the standard Review lets the task in without a stop and begins no round. When a
 session calls you at a gate, **Accept stage** stands beside **Continue**:
 accepting the stage answers the call too. The counts are shown after the current

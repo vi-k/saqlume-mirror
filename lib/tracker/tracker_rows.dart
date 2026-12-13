@@ -2044,9 +2044,14 @@ class _TrackerRowsState extends State<TrackerRows>
                     TrackerEpicTaskEntry(:final item))
               item.folder,
         };
+        // The row of a group of an epic's tasks hands the epic's card too
+        // (the comparison of reviewers, N7).
         _drawnEpics = {
           for (final entry in _built.values)
-            if (entry case TrackerEpicEntry(:final epic)) epic.folder,
+            if (entry
+                case TrackerEpicEntry(:final epic) ||
+                    TrackerGroupFoldEntry(:final epic))
+              epic.folder,
         };
       }
       if (id.startsWith(_cardPrefix)) {

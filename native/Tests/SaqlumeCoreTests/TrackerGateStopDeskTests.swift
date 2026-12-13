@@ -333,6 +333,23 @@ final class TrackerGateStopDeskTests: XCTestCase {
         XCTAssertEqual(value("stage"), "review")
     }
 
+    // The same with the owner's word instead of the button (the comparison
+    // of reviewers, N3): their «продолжай» answers the call, the session
+    // steps onto the gate again and the note says the stage counted anew on
+    // the owner's word; the acceptance said after it counts.
+    func testAnAcceptanceAfterAContinueWordOnTheSameGateCounts() async throws {
+        let desk = try await working(on: "trial", entered: "requirements, design, build, trial")
+        _ = try await desk.apply(handOver(reason: "какой знак взять?"))
+        try await say(desk, "#1 продолжай")
+        _ = try await desk.apply(step("trial"))
+        XCTAssertEqual(value("status"), "working")
+        XCTAssertNil(value("over"))
+        XCTAssertTrue(notes().contains { $0.contains("counted anew") }, "\(notes())")
+        try await say(desk, "#1 trial принимаю")
+        _ = try await desk.apply(step("review"))
+        XCTAssertEqual(value("stage"), "review")
+    }
+
     // The acceptance said before Continue counts as well (requirement 4):
     // the press takes nothing the owner said away.
     func testAnAcceptanceBeforeContinueOnTheSameGateCounts() async throws {

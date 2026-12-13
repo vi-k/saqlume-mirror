@@ -5809,9 +5809,13 @@ actor TrackerDesk {
         let text = doc.entries[at].text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The answer to a stop of the gate's own, or of the stage ahead the
         // step met (the first review of task 231, finding 2).
+        // The owner's «continue» in words is the button's answer too: the
+        // session's step on it notes the stage counted anew on their word
+        // ([anewNote]; the comparison of reviewers, N3).
         let answers = ["goes on", "half an hour more", "one more round", "limits anew"]
-        guard text.hasPrefix("stage "), answers.contains(where: { text.contains(" \($0) by owner") })
-        else { return nil }
+        let pressed = answers.contains(where: { text.contains(" \($0) by owner") })
+        let said = text.hasPrefix("stage \(gate) counted anew by ") && text.contains(" on the owner's word")
+        guard text.hasPrefix("stage "), pressed || said else { return nil }
         // The handing over of this visit to the gate: one before the task
         // last stepped onto it does not count (the first review of task 231,
         // finding 1).
