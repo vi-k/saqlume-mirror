@@ -65,9 +65,27 @@ int? _before(MdLayout layout, int line, int unit) {
   );
 }
 
-/// For each unit of [line], the source of the first character drawn at or
-/// after it on the line; -1 past the last.
-List<int> mdSourcesAfter(MdScreenLine line) {
+/// For each unit of line [index] of [layout], the source of the first
+/// character drawn at or after it on the line; -1 past the last.
+///
+/// A table's line across stands between characters of its own: a rule
+/// for the first character of the row under it, the bottom for the
+/// table's last, so that [mdHolds] takes it only when the selection goes
+/// on past it. A row's last word selected took the rule under it into the
+/// copy, and the table's last word its bottom (review of task 91).
+List<int> mdSourcesAfter(MdLayout layout, int index) {
+  final line = layout.line(index);
+  switch (line.table?.edge) {
+    case MdTableEdge.rule when index + 1 < layout.lineCount:
+      final under = layout.line(index + 1).sources;
+      return List.filled(
+        line.text.length,
+        under.firstWhere((source) => source >= 0, orElse: () => -1),
+      );
+    case MdTableEdge.bottom:
+      return List.filled(line.text.length, layout.doc.nodes[line.node].end - 1);
+    default:
+  }
   final after = List.filled(line.text.length, -1);
   var next = -1;
   for (var u = line.text.length - 1; u >= 0; u--) {
@@ -335,7 +353,7 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
     var firstSource = -1;
     var last = copied;
     var any = false;
-    final after = mdSourcesAfter(line);
+    final after = mdSourcesAfter(layout, i);
     // Its frame's time stays out; its mark in, as Claude Code's are.
     final own = mdOwnUnits(line).to;
     // The indent its code has in common with the lines around stays out,

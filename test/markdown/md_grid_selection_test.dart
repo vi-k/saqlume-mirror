@@ -121,4 +121,58 @@ void main() {
     expect(mdWordAt(doc, 5), const MdSelection(5, 9));
     expect(mdNodeAround(doc, 5), MdSelection(3, doc.doc.text.length));
   });
+
+  // A line across a table has no characters of its own: it goes with a
+  // selection only when the selection goes on past it. A row's last word
+  // took the rule under it into the copy, a header's the header's rule, a
+  // table's last word its bottom (review of the owner's task 91).
+  group('a line across a table in a selection', () {
+    const text =
+        '| Задача | Что сделано |\n'
+        '|---|---|\n'
+        '| #91 | таблица |\n'
+        '| #296 | Беседа всегда на диске |\n'
+        '| #299 | страница |';
+    // At 24 columns #296 wraps, and rules stand between the body rows.
+    final doc = layout(text, columns: 24);
+    MdSelection word(String word) {
+      final at = text.indexOf(word);
+      return MdSelection(at, at + word.length);
+    }
+
+    test("a row's last word takes no rule under it", () {
+      final copied = mdCopyShown(doc, word('таблица'));
+      expect(copied, contains('таблица'));
+      expect(copied, isNot(contains('├')));
+    });
+
+    test("a header's last word takes no rule under it", () {
+      final copied = mdCopyShown(doc, word('сделано'));
+      expect(copied, contains('сделано'));
+      expect(copied, isNot(contains('├')));
+    });
+
+    test("a table's last word takes no bottom", () {
+      final copied = mdCopyShown(doc, word('страница'));
+      expect(copied, contains('страница'));
+      expect(copied, isNot(contains('└')));
+    });
+
+    test('two rows take the rule between them', () {
+      final from = text.indexOf('таблица');
+      final copied = mdCopyShown(
+        doc,
+        MdSelection(from, text.indexOf('#296') + 4),
+      );
+      expect(copied.split('\n'), hasLength(3));
+      expect(copied.split('\n')[1], startsWith('├'));
+    });
+
+    test('the whole table takes every line across', () {
+      final copied = mdCopyShown(doc, all(doc)).split('\n');
+      expect(copied.first, startsWith('┌'));
+      expect(copied.last, startsWith('└'));
+      expect(copied.where((line) => line.startsWith('├')), hasLength(3));
+    });
+  });
 }

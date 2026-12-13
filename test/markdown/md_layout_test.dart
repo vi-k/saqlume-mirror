@@ -252,6 +252,108 @@ void main() {
     expect(body.skip(1).every((line) => line.continues), isTrue);
   });
 
+  group('rules between rows', () {
+    // «сейчас в Беседе, в md-файле таблицы отличаются от того, что выводит
+    // консоль claude. в ней все строки разделены линиями. наш вариант
+    // компактнее, консольный вариант читабельней» (the owner's task 91,
+    // variant Б chosen 2026-12-14): a rule between the body rows when one
+    // of them wraps, none when every row is a line.
+    const text =
+        '| Задача | Что сделано |\n'
+        '|---|---|\n'
+        '| #91 | таблица |\n'
+        '| #296 | Беседа всегда на диске |\n'
+        '| #299 | страница |\n'
+        '\n'
+        'after';
+
+    test('a table with a wrapped row draws a rule between its body rows', () {
+      final doc = layout(text, columns: 24);
+      final lines = linesOf(doc);
+      final table = lines.where((line) => line.table != null).toList();
+      expect(
+        [for (final line in table) line.table!.edge],
+        [
+          MdTableEdge.top,
+          MdTableEdge.header,
+          MdTableEdge.rule,
+          MdTableEdge.body,
+          MdTableEdge.rule,
+          MdTableEdge.body,
+          MdTableEdge.body,
+          MdTableEdge.body,
+          MdTableEdge.rule,
+          MdTableEdge.body,
+          MdTableEdge.bottom,
+        ],
+      );
+      // A rule's row is the row over it.
+      expect(
+        [for (final line in table) line.table!.row],
+        [-1, 0, 0, 1, 1, 2, 2, 2, 2, 3, -1],
+      );
+      final rule = table[4];
+      expect(rule.text, table[2].text, reason: "the header's rule's");
+      expect(rule.sources.every((source) => source < 0), isTrue);
+      expect(rule.inks.every((ink) => ink == MdInk.quiet), isTrue);
+      // The lines counted are the lines built: the text after the table
+      // stands right under it, a blank line between.
+      expect(lines.length, doc.lineCount);
+      expect(
+        [for (final line in lines.reversed.take(3)) line.text],
+        ['after', '', table.last.text],
+      );
+    });
+
+    test('a table of a line a row draws no rule between its rows', () {
+      final lines = linesOf(layout(text));
+      final table = lines.where((line) => line.table != null).toList();
+      expect(table, hasLength(7));
+      expect(
+        table.where((line) => line.table!.edge == MdTableEdge.rule),
+        hasLength(1),
+        reason: "the header's alone",
+      );
+    });
+
+    test("a wrapped header draws no rule between the body's rows", () {
+      final lines = linesOf(
+        layout(
+          '| Очень длинная шапка колонки | b |\n|---|---|\n'
+          '| x | y |\n| z | w |',
+          columns: 16,
+        ),
+      );
+      expect(
+        lines.where((line) => line.table?.edge == MdTableEdge.header).length,
+        greaterThan(1),
+        reason: 'the header wraps',
+      );
+      expect(
+        lines.where((line) => line.table?.edge == MdTableEdge.rule),
+        hasLength(1),
+      );
+    });
+
+    test('a table scrolled sideways wraps nothing and draws no rule', () {
+      final doc = layout(
+        '| a | b | c |\n|---|---|---|\n| long long long | x | y |\n'
+        '| z | w | v |',
+        columns: 10,
+      );
+      expect(doc.sideways(0), isTrue);
+      final lines = linesOf(doc);
+      expect(
+        lines.where((line) => line.table?.edge == MdTableEdge.rule),
+        hasLength(1),
+      );
+      expect(
+        lines.where((line) => line.table?.edge == MdTableEdge.body),
+        hasLength(2),
+      );
+    });
+  });
+
   test('a table too wide for its columns scrolls sideways', () {
     final doc = layout('| a | b | c |\n|---|---|---|', columns: 10);
     expect(doc.sideways(0), isTrue);

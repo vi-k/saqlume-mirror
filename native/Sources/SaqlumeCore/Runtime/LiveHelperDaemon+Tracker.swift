@@ -53,6 +53,10 @@ struct TrackerState {
     /// How the stage figures read an archived file, `TrackerHistory.shown`
     /// when nil; a test counts the readings with it.
     var archivedShow: (@Sendable (_ root: String, _ revision: String, _ path: String) -> TrackerHistory.Shown)?
+    /// Called each time the analytics sort an epic's words out by task
+    /// (`epicWords`), archived or live; a test counts the sortings with it
+    /// (task 298).
+    var epicSorted: (@Sendable () -> Void)?
     /// Set when the helper stops: no desk is made after it.
     var stopped = false
     /// The projects whose archive rows without a cycle are being filled
@@ -1301,6 +1305,11 @@ extension LiveHelperDaemon {
     /// Sets [TrackerState.archivedShow]; for tests.
     func setArchivedShow(_ show: (@Sendable (String, String, String) -> TrackerHistory.Shown)?) {
         trackerState.archivedShow = show
+    }
+
+    /// Sets [TrackerState.epicSorted]; for tests.
+    func setEpicSorted(_ sorted: (@Sendable () -> Void)?) {
+        trackerState.epicSorted = sorted
     }
 
     /// Sets [TrackerState.afterRegistryReplace]; for tests.

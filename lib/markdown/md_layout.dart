@@ -21,7 +21,8 @@ final class MdTableLine {
 
   final MdTableEdge edge;
 
-  /// 0 the header (its rule too), rows from 1; -1 a frame.
+  /// 0 the header, rows from 1; -1 a frame; a rule the row over it, 0 the
+  /// header's.
   final int row;
   final List<MdTableColumn> columns;
 }
@@ -843,6 +844,9 @@ final class MdLayout {
     row(0);
     lines.add(frame(MdTableEdge.rule, 0, '├', '┼', '┤'));
     for (var r = 1; r < shape.cells.length; r++) {
+      if (r > 1 && shape.ruled) {
+        lines.add(frame(MdTableEdge.rule, r - 1, '├', '┼', '┤'));
+      }
       row(r);
     }
     lines.add(frame(MdTableEdge.bottom, -1, '└', '┴', '┘'));
@@ -1256,18 +1260,29 @@ final class _TableShape {
       }
     }
     var lines = 3;
-    for (final row in cells) {
+    var wraps = false;
+    for (final (r, row) in cells.indexed) {
       var height = 1;
       for (var c = 0; c < widths.length; c++) {
         height = math.max(height, _wrap(row[c], widths[c], words: true));
       }
       lines += height;
+      if (r > 0 && height > 1) wraps = true;
     }
+    ruled = wraps;
+    if (ruled) lines += math.max(0, cells.length - 2);
     lineCount = lines;
   }
 
   final List<List<_Flow>> cells;
   late final bool sideways;
+
+  /// Whether a rule stands between its body rows: one of them wraps, and
+  /// rows of several lines ran together with no line between them. A table
+  /// of a line a row keeps its height: «наш вариант компактнее,
+  /// консольный вариант читабельней. как сохранить преимущества обоих?»
+  /// (the owner's task 91, variant Б chosen 2026-12-14).
+  late final bool ruled;
   late final List<int> widths;
   late final int lineCount;
 }

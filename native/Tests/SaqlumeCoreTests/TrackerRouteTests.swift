@@ -6814,9 +6814,11 @@ final class TrackerRouteTests: XCTestCase {
     }
 
     /// Codex review of task 165, round 4, finding 1: an asking with the
-    /// archive read sorts no epic's words out again for every task: three
-    /// hundred tasks of one epic with three hundred words answer at once.
-    func testAWarmAskingOfAManyTaskEpicIsQuick() async throws {
+    /// archive read sorts no epic's words out again for every task. The
+    /// sortings are counted, not timed: a clock read under the load of a
+    /// full check went past any bound that still caught the fault (task
+    /// 298).
+    func testAWarmAskingOfAManyTaskEpicSortsNoWordsOut() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
         let (fixture, running) = try await Self.start(agentCwd: project)
@@ -6840,14 +6842,17 @@ final class TrackerRouteTests: XCTestCase {
         await running.daemon.setArchivedShow { root, revision, path in
             path.hasSuffix("/epic.md") ? .file(epic) : Self.epicWordsShow(root, revision, path)
         }
+        let sortings = Reads()
+        await running.daemon.setEpicSorted { sortings.add("epic") }
         let daemon = running.daemon
         let request = try Self.analytics(project)
-        _ = try await daemon.handle(request, context: Self.windowCaller)
+        let cold = try await daemon.handle(request, context: Self.windowCaller)
+        XCTAssertEqual(cold.payload["tasks"], .number(Double(tasks)))
+        XCTAssertEqual(sortings.paths.count, 1, "the epic's snapshot, sorted out once")
 
-        let began = Date()
         let warm = try await daemon.handle(request, context: Self.windowCaller)
         XCTAssertEqual(warm.payload["tasks"], .number(Double(tasks)))
-        XCTAssertLessThan(Date().timeIntervalSince(began), 3, "a warm asking")
+        XCTAssertEqual(sortings.paths.count, 1, "a warm asking sorts no words out")
         await running.runtime.shutdown()
     }
 

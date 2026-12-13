@@ -80,6 +80,12 @@ extension LiveHelperDaemon {
             } else {
                 { TrackerHistory.shownAll($0, revision: $1, paths: $2) }
             }
+        // An epic's words sorted out by task, counted for a test (task 298).
+        let sorted = trackerState.epicSorted
+        let sortWords: @Sendable (TrackerDocument) -> [Int: [TrackerEntry]] = { doc in
+            sorted?()
+            return Self.epicWords(doc)
+        }
         // The project's reading of a key: another project's may miss what
         // this one has (codex review of task 165, finding 3).
         func place(_ key: String) -> String { root + "\n" + key }
@@ -130,7 +136,7 @@ extension LiveHelperDaemon {
                                 let doc = TrackerFormat.parse(String(decoding: data, as: UTF8.self))
                                 read[key] = .feed(
                                     row.kind == .epic
-                                        ? .epic(words: Self.epicWords(doc), offers: Self.offerNotes(doc))
+                                        ? .epic(words: sortWords(doc), offers: Self.offerNotes(doc))
                                         : .task(
                                             entries: Self.ownEntries(of: row.number, feed: doc), type: doc.taskType))
                             case .missing: read[key] = .missing
@@ -174,7 +180,7 @@ extension LiveHelperDaemon {
             return { number in
                 guard let number else { return (true, [:]) }
                 if let epic = liveEpics[number] {
-                    let words = known[number] ?? Self.liveFeed(of: epic, in: index).map(Self.epicWords)
+                    let words = known[number] ?? Self.liveFeed(of: epic, in: index).map(sortWords)
                     known[number] = .some(words)
                     return (words != nil, words ?? [:])
                 }

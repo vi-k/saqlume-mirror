@@ -3422,8 +3422,8 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 
   /// Whether the drawn column [x] of [table]'s line is in a chosen cell or
   /// on a frame of it: the bars beside it, and a line across only where
-  /// cells are chosen over and under it — the rule under the header with
-  /// the header's cell and the first row's, the top and the bottom with the
+  /// cells are chosen over and under it — a rule with the cell of the row
+  /// over it and of the row under it, the top and the bottom with the
   /// whole column of [rows] body rows. TODO.md, the owner's, 2026-11-11:
   /// «сделай, чтобы при выделении таблиц линии тоже выделялись», then «при
   /// выделении строки и ячейки не выделяй верхнюю и нижнюю рамки», «только
@@ -3437,7 +3437,8 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       if (x > span.end) continue;
       final lit = switch (table.edge) {
         MdTableEdge.header || MdTableEdge.body => chosen(table.row, column),
-        MdTableEdge.rule => chosen(0, column) && chosen(1, column),
+        MdTableEdge.rule =>
+          chosen(table.row, column) && chosen(table.row + 1, column),
         MdTableEdge.top || MdTableEdge.bottom => [
           for (var row = 0; row <= rows; row++) row,
         ].every((row) => chosen(row, column)),
@@ -3812,7 +3813,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           : layout.doc.nodes[line.node].table?.rows.length ?? 0;
       final after = selection == null || selection.isEmpty
           ? null
-          : mdSourcesAfter(line);
+          : mdSourcesAfter(layout, i);
       // What the view draws around a line's characters takes no selection.
       final own = mdOwnUnits(line);
       // Code is selected without the indent its lines have in common, a

@@ -15,6 +15,7 @@ import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/markdown/md_grid_selection.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk, MdRange;
+import 'package:saqlume/markdown/md_layout.dart' show MdTableEdge;
 
 import 'md_grid_helpers.dart';
 
@@ -1410,6 +1411,81 @@ void main() {
         for (final line in [top, header, rule, body1, body2, bottom])
           line: columns(12, 20),
       }, reason: 'a column: its lines across too');
+    }, variant: macOS);
+
+    // The owner's task 91: a table with a wrapped row draws a rule between
+    // its body rows. The rule is a line across as the header's is: a press
+    // on it takes its column, and it is lit with the cells over and under
+    // it.
+    testWidgets('a rule between wrapped rows takes its column and is lit '
+        'with it', (tester) async {
+      await show(
+        tester,
+        '| a | b |\n|---|---|\n| x | y |\n'
+        '| z | one two three four five six seven eight nine ten |\n'
+        '| w | v |',
+        size: const Size(200, 400),
+      );
+      final render = mdGridUnder(tester, grid);
+      final layout = render.mdLayout!;
+      final cell = render.cellSize;
+      final lines = [for (var i = 0; i < layout.lineCount; i++) i];
+      final inner = lines.firstWhere((i) {
+        final table = layout.line(i).table;
+        return table?.edge == MdTableEdge.rule && table!.row == 1;
+      });
+      final span = layout.line(inner).table!.columns[1];
+
+      Set<int> litOn(int line) {
+        final painted = <int>{};
+        expect(
+          render,
+          paints..everything((method, arguments) {
+            if (method != #drawRect) return true;
+            final rect = arguments.first! as Rect;
+            if ((rect.top / cell.height).round() != line) return true;
+            final from = ((rect.left - RenderMdGrid.inset) / cell.width)
+                .round();
+            final to = ((rect.right - RenderMdGrid.inset) / cell.width).round();
+            painted.addAll([for (var x = from; x < to; x++) x]);
+            return true;
+          }),
+        );
+        return painted;
+      }
+
+      await press(tester, at(tester, inner, span.textStart + 0.5));
+      expect(cells(tester), {
+        for (final row in [0, 1, 2, 3]) (row: row, column: 1),
+      }, reason: 'a line across takes its column');
+      expect(litOn(inner), {
+        for (var x = span.start; x <= span.end; x++) x,
+      }, reason: 'lit with the cells over and under it');
+
+      final body = lines.firstWhere(
+        (i) => layout.line(i).table?.edge == MdTableEdge.body,
+      );
+      await press(tester, at(tester, body, span.end - 0.5));
+      expect(cells(tester), {(row: 1, column: 1)});
+      expect(litOn(inner), isEmpty, reason: 'no cell under it chosen');
+
+      // Rows 2 and 3 chosen: the rule between them is lit, the one over
+      // them not — not the header's and the first row's cells.
+      int bodyOf(int row) => lines.firstWhere((i) {
+        final table = layout.line(i).table;
+        return table?.edge == MdTableEdge.body && table!.row == row;
+      });
+      final between = lines.firstWhere((i) {
+        final table = layout.line(i).table;
+        return table?.edge == MdTableEdge.rule && table!.row == 2;
+      });
+      await press(tester, at(tester, bodyOf(2), span.end - 0.5));
+      await press(tester, at(tester, bodyOf(3), span.end - 0.5), command: true);
+      expect(cells(tester), {(row: 2, column: 1), (row: 3, column: 1)});
+      expect(litOn(between), {
+        for (var x = span.start; x <= span.end; x++) x,
+      }, reason: 'the cells over and under it chosen');
+      expect(litOn(inner), isEmpty, reason: 'only the one under it chosen');
     }, variant: macOS);
 
     // The owner's words of 2026-11-11: «двойное нажатие в ячейке на самом
