@@ -93,9 +93,14 @@ final class ConsentPanelTests: XCTestCase {
     }
   }
 
-  /// The run loop's turns until [condition] holds, two seconds at most.
+  /// The run loop's turns until [condition] holds, twenty seconds at most.
+  /// It returns as soon as the condition holds, so the limit costs a passing
+  /// case nothing. A loaded machine answers late: with `xcodebuild` running
+  /// cases in several processes at once, the window server's word on a
+  /// window's sight took longer than the two seconds this limit once was,
+  /// and a case that takes 0.38 s on its own failed (task 294).
   private func waitUntil(_ condition: () -> Bool) {
-    let deadline = Date().addingTimeInterval(2)
+    let deadline = Date().addingTimeInterval(20)
     while !condition(), Date() < deadline {
       RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
     }

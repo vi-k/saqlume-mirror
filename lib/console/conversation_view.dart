@@ -155,7 +155,7 @@ class ConversationView extends StatefulWidget {
   final PickerKeys? pickerKeys;
 
   /// The tasks of the tracker of the session's project: a task's number
-  /// the agent wrote, `#12`, stands as a link to its tab, ⌘-clicked, the
+  /// the agent or the owner wrote, `#12`, stands as a link to its tab, ⌘-clicked, the
   /// number alone, read by the page's own Markdown ([MdNumberLinks]).
   /// None, and `#12` stays as it is.
   final ConversationTasks? trackerTasks;
@@ -653,10 +653,11 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// Which `#N` of [page] its Markdown makes a link, while the tracker is
   /// read: a number the tracker knows, to its task's tab, in the agent's
-  /// words, its tasks and its steps ([conversationPage]'s `numbered`), not
-  /// in the owner's prompts: `[Image #1]`, `!echo '#12'` (codex's review of
-  /// task 159, finding 1). Its key is the tracker's, its numbers' and the
-  /// page's: the same answer for the same key.
+  /// words, its tasks and its steps, and in the owner's prompts but for
+  /// a command and a picture's mark, `!echo '#12'`, `[Image #1]`
+  /// ([conversationPage]'s `numbered`, the owner's task 295). Its key is
+  /// the tracker's, its numbers' and the page's: the same answer for the
+  /// same key.
   MdNumberLinks? _numbersOf(String page) => switch (widget.trackerTasks) {
     final tasks? => switch (tasks.revision) {
       final known? => MdNumberLinks(
@@ -3193,11 +3194,33 @@ class ConversationToEnd extends StatelessWidget {
               )
             : pickerLines(
                 unmarkQuestions(
-                  conversationLinesBroken(pickerColons(entry.text)),
+                  // A fence left open closed, as an answer's is: else the
+                  // page read all under it as code, the agent's answers and
+                  // the owner's next prompts (the review of task 295).
+                  conversationLinesBroken(
+                    pickerColons(conversationFenceClosed(entry.text)),
+                  ),
                 ),
                 lineBreak: '  \n',
               );
         text.write(said.text);
+        // A task's number links in the owner's words too: «номер задачи
+        // в промпте в Беседе должен открывать задачу по Cmd-click как
+        // в ленте Беседы» (the owner's task 295). Not in a command, which
+        // is as typed, nor in a mark Claude Code puts for a picture or a
+        // paste, `[Image #1]` (codex's review of task 159, finding 1).
+        if (!command && numbered != null) {
+          var from = 0;
+          for (final mark in _pastedMark.allMatches(said.text)) {
+            if (mark.start > from) {
+              numbered.add((start + from, start + mark.start));
+            }
+            from = mark.end;
+          }
+          if (said.text.length > from) {
+            numbered.add((start + from, start + said.text.length));
+          }
+        }
         // On the summary's ground ([conversationPageInks]): «промптам
         // добавь фон как у сводки» (the owner, 2026-11-29), where the ways
         // to go on, in the same colour, were taken for prompts. On no
@@ -3271,12 +3294,11 @@ class ConversationToEnd extends StatelessWidget {
         final said = asked
             ? _questionNamesMarked(ways ? entry.text : _withoutWays(entry.text))
             : entry.text;
-        final open = _fence.allMatches(said).length.isOdd;
         // A question's short name in the questions' colour, not bold
         // ([MdInk.question]): «сами названия вопросов, которые сейчас
         // жирным. жирный можно будет тогда убрать» (the owner's task 100,
         // 2026-12-04).
-        final broken = conversationLinesBroken(open ? '$said\n```' : said);
+        final broken = conversationLinesBroken(conversationFenceClosed(said));
         final named = asked
             ? unmarkQuestions(broken)
             : (text: broken, questions: const <({int start, int end})>[]);
@@ -3324,9 +3346,9 @@ class ConversationToEnd extends StatelessWidget {
       // owner's task 196, 2026-12-08). The console's family may lack it, as
       // Menlo does; the fallback's monospace one (Monaco's) fills its cell.
       case ConversationEntryKind.failure:
-        final said = entry.text;
-        final open = _fence.allMatches(said).length.isOdd;
-        text.write(conversationLinesBroken(open ? '$said\n```' : said));
+        text.write(
+          conversationLinesBroken(conversationFenceClosed(entry.text)),
+        );
         frames.add(
           MdFrame(
             start: start,
@@ -3509,8 +3531,8 @@ class ConversationToEnd extends StatelessWidget {
           ),
         );
     }
-    // A task's number links in the agent's words, its tasks and steps:
-    // the owner's are as written.
+    // A task's number links in the agent's words, its tasks and steps; in
+    // the owner's prompts, where they are written above.
     if (entry.kind
         case ConversationEntryKind.answer ||
             ConversationEntryKind.question ||
@@ -4321,8 +4343,40 @@ String conversationLinesBroken(String text) {
   return lines.join('\n');
 }
 
+/// A mark Claude Code puts in a prompt for a picture or a paste, its number
+/// its own: `[Image #1]`, `[Pasted text #2 +12 lines]`.
+final _pastedMark = RegExp(r'\[(?:Image|Pasted text) #\d+[^\]\n]*\]');
+
 /// A line that opens or closes a fence.
 final _fence = RegExp(r'^ {0,3}(```|~~~)', multiLine: true);
+
+/// [text] with a fence it leaves open closed by a line of its own marks, so
+/// that the page's Markdown, which reads the entries as one text
+/// ([readMarkdown]), takes the entries after it for words, not code. A fence
+/// closes as [readMarkdown] closes it: the same mark, at least as many, and
+/// nothing after them; `~~~` is closed by `~~~`, not by three backquotes.
+String conversationFenceClosed(String text) {
+  ({String mark, int length})? open;
+  for (final line in text.split('\n')) {
+    final fence = _fenceLine.firstMatch(line);
+    if (fence == null) continue;
+    final marks = fence[1]!;
+    if (open == null) {
+      open = (mark: marks[0], length: marks.length);
+    } else if (marks[0] == open.mark &&
+        marks.length >= open.length &&
+        fence[2]!.trim().isEmpty) {
+      open = null;
+    }
+  }
+  return switch (open) {
+    final open? => '$text\n${open.mark * open.length}',
+    null => text,
+  };
+}
+
+/// A line of a fence as [readMarkdown] reads one: its marks, then the rest.
+final _fenceLine = RegExp(r'^\s*(`{3,}|~{3,})(.*)$');
 
 /// [command], one the owner ran in the session's console with `!`, as
 /// markdown that shows it as typed: its marks escaped, each line a line, the

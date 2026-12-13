@@ -27,7 +27,7 @@ import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart'
-    show MdDoc, MdFrame, MdGround, MdLook;
+    show MdDoc, MdFrame, MdGround, MdLook, MdNodeKind, MdNumberLinks;
 import 'package:saqlume/markdown/md_find_bar.dart' show MdFindBar;
 import 'package:saqlume/markdown/md_glyphs.dart' show MdGlyphs, MdPaint;
 import 'package:saqlume/markdown/md_grid_view.dart';
@@ -1250,21 +1250,28 @@ void main() {
     });
   });
 
-  // Not in the owner's words: «[Image #1]» is a picture's mark, a command
-  // is as typed (codex's review of task 159, finding 1).
-  testWidgets("a task's number links in the agent's words only", (
+  // In the owner's words too, as in the agent's: «номер задачи в промпте
+  // в Беседе должен открывать задачу по Cmd-click как в ленте Беседы» (the
+  // owner's task 295). Not in a picture's mark, «[Image #1]», nor in
+  // a command, which is as typed (codex's review of task 159, finding 1).
+  testWidgets("a task's number links in the owner's words and the agent's", (
     tester,
   ) async {
     final said = [
       ConversationEntry(
         kind: ConversationEntryKind.prompt,
-        text: "вижу [Image #3], !echo '#3'",
+        text: 'вижу [Image #3] и [Pasted text #3 +5 lines], возьми #3',
         at: DateTime.utc(2026, 11, 12, 10),
+      ),
+      ConversationEntry(
+        kind: ConversationEntryKind.prompt,
+        text: "!echo '#3'",
+        at: DateTime.utc(2026, 11, 12, 10, 1),
       ),
       ConversationEntry(
         kind: ConversationEntryKind.answer,
         text: 'see #3',
-        at: DateTime.utc(2026, 11, 12, 10, 1),
+        at: DateTime.utc(2026, 11, 12, 10, 2),
       ),
     ];
     final tasks = _Tasks({3: 'Heading'});
@@ -1275,22 +1282,114 @@ void main() {
       frames: grid.frames,
       numbers: grid.numbers,
     );
-    expect(
-      [
-        for (var node = 0; node < doc.nodes.length; node++)
-          for (final run in mdRuns(doc, node))
-            if (run.target case final target?) '${run.text} $target',
-      ],
-      ['#3 saqlume-task:3'],
-    );
+    final links = [
+      for (var node = 0; node < doc.nodes.length; node++)
+        for (final run in mdRuns(doc, node))
+          if (run.target case final target?)
+            (doc.nodes[node].start, '${run.text} $target'),
+    ];
+    expect(links.map((link) => link.$2), [
+      '#3 saqlume-task:3',
+      '#3 saqlume-task:3',
+    ]);
+    expect(grid.text.substring(links.first.$1), startsWith('вижу [Image #3]'));
     final numbered = <(int, int)>[];
     final page = conversationPage(said, time: (_) => '', numbered: numbered);
-    expect(numbered, hasLength(1));
-    expect(
-      page.text.substring(numbered.single.$1, numbered.single.$2),
-      contains('see #3'),
-    );
+    final words = [
+      for (final (start, end) in numbered) page.text.substring(start, end),
+    ];
+    expect(words, ['вижу ', ' и ', ', возьми #3', 'see #3']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // «номер задачи в промпте в Беседе должен открывать задачу по Cmd-click
+  // как в ленте Беседы» (the owner's task 295).
+  testWidgets("a ⌘-click on a task's number in the owner's prompt opens it", (
+    tester,
+  ) async {
+    final said = [
+      ConversationEntry(
+        kind: ConversationEntryKind.prompt,
+        text: 'take #3',
+        at: DateTime.utc(2026, 11, 12, 10),
+      ),
+    ];
+    final tasks = _Tasks({3: 'Heading'});
+    await show(tester, said: said, of: ofTasks, trackerTasks: tasks);
+    final view = tester.state<MdGridViewState>(find.byType(MdGridView));
+    final grid = tester.getRect(find.byType(MdGridView));
+    final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+    final page = conversationPage(said, time: (_) => '');
+    final words = view.linesBetween(page.frames[0].start, null)!;
+    // On «#3», after «take ».
+    final at = Offset(
+      grid.left + (MdFrame.lead + 6.5) * cell.width,
+      grid.top + words.top + cell.height / 2,
+    );
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tasks.opened, isEmpty);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tasks.opened, [3]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // A fence the owner or the agent left open is closed with its own entry:
+  // the page reads its entries as one Markdown text, and all under it was
+  // code, its words plain and its numbers no links (the review of task
+  // 295). `~~~` is closed by `~~~`, not by three backquotes.
+  for (final (kind, opens) in [
+    (ConversationEntryKind.prompt, '~~~sh'),
+    (ConversationEntryKind.prompt, '```sh'),
+    (ConversationEntryKind.answer, '~~~sh'),
+    (ConversationEntryKind.failure, '~~~sh'),
+  ]) {
+    test('a fence left open in ${kind.name} «$opens» ends with its entry', () {
+      final said = [
+        ConversationEntry(
+          kind: kind,
+          text: '$opens\necho hi',
+          at: DateTime.utc(2026, 11, 12, 10),
+        ),
+        ConversationEntry(
+          kind: ConversationEntryKind.answer,
+          text: 'see **#5**',
+          at: DateTime.utc(2026, 11, 12, 10, 1),
+        ),
+        ConversationEntry(
+          kind: ConversationEntryKind.prompt,
+          text: 'возьми #5',
+          at: DateTime.utc(2026, 11, 12, 10, 2),
+        ),
+      ];
+      final numbered = <(int, int)>[];
+      final page = conversationPage(said, time: (_) => '', numbered: numbered);
+      bool numberedAt(int source) =>
+          numbered.any((range) => range.$1 <= source && source < range.$2);
+      final doc = MdDoc.parse(
+        page.text,
+        frames: page.frames,
+        numbers: MdNumberLinks(
+          (number) => 'saqlume-task:$number',
+          at: numberedAt,
+          key: page.text,
+        ),
+      );
+      expect(
+        [for (final node in doc.nodes) node.kind],
+        [MdNodeKind.code, MdNodeKind.paragraph, MdNodeKind.paragraph],
+      );
+      expect(
+        [
+          for (var node = 1; node < doc.nodes.length; node++)
+            for (final run in mdRuns(doc, node))
+              if (run.target case final target?) '${run.text} $target',
+        ],
+        ['#5 saqlume-task:5', '#5 saqlume-task:5'],
+      );
+    });
+  }
 
   testWidgets("without a tracker a task's number stays as it is", (
     tester,
