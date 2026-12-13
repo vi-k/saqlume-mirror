@@ -55,9 +55,13 @@ extension LiveHelperDaemon {
         let held = try await heldElsewhere(number, by: agent, place: place)
         let workflow = trackerWorkflow(project: place.index.project)
         // A deferred task goes back into the plan on the owner's order to
-        // the session, heard in its console or in the feeds (task 187).
+        // the session, typed into its console (task 187).
+        // open with a quote is always that: once back, a repeat is refused,
+        // not taken for a letting go (the codex review of task 187).
         var undefer = false
-        if status == .open, case .task = target, place.index.item(number)?.status == .deferred { undefer = true }
+        if status == .open, case .task = target, quote != nil || place.index.item(number)?.status == .deferred {
+            undefer = true
+        }
         // The holder read is the one the desk lets go: another one written
         // meanwhile is `taken` there.
         let written = try await agentWrite(
@@ -117,6 +121,14 @@ extension LiveHelperDaemon {
                         written.item, stage: written.item.isEpic ? written.item.atGate : written.item.stage,
                         workflow: workflow, language: language))
             }
+        }
+        // A release at its gate passes only on the owner's Accept in
+        // the window, where they see its composition (the owner's word
+        // 2026-12-10, «выпуск оставь на кнопке»): the lead tells them so,
+        // for no words of theirs count there (the owner's word 2026-12-13,
+        // after release 7 of hisbible waited on their words twice).
+        if status == .review, written.item.isRelease, written.item.atGate != nil {
+            payload["accept_with"] = .string(Self.releaseAcceptWith(trackerLanguage()()))
         }
         // Set to wait: on what, as the desk took the list (task 135).
         if written.item.status == .waiting {
@@ -1020,6 +1032,21 @@ extension LiveHelperDaemon {
                 }
             }
         }
+    }
+}
+
+extension LiveHelperDaemon {
+    /// What set_task review on a release at its gate answers in
+    /// `accept_with`: how the owner accepts it, the press named as the
+    /// window in [language] labels it (`trackerStageAccept`).
+    static func releaseAcceptWith(_ language: AppLanguage.Resolved) -> String {
+        let press = switch language {
+        case .en: "Accept"
+        case .ru: "Принять"
+        }
+        return "The owner accepts the release's gate with «\(press)» on its card in the window; no "
+            + "words of theirs, in a feed or in your console, pass it. Tell them to press it, with no "
+            + "phrase to say."
     }
 }
 

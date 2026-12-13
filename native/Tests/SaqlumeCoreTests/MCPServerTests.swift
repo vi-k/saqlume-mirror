@@ -1012,13 +1012,20 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(description.contains("tracker_no_accept"), description)
         XCTAssertTrue(description.contains("accept_word"), description)
         // An epic's gate goes on on the owner's words too (task 213).
-        XCTAssertTrue(description.contains("on a gate before the last stage, their last words"), description)
+        XCTAssertTrue(description.contains("on a task's or an epic's gate before the last stage, their last words"), description)
+        // A release's gate takes the press alone (the owner's word 2026-12-13).
+        XCTAssertTrue(description.contains("a release's gate takes only that press, never words"), description)
         // Both rules of whom words naming none go to (the review of task
         // 213, Minor-2): the console's and a comment's in the epic's feed.
         XCTAssertTrue(description.contains("to an epic at a gate before its last stage"), description)
         XCTAssertTrue(description.contains("in a comment in the epic's feed, any task of it"), description)
         let lead = SaqlumeTools.leadInstructions
         XCTAssertTrue(lead.contains("their words in the epic's feed"), lead)
+        // A release passes its gate on the press alone, and the lead says so
+        // (the owner's word 2026-12-13).
+        let releaseLead = SaqlumeTools.releaseLeadInstructions
+        XCTAssertTrue(releaseLead.contains("with the press on its card in the window, never with words"), releaseLead)
+        XCTAssertTrue(releaseLead.contains("accept_with"), releaseLead)
         XCTAssertTrue(lead.contains("in a comment on the epic, any task of it"), lead)
     }
 
@@ -1036,6 +1043,7 @@ final class MCPServerTests: XCTestCase {
         let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
         let description = try XCTUnwrap(tool["description"] as? String)
         XCTAssertFalse(description.contains("on an epic only open"), description)
+        XCTAssertTrue(description.contains("review on a release at its gate answers accept_with"), description)
         XCTAssertTrue(description.contains("review on an epic"), description)
         XCTAssertTrue(description.contains("gate"), description)
         // Words naming none: the console's rule and a comment's in the

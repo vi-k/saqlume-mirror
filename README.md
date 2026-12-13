@@ -415,7 +415,8 @@ another. Mark it `except: bug` to leave the stage out of bugs (or `feature`,
 `debt`), and write a `### Bug {type: bug}` heading under it for text that only
 bugs get. Mark a gate `accept:` with its name as the words that accept it say
 it: `## Ручная проверка {id: manual, gate, accept: ручную проверку}` gives
-«ручную проверку принимаю». The quiet line and the sessions name the gate so,
+«ручную проверку принимаю» (a release's gates take only the **Accept** press,
+never words). The quiet line and the sessions name the gate so,
 and your words may use either this form or the name; in an addition the mark
 works without `replace` too. In an addition, name a stage by its `id`, as the
 starting file does: the workflow beneath may be in the other language, and a

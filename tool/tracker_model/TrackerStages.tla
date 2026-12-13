@@ -919,8 +919,8 @@ Undefer(t) ==
     /\ UNCHANGED <<named, wordNamed, backWord, saidBack>>
 
 (* The owner tells session s to put deferred task t back into the plan:    *)
-(* a line of theirs naming it, in its console or in a feed of what it      *)
-(* holds or leads (task 187). Said to s, it is not another session's.       *)
+(* a plain order of theirs naming it, typed into its console (task 187).   *)
+(* Said to s, it is not another session's.                                 *)
 SayBack(t, s) ==
     /\ status[t] = "deferred"
     /\ s \notin saidBack[t]

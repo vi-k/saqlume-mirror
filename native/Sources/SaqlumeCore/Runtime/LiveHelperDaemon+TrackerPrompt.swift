@@ -35,13 +35,14 @@ extension LiveHelperDaemon {
     /// running process holds under the same id — a conversation `/resume`d
     /// there — gets none of the words (`heldBy`, task 179).
     func putOwnersWordsIntoTheFeeds(
-        _ prompt: String, vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil
+        _ prompt: String, vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil,
+        at moment: Date? = nil
     ) async {
         guard let words = Self.ownersWordsForTheFeed(prompt) else { return }
         // The session's own thread, not its root: a Codex subagent's thread
         // is told its task by the lead, and those are not the owner's words.
         let holder = "\(vendor.rawValue) \(sessionID)"
-        rememberOwnersPrompt(words, to: holder, process: process)
+        rememberOwnersPrompt(words, to: holder, process: process, at: moment)
         let registry = sessionRegistry
         let mine = Self.holds(holder, process: process) { registry.running($0) }
         var held: [(desk: TrackerDesk, number: Int)] = []
@@ -92,13 +93,20 @@ extension LiveHelperDaemon {
     ///
     /// Kept by [process] too, when known: another process under the same id
     /// quotes none of them (task 179).
-    func rememberOwnersPrompt(_ words: String, to holder: String, process: ProcessIdentity? = nil) {
+    ///
+    /// [moment] is when the hook fired, not later than now: a hook that
+    /// reaches the helper late keeps the moment the owner said the words
+    /// (task 187).
+    func rememberOwnersPrompt(
+        _ words: String, to holder: String, process: ProcessIdentity? = nil, at moment: Date? = nil
+    ) {
         let key = Self.promptsKey(holder, process)
         if trackerState.ownersPrompts[key] == nil, trackerState.ownersPrompts.count >= Self.sessionProjectsKept {
             trackerState.ownersPrompts.removeAll()
         }
         var kept = trackerState.ownersPrompts[key] ?? []
-        kept.append(TrackerHeardWords(words: words, at: dependencies.clock()))
+        let now = dependencies.clock()
+        kept.append(TrackerHeardWords(words: words, at: min(moment ?? now, now)))
         trackerState.ownersPrompts[key] = Array(kept.suffix(Self.ownersPromptsKept))
     }
 

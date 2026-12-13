@@ -2037,6 +2037,38 @@ void main() {
     // The owner's question of 2026-11-11, «в файлах документации файлы
     // часто записаны без пути. мы может искать такие файлы в проекте
     // и предлагать открыть их?», and «надо и там, и там».
+    // The owner, 2026-12-13, of a path in a session's Conversation: «меню
+    // есть, жму «Показать в Finder» — ничего».
+    testWidgets("a file's menu item does what it says when pressed", (
+      tester,
+    ) async {
+      File('$dir/docs/b.md').createSync(recursive: true);
+      final selected = <String>[];
+      fileLinks = ConsoleLinks(
+        opener: _Opener(opened, selected),
+        home: dir,
+        hostNames: const {},
+        note: (_) {},
+        beep: () {},
+      );
+      await showFile(tester, 'see docs/b.md here\n');
+
+      await tester.tapAt(
+        at(tester, 0, 7.5),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryButton,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text('Show in Finder'),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+
+      expect(selected, ['$dir/docs/b.md']);
+      expect(find.text('Show in Finder'), findsNothing, reason: 'closed');
+    }, variant: macOS);
+
     testWidgets('a name without its folders is looked for in the project', (
       tester,
     ) async {
@@ -2840,9 +2872,10 @@ void main() {
 }
 
 final class _Opener implements LinkOpener {
-  _Opener([this.opened]);
+  _Opener([this.opened, this.selected]);
 
   final List<Uri>? opened;
+  final List<String>? selected;
 
   @override
   Future<bool> open(Uri target) async {
@@ -2851,7 +2884,10 @@ final class _Opener implements LinkOpener {
   }
 
   @override
-  Future<bool> select(String path) async => true;
+  Future<bool> select(String path) async {
+    selected?.add(path);
+    return true;
+  }
 }
 
 final class _Editor implements ConsoleFileEditor {

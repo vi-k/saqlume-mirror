@@ -680,6 +680,26 @@ enum TrackerFormat {
         return formatter.string(from: date)
     }
 
+    /// [date] to the millisecond, for the header's moments a session's
+    /// words are read against: `deferred_at` (task 187).
+    static func preciseStamp(_ date: Date, zone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = zone
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSxxx"
+        return formatter.string(from: date)
+    }
+
+    /// The moment a [preciseStamp] names, nil for another text.
+    static func preciseDate(_ text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSxxx"
+        return formatter.date(from: text.trimmingCharacters(in: .whitespaces))
+    }
+
     /// The moment an entry's [entryTime] names, nil for another text.
     static func entryDate(_ text: String) -> Date? {
         let formatter = DateFormatter()

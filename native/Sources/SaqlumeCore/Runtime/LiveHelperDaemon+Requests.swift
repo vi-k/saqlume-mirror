@@ -253,7 +253,8 @@ extension LiveHelperDaemon {
                 // Typed words alone: a picker's answer comes by another hook.
                 if event.event == "UserPromptSubmit", event.subagentID == nil {
                     await putOwnersWordsIntoTheFeeds(
-                        prompt, vendor: event.vendor, sessionID: event.sessionID, process: event.process?.identity)
+                        prompt, vendor: event.vendor, sessionID: event.sessionID, process: event.process?.identity,
+                        at: event.timestamp)
                 }
             } else if event.prompt == nil, let question = event.question {
                 // The picker sent with no answer: its questions alone, for

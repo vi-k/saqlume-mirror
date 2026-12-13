@@ -710,6 +710,32 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
+    // A deferred task goes back on the owner's plain order typed into the
+    // console alone (the owner's choice after the fourth review of task
+    // 187); a copy hears of it by version 26.
+    func testADeferredTaskGoesBackOnAPlainOrderInTheConsole() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 26)
+        for language in AppLanguage.Resolved.allCases {
+            let flat = TrackerWorkflowStandard.text(language).split(whereSeparator: \.isWhitespace)
+                .joined(separator: " ")
+            let phrases: [String] = switch language {
+            case .en: [
+                "or you do on their order typed into your console since it was deferred",
+                "their line of the task's number and words of putting back alone",
+                "for other words ask them to press Into the plan.",
+            ]
+            case .ru: [
+                "или ты по его распоряжению, набранному в твоей консоли после откладывания",
+                "его строкой из одних номеров задач и слов возврата («#178 верни в план»)",
+                "на другие слова попроси его нажать «В план».",
+            ]
+            }
+            for phrase in phrases {
+                XCTAssertTrue(flat.contains(phrase), "\(language): \(phrase)")
+            }
+        }
+    }
+
     // The judge gets the tracker's tasks with the findings, and an offer the
     // tasks its finder found, so a finding a task already covers is named by
     // that task (the owner's word 2026-12-13: of the 19 past findings every
@@ -735,6 +761,29 @@ final class TrackerWorkflowTests: XCTestCase {
             for phrase in phrases {
                 XCTAssertTrue(flat.contains(phrase), "\(language): \(phrase)")
             }
+        }
+    }
+
+    // The release's acceptance says the owner accepts it with the press on
+    // its card, not with words (the owner's word 2026-12-10, «выпуск оставь
+    // на кнопке», and 2026-12-13: release 7 of hisbible waited on their
+    // words twice); a copy hears of it by the version.
+    func testTheReleasesAcceptanceNamesThePress() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 25)
+        let words: [AppLanguage.Resolved: (said: String, old: String)] = [
+            .en: ("The owner accepts it with Accept on the release's card in the window, not with words: tell them so.",
+                  "without the owner's word"),
+            .ru: ("Владелец принимает его кнопкой «Принять» в карточке выпуска в окне, а не словами: скажи ему это.",
+                  "Без слова владельца"),
+        ]
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let release = try XCTUnwrap(workflow.cycles[.release])
+            let acceptance = try XCTUnwrap(release.stages.first { $0.id == "acceptance" }).text
+            let flat = acceptance.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let expected = try XCTUnwrap(words[language])
+            XCTAssertTrue(flat.contains(expected.said), "\(language): \(flat)")
+            XCTAssertFalse(flat.contains(expected.old), "\(language): \(flat)")
         }
     }
 

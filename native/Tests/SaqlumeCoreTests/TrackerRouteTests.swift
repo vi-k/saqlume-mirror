@@ -2778,6 +2778,8 @@ final class TrackerRouteTests: XCTestCase {
             context: Self.sessionCaller)
         let language = await running.daemon.trackerLanguage()()
         XCTAssertEqual(handed.payload["accept_word"], .string(language == .ru ? "#1 план принимаю" : "#1 accept plan"))
+        // Only a release's gate answers the press alone.
+        XCTAssertNil(handed.payload["accept_with"])
         await running.runtime.shutdown()
     }
 
@@ -5475,10 +5477,10 @@ final class TrackerRouteTests: XCTestCase {
         defer { fixture.remove() }
         try await Self.trackerWithATask(project, running)
         await running.daemon.runSamplingCycle()
-        func type(_ words: String) async throws {
+        func type(_ words: String, at moment: Date? = nil) async throws {
             let event = HookEvent(
                 vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
-                cwdBasename: "project", timestamp: Self.now, prompt: words)
+                cwdBasename: "project", timestamp: moment ?? fixture.clock.now(), prompt: words)
             _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
             fixture.clock.advance(by: 60)
         }
@@ -5495,17 +5497,28 @@ final class TrackerRouteTests: XCTestCase {
         try await type("#1 верни в план")
         let desks = await running.daemon.trackerState.desks
         let desk = try XCTUnwrap(desks[project])
+        let typedLate = fixture.clock.now()
+        fixture.clock.advance(by: 1)
         _ = try await desk.apply(.setStatus(number: 1, status: .deferred))
         fixture.clock.advance(by: 60)
 
         let unquoted = await open(nil)
         let before = await open("#1 верни в план")
+        // Typed before the deferral, its hook heard after it: the hook's
+        // moment counts (the codex review of task 187, finding 7).
+        try await type("#1 верни в план, пожалуйста", at: typedLate)
+        let late = await open("#1 верни в план, пожалуйста")
         try await type("#1 верни в план")
         let back = await open("#1 верни в план")
+        // Once back, the same call again is refused and lets go of nothing
+        // (finding 11).
+        let again = await open("#1 верни в план")
 
         XCTAssertEqual(unquoted, "tracker_owner_word")
         XCTAssertEqual(before, "tracker_owner_word", "said before the deferral")
+        XCTAssertEqual(late, "tracker_owner_word", "typed before the deferral")
         XCTAssertNil(back)
+        XCTAssertEqual(again, "tracker_not_deferred")
         let index = await desk.index()
         XCTAssertEqual(index.item(1)?.status, .open)
         let notes = try await desk.task(1).entries.filter { $0.author == "note" }.map(\.text)
@@ -11039,6 +11052,37 @@ extension TrackerRouteTests {
             "since": .number(Double(since)), "composition": .array(composition.map { .number(Double($0)) }),
         ], delivered: nil)
         _ = try await ask(running, .setStage, ["release": .number(3), "stage": .string("publish")])
+    }
+
+    /// set_task review on a release at its gate answers accept_with, how the
+    /// owner accepts it: Accept on its card, no words (the owner's word
+    /// 2026-12-13: release 7 of hisbible waited on their words twice, and
+    /// no phrase came); no accept_word, which no words of theirs would meet.
+    func testAReleaseAtItsGateAnswersTheOwnerAcceptsWithThePress() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.releaseWithTwoTasks(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeRelease, ["release": .number(3)])
+        for key in ["changes", "version", "verify", "build"] {
+            _ = try await Self.ask(running, .setStage, ["release": .number(3), "stage": .string(key)])
+        }
+        _ = try await Self.ask(running, .setStage, [
+            "release": .number(3), "stage": .string("acceptance"), "skip": .string("Nothing to run."),
+        ])
+
+        let handed = try await Self.ask(running, .setTask, ["release": .number(3), "status": .string("review")])
+
+        let language = await running.daemon.trackerLanguage()()
+        XCTAssertEqual(handed.payload["accept_with"], .string(LiveHelperDaemon.releaseAcceptWith(language)))
+        XCTAssertNil(handed.payload["accept_word"])
+        XCTAssertNil(handed.payload["continue_word"])
+        // The press as the window labels it (`trackerStageAccept`).
+        XCTAssertTrue(LiveHelperDaemon.releaseAcceptWith(.en).contains("with «Accept» on its card in the window"))
+        XCTAssertTrue(LiveHelperDaemon.releaseAcceptWith(.ru).contains("with «Принять» on its card in the window"))
+        await running.runtime.shutdown()
     }
 
     /// take_release makes the caller the release's lead, as take_task makes

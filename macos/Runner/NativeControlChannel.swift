@@ -312,9 +312,7 @@ final class NativeControlChannel {
     setTrackerMenu: @escaping (_ title: String?) -> Void = { _ in },
     applyMenuBarWords: @escaping ([String: String]) -> Void = { _ in },
     windowInSight: @escaping () -> Bool = { true },
-    selectInFinder: @escaping (URL) -> Void = {
-      NSWorkspace.shared.activateFileViewerSelecting([$0])
-    }
+    selectInFinder: @escaping (URL) -> Void = NativeControlChannel.selectInFinder
   ) {
     self.helperService = helperService
     self.mainAppService = mainAppService
@@ -1135,8 +1133,8 @@ final class NativeControlChannel {
     case "selectInFinder":
       // «Show in Finder» of a file's menu. `open -R`, run by the window,
       // answered 0 and left the Finder behind it (the owner, 2026-12-13:
-      // «меню есть, жму «Показать в Finder» — ничего»); the workspace brings
-      // the Finder to the front. Only a whole path of something there.
+      // «меню есть, жму «Показать в Finder» — ничего»); [selectInFinder]
+      // hands the Finder the front. Only a whole path of something there.
       guard let path = call.arguments(named: "path") as String?, path.hasPrefix("/") else {
         return result(Self.badArguments)
       }
@@ -1412,6 +1410,23 @@ final class NativeControlChannel {
 
   static func isTerminalName(_ value: String) -> Bool {
     value.count == 7 && value.hasPrefix("ttys") && value.dropFirst(4).allSatisfy(\.isNumber)
+  }
+
+  /// The file at [url] selected in a window of the Finder, and the Finder
+  /// brought to the front. The workspace's call selects it, in a new tab of
+  /// the Finder's window, and leaves the Finder behind the window, as
+  /// `open -R` did: since macOS 14 an application comes forward only when
+  /// the active one hands it over (the owner, 2026-12-13, after the show:
+  /// «всё ещё ничего не происходит», and the Finder's front window held the
+  /// file selected). So the Finder is brought forward as a terminal is.
+  static func selectInFinder(_ url: URL) {
+    NSWorkspace.shared.activateFileViewerSelecting([url])
+    guard
+      let finder = NSRunningApplication.runningApplications(
+        withBundleIdentifier: "com.apple.finder"
+      ).first
+    else { return }
+    Terminals.bringForward(finder)
   }
 
   private static let badArguments = FlutterError(

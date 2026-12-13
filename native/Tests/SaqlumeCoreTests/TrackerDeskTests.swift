@@ -3231,7 +3231,8 @@ final class TrackerDeskTests: XCTestCase {
         let keys = TrackerFormat.parse(read("1-zadacha/task.md")).header.map(\.key)
         XCTAssertEqual(
             keys,
-            ["title", "owner_note", "status", "order", "created", "closed", "type", "workflow", "session", "agent_files"])
+            ["title", "owner_note", "status", "order", "created", "closed", "type", "workflow", "session",
+             "agent_files"])
     }
 
     // MARK: Stage keys

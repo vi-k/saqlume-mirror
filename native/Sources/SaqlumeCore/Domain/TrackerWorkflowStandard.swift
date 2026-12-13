@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 24
+    static let version = 26
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -40,6 +40,12 @@ Handing a stage over to the owner with set_task review, say why you advise
 them to accept: recommend accept with recommend_reason, one line. To advise
 skipping the next stage, ask them with ask_owner, optional, and the
 judge's verdict: the stage then is not held by it.
+
+A deferred task the owner puts back into the plan, or you do on their order
+typed into your console since it was deferred: set_task open with quote,
+their line of the task's number and words of putting back alone ("#178
+back into the plan"). Do not put one back on your own reading of their
+words; for other words ask them to press Into the plan.
 
 # Task
 
@@ -368,8 +374,9 @@ and give the reason.
 
 ## Acceptance {id: acceptance, gate}
 Hand the release to the owner: the version, the changes, how it was checked,
-and what you saw on the trial or why it was skipped. Nothing is published
-without the owner's word; wait for it.
+and what you saw on the trial or why it was skipped. The owner accepts it
+with Accept on the release's card in the window, not with words: tell
+them so. Nothing is published before it; wait for it.
 
 ## Publish {id: publish}
 First check whether the version in the release title is already out: a tag,
@@ -398,6 +405,12 @@ with set_release.
 принять: recommend accept и recommend_reason — строкой. Пропустить
 следующий этап советуй вопросом через ask_owner с optional и вердиктом
 судьи: этап он тогда не держит.
+
+Отложенную задачу возвращает в план владелец или ты по его распоряжению,
+набранному в твоей консоли после откладывания: set_task open с quote — его
+строкой из одних номеров задач и слов возврата («#178 верни в план»).
+По своему толкованию его слов задачу в план не возвращай; на другие слова
+попроси его нажать «В план».
 
 # Задача
 
@@ -713,8 +726,9 @@ take_task. Сначала прочти комментарий владельца
 
 ## Приёмка {id: acceptance, gate}
 Сдай выпуск владельцу: версия, изменения, как проверено и что увидел
-на пробе или почему её пропустил. Без слова владельца ничего
-не публикуется — жди его.
+на пробе или почему её пропустил. Владелец принимает его кнопкой
+«Принять» в карточке выпуска в окне, а не словами: скажи ему это. До неё
+ничего не публикуется — жди её.
 
 ## Публикация {id: publish}
 Сначала проверь, не вышла ли уже версия из заголовка выпуска: тег, запись

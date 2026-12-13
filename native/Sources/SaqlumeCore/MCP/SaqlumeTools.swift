@@ -126,7 +126,9 @@ enum SaqlumeTools {
         follow the text set_stage returns on each stage. Leave the release's tasks as they \
         are: they are done, and moving one to another release is the owner's. At the gate \
         before the last stage, set_task {release, status: review} and wait, in auto mode \
-        too: there the owner accepts the release's composition. Set the version with \
+        too: there the owner accepts the release's composition with the press on its card \
+        in the window, never with words, and its answer's accept_with names the press: tell \
+        them to press it. Set the version with \
         set_release {release, title} when a stage's text asks for it; on the last stage, \
         once its work is done, close the release with set_release {release, closed: true}. \
         A comment of the owner's is told, not quoted: read it with describe_tracker. After \
@@ -464,15 +466,19 @@ enum SaqlumeTools {
             + "the item's number and the gate's name in it (\"#207 accept plan\", on a task's last "
             + "stage \"#48 accept task\"): a bare word accepts nothing; give it to them word for word "
             + "when you ask them to look. "
+            + "review on a release at its gate answers accept_with instead: the owner accepts it "
+            + "with the press on its card in the window, which accept_with names in the user's "
+            + "language, and no words of theirs pass it; tell them so, with no phrase to say. "
             + "One stopped there (your call with reason, a stage's limit) answers continue_word "
             + "instead, the phrase that lets it go on (\"#48 continue\"); your call at a gate both: "
             + "the owner's acceptance answers the call too, and continue lets you work on at the gate. "
-            + "open on a deferred task puts it back into the plan on the owner's order to you since "
-            + "it was deferred, which you quote: one line of theirs, in your console or in a feed of "
-            + "what you hold or lead since you took it, that names the task and says to put it back "
-            + "(\"#178 back into the plan\", \"#178 верни в план\"); the owner's pressed answer to "
-            + "a question is no such line, and with none it is refused (tracker_owner_word). The "
-            + "task is then open, nobody holds it, and the epic's lead hears of it. "
+            + "open on a deferred task puts it back into the plan on the owner's order typed into "
+            + "your console since it was deferred, which you quote: one line of theirs that is a "
+            + "plain order, task numbers and words of putting back alone (\"#178 back into the "
+            + "plan\", \"#178 верни в план\"); words in a feed, a question, a condition or any "
+            + "other word are no order, and with none it is refused (tracker_owner_word). The "
+            + "task is then open, nobody holds it, and the epic's lead hears of it; open with quote on a task "
+            + "not deferred is refused (tracker_not_deferred) and changes nothing. "
             + "waiting, with waits, lets go of a task that cannot go on until other tasks of this "
             + "tracker close: the task you hold at work, on any stage; one on review only on the "
             + "owner's words since you handed it over, which you quote; as an epic's lead, an open "
@@ -556,7 +562,9 @@ enum SaqlumeTools {
             + "(the workflow changed) is gone through first (tracker_stage_missed). "
             + "A gate you entered in interactive mode waits for the owner: "
             + "set_task review there, and move on once they accept (tracker_gate): their Accept "
-            + "stage, or, on a gate before the last stage, their last words since you handed it "
+            + "stage (a release's gate takes only that press, never words: set_task review "
+            + "answers accept_with), or, on a task's or an epic's gate before the last stage, "
+            + "their last words since you handed it "
             + "over, in its feed (your console's words land there; for a task, its epic's feed "
             + "too), if they accept by their form, which the tracker reads itself "
             + "(tracker_no_accept), each line by itself: a line's last piece, between commas, "
@@ -1395,9 +1403,11 @@ enum SaqlumeTools {
         case "tracker_releases_off":
             "Releases are switched off in this project's workflow: leave the releases as they are, "
                 + "or ask the owner to switch them on."
+        case "tracker_not_deferred":
+            "Nothing to put back: read the task with describe_tracker, take it with take_task to work on it."
         case "tracker_deferred":
-            "Leave the task alone and tell the owner, unless they told you to put it back into the plan: "
-                + "then set_task open on it with their line in quote."
+            "Leave the task alone and tell the owner, unless they typed into your console to put it back "
+                + "into the plan: then set_task open on it with their line in quote."
         case "tracker_waiting":
             "Leave the task alone: it opens by itself once the tasks it waits on close, or when the "
                 + "owner lifts the wait. Ask the owner if it cannot wait."
@@ -1413,7 +1423,8 @@ enum SaqlumeTools {
                 + "needed."
         case "tracker_owner_word":
             "Offer it with offer_task on the task you hold, or ask the owner and quote their words. "
-                + "For a deferred task to put back into the plan, quote their line that names it."
+                + "For a deferred task to put back into the plan, quote their plain order typed into your "
+                + "console (\"#178 верни в план\"); for another, ask them to press Into the plan."
         case "tracker_no_verdict":
             "Have a fresh agent judge the finding, then call offer_task again with its verdict and the "
                 + "decision it recommends."

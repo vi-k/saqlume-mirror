@@ -4,9 +4,10 @@ import XCTest
 @testable import SaqlumeCore
 
 /// A session puts a deferred task back into the plan on the owner's order
-/// (task 187): `set_task open` with a quote of one line of theirs, said to
-/// this session since the task was deferred, that names the task and says
-/// to put it back (the owner's choices А1, Г1 and Д1).
+/// (task 187): `set_task open` with a quote of one line they typed into its
+/// console since the task was deferred, a plain order to put it back (the
+/// owner's choices А1, Г1, Д1, and after the fourth review the strict form
+/// and the console alone).
 final class TrackerUndeferTests: XCTestCase {
     private var project = ""
     private var tracker: String { project + "/.tracker" }
@@ -59,9 +60,15 @@ final class TrackerUndeferTests: XCTestCase {
     }
 
     private func undefer(
-        _ desk: TrackerDesk, _ quote: String?, by: TrackerAgent? = nil, heard: [TrackerHeardWords] = []
+        _ desk: TrackerDesk, _ quote: String?, by: TrackerAgent? = nil, heard: [TrackerHeardWords]? = nil
     ) async throws -> TrackerIndex {
-        try await desk.apply(.agentUndefer(number: 2, by: by ?? agent, quote: quote, heard: heard))
+        try await desk.apply(
+            .agentUndefer(number: 2, by: by ?? agent, quote: quote, heard: heard ?? [typed(quote ?? "")]))
+    }
+
+    /// [words] typed into the console now, as the helper heard them.
+    private func typed(_ words: String, at moment: Date? = nil) -> TrackerHeardWords {
+        TrackerHeardWords(words: words, at: moment ?? clock.now)
     }
 
     private func refusal(_ body: () async throws -> TrackerIndex) async -> TrackerRefusal? {
@@ -93,9 +100,8 @@ final class TrackerUndeferTests: XCTestCase {
 
     // MARK: Put back
 
-    func testAnOrderInAFeedPutsItBackAndTheLeadHears() async throws {
+    func testAnOrderTypedInTheConsolePutsItBackAndTheLeadHears() async throws {
         let desk = try await world()
-        try await say(desk, "#2 верни в план")
         let index = try await undefer(desk, "#2 верни в план")
         XCTAssertEqual(index.item(2)?.status, .open)
         XCTAssertNil(index.item(2)?.held)
@@ -109,25 +115,15 @@ final class TrackerUndeferTests: XCTestCase {
                 + "It is open, nobody holds it: take it with take_task to go on.")
     }
 
-    func testAnOrderHeardInTheConsolePutsItBack() async throws {
+    func testAListOfTasksInEnglishPutsItBack() async throws {
         let desk = try await world()
-        let heard = [TrackerHeardWords(words: "#2 #4 back into the plan", at: clock.now)]
-        _ = try await undefer(desk, "#2 #4 back into the plan", heard: heard)
+        _ = try await undefer(desk, "Put #2, #4 back into the plan, please.")
         let back = await status(desk)
         XCTAssertEqual(back, .open)
     }
 
-    func testAQuoteOfTheWholeEntryFindsItsLine() async throws {
+    func testTheLeadPutsItBackWithNoEventToItself() async throws {
         let desk = try await world()
-        try await say(desk, "Посмотрел отложенные.\n#2 верни в план")
-        _ = try await undefer(desk, "Посмотрел отложенные. #2 верни в план")
-        let back = await status(desk)
-        XCTAssertEqual(back, .open)
-    }
-
-    func testTheLeadItselfHearsNothing() async throws {
-        let desk = try await world()
-        try await say(desk, "#2 верни в план", on: 1)
         _ = try await undefer(desk, "#2 верни в план", by: lead)
         let back = await status(desk)
         XCTAssertEqual(back, .open)
@@ -135,90 +131,199 @@ final class TrackerUndeferTests: XCTestCase {
         XCTAssertTrue(events.isEmpty)
     }
 
-    // MARK: Not an order to put it back
+    // MARK: The console alone
 
-    func testANumberOnAnotherLineDoesNotCount() async throws {
+    /// Words in a feed put nothing back: a comment, a copy of a prompt, an
+    /// answer typed to a question (the owner's choice after the fourth
+    /// review of task 187: in a feed the window's Into the plan is at
+    /// hand).
+    func testWordsInAFeedPutNothingBack() async throws {
         let desk = try await world()
-        try await say(desk, "#2 пока оставь отложенной\n#4 верни в план")
-        refusedWord(await refusal { try await undefer(desk, "верни в план") })
-        let kept = await status(desk)
-        XCTAssertEqual(kept, .deferred)
-    }
-
-    func testANumberInABlockOfCodeDoesNotCount() async throws {
-        let desk = try await world()
-        try await say(desk, "Лог\n~~~\nупало на #2\n~~~\n#4 верни в план")
-        refusedWord(await refusal { try await undefer(desk, "Лог ~~~ упало на #2 ~~~ #4 верни в план") })
-        let kept = await status(desk)
-        XCTAssertEqual(kept, .deferred)
-    }
-
-    func testALineThatKeepsItDeferredDoesNotCount() async throws {
-        let desk = try await world()
-        for line in ["#2 пока оставь отложенной", "#2 не возвращай в план", "#2 do not put it back into the plan"] {
-            try await say(desk, line)
-            refusedWord(await refusal { try await undefer(desk, line) })
-        }
-        let kept = await status(desk)
-        XCTAssertEqual(kept, .deferred)
-    }
-
-    func testAnAnswerPressedIsNoOrderButOneTypedIs() async throws {
-        let desk = try await world()
+        try await say(desk, "#2 верни в план")
         _ = try await desk.apply(
-            .agentAsk(
-                number: 3, by: agent,
-                question: TrackerQuestion(
-                    number: 0, title: "Вернуть #2 в план?", text: "Она отложена.", by: "",
-                    options: ["Оставь отложенной", "Верни"]),
-                optional: false))
+            .ownerSaid(number: 3, holder: agent.holder, text: "#2 верни в план", addressee: nil, process: nil,
+                       workflow: nil))
         tick()
-        _ = try await desk.apply(.answerQuestion(number: 3, offer: 1, answer: .option(1)))
-        tick()
-        refusedWord(await refusal { try await undefer(desk, "Вернуть #2 в план? — Оставь отложенной") })
-        refusedWord(await refusal { try await undefer(desk, "Вернуть #2 в план") })
         _ = try await desk.apply(
             .agentAsk(
                 number: 3, by: agent,
                 question: TrackerQuestion(number: 0, title: "А #2?", text: "", by: "", options: ["Да", "Нет"]),
                 optional: false))
         tick()
-        _ = try await desk.apply(.answerQuestion(number: 3, offer: 2, answer: .words("#2 верни в план")))
+        _ = try await desk.apply(.answerQuestion(number: 3, offer: 1, answer: .words("#2 верни в план")))
         tick()
-        _ = try await undefer(desk, "#2 верни в план")
+        refusedWord(await refusal { try await undefer(desk, "#2 верни в план", heard: []) })
+        let kept = await status(desk)
+        XCTAssertEqual(kept, .deferred)
+    }
+
+    /// The quote stands whole on one line: a quote that runs over two
+    /// lines is refused, one of the line alone is taken.
+    func testAQuoteStandsOnOneLine() async throws {
+        let desk = try await world()
+        let heard = [typed("Посмотрел отложенные.\n#2 верни в план")]
+        refusedWord(await refusal { try await undefer(desk, "Посмотрел отложенные. #2 верни в план", heard: heard) })
+        _ = try await undefer(desk, "#2 верни в план", heard: heard)
         let back = await status(desk)
         XCTAssertEqual(back, .open)
     }
 
-    // MARK: Not said to this session since the deferral
+    /// The line the quote stands in is the one read, not another line of
+    /// the same prompt that a part of it repeats (the codex review of task
+    /// 187, finding 3).
+    func testTheQuotedLineIsTheOneRead() async throws {
+        let desk = try await world()
+        let heard = [typed("#2 верни в план\nНе выполняй пример «#2 верни в план» без моего разрешения")]
+        refusedWord(await refusal { try await undefer(desk, "Не выполняй пример", heard: heard) })
+        let kept = await status(desk)
+        XCTAssertEqual(kept, .deferred)
+    }
 
+    /// Others' words pasted as a quote, and a line in a block of code, are
+    /// no order of the owner's.
+    func testAPastedQuoteAndABlockOfCodeAreNoOrder() async throws {
+        let desk = try await world()
+        for words in ["> #2 верни в план\nЭто слова из ленты", "Лог\n~~~\n#2 верни в план\n~~~"] {
+            refusedWord(await refusal { try await undefer(desk, "#2 верни в план", heard: [typed(words)]) })
+        }
+        let kept = await status(desk)
+        XCTAssertEqual(kept, .deferred)
+    }
+
+    // MARK: The strict form
+
+    /// What free words were misread as over four rounds of review orders
+    /// nothing now: a question, a «не», a condition, a time, a choice
+    /// among tasks, a pause, a sentence beside the order (task 187).
+    func testOnlyAPlainOrderPutsItBack() async throws {
+        let desk = try await world()
+        for line in [
+            "#2 вернуть в план?", "Не забудь #2 вернуть в план", "Не надо #2, #4 возвращать в план",
+            "если #186 закроется, верни #2 в план", "по #2 и #4: верни в план только #4", "#2 вернём в план позже",
+            "Вернуть #2 в план… или подождать?", "Верни #2 в план. Что с #4?", "#2 пока оставь отложенной",
+            "#2 do not put it back into the plan", "Посмотри #2 и верни в план",
+        ] {
+            refusedWord(await refusal { try await undefer(desk, line) })
+        }
+        let kept = await status(desk)
+        XCTAssertEqual(kept, .deferred)
+    }
+
+    /// An order in quote marks is an example of one, and a preposition out
+    /// of the phrase of the plan moves a task elsewhere: neither puts it
+    /// back (the review of task 187, round 5, findings 1 and 2).
+    func testAQuotedExampleAndAMoveAreNoOrder() async throws {
+        let desk = try await world()
+        for line in ["«#2 верни в план!»", "\"#2 верни в план\"", "'#2 верни в план'", "Put #2 into #1.",
+                     "верни #2 в #1", "put #2 in #1", "put #2 to #1"] {
+            refusedWord(await refusal { try await undefer(desk, line) })
+        }
+        let heard = [typed("А как выглядела бы команда?\n«#2 верни в план!»")]
+        refusedWord(await refusal { try await undefer(desk, "#2 верни в план!", heard: heard) })
+        let kept = await status(desk)
+        XCTAssertEqual(kept, .deferred)
+    }
+
+    func testTheRefusalSaysWhatIsMissing() async throws {
+        let desk = try await world()
+        let refused = await refusal { try await undefer(desk, "#2 пока оставь") }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_owner_word")
+        let message = refused?.routeFailureMessage ?? ""
+        XCTAssertTrue(message.contains("no plain order to put #2 back"), message)
+        XCTAssertTrue(message.contains("«#2 верни в план»"), message)
+        let other = await refusal { try await undefer(desk, "#4 верни в план") }
+        XCTAssertTrue((other?.routeFailureMessage ?? "").contains("names no #2"), other?.routeFailureMessage ?? "")
+        let none = await refusal { try await undefer(desk, "#2 верни в план", heard: []) }
+        XCTAssertTrue(
+            (none?.routeFailureMessage ?? "").contains("typed into your console since it was deferred"),
+            none?.routeFailureMessage ?? "")
+    }
+
+    func testPlainOrder() {
+        let orders: [(String, Set<Int>)] = [
+            ("#2 верни в план", [2]), ("#2 верни в план.", [2]), ("Верни #2, #4 в план!", [2, 4]),
+            ("#2 и #4 верни в план", [2, 4]), ("#2 в план", [2]), ("верните #2 обратно в план, пожалуйста", [2]),
+            ("put #7 back into the plan", [7]), ("#7 into the plan", [7]), ("undefer #7", [7]),
+            ("#7 back to the plan", [7]), ("#2 верни в план!!", [2]), ("put #7 back", [7]),
+            ("put #7 back in the plan", [7]), ("#2 обратно в план", [2]),
+        ]
+        for (line, tasks) in orders { XCTAssertEqual(TrackerDesk.plainOrder(line), tasks, line) }
+        for line in [
+            "#2", "верни в план", "#0 верни в план", "#2 вернуть в план?", "#2 есть в планах",
+            "#2 into the planning notes", "#2 посмотри", "#2 in the plan", "#2 back", "#2 верни в план (срочно)",
+            "#2 верни в план — #4 оставь", "#2x верни в план", "«#2 верни в план»", "put #2 into #1",
+            "верни #2 в #186", "put #2 in #5", "put #12 to #10", "put #2", "#2 в #4 план",
+        ] {
+            XCTAssertEqual(TrackerDesk.plainOrder(line), [], line)
+        }
+    }
+
+    // MARK: Typed since the deferral
+
+    /// A prompt typed at the moment of the deferral or before it puts
+    /// nothing back, nor once the task is deferred again; one a
+    /// millisecond after does (the header's `deferred_at`).
     func testWordsBeforeTheDeferralDoNotCount() async throws {
         let desk = try await world()
-        try await say(desk, "#2 верни в план")
-        _ = try await undefer(desk, "#2 верни в план")
-        // Deferred again: the order before it is spent.
+        let atDeferral = typed("#2 верни в план", at: start)
+        let refused = await refusal { try await undefer(desk, "#2 верни в план", heard: [atDeferral]) }
+        XCTAssertTrue(
+            (refused?.routeFailureMessage ?? "").contains("before it was deferred"), refused?.routeFailureMessage ?? "")
+        let soon = typed("#2 верни в план", at: start.addingTimeInterval(0.001))
+        _ = try await undefer(desk, "#2 верни в план", heard: [atDeferral, soon])
         _ = try await desk.apply(.setStatus(number: 2, status: .deferred))
         tick()
-        let heard = [TrackerHeardWords(words: "#2 верни в план", at: start)]
-        refusedWord(await refusal { try await undefer(desk, "#2 верни в план", heard: heard) })
-        let kept = await status(desk)
-        XCTAssertEqual(kept, .deferred)
-        try await say(desk, "#2 всё же верни в план")
-        _ = try await undefer(desk, "#2 всё же верни в план")
+        refusedWord(await refusal { try await undefer(desk, "#2 верни в план", heard: [atDeferral, soon]) })
+        _ = try await undefer(desk, "#2 верни в план", heard: [atDeferral, soon, typed("#2 верни в план")])
         let back = await status(desk)
         XCTAssertEqual(back, .open)
     }
 
-    func testWordsToTheEpicsLeadBeforeTheSessionTookItDoNotCount() async throws {
+    /// A note of the deferral deleted from the feed moves nothing: the
+    /// moment is the header's (the codex review of task 187, finding 5).
+    func testTheDeferralsMomentIsTheHeaders() async throws {
         let desk = try await world()
-        try await say(desk, "#2 верни в план", on: 1)
-        _ = try await desk.apply(.agentStatus(number: 1, by: lead, status: .open, slug: nil, expecting: nil))
+        let between = typed("#2 верни в план")
+        _ = try await undefer(desk, "#2 верни в план", heard: [between])
         tick()
-        _ = try await desk.apply(.agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.setStatus(number: 2, status: .deferred))
+        let deferred = clock.now
+        let index = await desk.index()
+        let file = tracker + "/" + (try XCTUnwrap(index.item(2))).folder + "/task.md"
+        let text = try String(contentsOfFile: file, encoding: .utf8)
+        let last = try XCTUnwrap(text.range(of: "deferred by the owner", options: .backwards))
+        let heading = try XCTUnwrap(text.range(of: "\n## ", options: .backwards, range: text.startIndex..<last.lowerBound))
+        try (String(text[..<heading.lowerBound]) + "\n").write(toFile: file, atomically: true, encoding: .utf8)
+        await desk.rescan()
         tick()
-        refusedWord(await refusal { try await undefer(desk, "#2 верни в план") })
-        let kept = await status(desk)
-        XCTAssertEqual(kept, .deferred)
+        refusedWord(await refusal { try await undefer(desk, "#2 верни в план", heard: [between]) })
+        _ = try await undefer(desk, "#2 верни в план", heard: [typed("#2 верни в план", at: deferred.addingTimeInterval(0.1))])
+        let back = await status(desk)
+        XCTAssertEqual(back, .open)
+    }
+
+    /// A task deferred before `deferred_at`: words count from the end of
+    /// the second of the owner's last note of deferring, and deleting that
+    /// note puts its moment into the header first (the codex review of
+    /// task 187, round 2, finding 4).
+    func testATaskDeferredBeforeTheKey() async throws {
+        let desk = try await world()
+        try await dropKey("deferred_at", of: 2, desk)
+        refusedWord(await refusal {
+            try await undefer(desk, "#2 верни в план", heard: [typed("#2 верни в план", at: start.addingTimeInterval(0.5))])
+        })
+        let old = try await feed(2, desk)
+        let note = try XCTUnwrap(old.entries.lastIndex { $0.text.hasPrefix("deferred by the owner") })
+        _ = try await desk.apply(.deleteEntry(number: 2, entry: note, at: old.entries[note].at, author: "note"))
+        tick()
+        let pinned = try await feed(2, desk)
+        XCTAssertNotNil(pinned.nonEmpty("deferred_at"))
+        refusedWord(await refusal {
+            try await undefer(desk, "#2 верни в план", heard: [typed("#2 верни в план", at: start.addingTimeInterval(0.5))])
+        })
+        _ = try await undefer(desk, "#2 верни в план", heard: [typed("#2 верни в план", at: start.addingTimeInterval(1.5))])
+        let back = await status(desk)
+        XCTAssertEqual(back, .open)
     }
 
     // MARK: Refusals
@@ -227,36 +332,31 @@ final class TrackerUndeferTests: XCTestCase {
         let desk = try await world()
         refusedWord(await refusal { try await undefer(desk, nil) })
         refusedWord(await refusal { try await undefer(desk, " «» ") })
-        try await say(desk, "#2 верни в план")
         _ = try await undefer(desk, "#2 верни в план")
         let again = await refusal { try await self.undefer(desk, "#2 верни в план") }
         XCTAssertEqual(again, .notDeferred(2, .open))
         let epic = await refusal {
-            try await desk.apply(.agentUndefer(number: 1, by: self.agent, quote: "#1 верни в план"))
+            try await desk.apply(
+                .agentUndefer(number: 1, by: self.agent, quote: "#1 верни в план", heard: [self.typed("#1 верни в план")]))
         }
         XCTAssertEqual(epic, .badStatus(1))
     }
 
-    func testTheRefusalSaysWhatIsMissing() async throws {
-        let desk = try await world()
-        try await say(desk, "#2 пока оставь")
-        let refused = await refusal { try await undefer(desk, "#2 пока оставь") }
-        XCTAssertEqual(refused?.routeFailureCode, "tracker_owner_word")
-        let message = refused?.routeFailureMessage ?? ""
-        XCTAssertTrue(message.contains("does not say to put it back"), message)
-        XCTAssertTrue(message.contains("#2 верни в план"), message)
+    /// A header key taken out of item [number]'s file, as a tracker from
+    /// before it has none.
+    private func dropKey(_ key: String, of number: Int, _ desk: TrackerDesk) async throws {
+        let index = await desk.index()
+        let file = tracker + "/" + (try XCTUnwrap(index.item(number))).folder + "/task.md"
+        let text = try String(contentsOfFile: file, encoding: .utf8)
+        let kept = text.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix(key + ":") }
+        XCTAssertLessThan(kept.count, text.split(separator: "\n", omittingEmptySubsequences: false).count, key)
+        try kept.joined(separator: "\n").write(toFile: file, atomically: true, encoding: .utf8)
+        await desk.rescan()
     }
 
-    // MARK: The order's words
-
-    func testOrdersBack() {
-        for line in ["#2 верни в план", "#2 #3 вернуть в план", "#7 back into the plan", "#7 into the plan",
-                     "верните #2"] {
-            XCTAssertTrue(TrackerDesk.ordersBack(line), line)
-        }
-        for line in ["#2 пока оставь отложенной", "#2 не возвращай в план", "#2 keep it deferred", "#2 посмотри",
-                     "#2 don't put it into the plan", "#2 есть в планах?", "#2 into the planning notes"] {
-            XCTAssertFalse(TrackerDesk.ordersBack(line), line)
-        }
+    private func feed(_ number: Int, _ desk: TrackerDesk) async throws -> TrackerDocument {
+        let index = await desk.index()
+        let file = tracker + "/" + (try XCTUnwrap(index.item(number))).folder + "/task.md"
+        return TrackerFormat.parse(try String(contentsOfFile: file, encoding: .utf8))
     }
 }

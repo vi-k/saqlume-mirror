@@ -368,12 +368,11 @@ enum TrackerChange: Equatable, Sendable {
         quote: String? = nil, heard: [String] = [])
     /// `set_task open` of a session on a deferred task `number` (task 187):
     /// back into the plan, as the owner's "Into the plan", on the owner's
-    /// order to this session since the task was deferred. `quote` stands
-    /// in one line of theirs that names the task and says to put it back
-    /// ("#178 верни в план"); their words are `heard` (their prompts to the
-    /// session, with when the helper heard each) and their entries in the
-    /// feeds of what the session holds or leads, since it took it. Any
-    /// other: `ownerWord`, saying why.
+    /// order typed into this session's console since the task was
+    /// deferred: `quote` stands in one line of `heard` (the prompts the
+    /// helper heard for this conversation, with when it heard each) that
+    /// is a plain order naming the task ("#178 верни в план"). Words in a
+    /// feed count not. Any other: `ownerWord`, saying why.
     case agentUndefer(number: Int, by: TrackerAgent, quote: String?, heard: [TrackerHeardWords] = [])
     /// `offer_task` of a session (task 167): an offer to the owner on task
     /// `number` it holds at work or on review, or on the epic it leads, of a
@@ -2622,7 +2621,13 @@ actor TrackerDesk {
                 changed.dropAcceptance()
                 changed.header.removeAll { $0.key == "at_gate" }
             }
-            if status == .deferred, doc.status != .deferred { notes.append("deferred by the owner") }
+            if status == .deferred, doc.status != .deferred {
+                notes.append("deferred by the owner")
+                // The moment the owner's order to put it back is read
+                // against, which no deleted note moves (task 187).
+                changed.set("deferred_at", TrackerFormat.preciseStamp(clock(), zone: writingZone))
+            }
+            if status != .deferred { changed.header.removeAll { $0.key == "deferred_at" } }
             if status == .open, doc.status == .deferred {
                 notes.append(
                     undefer.map { "put back in the plan by \($0.by.name) on the owner's word: \($0.said)" }
@@ -2693,14 +2698,14 @@ actor TrackerDesk {
     /// `set_task open` of a session on deferred task [number]
     /// (`TrackerChange.agentUndefer`): back into the plan as on the
     /// owner's Into the plan (`setStatus`), on one line of theirs that
-    /// [quote] stands in, said to this session since the task was
-    /// deferred, that names the task and says to put it back
-    /// ([ordersBack]). Their words: [heard], their prompts to the session,
-    /// and their entries in the feeds of what it holds or leads, written
-    /// since it took that (the owner's choice Д1 of task 187: words said
-    /// to another session are not this one's). A line in a fenced block
-    /// of code, and an answer pressed on a session's question, are no
-    /// words of theirs to count.
+    /// [quote] stands in whole, typed into this session's console since
+    /// the task was deferred, that is a plain order to put it back
+    /// ([plainOrder]). Their words: [heard], the prompts the helper heard
+    /// for this conversation, at their hook's moment: a conversation anew
+    /// hears none of the one before (the owner's choice Д1 of task 187).
+    /// Words in a feed count not: the owner who writes there has the
+    /// window's Into the plan at hand (their choice after the fourth
+    /// review of task 187). A line in a fenced block of code is no order.
     private func agentUndefer(number: Int, by: TrackerAgent, quote: String?, heard: [TrackerHeardWords]) throws {
         let item = try item(number)
         guard !item.isEpic, !item.isRelease else { throw TrackerRefusal.badStatus(number) }
@@ -2711,70 +2716,56 @@ actor TrackerDesk {
         guard let quote, !Self.plainWords(quote).isEmpty else {
             throw TrackerRefusal.undeferWord(number, why: "no words of the owner's were quoted.")
         }
-        // Since it was deferred: the owner's last deferral, or the task's
-        // first entry for one added deferred.
-        let deferredAt = (doc.entries.last { $0.author == "note" && $0.text.hasPrefix("deferred by the owner") }
-            ?? doc.entries.first).flatMap { TrackerFormat.entryDate($0.at) } ?? .distantPast
-        var said: [String] = []
-        var earlier = false
-        // A prompt heard in the second of the deferral may have come before
-        // it: only the next second's count.
-        for prompt in heard {
-            if prompt.at >= deferredAt.addingTimeInterval(1) { said.append(prompt.words) } else { earlier = true }
-        }
-        let caller = by.held
-        for other in current.items where isHeld(other.held, by: caller) && other.closed == nil {
-            guard let feed = try? readHeader(of: other).doc,
-                let taken = feed.entries.lastIndex(where: {
-                    $0.author == "note" && ($0.text.hasPrefix("taken by ") || $0.text.hasPrefix("led by "))
-                })
-            else { continue }
-            for entry in feed.entries[(taken + 1)...] {
-                let words: String?
-                if entry.author == "owner" {
-                    words = TrackerFormat.withoutPictures(Self.unquoted(entry.text))
-                } else if let answer = TrackerFormat.questionEnd(in: entry), case let .words(typed) = answer.end {
-                    words = typed
-                } else {
-                    words = nil
-                }
-                guard let words else { continue }
-                if (TrackerFormat.entryDate(entry.at) ?? .distantPast) > deferredAt {
-                    said.append(words)
-                } else {
-                    earlier = true
-                }
-            }
-        }
+        // Since it was deferred: the header's moment, which no deleted note
+        // moves; for a task deferred before it, the end of the time of the
+        // owner's last deferral, or of the first entry of one added
+        // deferred. A moment none can read lets no word count.
+        let deferredAt = doc.nonEmpty("deferred_at").flatMap(TrackerFormat.preciseDate)
+            ?? Self.legacyDeferral(of: doc, zone: writingZone) ?? .distantFuture
         let wanted = Self.plainWords(quote).lowercased()
-        var quoted = false
+        var earlier = false
         var named = false
-        for words in said {
-            guard Self.plainWords(words).lowercased().contains(wanted)
-                || Self.ownersLines(words).contains(where: { Self.plainWords($0.text).lowercased().contains(wanted) })
-            else { continue }
-            quoted = true
-            for line in Self.ownersLines(words) where !line.code {
-                let plain = Self.plainWords(line.text).lowercased()
-                guard !plain.isEmpty, plain.contains(wanted) || wanted.contains(plain) else { continue }
+        var quoted = false
+        for prompt in heard {
+            for line in Self.ownersLines(prompt.words) where !line.code {
+                // The line as typed is read for the order: a quote mark
+                // round it makes it an example, not one (the review of task
+                // 187, round 5); the quote is matched without them.
+                let text = line.text.trimmingCharacters(in: .whitespaces)
+                guard Self.plainWords(text).lowercased().contains(wanted) else { continue }
+                guard prompt.at > deferredAt else {
+                    earlier = true
+                    continue
+                }
+                quoted = true
                 guard line.named.contains(number) else { continue }
                 named = true
-                guard Self.ordersBack(line.text) else { continue }
-                let shown = Self.quoted(quote, in: [line.text]) ?? Self.quoted(line.text, in: [line.text]) ?? line.text
+                guard Self.plainOrder(text).contains(number) else { continue }
                 try setStatus(
-                    number: number, status: .open, seen: nil, workflow: nil, undefer: (by, Self.oneLine(shown)))
+                    number: number, status: .open, seen: nil, workflow: nil,
+                    undefer: (by, Self.oneLine(text)))
                 return
             }
         }
         let why =
             named
-            ? "the quoted line of the owner's that names #\(number) does not say to put it back into the plan."
+            ? "the quoted line is no plain order to put #\(number) back: it holds task numbers and words of putting "
+                + "back alone, as «#\(number) верни в план» or «#\(number) back into the plan»."
             : quoted
-                ? "the quoted words of the owner's name no #\(number) on the line quoted."
+                ? "the line of the owner's that holds the quote names no #\(number)."
                 : earlier
-                    ? "no words of the owner's said to you since it was deferred hold the quote."
-                    : "the quote stands in no words of the owner's said to you."
+                    ? "the owner typed the quoted line into your console before it was deferred."
+                    : "the quote stands whole on no line the owner typed into your console since it was deferred."
         throw TrackerRefusal.undeferWord(number, why: why)
+    }
+
+    /// When a task deferred before `deferred_at` was deferred, as said
+    /// after it: the end of the time of the owner's last note of
+    /// deferring, or of the first entry of one added deferred, its second
+    /// or the minute of one without seconds.
+    static func legacyDeferral(of doc: TrackerDocument, zone: TimeZone) -> Date? {
+        (doc.entries.last { $0.author == "note" && $0.text.hasPrefix("deferred by the owner") } ?? doc.entries.first)
+            .flatMap { TrackerFormat.span($0.at, zone: zone)?.upperBound }
     }
 
     /// [text] on one line with single spaces, as quotes are matched.
@@ -2783,26 +2774,66 @@ actor TrackerDesk {
         return text.trimmingCharacters(in: marks).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    /// Whether a line of the owner's says to put the tasks it names back
-    /// into the plan (the owner's choice Г1 of task 187): a word of putting
-    /// back, and none of keeping them off or of not doing it.
-    static func ordersBack(_ line: String) -> Bool {
-        let words = line.lowercased().split { !$0.isLetter && $0 != "'" && $0 != "’" }.map(String.init)
-        let tokens = Set(words)
-        let back: Set<String> = ["верни", "верните", "вернуть", "верну", "вернём", "вернем", "undefer"]
-        // Whole words in a row: «в планах» is no «в план».
-        let phrases = [["в", "план"], ["into", "the", "plan"], ["back", "to", "plan"], ["back", "to", "the", "plan"],
-                       ["back", "in", "the", "plan"]]
-        let said = phrases.contains { phrase in
-            words.count >= phrase.count
-                && (0...(words.count - phrase.count)).contains { Array(words[$0..<($0 + phrase.count)]) == phrase }
+    /// The tasks a line of the owner's puts back into the plan: a plain
+    /// order of task numbers (`#2`), commas, «и», «and», «пожалуйста»,
+    /// «please» and words of putting back alone, a full stop or an
+    /// exclamation at its end if any: a verb of putting back (верни,
+    /// вернуть, undefer, put … back) or a phrase of the plan, its words in a
+    /// row («в план», «обратно в план», «into the plan», «back to the
+    /// plan»): «#2 верни в план», «верни #2, #4 в план», «put #7 back into
+    /// the plan». Any other word or mark orders nothing: a question, a «не»,
+    /// a condition, a pause, a quote mark, a preposition out of the phrase
+    /// («put #2 into #1», «верни #2 в #186» move a task, not put it back)
+    /// (the owner's choice after the fourth review of task 187, as free
+    /// words kept being misread; the review's fifth round).
+    static func plainOrder(_ line: String) -> Set<Int> {
+        var text = line.lowercased().trimmingCharacters(in: .whitespaces)
+        while let last = text.last, last == "." || last == "!" { text.removeLast() }
+        let allowed = CharacterSet.letters.union(.decimalDigits).union(.whitespaces)
+            .union(CharacterSet(charactersIn: "#,"))
+        guard !text.isEmpty, text.unicodeScalars.allSatisfy(allowed.contains) else { return [] }
+        // A task's number stands as "#" among the words: a phrase is
+        // whole only with no number inside it.
+        var tasks = Set<Int>()
+        var tokens: [String] = []
+        for token in text.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init) {
+            if token.hasPrefix("#") {
+                guard let number = Int(token.dropFirst()), number > 0 else { return [] }
+                tasks.insert(number)
+                tokens.append("#")
+            } else {
+                tokens.append(token)
+            }
         }
-        guard !tokens.isDisjoint(with: back) || said else { return false }
-        let keeping: Set<String> = [
-            "не", "нельзя", "нет", "оставь", "оставьте", "оставить", "отложи", "отложить",
-            "not", "don't", "don’t", "dont", "keep", "leave", "never", "no",
+        guard !tasks.isEmpty else { return [] }
+        let phrases = [
+            ["back", "into", "the", "plan"], ["back", "in", "the", "plan"], ["back", "to", "the", "plan"],
+            ["into", "the", "plan"], ["to", "the", "plan"], ["обратно", "в", "план"], ["в", "план"],
         ]
-        return tokens.isDisjoint(with: keeping)
+        var plan = false
+        var words: [String] = []
+        var place = 0
+        while place < tokens.count {
+            if let phrase = phrases.first(where: {
+                place + $0.count <= tokens.count && Array(tokens[place..<(place + $0.count)]) == $0
+            }) {
+                plan = true
+                place += phrase.count
+            } else {
+                if tokens[place] != "#" { words.append(tokens[place]) }
+                place += 1
+            }
+        }
+        let vocabulary: Set<String> = [
+            "верни", "верните", "вернуть", "обратно", "пожалуйста", "и", "put", "back", "undefer", "please", "and",
+        ]
+        guard words.allSatisfy(vocabulary.contains) else { return [] }
+        let verbs: Set<String> = ["верни", "верните", "вернуть", "undefer"]
+        let put = words.contains("put")
+        let says = plan || words.contains(where: verbs.contains) || (put && words.contains("back"))
+        // «put» alone moves; it puts back with «back» or the plan.
+        guard says, !put || plan || words.contains("back") else { return [] }
+        return tasks
     }
 
     // MARK: - A task waiting on others (task 135)
@@ -3714,6 +3745,16 @@ actor TrackerDesk {
                 let removed = TrackerFormat.removingEntry(index, from: source)
             else { throw TrackerRefusal.entryChanged(number) }
             var text = Self.counting(removalOf: index, from: doc, in: removed)
+            // A deleted note moves no deferral: one from before the key is
+            // put into the header first (the codex review of task 187,
+            // round 2).
+            var pinned = TrackerFormat.parse(text)
+            if doc.status == .deferred, doc.nonEmpty("deferred_at") == nil, let at = Self.legacyDeferral(of: doc, zone: writingZone) {
+                pinned.set("deferred_at", TrackerFormat.preciseStamp(at, zone: writingZone))
+            }
+            if pinned.header != TrackerFormat.parse(text).header {
+                text = TrackerFormat.replacingHeader(in: text, with: pinned)
+            }
             // An open offer whose note goes is dropped, said by a note of
             // the decision: the owner's delete is the owner's decision, and
             // an offer with no note would keep the item from closing unseen
@@ -7351,6 +7392,7 @@ actor TrackerDesk {
         if kind != .release || !title.isEmpty { doc.set("title", title) }
         if kind == .task {
             doc.set("status", (deferred ? TrackerStatus.deferred : .open).rawValue)
+            if deferred { doc.set("deferred_at", TrackerFormat.preciseStamp(clock(), zone: writingZone)) }
         }
         if kind != .release { doc.set("order", String(order)) }
         doc.set("created", Self.stamp(clock(), zone: writingZone))
