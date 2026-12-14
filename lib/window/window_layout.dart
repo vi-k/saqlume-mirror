@@ -215,6 +215,7 @@ final class WindowLayout {
     bool trackerWaitingOnly = false,
     Set<String> trackerAllReleases = const {},
     Set<String> trackerArchiveByNumber = const {},
+    Set<String> trackerPeriodicPausedShown = const {},
     Map<String, List<String>> todoFolded = const {},
     Map<String, Set<int>> trackerFolded = const {},
     Map<String, Set<int>> trackerClosedShown = const {},
@@ -265,6 +266,7 @@ final class WindowLayout {
       trackerWaitingOnly: trackerWaitingOnly,
       trackerAllReleases: trackerAllReleases,
       trackerArchiveByNumber: trackerArchiveByNumber,
+      trackerPeriodicPausedShown: trackerPeriodicPausedShown,
       todoFolded: todoFolded,
       trackerFolded: trackerFolded,
       trackerClosedShown: trackerClosedShown,
@@ -310,6 +312,7 @@ final class WindowLayout {
     required this.trackerWaitingOnly,
     required this.trackerAllReleases,
     required this.trackerArchiveByNumber,
+    required this.trackerPeriodicPausedShown,
     required this.todoFolded,
     required this.trackerFolded,
     required this.trackerClosedShown,
@@ -353,9 +356,11 @@ final class WindowLayout {
   static const defaultRightWidth = 300.0;
 
   /// What this build writes: 2 since the tabs, whose builds write neither
-  /// the sides nor their folds. Read without looking at it: a later build
-  /// that adds a field leaves everything this one knows where it was.
-  static const version = 2;
+  /// the sides nor their folds; 3 since task 326, whose builds put the
+  /// periodic tasks over In progress. Read for that alone
+  /// ([periodicOverWorking]): a later build that adds a field leaves
+  /// everything this one knows where it was.
+  static const version = 3;
 
   /// The blocks a side can hold ([movableBlocks]).
   static final List<CompactBlockKind> movable = movableBlocks;
@@ -526,6 +531,13 @@ final class WindowLayout {
   /// отдельно, ровно по своим номерам». The others stand them by the time
   /// they closed, the latest first, as the owner chose for the default.
   final Set<String> trackerArchiveByNumber;
+
+  /// The projects, by their main checkout, whose periodic tasks on pause
+  /// stand unfolded under their row «Paused · N» in the block «Periodic»
+  /// (task 325): folded unless here, as an epic's closed tasks are
+  /// ([trackerClosedShown]): «периодические задачи на паузе пусть
+  /// отдельной сворачиваемой группой как закрытые в эпике» (the owner).
+  final Set<String> trackerPeriodicPausedShown;
 
   /// The words of the folded sections of each task file, by its path: the
   /// owner's word of 2026-10-31, «сделать разделы». A section renamed is
@@ -872,6 +884,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerPeriodicPausedShown: trackerPeriodicPausedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -924,6 +937,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerPeriodicPausedShown: trackerPeriodicPausedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1095,6 +1109,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerPeriodicPausedShown: trackerPeriodicPausedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1140,6 +1155,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerPeriodicPausedShown: trackerPeriodicPausedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1186,6 +1202,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerPeriodicPausedShown: trackerPeriodicPausedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1231,6 +1248,7 @@ final class WindowLayout {
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
     trackerArchiveByNumber: trackerArchiveByNumber,
+    trackerPeriodicPausedShown: trackerPeriodicPausedShown,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1282,6 +1300,17 @@ final class WindowLayout {
           for (final kept in trackerArchiveByNumber)
             if (kept != project) kept,
           if (byNumber) project,
+        }),
+      );
+
+  /// [project]'s periodic tasks on pause [shown] under their row or folded
+  /// ([trackerPeriodicPausedShown]).
+  WindowLayout withTrackerPeriodicPausedShown(String project, bool shown) =>
+      copyWith(
+        trackerPeriodicPausedShown: Set.unmodifiable({
+          for (final kept in trackerPeriodicPausedShown)
+            if (kept != project) kept,
+          if (shown) project,
         }),
       );
 
@@ -1990,6 +2019,7 @@ final class WindowLayout {
     bool? trackerWaitingOnly,
     Set<String>? trackerAllReleases,
     Set<String>? trackerArchiveByNumber,
+    Set<String>? trackerPeriodicPausedShown,
     Map<String, List<String>>? todoFolded,
     Map<String, Set<int>>? trackerFolded,
     Map<String, Set<int>>? trackerClosedShown,
@@ -2037,6 +2067,8 @@ final class WindowLayout {
       trackerAllReleases: trackerAllReleases ?? this.trackerAllReleases,
       trackerArchiveByNumber:
           trackerArchiveByNumber ?? this.trackerArchiveByNumber,
+      trackerPeriodicPausedShown:
+          trackerPeriodicPausedShown ?? this.trackerPeriodicPausedShown,
       todoFolded: todoFolded ?? this.todoFolded,
       trackerFolded: trackerFolded ?? this.trackerFolded,
       trackerClosedShown: trackerClosedShown ?? this.trackerClosedShown,
@@ -2090,6 +2122,8 @@ final class WindowLayout {
       'tracker_all_releases': [...trackerAllReleases]..sort(),
     if (trackerArchiveByNumber.isNotEmpty)
       'tracker_archive_by_number': [...trackerArchiveByNumber]..sort(),
+    if (trackerPeriodicPausedShown.isNotEmpty)
+      'tracker_periodic_paused_shown': [...trackerPeriodicPausedShown]..sort(),
     if (todoFolded.isNotEmpty) 'todo_folded': todoFolded,
     if (trackerFolded.isNotEmpty)
       'tracker_folded': {
@@ -2214,8 +2248,21 @@ final class WindowLayout {
       return found;
     }
 
-    final left = blocks(value['left']);
+    var left = blocks(value['left']);
     var tabs = tabsFromJson(value['tabs']);
+    // Written before task 326: the periodic tasks right under In progress
+    // are where task 84 put them, not the owner, and go over it, once.
+    if (tabs != null &&
+        switch (value['version']) {
+          final int written => written < 3,
+          _ => true,
+        }) {
+      left = periodicOverWorking(left);
+      tabs = [
+        for (final MapEntry(key: tab, value: blocks) in tabs)
+          MapEntry(tab, periodicOverWorking(blocks)),
+      ];
+    }
     if (tabs == null) {
       final right = blocks(value['right']);
       final console = blocks(value['console']);
@@ -2405,6 +2452,10 @@ final class WindowLayout {
       }),
       trackerArchiveByNumber: Set.unmodifiable({
         if (value['tracker_archive_by_number'] case final List stored)
+          ...stored.whereType<String>(),
+      }),
+      trackerPeriodicPausedShown: Set.unmodifiable({
+        if (value['tracker_periodic_paused_shown'] case final List stored)
           ...stored.whereType<String>(),
       }),
       todoFolded: Map.unmodifiable({

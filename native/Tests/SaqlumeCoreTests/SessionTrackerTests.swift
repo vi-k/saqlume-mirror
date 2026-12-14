@@ -185,6 +185,81 @@ final class SessionTrackerTests: XCTestCase {
                        "the last one stays said")
     }
 
+    /// The agent's own compaction is said too, holding nothing: «показывать,
+    /// промпт не держать» (the owner on task 318, 2026-12-14). Claude Code's
+    /// background one says its start as the turn goes on and its end only
+    /// at the next request; the turn's next word ends it. One inside a turn
+    /// goes on a minute with nothing else said but `SessionStart`.
+    func testTheAgentsOwnCompactionIsSaidUntilTheSessionsNextWord() throws {
+        let tracker = makeTracker()
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        func tick(_ second: TimeInterval, _ name: String? = nil, _ compaction: String? = nil) throws
+            -> TrackedAgentSession {
+            let now = base.addingTimeInterval(second)
+            return try XCTUnwrap(tracker.reconcile(
+                processes: [agentSnapshot()],
+                events: name.map {
+                    [HookEvent(vendor: .codex, event: $0, sessionID: "s", cwdBasename: "project",
+                               timestamp: now, compaction: compaction)]
+                } ?? [],
+                now: now
+            ).sessions.first)
+        }
+        _ = try tick(0, "UserPromptSubmit")
+        let prepared = try tick(10, "PreCompact", "auto")
+        XCTAssertEqual(prepared.agentCompactingSince, base.addingTimeInterval(10))
+        XCTAssertNil(prepared.compactingSince, "the agent's own holds nothing")
+        XCTAssertNil(try tick(11, "PreToolUse").agentCompactingSince, "the turn goes on beside it")
+
+        _ = try tick(20, "PostToolUse")
+        XCTAssertEqual(try tick(21, "PreCompact", "auto").agentCompactingSince, base.addingTimeInterval(21))
+        XCTAssertEqual(try tick(50).agentCompactingSince, base.addingTimeInterval(21))
+        XCTAssertEqual(try tick(75, "SessionStart").agentCompactingSince, base.addingTimeInterval(21),
+                       "Claude Code starts the session again inside it")
+        let done = try tick(76, "PostCompact", "auto")
+        XCTAssertNil(done.agentCompactingSince)
+        XCTAssertNil(done.lastCompaction, "nothing to send again: nothing was held")
+
+        _ = try tick(80, "PreCompact", "auto")
+        XCTAssertNil(try tick(81, "Stop").agentCompactingSince)
+    }
+
+    /// The owner's trial of task 318 on 2026-12-14: «информации о том, что
+    /// идёт compact, я не увидел». Claude Code's own files say nothing of a
+    /// compaction — its job said `blocked` all the nineteen seconds of it —
+    /// and a word of theirs put down after the hook's may outrank the hook's
+    /// work. The owner's compaction is said all the same: it is the hook's
+    /// word alone, not the row's state.
+    func testTheOwnersCompactionIsSaidWhateverTheSessionFileSays() throws {
+        let reader = ScriptedSessionMetadataReader()
+        let tracker = makeTracker(metadataReader: reader)
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        func state(after events: [HookEvent], at offset: TimeInterval) throws -> TrackedAgentSession {
+            try XCTUnwrap(tracker.reconcile(
+                processes: [agentSnapshot()],
+                events: events,
+                now: base.addingTimeInterval(offset)
+            ).sessions.first)
+        }
+        func file(_ state: AgentSessionState, at offset: TimeInterval) {
+            reader.metadata = AgentSessionMetadata(
+                name: "saqlume",
+                reportedState: state,
+                stateReportedAt: base.addingTimeInterval(offset)
+            )
+        }
+
+        file(.waitingInput, at: -30)
+        _ = try state(after: [hookEvent(name: "Stop", sessionID: "hook-session", timestamp: base)], at: 1)
+        var start = hookEvent(name: "PreCompact", sessionID: "hook-session", timestamp: base.addingTimeInterval(10))
+        start = HookEvent(vendor: start.vendor, event: start.event, sessionID: start.sessionID,
+                          cwdBasename: start.cwdBasename, timestamp: start.timestamp, compaction: "manual")
+        file(.waitingInput, at: 10.1)
+        let compacting = try state(after: [start], at: 11)
+        XCTAssertEqual(compacting.compactingSince, base.addingTimeInterval(10))
+        XCTAssertEqual(try state(after: [], at: 25).compactingSince, base.addingTimeInterval(10))
+    }
+
     /// A compaction whose `PostCompact` never comes — cut short, failed —
     /// ends with the next word of the turn's end or the owner's, and the
     /// word of its start lasts no longer than any word of the hooks: the

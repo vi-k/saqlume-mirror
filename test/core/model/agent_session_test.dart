@@ -28,6 +28,7 @@ void main() {
     final compacting = AgentSession.fromJson({
       ...agentSessionJson(state: 'working'),
       'compacting_since': '2026-12-14T06:09:15.500Z',
+      'agent_compacting_since': '2026-12-14T06:00:00Z',
       'last_compaction': {
         'started_at': '2026-12-14T05:00:00Z',
         'ended_at': '2026-12-14T05:00:40Z',
@@ -37,6 +38,7 @@ void main() {
       compacting.compactingSince,
       DateTime.utc(2026, 12, 14, 6, 9, 15, 500),
     );
+    expect(compacting.agentCompactingSince, DateTime.utc(2026, 12, 14, 6));
     expect(
       compacting.lastCompaction,
       CompactionSpan(
@@ -46,6 +48,7 @@ void main() {
     );
     final before = AgentSession.fromJson(agentSessionJson(state: 'working'));
     expect(before.compactingSince, isNull);
+    expect(before.agentCompactingSince, isNull);
     expect(before.lastCompaction, isNull);
     expect(
       AgentSession.fromJson({
@@ -55,6 +58,13 @@ void main() {
       isNull,
     );
     expect(compacting, isNot(before));
+    expect(
+      AgentSession.fromJson({
+        ...agentSessionJson(state: 'working'),
+        'agent_compacting_since': '2026-12-14T06:00:00Z',
+      }),
+      isNot(before),
+    );
   });
 
   /// The question of permission the session waits on, as the helper sends

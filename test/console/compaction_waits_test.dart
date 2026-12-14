@@ -126,6 +126,32 @@ void main() {
     });
   });
 
+  // The owner's word of 2026-12-14 on the trial: «я отправил /compact и
+  // сразу за ним hi. но что-то как будто пошло не так». Claude Code said
+  // «Not enough messages to compact», the hook said its start all the same,
+  // «hi» ended it, and the window typed `/compact` again, which then
+  // compacted the conversation after the turn.
+  test('a command is never typed again', () {
+    run(() {
+      send('/compact');
+      time.elapse(const Duration(milliseconds: 500));
+      send('hi');
+      time.elapse(heldSendDelay);
+      expect(typed, ['/compact', 'hi']);
+      conversation = [prompt('hi', heldSendDelay)];
+      waits.saw([
+        row(
+          last: (
+            at(heldSendDelay - const Duration(milliseconds: 470)),
+            at(heldSendDelay + const Duration(milliseconds: 60)),
+          ),
+        ),
+      ]);
+      time.elapse(CompactionWaits.grace + const Duration(seconds: 1));
+      expect(typed, ['/compact', 'hi']);
+    });
+  });
+
   test('a prompt the agent took is not typed again', () {
     run(() {
       send('dalshe');

@@ -149,6 +149,11 @@ final class WindowController extends ChangeNotifier {
   void setTrackerArchiveByNumber(String project, bool byNumber) =>
       _change(_layout.withTrackerArchiveByNumber(project, byNumber));
 
+  /// Whether [project]'s periodic tasks on pause stand unfolded under their
+  /// row ([WindowLayout.trackerPeriodicPausedShown], task 325).
+  void setTrackerPeriodicPausedShown(String project, bool shown) =>
+      _change(_layout.withTrackerPeriodicPausedShown(project, shown));
+
   /// Whether [project]'s Releases block shows the closed releases too
   /// ([WindowLayout.trackerAllReleases]).
   void setTrackerAllReleases(String project, bool all) =>

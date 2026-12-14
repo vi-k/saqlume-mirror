@@ -267,36 +267,36 @@ sooner, and **Waits on…** there changes what it waits on.
 **Six blocks.** The To Do tab of a project with a tracker holds six blocks, in
 this order and each moved and folded as any other. **Releases** lists the open
 releases, the next one first, and the ring in its heading adds the closed ones
-under them; its + makes a new release. **In Progress** lists the tasks at work,
-waiting for you or returned, the tasks you may go on with after a wait, and the
-epics and releases waiting at a gate, those waiting for you first; its heading
-counts them and how many wait, and the person in it keeps only those waiting.
-**Periodic** lists the project's periodic tasks (**Periodic tasks**, below).
-**Backlog** lists the open and the waiting tasks, **Deferred** the deferred
-ones and **Archive** the closed ones, each with the epics among the tasks by
-number, a task of an epic under its epic. In the Backlog and In Progress an
-epic's section stands its tasks in groups, **Open** (open, waiting and under
-way), **Deferred** and **Closed** (done and dropped, archived too), each under
-a row with its count that folds it; open and deferred ones are shown at first,
-the closed ones folded, and the window remembers each fold in each block. The
-Archive has no groups. While a task's tab or page is shown, a fold over it, its
-group's or its epic's, keeps that task in sight in its frame; the fold stays as
-it was. A row under the title shows the stages as small cells, as **Compact**
-does, the current one's name after them, and **on its own** after that; a
-release shows its count of tasks after its cells. The session holding a task or
-leading an epic is named in its card, not on its row. The + of the Backlog
-makes an open task, the + of the Deferred a deferred one; the Archive has none.
-The funnel in each heading ticks which tasks it shows: by tag, each with its
-count, and by kind. The magnifier opens a line that finds a task by its number
-or the words of its title. While the filter hides tasks the heading says how
-many, and an × in the heading shows them all again. A tag pressed on a row, in
-a card or in a tab keeps only that tag's tasks. The tasks are not dragged: the
-**Epic** line in a task's card and tab moves it into another epic or out of
-any. A task you create scrolls into view; if the filter hides it, a line under
-the heading says so and **Show** brings the usual filter back. Every block
-wears the band and the ground of a section of the Agents panel in the same
-colour. An epic stands in its block as a section inside another there: in the
-block's colour a step on, its ground a step stronger, no line round it; its
+under them; its + makes a new release. **Periodic** lists the project's
+periodic tasks (**Periodic tasks**, below). **In Progress** lists the tasks at
+work, waiting for you or returned, the tasks you may go on with after a wait,
+and the epics and releases waiting at a gate, those waiting for you first; its
+heading counts them and how many wait, and the person in it keeps only those
+waiting. **Backlog** lists the open and the waiting tasks, **Deferred** the
+deferred ones and **Archive** the closed ones, each with the epics among the
+tasks by number, a task of an epic under its epic. In the Backlog and In
+Progress an epic's section stands its tasks in groups, **Open** (open, waiting
+and under way), **Deferred** and **Closed** (done and dropped, archived too),
+each under a row with its count that folds it; open and deferred ones are shown
+at first, the closed ones folded, and the window remembers each fold in each
+block. The Archive has no groups. While a task's tab or page is shown, a fold
+over it, its group's or its epic's, keeps that task in sight in its frame; the
+fold stays as it was. A row under the title shows the stages as small cells, as
+**Compact** does, the current one's name after them, and **on its own** after
+that; a release shows its count of tasks after its cells. The session holding a
+task or leading an epic is named in its card, not on its row. The + of the
+Backlog makes an open task, the + of the Deferred a deferred one; the Archive
+has none. The funnel in each heading ticks which tasks it shows: by tag, each
+with its count, and by kind. The magnifier opens a line that finds a task by
+its number or the words of its title. While the filter hides tasks the heading
+says how many, and an × in the heading shows them all again. A tag pressed on a
+row, in a card or in a tab keeps only that tag's tasks. The tasks are not
+dragged: the **Epic** line in a task's card and tab moves it into another epic
+or out of any. A task you create scrolls into view; if the filter hides it, a
+line under the heading says so and **Show** brings the usual filter back. Every
+block wears the band and the ground of a section of the Agents panel in the
+same colour. An epic stands in its block as a section inside another there: in
+the block's colour a step on, its ground a step stronger, no line round it; its
 tasks are rows on that ground, one right under another, as sessions in a
 section. A release stands in the **Releases** block the same way. A line round
 anything in the tracker's blocks is the blue frame of where you are. The words
@@ -552,8 +552,8 @@ otherwise as a note the session gets before its next command.
 
 **Periodic tasks.** A periodic task is a task the tracker runs on a schedule
 and never closes by itself: a look at the mail for new issues every half hour,
-the models run at night. **Periodic** in the switch of a new task makes one,
-with when it runs, what it runs and its limit, each picked from what the form
+the models run at night. The **+** of the **Periodic** block makes one, with
+when it runs, what it runs and its limit, each picked from what the form
 offers; a press on them in its tab changes them later. It runs every so many
 minutes, hours or days, the next run counted from the end of the last and at
 least 5 minutes after it, or at a time of day on the days you mark, in the time
@@ -563,13 +563,15 @@ command and then a session with what the command found. A run longer than its
 limit, 2 hours unless you pick another, is stopped and fails; a session's time
 waiting for you does not count. The **Periodic** block lists each task with its
 rule, its next run, its last run and a pill: **RUNNING**, **WAITING FOR YOU**,
-**PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. Its tab holds
-the rule, what it runs, the limit and the next run, which a press moves once,
-with a reason, while no run goes; **Run now**, **Pause** and **Resume**, and **Close** as done or
-dropped. **Runs** above the conversation lists the latest runs, each with when,
-how long, its end and its report; a press opens the run's log, or the console
-of its session while it lives. saqlume's helper keeps the schedule, so commands
-run while the window is closed, and a session waits until the window is open.
+**PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. The tasks on
+pause stand last, under **Paused · N**, folded until you press it. A task's
+tab holds the rule, what it runs, the limit and the next run, which a press
+moves once, with a reason, while no run goes; **Run now**, **Pause** and
+**Resume**, and **Close** as done or dropped. **Runs** above the conversation
+lists the latest runs, each with when, how long, its end and its report; a
+press opens the run's log, or the console of its session while it lives.
+saqlume's helper keeps the schedule, so commands run while the window is
+closed, and a session waits until the window is open.
 Runs missed while the Mac slept or saqlume did not run make one line,
 **missed**, and one run that catches up. The task's folder holds `periodic.md`,
 `runs.jsonl` with the last 500 runs and `state.json`, the task's memory that

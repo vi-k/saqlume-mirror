@@ -162,6 +162,7 @@ class AgentSession {
     this.turnFailure,
     this.permissionAsk,
     this.compactingSince,
+    this.agentCompactingSince,
     this.lastCompaction,
     this.own,
     this.attention,
@@ -318,6 +319,13 @@ class AgentSession {
   /// Conversation holds a prompt until it ends (the owner's task 318).
   /// Nothing for the agent's own, and from a helper too old to say.
   final DateTime? compactingSince;
+
+  /// When the agent's own compaction began, while no other word of the
+  /// session came since: the Conversation says it over its field and holds
+  /// nothing, the agent queues what is typed meanwhile. «показывать, промпт
+  /// не держать» (the owner on task 318, 2026-12-14). Nothing from a helper
+  /// too old to say.
+  final DateTime? agentCompactingSince;
 
   /// The owner's last compaction of the session that ended: a prompt the
   /// window typed in meanwhile, which the agent dropped, goes again.
@@ -594,6 +602,7 @@ class AgentSession {
     turnFailure: turnFailure,
     permissionAsk: permissionAsk,
     compactingSince: compactingSince,
+    agentCompactingSince: agentCompactingSince,
     lastCompaction: lastCompaction,
     own: own,
     attention: attention,
@@ -704,6 +713,9 @@ class AgentSession {
     compactingSince: json['compacting_since'] == null
         ? null
         : requiredDateTime(json, 'compacting_since'),
+    agentCompactingSince: json['agent_compacting_since'] == null
+        ? null
+        : requiredDateTime(json, 'agent_compacting_since'),
     lastCompaction: CompactionSpan.fromJson(json['last_compaction']),
     own: json['own'] is bool ? json['own']! as bool : null,
     attention: _attention(json['attention']),
@@ -764,6 +776,7 @@ class AgentSession {
       other.turnFailure == turnFailure &&
       other.permissionAsk == permissionAsk &&
       other.compactingSince == compactingSince &&
+      other.agentCompactingSince == agentCompactingSince &&
       other.lastCompaction == lastCompaction &&
       other.own == own &&
       other.attention == attention &&
@@ -819,6 +832,7 @@ class AgentSession {
     turnFailure,
     permissionAsk,
     compactingSince,
+    agentCompactingSince,
     lastCompaction,
     own,
     attention,

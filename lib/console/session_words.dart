@@ -1524,7 +1524,10 @@ extension on _SessionStatus {
         ? formatExactDuration(words, _since(since))
         : formatDuration(words, _since(since));
     final state = agentSessionStateLabel(words, session);
-    final stateColour = agentStateColour(session.state, brightness);
+    final stateColour = agentStateColour(
+      agentSessionShownState(session),
+      brightness,
+    );
     final checkout = git.checkout;
     final branch = checkout?.branch ?? checkout?.commit?.substring(0, 7);
     final upstream = git.facts.upstream;

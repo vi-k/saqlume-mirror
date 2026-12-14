@@ -1543,12 +1543,19 @@ class _CompactPanelState extends State<CompactPanel>
   /// let go of for it: see [_foldLetGo].
   void _foldBlock(CompactBlockKind kind, {required bool folded}) {
     final asked = blockFoldAsked(kind, folded: folded);
+    _letSideGo();
+    _foldNamed(asked.name, folded: asked.folded);
+  }
+
+  /// Lets the side go for a fold the owner pressed, of a block or inside
+  /// one ([SideLetGo]): see [_foldLetGo].
+  void _letSideGo() {
+    if (!mounted) return;
     setState(() {
       _foldLetGo = true;
       _foldDrawn = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _foldDrawn = true);
-    _foldNamed(asked.name, folded: asked.folded);
   }
 
   /// The pointer moved on [kind] once the side stands as the fold left it:
@@ -1588,7 +1595,13 @@ class _CompactPanelState extends State<CompactPanel>
         if (!mounted || _pointerOn != kind) return;
         setState(() => _pointerOn = null);
       },
-      child: HeightHold(held: holder != null && holder != kind, child: build()),
+      child: SideLetGo(
+        letGo: _letSideGo,
+        child: HeightHold(
+          held: holder != null && holder != kind,
+          child: build(),
+        ),
+      ),
     );
   }
 
@@ -2271,6 +2284,8 @@ class _CompactPanelState extends State<CompactPanel>
           tasks: widget.controller.snapshot?.periodicTasks ?? const [],
           links: todo.links,
           tracker: todo.tracker,
+          window: todo.window,
+          onCloseCard: _closeCard,
         ),
         null => const SizedBox.shrink(),
       },

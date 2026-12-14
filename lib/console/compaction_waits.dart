@@ -124,13 +124,18 @@ final class CompactionWaits {
   }
 
   /// The prompt [key] still waits for that [each] gave: its words, given
-  /// within [SentPrompts.slack] of it.
+  /// within [SentPrompts.slack] of it. Never a command (`/…`, `!…`): no
+  /// conversation brings it, so whether it got there is not known, and
+  /// `/compact` itself, given from the field, would go twice — the owner's
+  /// trial of 2026-12-14, «я отправил /compact и сразу за ним hi. но
+  /// что-то как будто пошло не так».
   SentPrompt? _waitingOf(String key, GoneSend each) {
     final text = sentText(
       withImageLabels(each.send.text, each.send.images.length),
     );
     for (final waiting in sent.of(key)) {
-      if (waiting.text == text &&
+      if (!waiting.command &&
+          waiting.text == text &&
           waiting.at.difference(each.at).abs() <= SentPrompts.slack) {
         return waiting;
       }

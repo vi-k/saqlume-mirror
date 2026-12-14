@@ -1396,6 +1396,7 @@ extension LiveHelperDaemon {
                         askingSince: $0.askingSince
                     ),
                     compactingSince: $0.compactingSince,
+                    agentCompactingSince: $0.agentCompactingSince,
                     lastCompaction: $0.lastCompaction,
                     attention: $0.attention?.rawValue,
                     model: $0.model,

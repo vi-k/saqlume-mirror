@@ -134,6 +134,10 @@
   "vendorCodex": "Codex",
   "vendorClaude": "Claude",
   "vendorAgy": "Antigravity",
+  "agentStateCompacting": "compacting its context",
+  "@agentStateCompacting": {
+    "description": "A session's state while its context is compacted, by the owner's /compact or by the agent itself, in place of «working» (task 318)."
+  },
   "agentStateWorking": "working",
   "agentStateWaitingPermission": "waiting for permission",
   "agentStateWaitingInput": "waiting for input",
@@ -2645,6 +2649,8 @@
   "@trackerPeriodicBlock": {"description": "The heading of the Periodic block: how many periodic tasks the project has.", "placeholders": {"count": {"type": "int"}}},
   "trackerPeriodicNone": "No periodic tasks",
   "@trackerPeriodicNone": {"description": "The Periodic block of a project with none."},
+  "trackerPeriodicPausedFold": "Paused · {count}",
+  "@trackerPeriodicPausedFold": {"description": "The row in the Periodic block that folds its periodic tasks on pause, those whose pill says paused, under the others (task 325): how many. A press shows or folds them; they are folded at first, as an epic's closed tasks are.", "placeholders": {"count": {"type": "int"}}},
   "trackerPeriodicPill": "{state, select, waitingForYou{WAITING FOR YOU} running{RUNNING} paused{PAUSED} conditionMet{CONDITION MET} commandChanged{NEEDS ALLOW} overdue{OVERDUE} other{}}",
   "@trackerPeriodicPill": {"description": "The pill of a periodic task's row: its session waits for the owner, a run is going, it is paused, the condition it waited for came, its command was edited outside the window and waits for the owner's Allow, or its time passed and no run went.", "placeholders": {"state": {"type": "String"}}},
   "trackerPeriodicEveryMinutes": "every {count} min",
@@ -2687,8 +2693,6 @@
   "@trackerPeriodicNoRuns": {"description": "A periodic task that has not run yet, under its rule."},
   "trackerPeriodicFirstRun": "first run going",
   "@trackerPeriodicFirstRun": {"description": "A periodic task whose first run is going on, none ended yet, under its rule: said instead of trackerPeriodicNoRuns, which beside its RUNNING pill read as a contradiction."},
-  "trackerNewKind": "{kind, select, task{Task} periodic{Periodic} other{?}}",
-  "@trackerNewKind": {"description": "The choice over a new task's kind in its tab: a task, or a periodic task that runs again by its rule.", "placeholders": {"kind": {"type": "String"}}},
   "trackerPeriodicBarRule": "Rule: {rule}",
   "@trackerPeriodicBarRule": {"description": "The tip of a periodic task's rule on its tab's bar.", "placeholders": {"rule": {"type": "String"}}},
   "trackerPeriodicBarZone": "{rule}, in {zone}",
@@ -7704,6 +7708,14 @@
   "@trackerNewEpicTab": {
     "description": "The name of the tab over the window's centre, and of its row among the open files, where a new epic of the task tracker is written before it is made."
   },
+  "trackerNewPeriodicTab": "New periodic task",
+  "@trackerNewPeriodicTab": {
+    "description": "The name of the tab over the window's centre, and of its row among the open files, where a new periodic task of the task tracker is written before it is made (task 323)."
+  },
+  "trackerAddPeriodic": "New periodic task",
+  "@trackerAddPeriodic": {
+    "description": "Tooltip of the + on the Periodic block's heading: it opens the tab of a new periodic task (task 323)."
+  },
   "trackerNewBodyHint": "What needs doing",
   "@trackerNewBodyHint": {
     "description": "The hint of the field, under the title, where a new task or epic of the task tracker is written in its tab before it is made: what it asks for."
@@ -7865,10 +7877,6 @@
   "conversationHeldSend": "Esc to take back",
   "@conversationHeldSend": {
     "description": "In place of the time of a prompt held a few seconds before it goes, on the picker's card and under the offer whose decision is held, and in the upper rule of History's own prompt while anything of the session is held: Esc puts it back as before the press."
-  },
-  "conversationCompacting": "Compacting the context — a prompt goes once it ends",
-  "@conversationCompacting": {
-    "description": "Over the Conversation's prompt field while the owner's /compact of the session goes on: the agent drops what is typed meanwhile, and a prompt sent waits for the end (task 318)."
   },
   "conversationPromptRefused": "Not sent: the session did not take it",
   "@conversationPromptRefused": {

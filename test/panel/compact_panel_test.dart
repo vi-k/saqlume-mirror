@@ -37,6 +37,7 @@ import 'package:saqlume/panel/blocks/incidents_block.dart';
 import 'package:saqlume/panel/blocks/load_desk_block.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/session_sections.dart';
+import 'package:saqlume/panel/blocks/tracker_periodic_block.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/card_beside.dart' show cardWidth;
 import 'package:saqlume/panel/compact_block.dart';
@@ -49,6 +50,7 @@ import 'package:saqlume/shared/charts/metric_chart.dart';
 import 'package:saqlume/shared/charts/state_chart.dart';
 import 'package:saqlume/shared/dialogs/show_session_dialog.dart';
 import 'package:saqlume/shared/sign_beside.dart';
+import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_holding.dart';
 import 'package:saqlume/window/code_editors.dart';
@@ -59,6 +61,7 @@ import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/panel_app.dart';
 import '../support/snapshot_fixtures.dart';
+import '../support/todo_io.dart';
 
 /// The panel the owner keeps open while he works. Everything here is said in a
 /// column 280 points wide, which is the whole point of it: a case at a
@@ -114,6 +117,9 @@ void main() {
     /// The window's trackers, made over the panel's controller: none when
     /// left out.
     TrackerBook Function(AppController controller)? tracker,
+
+    /// The To Do the trackers come with: the app's own when left out.
+    TodoBook? todo,
   }) async {
     tester.view.physicalSize = withCentre
         ? const Size(1200, 880)
@@ -142,6 +148,7 @@ void main() {
     final app = PanelApp(
       controller: controller,
       tracker: book,
+      todo: todo,
       host: host,
       madeUpCharts: madeUpCharts,
       withCentre: withCentre,
@@ -3188,6 +3195,98 @@ void main() {
       await tester.pump();
       expect(find.text('aaa').hitTestable(), findsOneWidget);
       expect(tester.getSize(alerts).height, lessThan(grown));
+    });
+
+    // The owner, task 325: «блоки делят место между собой. блок
+    // пириодических задач меньше, и он занял весь свой размер. но при
+    // раскрытии задач на паузе, он не увеличился».
+    testWidgets('a group unfolded inside a block under the pointer lets the '
+        'side go at once (task 325)', (tester) async {
+      final root = Directory.systemTemp.createTempSync('panel_periodic');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final project = root.resolveSymbolicLinksSync();
+      Directory('$project/.git').createSync();
+      Directory('$project/.tracker').createSync();
+      final list = {
+        'project': project,
+        'exists': true,
+        'revision': 1,
+        'items': <Object?>[],
+        'aliases': <String, Object?>{},
+        'notes': null,
+      };
+      helper.reply('tracker_list', list);
+      final todo = TodoBook(
+        settle: const Duration(hours: 1),
+        finder: findTodoAtOnce,
+      );
+      Map<String, Object?> periodic(int number, String status) => {
+        'project': project,
+        'number': number,
+        'title': 'Periodic $number',
+        'status': status,
+        'runner': 'command',
+        'rule': 'every 30m',
+      };
+      try {
+        await open(
+          tester,
+          tracker: TrackerBook.new,
+          todo: todo,
+          snapshot: {
+            ...snapshotJson(
+              settings: settingsJson(
+                compactBlocks: [
+                  for (final kind in CompactBlockKind.values)
+                    compactBlockJson(
+                      kind.name,
+                      shown:
+                          kind == CompactBlockKind.trackerPeriodic ||
+                          kind == CompactBlockKind.processes,
+                    ),
+                ],
+              ),
+              topConsumers: [
+                for (var i = 0; i < 30; i++) process('p$i', 100 + i),
+              ],
+            ),
+            'periodic_tasks': [
+              periodic(1, 'open'),
+              for (var number = 2; number < 8; number++)
+                periodic(number, 'paused'),
+            ],
+          },
+        );
+        tester.view.physicalSize = const Size(280, 420);
+        todo.showProject(project);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        final group = find.byKey(
+          const ValueKey('tracker-periodic-paused-fold'),
+        );
+        expect(group, findsOneWidget);
+        final periodicBlock = find.byType(TrackerPeriodicBlock);
+        final processes = find.byKey(
+          const ValueKey(CompactBlockKind.processes),
+        );
+        await onto(tester, 'Periodic 1');
+        final before = tester.getSize(periodicBlock).height;
+        final processesBefore = tester.getSize(processes).height;
+
+        await tester.tap(group);
+        await tester.pump();
+        await tester.pump();
+
+        expect(
+          tester.getSize(periodicBlock).height,
+          greaterThan(before),
+          reason: 'took the room the paused ones need at once',
+        );
+        expect(tester.getSize(processes).height, lessThan(processesBefore));
+        expect(find.text('Periodic 7'), findsOneWidget);
+      } finally {
+        await closeTodoBook(tester, todo);
+      }
     });
 
     testWidgets('a block that goes from under the pointer lets the side go', (

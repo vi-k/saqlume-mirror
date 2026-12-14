@@ -161,6 +161,10 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// on the wire only then. See `TrackedAgentSession.compactingSince`.
     let compactingSince: Date?
 
+    /// When the agent's own compaction began, while it goes on: on the
+    /// wire only then. See `TrackedAgentSession.agentCompactingSince`.
+    let agentCompactingSince: Date?
+
     /// The owner's last compaction of the session that ended. See
     /// `TrackedAgentSession.lastCompaction`.
     let lastCompaction: CompactionSpan?
@@ -334,6 +338,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         turnFailure: String? = nil,
         permissionAsk: PermissionAsk? = nil,
         compactingSince: Date? = nil,
+        agentCompactingSince: Date? = nil,
         lastCompaction: CompactionSpan? = nil,
         attention: String? = nil,
         model: String? = nil,
@@ -384,6 +389,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         self.turnFailure = turnFailure
         self.permissionAsk = permissionAsk
         self.compactingSince = compactingSince
+        self.agentCompactingSince = agentCompactingSince
         self.lastCompaction = lastCompaction
         self.attention = attention
         self.model = model
@@ -478,6 +484,7 @@ struct AgentSession: Codable, Equatable, Sendable {
             turnFailure: turnFailure,
             permissionAsk: permissionAsk,
             compactingSince: compactingSince,
+            agentCompactingSince: agentCompactingSince,
             lastCompaction: lastCompaction,
             attention: attention,
             model: model,

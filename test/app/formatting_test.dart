@@ -41,7 +41,10 @@ void main() {
 
   test('a span reads as a span in both languages', () {
     expect(formatSpan(ru, const Duration(minutes: 1)), 'за последнюю минуту');
-    expect(formatSpan(ru, const Duration(minutes: 58)), 'за последние 58 минут');
+    expect(
+      formatSpan(ru, const Duration(minutes: 58)),
+      'за последние 58 минут',
+    );
     expect(formatSpan(ru, const Duration(hours: 6)), 'за последние 6 часов');
   });
 
@@ -50,7 +53,10 @@ void main() {
   test('a length is abbreviated in both languages', () {
     expect(formatDuration(ru, const Duration(seconds: 40)), '<1 мин');
     expect(formatDuration(ru, const Duration(minutes: 12)), '12 мин');
-    expect(formatDuration(ru, const Duration(hours: 2, minutes: 41)), '2 ч 41 мин');
+    expect(
+      formatDuration(ru, const Duration(hours: 2, minutes: 41)),
+      '2 ч 41 мин',
+    );
     expect(formatDuration(ru, const Duration(days: 3, hours: 4)), '3 д 4 ч');
   });
 
@@ -60,13 +66,22 @@ void main() {
   /// and two numbers for one stretch are how he came to ask what was wrong with
   /// the time.
   test('an almost whole unit is said as the nearest one', () {
-    expect(formatDuration(ru, const Duration(minutes: 2, seconds: 58)), '3 мин');
+    expect(
+      formatDuration(ru, const Duration(minutes: 2, seconds: 58)),
+      '3 мин',
+    );
     expect(
       formatDuration(ru, const Duration(hours: 1, minutes: 59, seconds: 40)),
       '2 ч',
     );
-    expect(formatAge(ru, const Duration(minutes: 2, seconds: 58)), '3 минуты назад');
-    expect(formatAge(ru, const Duration(minutes: 59, seconds: 45)), '1 час назад');
+    expect(
+      formatAge(ru, const Duration(minutes: 2, seconds: 58)),
+      '3 минуты назад',
+    );
+    expect(
+      formatAge(ru, const Duration(minutes: 59, seconds: 45)),
+      '1 час назад',
+    );
     expect(
       formatSpan(ru, const Duration(minutes: 57, seconds: 40)),
       'за последние 58 минут',
@@ -121,7 +136,10 @@ void main() {
       severityLabel(ru, IncidentSeverity.critical, name: 'critical'),
       'Критично',
     );
-    expect(stopExclusionLabel(ru, _excluded('otherUID')), 'принадлежит другому пользователю');
+    expect(
+      stopExclusionLabel(ru, _excluded('otherUID')),
+      'принадлежит другому пользователю',
+    );
   });
 
   test('a value this build cannot name is shown as it arrived', () {
@@ -129,7 +147,10 @@ void main() {
       severityLabel(ru, IncidentSeverity.unknown, name: 'somethingNewer'),
       'somethingNewer',
     );
-    expect(stopExclusionLabel(ru, _excluded('somethingNewer')), 'somethingNewer');
+    expect(
+      stopExclusionLabel(ru, _excluded('somethingNewer')),
+      'somethingNewer',
+    );
   });
 
   test('states processor use as a share of the whole machine', () {
@@ -231,10 +252,7 @@ void main() {
     expect(formatDayWithYear(ru, thisYear, now: now), '30 нояб.');
     expect(formatDayWithYear(en, thisYear, now: now), 'Nov 30');
     // The locale's own narrow no-break space before «г.».
-    expect(
-      formatDayWithYear(ru, lastYear, now: now),
-      '30 нояб. 2025\u202fг.',
-    );
+    expect(formatDayWithYear(ru, lastYear, now: now), '30 нояб. 2025\u202fг.');
     expect(formatDayWithYear(en, lastYear, now: now), 'Nov 30, 2025');
   });
 
@@ -326,7 +344,10 @@ void main() {
     expect(formatDuration(en, const Duration(seconds: 40)), '<1 min');
     expect(formatDuration(en, const Duration(minutes: 12)), '12 min');
     expect(formatDuration(en, const Duration(hours: 2)), '2 h');
-    expect(formatDuration(en, const Duration(hours: 2, minutes: 41)), '2 h 41 min');
+    expect(
+      formatDuration(en, const Duration(hours: 2, minutes: 41)),
+      '2 h 41 min',
+    );
     expect(formatDuration(en, const Duration(days: 3)), '3 d');
     expect(formatDuration(en, const Duration(days: 3, hours: 4)), '3 d 4 h');
   });
@@ -417,6 +438,42 @@ void main() {
     );
   });
 
+  // «сделай вместо статуса "работает"» (the owner on task 318, 2026-12-14).
+  test('a compaction is said in place of the state', () {
+    AgentSession row(AgentSessionState state, {bool owner = false}) =>
+        AgentSession(
+          id: 'session-1',
+          vendor: AgentVendor.claude,
+          state: state,
+          stateName: state.name,
+          cwdBasename: 'saqlume',
+          compactingSince: owner ? DateTime.utc(2026, 12, 14, 11) : null,
+          agentCompactingSince: owner ? null : DateTime.utc(2026, 12, 14, 11),
+        );
+    expect(
+      agentSessionStateLabel(ru, row(AgentSessionState.working)),
+      'сжимает контекст',
+      reason: 'the agent\'s own',
+    );
+    expect(
+      agentSessionStateLabel(
+        ru,
+        row(AgentSessionState.waitingInput, owner: true),
+      ),
+      'сжимает контекст',
+      reason: 'the owner\'s, whatever the files made of the row',
+    );
+    expect(
+      agentSessionStateLabel(en, row(AgentSessionState.working)),
+      'compacting its context',
+    );
+    expect(
+      agentSessionShownState(row(AgentSessionState.waitingInput, owner: true)),
+      AgentSessionState.working,
+      reason: 'in the colour of work',
+    );
+  });
+
   test('names every agent state, and whether the agent said it', () {
     for (final state in AgentSessionState.values) {
       expect(agentStateLabel(en, state, name: 'aWordFromLater'), isNotEmpty);
@@ -451,13 +508,15 @@ void main() {
 
   test('names the source of a state the helper spelled out', () {
     expect(
-      agentStateSourceLabel(en, 
+      agentStateSourceLabel(
+        en,
         session(AgentSessionState.working, source: AgentStateSource.hook),
       ),
       'Reported',
     );
     expect(
-      agentStateSourceLabel(en, 
+      agentStateSourceLabel(
+        en,
         session(
           AgentSessionState.waitingInput,
           source: AgentStateSource.agentFile,
@@ -467,7 +526,8 @@ void main() {
       reason: 'the agent published this about itself, no hook involved',
     );
     expect(
-      agentStateSourceLabel(en, 
+      agentStateSourceLabel(
+        en,
         session(AgentSessionState.working, source: AgentStateSource.process),
       ),
       'Inferred',
@@ -517,8 +577,14 @@ void main() {
   });
 
   test('turns a stop exclusion into a sentence, or shows it unchanged', () {
-    expect(stopExclusionLabel(en, _excluded('otherUID')), 'owned by another user');
-    expect(stopExclusionLabel(en, _excluded('protectedRole')), 'it has a protected role');
+    expect(
+      stopExclusionLabel(en, _excluded('otherUID')),
+      'owned by another user',
+    );
+    expect(
+      stopExclusionLabel(en, _excluded('protectedRole')),
+      'it has a protected role',
+    );
     expect(
       stopExclusionLabel(en, _excluded('somethingThisBuildHasNeverHeardOf')),
       'somethingThisBuildHasNeverHeardOf',

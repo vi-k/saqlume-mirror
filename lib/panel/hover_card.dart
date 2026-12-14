@@ -703,7 +703,10 @@ class AgentHoverCard extends StatelessWidget {
         agentSessionStateLabel(words, session),
         session.stateSince,
         words,
-        switch (agentStateColour(session.state, theme.brightness)) {
+        switch (agentStateColour(
+          agentSessionShownState(session),
+          theme.brightness,
+        )) {
           final colour? => quiet?.copyWith(color: colour),
           null => quiet,
         },

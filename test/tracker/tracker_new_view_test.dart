@@ -240,7 +240,8 @@ void main() {
   }
 
   group('a periodic task (task 84)', () {
-    /// The tab of a new task with «Periodic» chosen and [title] typed.
+    /// The tab of a new periodic task, as the + of the Periodic block opens
+    /// it (task 323), with [title] typed.
     Future<({TrackerBook book, String path, List<int> made})> periodicTab(
       WidgetTester tester, {
       String title = 'Mail',
@@ -248,13 +249,16 @@ void main() {
       Future<String?> Function(String startingAt)? chooseFile,
     }) async {
       final book = await bookOf(tester, logins: logins, chooseFile: chooseFile);
-      final path = trackerNewTabPath(_project, book.newDraftId());
+      final path = trackerNewTabPath(
+        _project,
+        book.newDraftId(),
+        periodic: true,
+      );
       helper.reply('tracker_change', _list(revision: 2)..['made'] = 15);
       final made = <int>[];
       await tester.pumpWidget(app(book, path, made: made));
       await tester.pumpAndSettle();
       await tester.enterText(_key('tracker-new-title'), title);
-      await tester.tap(_key('tracker-new-kind-periodic'));
       await tester.pumpAndSettle();
       return (book: book, path: path, made: made);
     }
@@ -493,32 +497,36 @@ void main() {
       expect(book.newDraft(path)?.periodic?.command, 'tool/x.sh');
     });
 
-    testWidgets('a release chosen for a task does not go with a periodic '
-        'one', (tester) async {
-      final list = _list(
-        items: [
-          _row(20, 'release', isRelease: true, next: true),
-          _row(21, '0.7', isRelease: true),
-        ],
-        workflow: _workflow(),
+    // «из бэклога и отложенных создание периодических убрать. в окне
+    // создания задачи выбор нет между одной и другой» (task 323).
+    testWidgets('a task\'s tab has no choice of a periodic task, and a '
+        'periodic one opens with its settings', (tester) async {
+      final book = await bookOf(tester);
+      final task = trackerNewTabPath(_project, book.newDraftId());
+      await tester.pumpWidget(app(book, task));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-new-kind'), findsNothing);
+      expect(find.text('Periodic'), findsNothing);
+      expect(_key('periodic-settings-rule-kind'), findsNothing);
+      expect(_key('tracker-new-type-line'), findsOneWidget);
+      expect(_key('tracker-new-status'), findsOneWidget);
+
+      final periodic = trackerNewTabPath(
+        _project,
+        book.newDraftId(),
+        periodic: true,
       );
-      final book = await bookOf(tester, list: list);
-      final path = trackerNewTabPath(_project, book.newDraftId());
-      helper.reply('tracker_change', {...list, 'revision': 2, 'made': 22});
-      await tester.pumpWidget(app(book, path));
+      await tester.pumpWidget(app(book, periodic));
       await tester.pumpAndSettle();
-      await tester.enterText(_key('tracker-new-title'), 'Mail');
-      await pick(tester, 'tracker-new-release', 'tracker-new-release-to-21');
-      await tester.tap(_key('tracker-new-kind-periodic'));
-      await tester.pumpAndSettle();
-      await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
-      await tester.tap(_key('tracker-new-create'));
-      await tester.pumpAndSettle();
-      expect(changeList().map((change) => change['kind']), ['add_periodic']);
+      expect(_key('tracker-new-kind'), findsNothing);
+      expect(_key('tracker-new-periodic-sign'), findsOneWidget);
+      expect(_key('periodic-settings-rule-kind'), findsOneWidget);
+      expect(_key('tracker-new-type-line'), findsNothing);
+      // Nothing typed: the tab closes without a word.
+      expect(book.hasNewDraftText(periodic), isFalse);
     });
 
-    testWidgets('its settings survive switching tabs, and Task again lets '
-        'them go', (tester) async {
+    testWidgets('its settings survive switching tabs', (tester) async {
       final (:book, :path, made: _) = await periodicTab(tester);
       await tester.enterText(_key('periodic-settings-every-count'), '2');
       await press(tester, 'periodic-settings-unit-h');
@@ -540,12 +548,6 @@ void main() {
       );
       expect(book.newDraft(path)?.periodic?.rule, 'every 2h');
       expect(_key('periodic-settings-agent'), findsOneWidget);
-
-      await tester.tap(_key('tracker-new-kind-task'));
-      await tester.pumpAndSettle();
-      expect(_key('periodic-settings-rule-kind'), findsNothing);
-      expect(_key('tracker-new-type-line'), findsOneWidget);
-      expect(book.newDraft(path)?.periodic, isNull);
     });
   });
 
@@ -966,17 +968,16 @@ void main() {
       at('tracker-new-tag-line').top,
       closeTo(at('tracker-new-folder').top, 0.01),
     );
-    // «Task | Periodic» under the folder's (task 84); its kind on a line
-    // of its own under it, its epic on the next, as a task's tab has them
-    // (task 160): «тип отдельной строкой над эпиком»; the heading ends
-    // there.
-    expect(at('tracker-new-kind').top, closeTo(heading.top + 2 * line, 0.01));
+    // Its kind on a line of its own under the folder's, its epic on the
+    // next, as a task's tab has them (task 160): «тип отдельной строкой
+    // над эпиком»; the heading ends there. No «Task | Periodic» between
+    // (task 323).
     expect(
       at('tracker-new-type-line').top,
-      closeTo(heading.top + 3 * line, 0.01),
+      closeTo(heading.top + 2 * line, 0.01),
     );
-    expect(at('tracker-new-epic').top, closeTo(heading.top + 4 * line, 0.01));
-    expect(heading.bottom, closeTo(heading.top + 5 * line, 0.01));
+    expect(at('tracker-new-epic').top, closeTo(heading.top + 3 * line, 0.01));
+    expect(heading.bottom, closeTo(heading.top + 4 * line, 0.01));
     final rule = at('tracker-new-rule');
     expect(rule.top, closeTo(heading.bottom, 0.01));
     final body = at('tracker-new-body');
@@ -1769,6 +1770,44 @@ void main() {
       });
     }
 
+    // A new periodic task's tab wears the Periodic block's colour, where
+    // it will stand (task 323).
+    testWidgets("a periodic task's line wears the Periodic block's colour", (
+      tester,
+    ) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(
+        _project,
+        book.newDraftId(),
+        periodic: true,
+      );
+      await tester.pumpWidget(
+        BlockColoursScope(
+          chosen: const {
+            CompactBlockKind.todo: DrawerColour.hue(SectionHue.green),
+            CompactBlockKind.trackerPeriodic: DrawerColour.hue(
+              SectionHue.orange,
+            ),
+          },
+          onChoose: (_, _) {},
+          session: null,
+          child: app(book, path),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ColoredBox>(
+              find.descendant(
+                of: _key('tracker-new-rule'),
+                matching: find.byType(ColoredBox),
+              ),
+            )
+            .color,
+        sectionHueColour(SectionHue.orange, Brightness.light),
+      );
+    });
+
     // «Вместо ромбика — значок типа задачи; тип выбирается тем же списком,
     // что в п. 1».
     testWidgets('the sign of its kind stands before the title, no diamond', (
@@ -1793,10 +1832,7 @@ void main() {
       final type = tester.getRect(_key('tracker-new-type'));
       final folder = tester.getRect(_key('tracker-new-folder'));
       final epic = tester.getRect(_key('tracker-new-epic'));
-      // «Task | Periodic» between them (task 84).
-      final kind = tester.getRect(_key('tracker-new-kind'));
-      expect(kind.top, closeTo(folder.bottom, 0.01));
-      expect(type.top, closeTo(kind.bottom, 0.01));
+      expect(type.top, closeTo(folder.bottom, 0.01));
       expect(type.bottom, closeTo(epic.top, 0.01));
       expect(type.left, closeTo(epic.left, 0.01));
       expect(type.left, closeTo(folder.left, 0.01));

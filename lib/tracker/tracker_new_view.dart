@@ -167,8 +167,10 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   /// Why the last «Create» was refused, until the next.
   String? _refused;
 
-  /// A periodic task's settings while «Periodic» is chosen over «Task»
-  /// (task 84); none for a task.
+  /// A periodic task's settings (task 84), in the tab of a new periodic
+  /// task alone: that tab is opened by the + of the Periodic block, and a
+  /// task's tab has no choice of «Task | Periodic» (task 323: «в окне
+  /// создания задачи выбор нет между одной и другой»).
   PeriodicSettingsForm? _periodic;
 
   /// The app's words, kept for the item made after the tab was let go: a
@@ -190,9 +192,11 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       _release = draft.release;
       _foundIn = draft.foundIn;
     }
-    if (draft?.periodic case final periodic? when !_made.isEpic) {
-      _periodic = PeriodicSettingsForm.ofText(periodic)
-        ..changes.addListener(_typed);
+    if (_made.periodic) {
+      _periodic = switch (draft?.periodic) {
+        final periodic? => PeriodicSettingsForm.ofText(periodic),
+        null => PeriodicSettingsForm(),
+      }..changes.addListener(_typed);
     }
     _follows = draft?.folder == null;
     _folder.text = draft?.folder ?? trackerSlug(_title.text);
@@ -275,21 +279,6 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       periodic: _periodic?.text,
     );
     setState(() {});
-  }
-
-  /// «Task» or «Periodic» chosen: a periodic task's settings come with
-  /// the second, and go with the first.
-  void _setPeriodic(bool periodic) {
-    if (_sending || periodic == (_periodic != null)) return;
-    if (periodic) {
-      _periodic = PeriodicSettingsForm()..changes.addListener(_typed);
-    } else {
-      _periodic
-        ?..changes.removeListener(_typed)
-        ..dispose();
-      _periodic = null;
-    }
-    _typed();
   }
 
   void _openTags() {
@@ -376,7 +365,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     final own = _follows ? '' : trackerSlug(_folder.text);
     final slug = own.isEmpty ? null : own;
     final tags = trackerTagsOf(_tagging ? _tags.text : _tagsText);
-    final periodic = made.isEpic ? null : _periodic;
+    final periodic = _periodic;
     if (periodic != null && words != null) {
       if (periodic.problem(words) case final problem?) {
         setState(() => _refused = problem);
@@ -620,7 +609,6 @@ class _TrackerNewViewState extends State<TrackerNewView> {
                     ],
                   ),
           ),
-          if (!_made.isEpic) _kindLine(words, lead),
           if (_periodic case final periodic?)
             Padding(
               padding: EdgeInsets.fromLTRB(lead, 0, lead, 8),
@@ -745,30 +733,6 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       ],
     );
   }
-
-  /// «Task | Periodic» over the kind of a task: a periodic task is made
-  /// with its settings, and has no kind, epic, release or tags (task 84).
-  Widget _kindLine(AppLocalizations words, double lead) => Padding(
-    key: const ValueKey('tracker-new-kind'),
-    padding: EdgeInsets.only(left: lead),
-    child: Row(
-      children: [
-        TrackerActionWord(
-          key: const ValueKey('tracker-new-kind-task'),
-          word: words.trackerNewKind('task'),
-          lit: _periodic == null,
-          onPressed: _sending ? null : () => _setPeriodic(false),
-        ),
-        const SizedBox(width: 12),
-        TrackerActionWord(
-          key: const ValueKey('tracker-new-kind-periodic'),
-          word: words.trackerNewKind('periodic'),
-          lit: _periodic != null,
-          onPressed: _sending ? null : () => _setPeriodic(true),
-        ),
-      ],
-    ),
-  );
 
   /// «Type: … ▾» of the task, on its own line over its epic's, as a task's
   /// tab has it: «тип отдельной строкой над эпиком» (task 160).

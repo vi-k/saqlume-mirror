@@ -42,9 +42,10 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
   // owner's task 125).
   PanelTab.todo: [
     CompactBlockKind.trackerReleases,
-    CompactBlockKind.trackerWorking,
-    // Task 84: under In progress.
+    // Task 326, «блок периодических задач разместить по умолчанию над "В
+    // работе"»: over In progress, not under it as task 84 had it.
     CompactBlockKind.trackerPeriodic,
+    CompactBlockKind.trackerWorking,
     CompactBlockKind.todo,
     CompactBlockKind.trackerDeferred,
     CompactBlockKind.trackerArchive,
@@ -75,7 +76,9 @@ typedef TabBlocks = ({
 /// written before 2026-11-30, over the session's. The In progress block,
 /// new to every layout written before 2026-12-04, stands over the tracker
 /// block wherever it is: a short block under the long one would not be seen
-/// till the tracker is scrolled through. The Deferred and the Archive, new
+/// till the tracker is scrolled through. The Periodic, new to every layout
+/// written before task 84, stands over In progress wherever it is (task
+/// 326), over the tracker block without it. The Deferred and the Archive, new
 /// to every layout written before task 125, stand under the Backlog (the
 /// tracker block, [CompactBlockKind.todo]) wherever it is; such a layout
 /// also has its Releases and In progress put in the order of task 125 over
@@ -113,9 +116,6 @@ TabBlocks arrangedBlocks(
           CompactBlockKind.trackerDeferred,
           CompactBlockKind.todo,
         ],
-        // Under In progress wherever it stands, new to every layout
-        // written before task 84.
-        CompactBlockKind.trackerPeriodic => [CompactBlockKind.trackerWorking],
         _ => const <CompactBlockKind>[],
       };
       final atop = [
@@ -128,23 +128,27 @@ TabBlocks arrangedBlocks(
         continue;
       }
       // Over the session's files, wherever they stand; over the tracker
-      // block, wherever it stands.
+      // block, wherever it stands; the periodic tasks, new to every layout
+      // written before task 84, over In progress wherever it stands, and
+      // over the tracker block without it.
       final over = switch (kind) {
-        CompactBlockKind.mainFiles => CompactBlockKind.files,
+        CompactBlockKind.mainFiles => [CompactBlockKind.files],
         CompactBlockKind.trackerWorking ||
-        CompactBlockKind.trackerReleases ||
-        CompactBlockKind.trackerPeriodic => CompactBlockKind.todo,
-        _ => null,
+        CompactBlockKind.trackerReleases => [CompactBlockKind.todo],
+        CompactBlockKind.trackerPeriodic => [
+          CompactBlockKind.trackerWorking,
+          CompactBlockKind.todo,
+        ],
+        _ => const <CompactBlockKind>[],
       };
-      if (over != null) {
-        final beside = [
-          under,
-          ...into.values,
-        ].where((side) => side.contains(over)).firstOrNull;
-        if (beside != null) {
-          beside.insert(beside.indexOf(over), kind);
-          continue;
-        }
+      final below = [
+        for (final anchor in over)
+          for (final side in [under, ...into.values])
+            if (side.contains(anchor)) (side, anchor),
+      ].firstOrNull;
+      if (below case (final side, final anchor)) {
+        side.insert(side.indexOf(anchor), kind);
+        continue;
       }
       final home = into.putIfAbsent(PanelTab.homeOf(kind), () => []);
       if (kind == CompactBlockKind.alerts ||
@@ -183,6 +187,24 @@ void _trackerInNewOrder(List<List<CompactBlockKind>> sides) {
     side.insertAll(side.indexOf(CompactBlockKind.todo), over);
     return;
   }
+}
+
+/// [side] with the periodic tasks over In progress where they stand right
+/// under it: where a layout of before task 326 put them on its own, as
+/// task 84 had them, and moved once ([WindowLayout.fromJson]) by the
+/// owner's word «сдвинь и в моей сохранённой раскладке». Anywhere else they
+/// stay where they stood.
+List<CompactBlockKind> periodicOverWorking(Iterable<CompactBlockKind> side) {
+  final blocks = [...side];
+  final at = blocks.indexOf(CompactBlockKind.trackerWorking);
+  if (at >= 0 &&
+      at + 1 < blocks.length &&
+      blocks[at + 1] == CompactBlockKind.trackerPeriodic) {
+    blocks
+      ..[at] = CompactBlockKind.trackerPeriodic
+      ..[at + 1] = CompactBlockKind.trackerWorking;
+  }
+  return blocks;
 }
 
 /// Each pair of [blockPartner] in [sides] side by side: the second of it,

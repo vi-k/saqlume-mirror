@@ -1899,8 +1899,8 @@ void main() {
       expect(layout.left, isEmpty);
       expect(layout.blocksOf(PanelTab.todo), [
         CompactBlockKind.trackerReleases,
-        CompactBlockKind.trackerWorking,
         CompactBlockKind.trackerPeriodic,
+        CompactBlockKind.trackerWorking,
         CompactBlockKind.todo,
         CompactBlockKind.trackerDeferred,
         CompactBlockKind.trackerArchive,
@@ -1939,8 +1939,8 @@ void main() {
       final layout = opened.window.layout;
       expect(layout.blocksOf(PanelTab.todo), [
         CompactBlockKind.trackerReleases,
-        CompactBlockKind.trackerWorking,
         CompactBlockKind.trackerPeriodic,
+        CompactBlockKind.trackerWorking,
         devices,
         CompactBlockKind.todo,
         CompactBlockKind.trackerDeferred,

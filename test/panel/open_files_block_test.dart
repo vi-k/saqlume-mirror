@@ -134,14 +134,19 @@ void main() {
     final task = trackerNewTabPath(project, 'd1');
     final inEpic = trackerNewTabPath(project, 'd2', epic: 8);
     final epic = trackerNewTabPath(project, 'd3', isEpic: true);
-    open = (files: [task, inEpic, epic], shown: task, fleeting: const {});
+    final periodic = trackerNewTabPath(project, 'd4', periodic: true);
+    open = (
+      files: [task, inEpic, epic, periodic],
+      shown: task,
+      fleeting: const {},
+    );
     await pump(tester);
 
     expect(
       [for (final row in rowsOf(tester)) row.label],
-      ['New task', 'New task in #8', 'New epic'],
+      ['New task', 'New task in #8', 'New epic', 'New periodic task'],
     );
-    for (final path in [task, inEpic, epic]) {
+    for (final path in [task, inEpic, epic, periodic]) {
       expect(rowOf(tester, path).hint, isNull);
       expect(rowOf(tester, path).carries, isNull);
       expect(rowOf(tester, path).onSecondaryTap, isNull);

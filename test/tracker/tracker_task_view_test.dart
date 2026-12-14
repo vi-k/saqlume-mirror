@@ -4833,23 +4833,36 @@ void main() {
     expect(task, 'tracker-new:$_project#d1');
     expect(inEpic, 'tracker-new:$_project#d2@8');
     expect(epic, 'tracker-new:$_project#d3@epic');
+    // The + of the Periodic block opens a periodic task's (task 323).
+    final periodic = trackerNewTabPath(_project, 'd7', periodic: true);
+    expect(periodic, 'tracker-new:$_project#d7@periodic');
+    expect(trackerNewTabOf(periodic), (
+      project: _project,
+      id: 'd7',
+      epic: null,
+      isEpic: false,
+      periodic: true,
+    ));
     expect(trackerNewTabOf(task), (
       project: _project,
       id: 'd1',
       epic: null,
       isEpic: false,
+      periodic: false,
     ));
     expect(trackerNewTabOf(inEpic), (
       project: _project,
       id: 'd2',
       epic: 8,
       isEpic: false,
+      periodic: false,
     ));
     expect(trackerNewTabOf(epic), (
       project: _project,
       id: 'd3',
       epic: null,
       isEpic: true,
+      periodic: false,
     ));
     // A project with a # of its own is cut at the last.
     expect(trackerNewTabOf(trackerNewTabPath('/a#b', 'd4'))?.project, '/a#b');
@@ -4859,12 +4872,14 @@ void main() {
       id: 'd5',
       epic: 8,
       isEpic: false,
+      periodic: false,
     ));
     expect(trackerNewTabOf(trackerNewTabPath('/a@b#c', 'd6')), (
       project: '/a@b#c',
       id: 'd6',
       epic: null,
       isEpic: false,
+      periodic: false,
     ));
     for (final broken in [
       'tracker-new:$_project#',
@@ -4873,6 +4888,7 @@ void main() {
       'tracker-new:$_project#d1@',
       'tracker-new:$_project#d1@x',
       'tracker-new:$_project#d1@-8',
+      'tracker-new:$_project#d1@periodics',
       'tracker:$_project#13',
       'tracker-archive:$_project',
     ]) {
@@ -4880,7 +4896,13 @@ void main() {
     }
     expect(trackerTabOf(task), isNull);
 
-    for (final tab in [task, inEpic, epic, trackerTabPath(_project, 1)]) {
+    for (final tab in [
+      task,
+      inEpic,
+      epic,
+      periodic,
+      trackerTabPath(_project, 1),
+    ]) {
       expect(isTrackerTab(tab), isTrue, reason: tab);
     }
     expect(isTrackerTab('$_project/TODO.md'), isFalse);
@@ -4894,6 +4916,8 @@ void main() {
     expect(trackerTabLabel(ru, null, task), 'Новая задача');
     expect(trackerTabLabel(ru, null, inEpic), 'Новая задача в #8');
     expect(trackerTabLabel(ru, null, epic), 'Новый эпик');
+    expect(trackerTabLabel(en, null, periodic), 'New periodic task');
+    expect(trackerTabLabel(ru, null, periodic), 'Новая периодическая задача');
   });
 
   testWidgets("a tab of an archived task stays open, its folder's files "

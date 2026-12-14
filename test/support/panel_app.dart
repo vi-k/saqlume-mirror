@@ -40,6 +40,7 @@ class PanelApp extends StatefulWidget {
     this.side = WindowSide.left,
     this.blockMenu,
     this.tracker,
+    this.todo,
   });
 
   final AppController controller;
@@ -69,6 +70,10 @@ class PanelApp extends StatefulWidget {
   /// then no To Do either, as in a panel of its own.
   final TrackerBook? tracker;
 
+  /// The To Do the trackers come with, for a case that shows a project in
+  /// it: one of the app's own otherwise.
+  final TodoBook? todo;
+
   @override
   State<PanelApp> createState() => _PanelAppState();
 }
@@ -88,14 +93,15 @@ class _PanelAppState extends State<PanelApp> {
   }
 
   /// The To Do the trackers come with, when a case hands them in.
-  late final _todo = TodoBook();
+  late final _ownTodo = widget.todo == null ? TodoBook() : null;
+  TodoBook get _todo => widget.todo ?? _ownTodo!;
   late final _window = WindowController(memory: ListMemory());
 
   @override
   void dispose() {
     _consoles.dispose();
     _window.dispose();
-    unawaited(_todo.dispose());
+    unawaited(_ownTodo?.dispose());
     super.dispose();
   }
 

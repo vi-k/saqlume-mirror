@@ -13,7 +13,8 @@ import 'package:saqlume/panel/blocks/tracker_periodic_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
-import 'package:saqlume/tracker/tracker_model.dart' show trackerTabPath;
+import 'package:saqlume/tracker/tracker_model.dart'
+    show trackerNewTabOf, trackerTabPath;
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/window/window_controller.dart';
 
@@ -157,6 +158,7 @@ void main() {
                     tasks: tasks,
                     links: links,
                     tracker: tracker,
+                    window: window,
                   ),
                 ],
               ),
@@ -259,12 +261,16 @@ void main() {
       reason: 'another project\'s task is not here',
     );
     final tops = [
-      for (final number in [1, 2, 3, 4, 5, 6])
+      for (final number in [1, 2, 4, 5, 6])
         tester.getTopLeft(key('tracker-periodic-$number')).dy,
     ];
     expect(tops, [...tops]..sort(), reason: 'by number');
     expect(pill(tester, 1), words.trackerPeriodicPill('running'));
     expect(pill(tester, 2), isNull);
+    // The one on pause stands under its folded row (task 325).
+    expect(key('tracker-periodic-3'), findsNothing);
+    await tester.tap(key('tracker-periodic-paused-fold'));
+    await tester.pumpAndSettle();
     expect(pill(tester, 3), words.trackerPeriodicPill('paused'));
     expect(pill(tester, 4), words.trackerPeriodicPill('conditionMet'));
     expect(pill(tester, 5), words.trackerPeriodicPill('commandChanged'));
@@ -331,6 +337,137 @@ void main() {
     await shown(tester, [periodic(84, 'Mail')], links: linksTo(tabs));
     await tester.tap(key('tracker-periodic-84'));
     expect(tabs, ['place ${trackerTabPath(project, 84)}']);
+  });
+
+  group('the tasks on pause (task 325)', () {
+    double top(WidgetTester tester, String name) =>
+        tester.getTopLeft(key(name)).dy;
+
+    blockTest('stand under the others, folded under their row at first, '
+        'as an epic\'s closed ones', (tester) async {
+      await withClock(Clock.fixed(now), () async {
+        await shown(tester, [
+          periodic(1, 'Asleep', status: PeriodicStatus.paused),
+          periodic(2, 'Going', phase: PeriodicPhase.command),
+          periodic(3, 'Met', status: PeriodicStatus.stopped),
+          periodic(4, 'Dozing', status: PeriodicStatus.paused),
+          periodic(5, 'Quiet'),
+        ]);
+      });
+      expect(
+        head(tester).title,
+        words.trackerPeriodicBlock(5),
+        reason: 'the title counts them all',
+      );
+      expect(find.text(words.trackerPeriodicPausedFold(2)), findsOneWidget);
+      expect(key('tracker-periodic-1'), findsNothing);
+      expect(key('tracker-periodic-4'), findsNothing);
+      final fold = top(tester, 'tracker-periodic-paused-fold');
+      for (final number in [2, 3, 5]) {
+        expect(
+          top(tester, 'tracker-periodic-$number'),
+          lessThan(fold),
+          reason: 'the condition met is no pause: it calls the owner',
+        );
+      }
+      expect(window.layout.trackerPeriodicPausedShown, isEmpty);
+
+      await tester.tap(key('tracker-periodic-paused-fold'));
+      await tester.pumpAndSettle();
+      expect(window.layout.trackerPeriodicPausedShown, {project});
+      final one = top(tester, 'tracker-periodic-1');
+      final four = top(tester, 'tracker-periodic-4');
+      expect(one, greaterThan(fold));
+      expect(four, greaterThan(one), reason: 'by number');
+
+      await tester.tap(key('tracker-periodic-paused-fold'));
+      await tester.pumpAndSettle();
+      expect(key('tracker-periodic-1'), findsNothing);
+      expect(window.layout.trackerPeriodicPausedShown, isEmpty);
+    });
+
+    blockTest('one on pause whose run is going stands with the others by '
+        'its pill', (tester) async {
+      await withClock(Clock.fixed(now), () async {
+        await shown(tester, [
+          periodic(
+            1,
+            'Paused mid-run',
+            status: PeriodicStatus.paused,
+            phase: PeriodicPhase.command,
+          ),
+        ]);
+      });
+      expect(pill(tester, 1), words.trackerPeriodicPill('running'));
+      expect(key('tracker-periodic-paused-fold'), findsNothing);
+    });
+
+    blockTest('the one whose tab is on screen stands there folded too', (
+      tester,
+    ) async {
+      window.showTrackerShown(trackerTabPath(project, 4));
+      await withClock(Clock.fixed(now), () async {
+        await shown(tester, [
+          periodic(1, 'Asleep', status: PeriodicStatus.paused),
+          periodic(4, 'Dozing', status: PeriodicStatus.paused),
+        ]);
+      });
+      expect(key('tracker-periodic-1'), findsNothing);
+      expect(key('tracker-periodic-4'), findsOneWidget);
+      window.showTrackerShown(trackerTabPath('/elsewhere', 1));
+      await tester.pumpAndSettle();
+      expect(
+        key('tracker-periodic-1'),
+        findsNothing,
+        reason: 'another project\'s tab of that number is not this one',
+      );
+      expect(key('tracker-periodic-4'), findsNothing);
+    });
+
+    blockTest('stand unfolded as the layout keeps it', (tester) async {
+      window.setTrackerPeriodicPausedShown(project, true);
+      await withClock(Clock.fixed(now), () async {
+        await shown(tester, [
+          periodic(1, 'Asleep', status: PeriodicStatus.paused),
+        ]);
+      });
+      expect(key('tracker-periodic-1'), findsOneWidget);
+    });
+  });
+
+  // «добавить кнопку создания периодических задач в блоке периодических
+  // задач» (task 323).
+  blockTest('the + opens the tab of a new periodic task, even with none', (
+    tester,
+  ) async {
+    final tabs = <String>[];
+    final tracker = await shown(tester, const [], links: linksTo(tabs));
+    expect(
+      key('tracker-periodic-add'),
+      findsNothing,
+      reason: 'no + before the list is read',
+    );
+    // The window keeps the shown project's list read (`SaqlumeWindow`).
+    await tester.runAsync(() => tracker.watch(project));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<BlockAction>(key('tracker-periodic-add')).tooltip,
+      words.trackerAddPeriodic,
+    );
+    await tester.tap(key('tracker-periodic-add'));
+    final opened = trackerNewTabOf(tabs.single);
+    expect(opened?.project, project);
+    expect(opened?.periodic, isTrue);
+    expect(opened?.epic, isNull);
+    expect(tracker.newDraft(tabs.single), isNull);
+  });
+
+  blockTest('no + where no tab opens', (tester) async {
+    final tracker = await shown(tester, [periodic(84, 'Mail')]);
+    await tester.runAsync(() => tracker.watch(project));
+    await tester.pumpAndSettle();
+    expect(tracker.list(project), isNotNull);
+    expect(key('tracker-periodic-add'), findsNothing);
   });
 
   blockTest('a project with none says so', (tester) async {

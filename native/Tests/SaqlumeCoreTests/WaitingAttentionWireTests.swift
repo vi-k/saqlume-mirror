@@ -135,11 +135,13 @@ final class WaitingAttentionWireTests: XCTestCase {
             startedAt: since.addingTimeInterval(-3_600),
             pid: 42,
             compactingSince: since,
+            agentCompactingSince: since.addingTimeInterval(-200),
             lastCompaction: CompactionSpan(startedAt: since.addingTimeInterval(-90), endedAt: since.addingTimeInterval(-60))
         )
 
         let payload = try ProtocolCodec.encodeDomain(compacting)
         XCTAssertNotNil(payload["compacting_since"])
+        XCTAssertNotNil(payload["agent_compacting_since"])
         guard case .object(let last)? = payload["last_compaction"] else {
             return XCTFail("no last compaction: \(String(describing: payload["last_compaction"]))")
         }
@@ -149,9 +151,11 @@ final class WaitingAttentionWireTests: XCTestCase {
         var older = payload
         older["compacting_since"] = nil
         older["last_compaction"] = nil
+        older["agent_compacting_since"] = nil
         let fromBefore = try ProtocolCodec.decodeDomain(AgentSession.self, from: older)
         XCTAssertNil(fromBefore.compactingSince)
         XCTAssertNil(fromBefore.lastCompaction)
+        XCTAssertNil(fromBefore.agentCompactingSince)
     }
 
     /// The question of permission a session waits on rides with it — its

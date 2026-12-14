@@ -14,7 +14,7 @@ import 'tracker_task_view.dart' show trackerTabItem;
 /// or the Archive. A task under way stands in In progress, apart from its
 /// epic too; a task archived with its live epic, an epic's place. A new
 /// item's draft stands where the item will: a task of an epic with its
-/// epic, any other in the Backlog. Null for an item [book] has read
+/// epic, a periodic task in Periodic, any other in the Backlog. Null for an item [book] has read
 /// nothing of.
 ///
 /// Task 238, requirement 12: «Цвет вкладки и её текста — цвет блока
@@ -22,6 +22,8 @@ import 'tracker_task_view.dart' show trackerTabItem;
 CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
   if (book == null) return null;
   if (trackerNewTabOf(path) case final made?) {
+    // A new periodic task stands where it will (task 323).
+    if (made.periodic) return CompactBlockKind.trackerPeriodic;
     if (made.epic case final epic?) {
       final block = trackerItemBlock(book, trackerTabPath(made.project, epic));
       if (block != null) return block;

@@ -234,6 +234,16 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
     /// it ends (the owner's task 318). Nothing for the agent's own.
     let compactingSince: Date?
 
+    /// When the agent's own compaction (`PreCompact(auto)`) began, while no
+    /// other word of the session has come since: one inside a turn goes
+    /// on a minute with nothing else said, and the window says it over the
+    /// Conversation's field, holding nothing — Claude Code queues what is
+    /// typed meanwhile. The one Claude Code prepares in the background as a
+    /// turn goes on says its start and no end until the next request, and
+    /// the turn's next word ends it here (the owner's word on task 318,
+    /// 2026-12-14: «показывать, промпт не держать»).
+    let agentCompactingSince: Date?
+
     /// The owner's last compaction of this session that ended, by its
     /// `PostCompact` or the next word of a turn's end or the owner's: the
     /// window sends again a prompt it typed in meanwhile that the agent
@@ -269,6 +279,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         turnFailure: String? = nil,
         permissionAsk: PermissionAsk? = nil,
         compactingSince: Date? = nil,
+        agentCompactingSince: Date? = nil,
         lastCompaction: CompactionSpan? = nil
     ) {
         self.id = id
@@ -299,6 +310,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         self.turnFailure = turnFailure
         self.permissionAsk = permissionAsk
         self.compactingSince = compactingSince
+        self.agentCompactingSince = agentCompactingSince
         self.lastCompaction = lastCompaction
     }
 
@@ -334,6 +346,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
             turnFailure: turnFailure,
             permissionAsk: permissionAsk,
             compactingSince: compactingSince,
+            agentCompactingSince: agentCompactingSince,
             lastCompaction: lastCompaction
         )
     }
@@ -563,6 +576,10 @@ final class SessionTracker: @unchecked Sendable {
         /// When the owner's compaction began, until a word ends it
         /// (`TrackedAgentSession.compactingSince`).
         var compactingSince: Date? = nil
+
+        /// When the agent's own compaction began, until another word
+        /// (`TrackedAgentSession.agentCompactingSince`).
+        var agentCompactingSince: Date? = nil
 
         /// The owner's last compaction that ended
         /// (`TrackedAgentSession.lastCompaction`).
@@ -2634,7 +2651,11 @@ final class SessionTracker: @unchecked Sendable {
                     ? hookBinding?.ask : nil,
                 // While the hooks' word stands: a compaction whose end never
                 // came holds the window no longer than it (task 318).
-                compactingSince: state.isWorking && stateSource == .hook ? hookBinding?.compactingSince : nil,
+                // The hook's word alone, while it is fresh: Claude Code's
+                // files say nothing of a compaction, and one of their words
+                // after the hook's hid it on the owner's trial (task 318).
+                compactingSince: currentReportedState == nil ? nil : hookBinding?.compactingSince,
+                agentCompactingSince: currentReportedState == nil ? nil : hookBinding?.agentCompactingSince,
                 lastCompaction: hookBinding?.lastCompaction
             )
             entries[process.identity] = Entry(
@@ -3197,6 +3218,16 @@ final class SessionTracker: @unchecked Sendable {
             default:
                 break
             }
+            // The agent's own, from its start to the session's next word
+            // that is no bookkeeping: `SessionStart` inside it is.
+            let agentCompactingSince: Date? = switch name {
+            case "precompact" where candidate.event.compaction == "auto":
+                sameSessionBinding?.agentCompactingSince ?? candidate.event.timestamp
+            case _ where isBookkeeping:
+                sameSessionBinding?.agentCompactingSince
+            default:
+                nil
+            }
             let accepted = HookBinding(
                 sessionID: candidate.event.sessionID,
                 lastAcceptedAt: candidate.event.timestamp,
@@ -3221,6 +3252,7 @@ final class SessionTracker: @unchecked Sendable {
                     }
                     : isBookkeeping ? sameSessionBinding?.ask : nil,
                 compactingSince: compactingSince,
+                agentCompactingSince: agentCompactingSince,
                 lastCompaction: lastCompaction
             )
             binding = accepted

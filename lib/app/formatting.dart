@@ -429,11 +429,26 @@ String turnFailureLabel(AppLocalizations words, String kind) => switch (kind) {
   _ => words.turnFailureConnection,
 };
 
+/// The state whose colour a session's state wears: work while its context
+/// is compacted, whatever the agent's files made of the row (task 318).
+AgentSessionState agentSessionShownState(AgentSession session) =>
+    session.compactingSince != null || session.agentCompactingSince != null
+    ? AgentSessionState.working
+    : session.state;
+
 /// The session's state in words, with what ended its turn after them when an
 /// API error did: «ждёт ввода · связь оборвалась, ход не дописан». Every
 /// place that writes a session's state writes it through this, so the card,
 /// the console's line and the conversation do not part.
+///
+/// A compaction, the owner's or the agent's own, is said in its place, in
+/// the colour of work ([agentSessionShownState]):
+/// «сделай вместо статуса "работает"» (the owner on task 318,
+/// 2026-12-14).
 String agentSessionStateLabel(AppLocalizations words, AgentSession session) {
+  if (session.compactingSince != null || session.agentCompactingSince != null) {
+    return words.agentStateCompacting;
+  }
   final state = agentStateLabel(words, session.state, name: session.stateName);
   final failure = session.turnFailure;
   return failure == null || !session.isWaitingForOwner
@@ -492,13 +507,12 @@ String thermalLabel(AppLocalizations words, ThermalLevel level) =>
 
 /// The thermal level as an adjective for "heat", where a language gives
 /// the word a gender of its own.
-String heatLabel(AppLocalizations words, ThermalLevel level) =>
-    switch (level) {
-      ThermalLevel.nominal => words.heatNominal,
-      ThermalLevel.fair => words.heatFair,
-      ThermalLevel.serious => words.heatSerious,
-      ThermalLevel.critical => words.heatCritical,
-    };
+String heatLabel(AppLocalizations words, ThermalLevel level) => switch (level) {
+  ThermalLevel.nominal => words.heatNominal,
+  ThermalLevel.fair => words.heatFair,
+  ThermalLevel.serious => words.heatSerious,
+  ThermalLevel.critical => words.heatCritical,
+};
 
 String severityLabel(
   AppLocalizations words,

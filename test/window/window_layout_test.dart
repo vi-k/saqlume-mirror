@@ -146,8 +146,8 @@ void main() {
       expect(first.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(first.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -184,8 +184,8 @@ void main() {
         files,
         openFiles,
         mainFiles,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         trackerReleases,
         trackerDeferred,
         trackerArchive,
@@ -201,8 +201,8 @@ void main() {
       expect(there.tabOf(todo), isNull);
       expect(there.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         trackerDeferred,
         trackerArchive,
       ]);
@@ -415,8 +415,8 @@ void main() {
       expect(seeded.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(seeded.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -530,8 +530,8 @@ void main() {
       expect(read.left, [devices]);
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         processes,
         todo,
         trackerDeferred,
@@ -1218,8 +1218,8 @@ void main() {
       final read = WindowLayout.decode('{"right":["charts"]}')!;
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -1252,8 +1252,8 @@ void main() {
       )!;
       expect(read.left, [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -1281,8 +1281,8 @@ void main() {
       expect(empty.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(empty.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -1872,8 +1872,8 @@ void main() {
       expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2470,8 +2470,8 @@ void main() {
         expect(layout.blocksOf(PanelTab.source), [changes, git, worktrees]);
         expect(layout.blocksOf(PanelTab.todo), [
           trackerReleases,
-          trackerWorking,
           trackerPeriodic,
+          trackerWorking,
           todo,
           trackerDeferred,
           trackerArchive,
@@ -2500,8 +2500,8 @@ void main() {
       expect(layout.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(layout.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2526,8 +2526,8 @@ void main() {
       expect(layout.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(layout.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2580,8 +2580,8 @@ void main() {
       expect(read.blocksOf(PanelTab.source), [worktrees, changes]);
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2616,8 +2616,8 @@ void main() {
       expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2669,8 +2669,8 @@ void main() {
       );
       expect(made.left, [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2680,8 +2680,8 @@ void main() {
       expect(PanelTab.homeOf(trackerReleases), PanelTab.todo);
       expect(WindowLayout.initial.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2699,8 +2699,8 @@ void main() {
           },
         );
         expect(made.blocksOf(PanelTab.health).take(3), [
-          trackerWorking,
           trackerPeriodic,
+          trackerWorking,
           alerts,
         ]);
         expect(made.blocksOf(PanelTab.todo), [
@@ -2718,8 +2718,8 @@ void main() {
         );
         expect(both.blocksOf(PanelTab.todo), [
           trackerReleases,
-          trackerWorking,
           trackerPeriodic,
+          trackerWorking,
           todo,
           trackerDeferred,
           trackerArchive,
@@ -2739,8 +2739,8 @@ void main() {
       expect(old.blocksOf(PanelTab.todo), [
         devices,
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2765,13 +2765,101 @@ void main() {
           PanelTab.todo: [todo, trackerReleases],
         },
       );
-      expect(apart.left, [trackerWorking, trackerPeriodic]);
+      expect(apart.left, [trackerPeriodic, trackerWorking]);
       expect(apart.blocksOf(PanelTab.todo), [
         todo,
         trackerDeferred,
         trackerArchive,
         trackerReleases,
       ]);
+    });
+
+    // Task 326: «блок периодических задач разместить по умолчанию над "В
+    // работе"», and «сдвинь и в моей сохранённой раскладке».
+    test('a layout of version 2 takes the periodic tasks over In progress '
+        'once, where they stood right under it', () {
+      String stored({
+        Object? version,
+        List<CompactBlockKind> left = const [],
+        required List<CompactBlockKind> tasks,
+      }) => jsonEncode({
+        'version': ?version,
+        'left': [for (final kind in left) kind.name],
+        'tabs': [
+          {
+            'id': PanelTab.todo.name,
+            'blocks': [for (final kind in tasks) kind.name],
+          },
+        ],
+      });
+      const written = [
+        trackerReleases,
+        trackerWorking,
+        trackerPeriodic,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ];
+      const over = [
+        trackerReleases,
+        trackerPeriodic,
+        trackerWorking,
+        todo,
+        trackerDeferred,
+        trackerArchive,
+      ];
+      for (final version in [2, null]) {
+        final read = WindowLayout.decode(
+          stored(version: version, tasks: written),
+        )!;
+        expect(read.blocksOf(PanelTab.todo), over, reason: '$version');
+      }
+      // On the left too.
+      final left = WindowLayout.decode(
+        stored(
+          version: 2,
+          left: [devices, trackerWorking, trackerPeriodic],
+          tasks: [todo],
+        ),
+      )!;
+      expect(left.left, [devices, trackerPeriodic, trackerWorking]);
+      // Anywhere else they stay where they stood.
+      const apart = [
+        trackerWorking,
+        trackerReleases,
+        todo,
+        trackerPeriodic,
+        trackerDeferred,
+        trackerArchive,
+      ];
+      expect(
+        WindowLayout.decode(stored(version: 2, tasks: apart))!
+            .blocksOf(PanelTab.todo),
+        apart,
+      );
+      // Once: what this build writes is the owner's own order, and the
+      // periodic tasks he puts back under In progress stay there.
+      final moved = WindowLayout.decode(stored(version: 2, tasks: written))!;
+      expect(moved.toJson()['version'], 3);
+      expect(
+        WindowLayout.decode(moved.encode())!.blocksOf(PanelTab.todo),
+        over,
+      );
+      final back = moved.carriedToTab(
+        trackerWorking,
+        PanelTab.todo,
+        beside: trackerReleases,
+      );
+      expect(back.blocksOf(PanelTab.todo), written);
+      expect(
+        WindowLayout.decode(back.encode())!.blocksOf(PanelTab.todo),
+        written,
+      );
+      expect(
+        WindowLayout.decode(stored(version: 3, tasks: written))!
+            .blocksOf(PanelTab.todo),
+        written,
+      );
     });
 
     test(
@@ -2830,6 +2918,44 @@ void main() {
         WindowLayout.initial.toJson().containsKey('tracker_archive_by_number'),
         isFalse,
         reason: 'by the time closed, the default, writes no key',
+      );
+    });
+
+    test('the periodic tasks on pause stand unfolded for a project and '
+        'survive a saved layout (task 325)', () {
+      expect(WindowLayout.decode('{}')!.trackerPeriodicPausedShown, isEmpty);
+      final shown = WindowLayout.initial
+          .withTrackerPeriodicPausedShown('/a', true)
+          .withTrackerPeriodicPausedShown('/b', true);
+      expect(shown.trackerPeriodicPausedShown, {'/a', '/b'});
+      expect(
+        shown
+            .withTrackerPeriodicPausedShown('/a', false)
+            .trackerPeriodicPausedShown,
+        {'/b'},
+      );
+      for (final next in [
+        shown,
+        shown.showing(DashboardSection.alerts),
+        shown.withTerminals(const []),
+        shown.withConsoleFont('Menlo'),
+        shown.withConsoleWeight(500),
+        shown.withConsoleBold(700),
+        shown.withCodeEditor('vscode'),
+        shown.withTrackerArchiveByNumber('/a', true),
+        shown.seeded(null),
+      ]) {
+        expect(WindowLayout.decode(next.encode())!.trackerPeriodicPausedShown, {
+          '/a',
+          '/b',
+        });
+      }
+      expect(
+        WindowLayout.initial.toJson().containsKey(
+          'tracker_periodic_paused_shown',
+        ),
+        isFalse,
+        reason: 'folded, the default, writes no key',
       );
     });
 
@@ -2973,8 +3099,8 @@ void main() {
       expect(made.blocksOf(PanelTab.source), [worktrees, changes]);
       expect(made.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -3015,8 +3141,8 @@ void main() {
       expect(read.blocksOf(PanelTab.source), [git, worktrees, changes]);
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         trackerDeferred,
         trackerArchive,
       ]);
@@ -3177,8 +3303,8 @@ void main() {
         layout.carriedToTab(alerts, PanelTab.todo).blocksOf(PanelTab.todo),
         [
           trackerReleases,
-          trackerWorking,
           trackerPeriodic,
+          trackerWorking,
           todo,
           trackerDeferred,
           trackerArchive,
@@ -3204,8 +3330,8 @@ void main() {
       ]);
       expect(last.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -3259,8 +3385,8 @@ void main() {
       expect(back.left, isEmpty);
       expect(back.blocksOf(PanelTab.todo), [
         trackerReleases,
-        trackerWorking,
         trackerPeriodic,
+        trackerWorking,
         todo,
         git,
         trackerDeferred,

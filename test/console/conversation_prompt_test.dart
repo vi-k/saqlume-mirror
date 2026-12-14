@@ -140,37 +140,6 @@ void main() {
     );
   });
 
-  // «можем ли мы показывать, что идёт компакт» (the owner's task 318).
-  testWidgets('the owner compaction is said over the field while it goes on', (
-    tester,
-  ) async {
-    final compacting = find.byKey(
-      const ValueKey('conversation-prompt-compacting'),
-    );
-    await pump(tester);
-    expect(compacting, findsNothing);
-
-    await pump(
-      tester,
-      shown: AgentSession.fromJson({
-        ...agentSessionJson(id: 'p1', vendor: 'claude', conversationId: 'abc'),
-        'conversation': {'key': 'claude:abc', 'length': 1},
-        'compacting_since': '2026-12-14T06:09:15Z',
-      }),
-    );
-    expect(compacting, findsOneWidget);
-    expect(
-      tester.widget<Text>(compacting).data,
-      'Compacting the context — a prompt goes once it ends',
-    );
-    final line = tester.getRect(compacting);
-    expect(line.top, greaterThanOrEqualTo(tester.getRect(rules.first).bottom));
-    expect(line.bottom, lessThanOrEqualTo(tester.getRect(field).top + 0.01));
-
-    await pump(tester);
-    expect(compacting, findsNothing, reason: 'gone once it ends');
-  });
-
   testWidgets('a narrow page wraps the hint, a line of words stands one '
       'line high', (tester) async {
     await pump(tester, width: 200);

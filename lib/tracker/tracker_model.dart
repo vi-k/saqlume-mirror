@@ -46,24 +46,31 @@ const _newTab = 'tracker-new:';
 
 /// The path of the tab where a new item of [project] is written before it
 /// is made: draft [id], a task among those out of any epic, a task of
-/// [epic], or, [isEpic], an epic.
+/// [epic], an epic ([isEpic]), or a periodic task ([periodic], task 323:
+/// «добавить кнопку создания периодических задач в блоке периодических
+/// задач»).
 String trackerNewTabPath(
   String project,
   String id, {
   int? epic,
   bool isEpic = false,
+  bool periodic = false,
 }) {
   assert(id.isNotEmpty && !id.contains('#') && !id.contains('@'), id);
   assert(epic == null || !isEpic, 'an epic belongs to no epic');
-  final under = isEpic ? '@epic' : (epic == null ? '' : '@$epic');
+  assert(!periodic || (epic == null && !isEpic), 'a periodic task is alone');
+  final under = isEpic
+      ? '@epic'
+      : periodic
+      ? '@periodic'
+      : (epic == null ? '' : '@$epic');
   return '$_newTab$project#$id$under';
 }
 
 /// The new item a tab's [path] is written in ([trackerNewTabPath]), or
 /// null for any other tab.
-({String project, String id, int? epic, bool isEpic})? trackerNewTabOf(
-  String path,
-) {
+({String project, String id, int? epic, bool isEpic, bool periodic})?
+trackerNewTabOf(String path) {
   if (!path.startsWith(_newTab)) return null;
   final hash = path.lastIndexOf('#');
   if (hash < _newTab.length) return null;
@@ -72,14 +79,28 @@ String trackerNewTabPath(
   final at = rest.indexOf('@');
   final id = at < 0 ? rest : rest.substring(0, at);
   if (project.isEmpty || id.isEmpty) return null;
-  if (at < 0) return (project: project, id: id, epic: null, isEpic: false);
+  if (at < 0) {
+    return (
+      project: project,
+      id: id,
+      epic: null,
+      isEpic: false,
+      periodic: false,
+    );
+  }
   final under = rest.substring(at + 1);
-  if (under == 'epic') {
-    return (project: project, id: id, epic: null, isEpic: true);
+  if (under == 'epic' || under == 'periodic') {
+    return (
+      project: project,
+      id: id,
+      epic: null,
+      isEpic: under == 'epic',
+      periodic: under == 'periodic',
+    );
   }
   final epic = int.tryParse(under);
   if (epic == null || epic < 0 || '$epic' != under) return null;
-  return (project: project, id: id, epic: epic, isEpic: false);
+  return (project: project, id: id, epic: epic, isEpic: false, periodic: false);
 }
 
 /// Whether a tab's [path] is the tracker's own — a task's or a new item's —

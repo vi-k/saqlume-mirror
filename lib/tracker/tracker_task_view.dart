@@ -128,6 +128,7 @@ String? trackerTabStage(TrackerBook? book, String path) {
 String trackerTabLabel(AppLocalizations words, TrackerBook? book, String path) {
   if (trackerNewTabOf(path) case final made?) {
     if (made.isEpic) return words.trackerNewEpicTab;
+    if (made.periodic) return words.trackerNewPeriodicTab;
     return switch (made.epic) {
       final epic? => words.trackerNewTaskInEpicTab(epic),
       null => words.trackerNewTaskTab,

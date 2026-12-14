@@ -1,24 +1,36 @@
 import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../console/console_link.dart';
 import '../../core/model/periodic_task.dart';
 import '../../l10n/app_localizations.dart';
 import '../../todo/todo_book.dart';
+import '../../todo/todo_row_parts.dart' show todoMarkWidth;
 import '../../todo/todo_rows.dart' show TodoNote;
 import '../../tracker/tracker_book.dart';
+import '../../tracker/tracker_model.dart'
+    show TrackerGitState, trackerNewTabPath, trackerTabOf;
 import '../../tracker/tracker_periodic_words.dart';
 import '../../tracker/tracker_pill.dart';
 import '../../tracker/tracker_row_parts.dart';
+import '../../window/window_controller.dart';
 import '../compact_block.dart';
 import 'agent_marks.dart';
 import 'agents_block.dart' show markCalling, markMoving;
 
 /// The periodic tasks of the project whose console the centre shows (task
 /// 84), under In Progress in the To Do tab: each with its pill, its rule
-/// and next time, and its last run; a press opens its tab. They come from
+/// and next time, and its last run; a press opens its tab, and the + of
+/// its heading the tab of a new one (task 323). They come from
 /// the helper's summary in the snapshot ([PeriodicTaskSummary]), not the
 /// tracker: the helper keeps the schedule of every project.
+///
+/// The tasks whose pill says paused stand under the others, under their
+/// row «Paused · N», folded unless the owner unfolded them, as an epic's
+/// closed tasks are: «периодические задачи на паузе пусть отдельной
+/// сворачиваемой группой как закрытые в эпике» (the owner, task 325). The
+/// one whose tab is on screen stands there folded too.
 class TrackerPeriodicBlock extends StatefulWidget {
   const TrackerPeriodicBlock({
     super.key,
@@ -26,6 +38,8 @@ class TrackerPeriodicBlock extends StatefulWidget {
     required this.tasks,
     this.links,
     this.tracker,
+    this.window,
+    this.onCloseCard,
   });
 
   /// Says whose console the centre shows.
@@ -41,6 +55,14 @@ class TrackerPeriodicBlock extends StatefulWidget {
   /// session waits for the owner; none without a helper.
   final TrackerBook? tracker;
 
+  /// Keeps whether the tasks on pause are unfolded
+  /// ([WindowLayout.trackerPeriodicPausedShown]) and says whose tab is on
+  /// screen; none, and they stand folded.
+  final WindowController? window;
+
+  /// Closes the panel's card before the tab of a new periodic task opens.
+  final VoidCallback? onCloseCard;
+
   @override
   State<TrackerPeriodicBlock> createState() => _TrackerPeriodicBlockState();
 }
@@ -49,9 +71,29 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
   /// The row under the pointer, by number.
   int? _lit;
 
+  /// The projects whose tasks on pause are unfolded, which the group
+  /// follows.
+  late ValueListenable<Set<String>>? _pausedShown = _watchPausedShown();
+
+  ValueListenable<Set<String>>? _watchPausedShown() =>
+      widget.window?.watch((layout) => layout.trackerPeriodicPausedShown);
+
+  @override
+  void didUpdateWidget(TrackerPeriodicBlock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.window, widget.window)) {
+      _pausedShown = _watchPausedShown();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.book, ?widget.tracker]),
+    listenable: Listenable.merge([
+      widget.book,
+      ?widget.tracker,
+      ?_pausedShown,
+      ?widget.window?.trackerShown,
+    ]),
     builder: (context, _) {
       final words = AppLocalizations.of(context)!;
       final project = widget.book.shownProject;
@@ -72,41 +114,149 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
       // The tracker's project: a worktree's console reads the main
       // checkout's tracker.
       final main = tracker.list(project)?.project ?? project;
+      final now = clock.now();
       final tasks = [
         for (final task in widget.tasks)
-          if (task.project == main) task,
-      ]..sort((a, b) => a.number.compareTo(b.number));
+          if (task.project == main)
+            (
+              task: task,
+              state: PeriodicRowState.of(
+                task,
+                now,
+                waitsForOwner: (holder) =>
+                    tracker.sessions?.console(holder)?.askingOwner ?? false,
+              ),
+            ),
+      ]..sort((a, b) => a.task.number.compareTo(b.task.number));
+      final paused = [
+        for (final each in tasks)
+          if (each.state == PeriodicRowState.paused) each,
+      ];
+      final open = _pausedShown?.value.contains(main) ?? false;
+      final here = _hereNumber(main);
+      // A new periodic task is asked for in a tab, as a new task of the
+      // Backlog is: only where tabs open, and only over a list read that
+      // keeps its history (task 323).
+      final tab = widget.links?.tab;
+      final list = tracker.list(project);
+      final asks =
+          tab != null && list != null && list.git == TrackerGitState.ok;
       return CompactBlock.body(
         title: words.trackerPeriodicBlock(tasks.length),
+        titleAction: asks
+            ? BlockAction.sign(
+                key: const ValueKey('tracker-periodic-add'),
+                sign: const AgentMark(AgentSign.plus, size: 12),
+                tooltip: words.trackerAddPeriodic,
+                onPressed: () {
+                  widget.onCloseCard?.call();
+                  tab(
+                    trackerNewTabPath(
+                      main,
+                      tracker.newDraftId(),
+                      periodic: true,
+                    ),
+                  );
+                },
+              )
+            : null,
         body: tasks.isEmpty
             ? TodoNote(words.trackerPeriodicNone)
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final task in tasks)
-                    _row(context, words, tracker, main, task),
+                  for (final each in tasks)
+                    if (each.state != PeriodicRowState.paused)
+                      _row(context, words, main, each.task, each.state, now),
+                  if (paused.isNotEmpty) ...[
+                    _pausedFold(context, words, main, paused.length, open),
+                    for (final each in paused)
+                      if (open || each.task.number == here)
+                        _row(context, words, main, each.task, each.state, now),
+                  ],
                 ],
               ),
       );
     },
   );
 
+  /// The number of [project]'s task whose tab is on screen, if any.
+  int? _hereNumber(String project) =>
+      switch (widget.window?.trackerShown.value) {
+        final shown? => switch (trackerTabOf(shown)) {
+          (project: final tab, :final number) when tab == project => number,
+          _ => null,
+        },
+        null => null,
+      };
+
+  /// The row over the [count] tasks on pause, «Paused · N» and the fold
+  /// mark at the right, as an epic's row over its closed tasks has them
+  /// ([TrackerGroupFoldEntry]): a press anywhere on it folds or unfolds
+  /// them.
+  Widget _pausedFold(
+    BuildContext context,
+    AppLocalizations words,
+    String project,
+    int count,
+    bool open,
+  ) {
+    final theme = Theme.of(context);
+    final quiet = trackerQuiet(theme, trackerHue(theme));
+    final window = widget.window;
+    return KeyedSubtree(
+      key: const Key('tracker-periodic-paused-fold'),
+      child: PlainPress(
+        onPressed: window == null
+            ? null
+            : () {
+                SideLetGo.of(context);
+                window.setTrackerPeriodicPausedShown(project, !open);
+              },
+        child: Row(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: trackerWordsPadding(
+                  context,
+                  theme.textTheme.bodySmall,
+                ),
+                child: Text(
+                  words.trackerPeriodicPausedFold(count),
+                  style: smaller(
+                    theme,
+                    theme.textTheme.bodySmall,
+                  )?.copyWith(color: quiet),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: todoMarkWidth,
+              height: rowActionHeight,
+              child: Center(
+                child: BlockFoldMark(
+                  folded: !open,
+                  color: quiet,
+                  centred: true,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _row(
     BuildContext context,
     AppLocalizations words,
-    TrackerBook tracker,
     String project,
     PeriodicTaskSummary task,
+    PeriodicRowState state,
+    DateTime now,
   ) {
     final theme = Theme.of(context);
-    final now = clock.now();
-    final state = PeriodicRowState.of(
-      task,
-      now,
-      waitsForOwner: (holder) =>
-          tracker.sessions?.console(holder)?.askingOwner ?? false,
-    );
     final tint = trackerHue(theme);
     final title = trackerName(theme, tint);
     final quiet = smaller(

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/gestures.dart'
     show
         Drag,
@@ -320,8 +320,7 @@ class _ConversationViewState extends State<ConversationView> {
       _allAsked = asked;
       _allAnswers = answers;
       _allEntries = List.unmodifiable([
-        ...given,
-        for (final each in sent) each.entry,
+        ...withSent(given, [for (final each in sent) each.entry]),
         ...held,
         ?asked,
         ?answers,
@@ -2878,7 +2877,10 @@ class _AgentState extends StatelessWidget {
             softWrap: false,
             overflow: TextOverflow.ellipsis,
             style: quiet.copyWith(
-              color: agentStateColour(session.state, brightness),
+              color: agentStateColour(
+                agentSessionShownState(session),
+                brightness,
+              ),
             ),
           ),
         ),
@@ -4552,3 +4554,33 @@ ConversationEntry? _heldEntryOf(HeldSend send) {
 }
 
 final _heldEntries = Expando<ConversationEntry>('held prompt');
+
+/// [given] with [sent], the prompts the window sent that the conversation has
+/// not brought yet, each last — «ставь сразу» (the owner's task 99) — but
+/// before the first prompt of the owner's [given] brought that was sent
+/// after it: the conversation has moved past it. A command no conversation
+/// brings stood under the prompt sent after it otherwise, the owner's trial
+/// of task 318 on 2026-12-14: «моё сообщение встало выше /compact».
+@visibleForTesting
+List<ConversationEntry> withSent(
+  List<ConversationEntry> given,
+  List<ConversationEntry> sent,
+) {
+  if (sent.isEmpty) return given;
+  final all = [...given];
+  final brought = Set<ConversationEntry>.identity()..addAll(given);
+  for (final each in sent) {
+    final after = all.indexWhere(
+      (entry) =>
+          brought.contains(entry) &&
+          entry.kind == ConversationEntryKind.prompt &&
+          entry.at.isAfter(each.at),
+    );
+    if (after < 0) {
+      all.add(each);
+    } else {
+      all.insert(after, each);
+    }
+  }
+  return all;
+}
