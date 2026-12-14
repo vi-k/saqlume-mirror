@@ -123,7 +123,8 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
 
   /// «Удалить» on a row of a job, with its process or without. The card goes
   /// first, as for a stop. The row goes as the owner confirms, and comes back
-  /// when Claude Code did not delete the job.
+  /// when Claude Code did not delete the job. Its console in the centre
+  /// leaves the page of the session's project there (task 342).
   Future<void> removeSession(AgentSession session) async {
     closeSessionCard();
     if (session.isThreadRow) return _removeThread(session);
@@ -133,6 +134,7 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
     final controller = sessionsController;
     final host = sessionsHost;
     final seen = _SeenSession(controller, session);
+    final project = projectOf(session);
     var removed = false;
     try {
       removed = await runRemoveFlow(
@@ -142,7 +144,7 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
           controller.hideRemovedJob(job);
           JobRemoval? removal;
           try {
-            return removal = await host.removeJob(job);
+            return removal = await host.removeJob(job, project: project);
           } finally {
             if (removal is! JobRemoved) controller.showUnremovedJob(job);
           }
@@ -196,6 +198,13 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
   /// and codex then deletes its conversation for good. One with no
   /// conversation yet — codex saves none before its name or first turn —
   /// has nothing to delete: the window closes, as a stop asks it.
+  ///
+  /// From the stop until codex has answered, the window leaves the terminal
+  /// alone ([AppController.holdCodexWindow]): the host closes it once the
+  /// conversation is gone, and a centre that still showed it shows the page
+  /// of the session's project, as a job's console leaves it (task 342). One
+  /// with no conversation is only stopped, and the centre goes as for a
+  /// stop.
   Future<void> _removeCodexWindow(AgentSession session) async {
     final thread = session.threadId;
     final controller = sessionsController;
@@ -217,6 +226,7 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
     }
     if (!_removing.add(thread)) return seen.dispose();
     final host = sessionsHost;
+    final tty = session.tty;
     var removed = false;
     try {
       removed = await runRemoveFlow(
@@ -227,18 +237,28 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
         turn: _turnOf(seen),
         held: _heldOf(seen, by: () => [seen.pressed]),
         removed: _releaseHeldOf(seen, following: false),
-        first: () => runAskedStopFlow(context, controller, session.id),
+        first: () {
+          if (tty != null) controller.holdCodexWindow(tty);
+          return runAskedStopFlow(context, controller, session.id);
+        },
         remove: (_) async {
           controller.hideRemovedThread(thread);
           JobRemoval? removal;
           try {
-            return removal = await host.removeThread(thread);
+            return removal = await host.removeThread(
+              thread,
+              project: projectOf(session),
+              tty: tty,
+            );
           } finally {
             if (removal is! JobRemoved) controller.showUnremovedThread(thread);
           }
         },
       );
     } finally {
+      // Deleted, its terminal is closed; not, the window takes it back as
+      // the codex in it ended.
+      if (tty != null) controller.letCodexWindowGo(tty);
       seen.dispose();
       if (!removed) _removing.remove(thread);
     }
@@ -460,10 +480,10 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
   }
 
   /// The project whose page stands in for the console of [session] once it is
-  /// not watched: the main checkout its folder is a worktree of, or its folder
-  /// itself; none for a session with no folder or in the home one, which has
-  /// no project's page in the panel either (task 299).
-  @visibleForTesting
+  /// not watched (task 299) or deleted (task 342): the main checkout its
+  /// folder is a worktree of, or its folder itself; none for a session with
+  /// no folder or in the home one, which has no project's page in the panel
+  /// either.
   static String? projectOf(AgentSession session) =>
       switch (session.project ?? session.cwd) {
         final folder?

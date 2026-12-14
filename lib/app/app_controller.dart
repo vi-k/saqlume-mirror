@@ -622,6 +622,23 @@ final class AppController extends ChangeNotifier {
     if (_removedThreads.remove(thread)) _notify();
   }
 
+  /// The terminals, by their tty, of codex windows «Удалить» is closing:
+  /// from the stop it asks of the helper until codex has answered for the
+  /// conversation. The window leaves such a terminal alone however codex
+  /// ended — the stop's signal ends it with a status other than 0 — and the
+  /// host closes it once the conversation is gone, after the tracker's tabs
+  /// of its row went to their places (task 342).
+  final _closingCodexWindows = <String>{};
+
+  /// «Удалить» is closing the codex window on [tty].
+  void holdCodexWindow(String tty) => _closingCodexWindows.add(tty);
+
+  /// «Удалить» is done with the codex window on [tty], deleted or not.
+  void letCodexWindowGo(String tty) => _closingCodexWindows.remove(tty);
+
+  /// Whether «Удалить» is closing the codex window on [tty].
+  bool holdsCodexWindow(String? tty) => _closingCodexWindows.contains(tty);
+
   /// The login each job's rows name while it is moved there, by the word a
   /// row says it in, null for the shared one: the owner's word of 2026-10-30,
   /// «я хочу сразу видеть результат». Each stays until a snapshot names the

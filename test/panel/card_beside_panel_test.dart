@@ -665,13 +665,18 @@ class _Host implements PanelHost {
   TrackerHolding? get trackerHolding => null;
 
   @override
-  Future<JobRemoval> removeJob(String jobId) async => const JobRemoved();
+  Future<JobRemoval> removeJob(String jobId, {String? project}) async =>
+      const JobRemoved();
 
   @override
   Future<JobUnload> unloadJob(String jobId) async => const JobUnloaded();
 
   @override
-  Future<JobRemoval> removeThread(String threadId) async => const JobRemoved();
+  Future<JobRemoval> removeThread(
+    String threadId, {
+    String? project,
+    String? tty,
+  }) async => const JobRemoved();
 
   @override
   List<LaunchLogin> get shownLogins => const [];

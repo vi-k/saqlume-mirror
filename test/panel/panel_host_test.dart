@@ -619,6 +619,27 @@ void main() {
     expect(controller.section, DashboardSection.overview);
   });
 
+  /// «Удалить» on the job in the centre, told its project: the centre shows
+  /// the project's page, not the overview (task 342), as «Не отслеживать»
+  /// does (task 299). The section under it stays.
+  test('deleting the job in the centre shows its project', () async {
+    final controller = controllerFor(FakeHelper());
+    final world = FakeConsoleWorld();
+    final consoles = windowConsoles(world: world);
+    final side = WindowPanelHost(controller, consoles.conductor);
+    controller.openSection(DashboardSection.settings);
+    await side.openConsole('975e0f1b');
+
+    final removal = side.removeJob('975e0f1b', project: '~/dev/kj');
+    expect(side.removingIn('975e0f1b'), '~/dev/kj');
+    expect(await removal, isA<JobRemoved>());
+
+    expect(side.removingIn('975e0f1b'), isNull);
+    expect(controller.centreJob, isNull);
+    expect(controller.centreProject, '~/dev/kj');
+    expect(controller.section, DashboardSection.settings);
+  });
+
   test('a job deleted out of sight, or not deleted, leaves the centre as it '
       'is', () async {
     final controller = controllerFor(FakeHelper());

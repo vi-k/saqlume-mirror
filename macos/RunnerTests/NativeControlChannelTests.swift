@@ -22,6 +22,60 @@ final class NativeControlChannelTests: XCTestCase {
     }
   }
 
+  /// A question about the registration does not stop the window.
+  ///
+  /// `SMAppService.status` is a synchronous request to the system's
+  /// background-task service, and that service can take seconds: on
+  /// 2026-12-11 the main thread stood for ten of them right after the window
+  /// lost the helper and asked what was registered (task 263). So the channel
+  /// returns at once and answers on the main thread when the system has.
+  func testTheRegistrationQuestionsDoNotHoldTheMainThread() {
+    for (method, service) in [
+      ("helperStatus", \World.helper), ("mainAppLoginStatus", \World.mainApp),
+    ] {
+      let world = World()
+      let system = world[keyPath: service]
+      system.status = .enabled
+      system.statusGate = DispatchSemaphore(value: 0)
+      var answer: Any?
+      var answered = false
+      var answeredOnMain = false
+
+      let asked = Date()
+      world.ask(method) { result in
+        answer = result
+        answered = true
+        answeredOnMain = Thread.isMainThread
+      }
+
+      XCTAssertLessThan(
+        Date().timeIntervalSince(asked), 0.5,
+        "\(method) held the main thread until the system answered")
+      XCTAssertFalse(answered, "\(method) answered before the system did")
+      system.statusGate?.signal()
+      world.waitUntil(method) { answered }
+      XCTAssertTrue(answeredOnMain, "\(method) answered off the main thread")
+      XCTAssertEqual(answer as? String, "enabled")
+    }
+  }
+
+  /// Questions asked back to back are answered in the order they were asked,
+  /// and a later one sees what an earlier one did: the status asked after a
+  /// registration is the status after it, however long the system took.
+  func testRegistrationQuestionsAreAnsweredInTheOrderAsked() {
+    let world = World()
+    world.helper.status = .notRegistered
+    world.helper.statusAfterRegister = .enabled
+    world.helper.registerDelay = 0.2
+    var answers: [String] = []
+
+    world.ask("registerHelper") { answers.append("register \($0 as? String ?? "?")") }
+    world.ask("helperStatus") { answers.append("status \($0 as? String ?? "?")") }
+    world.waitUntil("both") { answers.count == 2 }
+
+    XCTAssertEqual(answers, ["register enabled", "status enabled"])
+  }
+
   func testItRegistersTheHelperAndReportsWhatCameOfIt() {
     let world = World()
     world.helper.status = .notRegistered
@@ -1470,6 +1524,20 @@ private final class World {
     XCTAssertTrue(answered, "\(method) never answered its caller")
     return captured
   }
+
+  /// Asks without waiting: `handle` returns and the answer comes when it comes.
+  func ask(_ method: String, _ arguments: Any? = nil, answer: @escaping (Any?) -> Void) {
+    channel.handle(FlutterMethodCall(methodName: method, arguments: arguments), result: answer)
+  }
+
+  /// Gives the run loop its turns until [done] holds, or two seconds pass.
+  func waitUntil(_ what: String, _ done: () -> Bool) {
+    let deadline = Date().addingTimeInterval(2)
+    while !done(), Date() < deadline {
+      RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+    }
+    XCTAssertTrue(done(), "\(what) never answered its caller")
+  }
 }
 
 private final class FakeLoginService: LoginService {
@@ -1480,10 +1548,19 @@ private final class FakeLoginService: LoginService {
   var unregisterFailure: Error?
   var registrations = 0
   var unregistrations = 0
+  /// Holds the status until a case signals it, as a slow system service would;
+  /// two seconds at most, so a channel that waits on it fails rather than hangs.
+  var statusGate: DispatchSemaphore?
+  /// How long a registration takes, as a slow system service would.
+  var registerDelay: TimeInterval = 0
 
-  var registrationStatus: SMAppService.Status { status }
+  var registrationStatus: SMAppService.Status {
+    _ = statusGate?.wait(timeout: .now() + 2)
+    return status
+  }
 
   func register() throws {
+    if registerDelay > 0 { Thread.sleep(forTimeInterval: registerDelay) }
     if let registerFailure { throw registerFailure }
     registrations += 1
     if let statusAfterRegister { status = statusAfterRegister }

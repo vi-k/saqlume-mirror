@@ -167,6 +167,10 @@ final class FakeConsoleWorld {
   /// The jobs `claude rm` was asked for, in order.
   final List<String> removed = [];
 
+  /// What every `claude rm` waits for before it answers, when set: a viewer
+  /// may end meanwhile.
+  Future<void>? removalGate;
+
   /// job → what `claude stop` comes to; unloaded for a job not named.
   Map<String, JobUnload> unloads = {};
 
@@ -258,6 +262,7 @@ final class FakeConsoleWorld {
     brightness: () => brightness,
     remove: (job) async {
       removed.add(job);
+      if (removalGate case final gate?) await gate;
       return removals[job] ?? const JobRemoved();
     },
     unload: (job) async {

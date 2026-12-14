@@ -685,7 +685,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // list or ended: the centre shows what it showed before, as for codex.
     // On a tracker's tab of a row that has left, the centre goes with the
     // tab to its place (task 234): the viewer of a job «Удалить» deletes
-    // may end before Claude Code says it did.
+    // may end before Claude Code says it did. One «Удалить» is deleting
+    // leaves the page of its project, as the answer would (task 342).
     if (widget.consoles.takeShownLeft() &&
         widget.controller.centreHoldsConsole) {
       final job = widget.controller.centreJob;
@@ -695,7 +696,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             key,
           ) ||
           !_rowLeaves(key)) {
-        _showBefore(leaving: job == null ? null : ConsoleStop(job));
+        final removing = [
+          widget.controller.centreConsole.job,
+          job,
+        ].nonNulls.map(_host.removingIn).nonNulls.firstOrNull;
+        if (removing != null) {
+          widget.controller.showProject(removing);
+        } else {
+          _showBefore(leaving: job == null ? null : ConsoleStop(job));
+        }
       }
     }
     _letCodexGo();
@@ -1629,6 +1638,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   void _letCodexGo() {
     for (final terminal in [...widget.consoles.shellTerminals]) {
       if (!terminal.forCodex) continue;
+      // «Удалить» closes it itself once codex has deleted the conversation,
+      // the row's tracker tabs gone to their places first (task 342).
+      if (widget.controller.holdsCodexWindow(terminal.shell.tty)) continue;
       final shell = terminal.shell;
       final ended = shell.commandSince == null ? shell.lastCommand : null;
       final listed = showsCodexAgentList(shell.terminal);

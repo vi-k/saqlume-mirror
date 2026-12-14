@@ -152,6 +152,54 @@ void main() {
     await hostAsks(tester, 'beforeQuit');
   });
 
+  /// A lead that wrapped up, deleted as the tracker deletes it, with its
+  /// console in the centre: the page of its project stands there, as for
+  /// «Удалить» on its row (task 342).
+  testWidgets("a lead deleted in the centre leaves its project's page", (
+    tester,
+  ) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(
+      tester,
+      helper,
+      world: world,
+      snapshot: snapshotJson(
+        agents: [
+          agentSessionJson(
+            id: 'lead-row',
+            vendor: 'claude',
+            name: 'lead',
+            conversationId: 'conv-1',
+            jobId: job,
+            cwd: '~/dev/kj/.claude/worktrees/x',
+            project: '~/dev/kj',
+          ),
+        ],
+      ),
+    );
+    final host = tester
+        .widget<CompactPanel>(find.byType(CompactPanel).first)
+        .host;
+    final sessions = windowTrackerSessions(
+      opened.controller,
+      opened.consoles.conductor,
+      host,
+      const NativeControl(),
+    );
+    final lead = sessions.console('claude conv-1')!;
+    lead.open();
+    await settle(tester);
+    expect(opened.controller.centreJob, job);
+
+    lead.remove();
+    await settle(tester);
+    expect(world.removed, [job]);
+    expect(opened.controller.centreJob, isNull);
+    expect(opened.controller.centreProject, '~/dev/kj');
+    await hostAsks(tester, 'beforeQuit');
+  });
+
   // Task 179: the holder's process `/clear`ed, and another process
   // `/resume`d its old conversation. The tracker still names the old id
   // with the holder's process: its console is the row of that process,

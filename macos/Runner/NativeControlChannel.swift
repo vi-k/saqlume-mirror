@@ -683,21 +683,26 @@ final class NativeControlChannel {
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "helperStatus":
-      result(Self.wireName(helperService.registrationStatus))
+      let service = helperService
+      askTheSystem(result) { Self.wireName(service.registrationStatus) }
     case "registerHelper":
       guard allowedToInstall(result) else { return }
-      result(register(helperService))
+      let service = helperService
+      askTheSystem(result) { Self.register(service) }
     case "unregisterHelper":
       guard allowedToInstall(result) else { return }
-      result(unregister(helperService))
+      let service = helperService
+      askTheSystem(result) { Self.unregister(service) }
     case "mainAppLoginStatus":
-      result(Self.wireName(mainAppService.registrationStatus))
+      let service = mainAppService
+      askTheSystem(result) { Self.wireName(service.registrationStatus) }
     case "setMainAppLoginEnabled":
       guard let enabled = call.arguments(named: "enabled") as Bool? else {
         return result(Self.badArguments)
       }
       guard allowedToInstall(result) else { return }
-      result(enabled ? register(mainAppService) : unregister(mainAppService))
+      let service = mainAppService
+      askTheSystem(result) { enabled ? Self.register(service) : Self.unregister(service) }
     case "showLoginItemsSettings":
       showLoginItemsSettings()
       result(nil)
@@ -1329,7 +1334,27 @@ final class NativeControlChannel {
     return false
   }
 
-  private func register(_ service: LoginService) -> Any? {
+  /// Where every question to `SMAppService` is asked: off the main thread,
+  /// one at a time, in the order the window asked them.
+  ///
+  /// Each of them, the status as much as a registration, is a synchronous
+  /// request to the system's background-task service, and that service can
+  /// take seconds to answer. On 2026-12-11 the window stood for ten of them
+  /// right after it lost the helper and asked what was registered (task 263).
+  /// One serial queue rather than the global ones keeps the order: a status
+  /// asked after a registration is the status after it. The answer goes back
+  /// on the main thread, where the engine takes it.
+  private let registrationQueue = DispatchQueue(
+    label: "com.saqlume.Saqlume.registration", qos: .userInitiated)
+
+  private func askTheSystem(_ result: @escaping FlutterResult, _ question: @escaping () -> Any?) {
+    registrationQueue.async {
+      let answer = question()
+      DispatchQueue.main.async { result(answer) }
+    }
+  }
+
+  private static func register(_ service: LoginService) -> Any? {
     do {
       try service.register()
       return Self.wireName(service.registrationStatus)
@@ -1348,7 +1373,7 @@ final class NativeControlChannel {
     }
   }
 
-  private func unregister(_ service: LoginService) -> Any? {
+  private static func unregister(_ service: LoginService) -> Any? {
     do {
       try service.unregister()
       return Self.wireName(service.registrationStatus)

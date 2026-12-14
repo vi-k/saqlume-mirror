@@ -13,6 +13,7 @@ import '../core/native/native_control.dart';
 import '../launch/new_session_rules.dart' show absoluteFolder;
 import '../panel/blocks/agents_block.dart' show panelLabel;
 import '../panel/panel_host.dart';
+import '../panel/session_presses.dart' show SessionPresses;
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_holding.dart';
 import '../tracker/tracker_model.dart';
@@ -346,12 +347,17 @@ final class _ClaudeInput implements TrackerSessionInput {
   DateTime? get heardAt => _row.lastHookEventAt;
 
   /// `claude rm`, as «Удалить» on its row runs it; a job Claude Code keeps
-  /// is unloaded, and what it said goes to the log with the alert.
+  /// is unloaded, and what it said goes to the log with the alert. Its
+  /// console in the centre leaves the page of its project there, as the
+  /// row's «Удалить» does (task 342).
   @override
   void remove() => unawaited(_remove());
 
   Future<void> _remove() async {
-    final removal = await _host.removeJob(_job);
+    final removal = await _host.removeJob(
+      _job,
+      project: SessionPresses.projectOf(_row),
+    );
     if (removal is JobRemoved) return;
     await _host.unloadJob(_job);
     final why = switch (removal) {

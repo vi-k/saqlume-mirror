@@ -10631,7 +10631,11 @@ void main() {
       await open(
         tester,
         withCentre: true,
-        snapshot: snapshotJson(agents: [atWork()]),
+        snapshot: snapshotJson(
+          agents: [
+            {...atWork(), 'cwd': '~/dev/kj'},
+          ],
+        ),
         host: host,
       );
 
@@ -10648,6 +10652,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(host.removals, [job]);
+      // Its project, for the page its console leaves (task 342).
+      expect(host.removedProjects, ['~/dev/kj']);
       expect(host.unloads, isEmpty);
       expect(find.byType(Dialog), findsNothing);
     });
@@ -11480,6 +11486,46 @@ void main() {
       expect(host.threadRemovals, [thread]);
       expect(host.removals, isEmpty);
       expect(find.byType(Dialog), findsNothing);
+    });
+
+    /// The host is told the window's terminal and the session's project, for
+    /// the terminal to close and the centre on it to show the project (task
+    /// 342); the window leaves the terminal alone from the stop until codex
+    /// has answered.
+    testWidgets('deleting the window holds its terminal and tells the host '
+        'its project', (tester) async {
+      stops();
+      final answer = Completer<JobRemoval>();
+      final host = _RecordingHost()..answer = answer;
+      final controller = await open(
+        tester,
+        withCentre: true,
+        snapshot: snapshotJson(
+          agents: [
+            {...window(), 'cwd': '~/dev/kj'},
+          ],
+        ),
+        host: host,
+      );
+      expect(controller.holdsCodexWindow('ttys004'), isFalse);
+
+      await mouseOver(tester);
+      await tester.tap(find.byKey(const Key('row-remove-$id')));
+      await tester.pumpAndSettle();
+      expect(controller.holdsCodexWindow('ttys004'), isFalse);
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(routes(), ['prepare_stop', 'confirm_stop']);
+      expect(host.threadRemovals, [thread]);
+      expect(host.threadProjects, ['~/dev/kj']);
+      expect(host.threadTtys, ['ttys004']);
+      expect(controller.holdsCodexWindow('ttys004'), isTrue);
+      expect(controller.holdsCodexWindow('ttys009'), isFalse);
+
+      answer.complete(const JobRemoved());
+      await tester.pumpAndSettle();
+      expect(controller.holdsCodexWindow('ttys004'), isFalse);
     });
 
     /// A window with no thread yet is stopped, and a thread it gets while
@@ -21473,6 +21519,9 @@ class _RecordingHost implements PanelHost {
   /// The job of each «Удалить» that reached the host.
   final List<String> removals = [];
 
+  /// The project each «Удалить» told with its job (task 342).
+  final List<String?> removedProjects = [];
+
   /// What every one of them comes to.
   JobRemoval removal = const JobRemoved();
 
@@ -21487,17 +21536,28 @@ class _RecordingHost implements PanelHost {
   TrackerHolding? get trackerHolding => holding;
 
   @override
-  Future<JobRemoval> removeJob(String jobId) async {
+  Future<JobRemoval> removeJob(String jobId, {String? project}) async {
     removals.add(jobId);
+    removedProjects.add(project);
     return await answer?.future ?? removal;
   }
 
   /// The thread of each «Удалить» on a codex thread that reached the host.
   final List<String> threadRemovals = [];
 
+  /// The project and the window's terminal each of them told (task 342).
+  final List<String?> threadProjects = [];
+  final List<String?> threadTtys = [];
+
   @override
-  Future<JobRemoval> removeThread(String threadId) async {
+  Future<JobRemoval> removeThread(
+    String threadId, {
+    String? project,
+    String? tty,
+  }) async {
     threadRemovals.add(threadId);
+    threadProjects.add(project);
+    threadTtys.add(tty);
     return await answer?.future ?? removal;
   }
 

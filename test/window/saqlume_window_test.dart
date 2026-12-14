@@ -22,6 +22,7 @@ import 'package:saqlume/console/drawer_colour.dart' show DrawerColour;
 import 'package:saqlume/console/drawer_line.dart' show drawerLineColours;
 import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/history_list.dart';
+import 'package:saqlume/console/job_removal.dart';
 import 'package:saqlume/console/project_history.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
 import 'package:saqlume/console/session_heading.dart';
@@ -4554,6 +4555,41 @@ void main() {
     await opened.consoles.conductor.releaseAll();
   });
 
+  /// «Удалить» on the job in the centre, whose viewer ends before Claude
+  /// Code says the job is gone: the centre shows the session's project, as
+  /// the answer would (task 342), not what it showed before.
+  testWidgets('a console that ends while «Удалить» deletes its job leaves '
+      'the project in the centre', (tester) async {
+    final gate = Completer<void>();
+    final opened = await openWindow(
+      tester,
+      helper,
+      layout: WindowLayout.initial.showing(
+        DashboardSection.alerts,
+        job: '975e0f1b',
+      ),
+      world: FakeConsoleWorld()..removalGate = gate.future,
+      snapshot: snapshotJson(),
+    );
+    final console = opened.consoles.world.ptys.single;
+    final host = tester.widget<CentrePages>(find.byType(CentrePages)).host;
+    expect(opened.controller.centreJob, '975e0f1b');
+
+    final removal = host.removeJob('975e0f1b', project: '~/dev/kj');
+    await tester.pump();
+    console.leave();
+    await tester.pumpAndSettle();
+    expect(opened.controller.centreJob, isNull);
+    expect(opened.controller.centreProject, '~/dev/kj');
+    expect(opened.controller.section, DashboardSection.alerts);
+
+    gate.complete();
+    expect(await removal, isA<JobRemoved>());
+    await tester.pumpAndSettle();
+    expect(opened.controller.centreProject, '~/dev/kj');
+    await opened.consoles.conductor.releaseAll();
+  });
+
   /// With no helper to name its row, the title says the folder of the job.
   testWidgets('the title names a console by its folder without the helper', (
     tester,
@@ -8659,6 +8695,132 @@ void main() {
       '\x1b]133;A\x07% \x1b]133;B\x07codex\r\n\x1b]133;C\x07'
       '› Ask Codex to do anything\r\n',
     );
+
+    /// «Удалить» on the row of the codex window (task 342): its terminal
+    /// closes however codex ended — the stop's signal ends it with 130 — and
+    /// the centre on it shows the session's project, or the tracker's tab of
+    /// its row at the tab's place, whether codex ends before the helper says
+    /// it stopped or after. Out of sight, the centre stays where it is.
+    for (final (mode, status, tab, late, inCentre) in [
+      ('a signal', 130, false, false, true),
+      ('an exit', 0, false, false, true),
+      ('an exit, a tab shown', 0, true, false, true),
+      ('a signal after the answer, a tab shown', 130, true, true, true),
+      ('a signal, out of sight', 130, false, false, false),
+    ]) {
+      testWidgets('deleting a codex window ended by $mode closes its terminal '
+          'and leaves ${tab
+              ? 'its tab'
+              : inCentre
+              ? 'its project'
+              : 'the centre'}', (tester) async {
+        const id = 'process-codex-502-61-1';
+        const thread = '01a174fc-989c-7ec3-8e47-77cae6358bc1';
+        const folder = '~/work/panel';
+        final it = await launchCodex(tester);
+        final controller = it.opened.controller;
+        final conductor = it.opened.consoles.conductor;
+        runCodex(it.pty);
+        helper
+          ..reply('prepare_stop', {
+            'id': 'challenge-1',
+            'state': 'ready',
+            'reason': null,
+            'channel': 'local',
+            'operation': 'graceful',
+            'summary': {'process_count': 1, 'resident_bytes': 1024},
+            'expires_at': '2026-08-24T09:01:00.000Z',
+          })
+          ..reply('confirm_stop', {
+            'id': 'result-1',
+            'operation': 'graceful',
+            'state': 'completed',
+            'reason': null,
+            'exited': [
+              {'pid': 4242, 'start_time': 1, 'uid': 501},
+            ],
+            'remaining': <Object?>[],
+            'exclusions': <Object?>[],
+            'signal_attempts': <Object?>[],
+          })
+          ..reply('set_session_tracking', {})
+          ..hold('confirm_stop');
+        helper.publish(
+          snapshotJson(
+            agents: [
+              agentSessionJson(
+                id: id,
+                vendor: 'codex',
+                name: 'bubble',
+                cwd: folder,
+                tty: it.terminal.shell.tty,
+                own: true,
+                threadId: thread,
+              ),
+            ],
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        final task = trackerTabPath('/Users/owner/work/panel', 42);
+        if (tab) {
+          it.opened.window.openFileTab('thread:$thread', task);
+          await tester.pumpAndSettle();
+        }
+        if (!inCentre) {
+          await hostSays(tester, 'openSection', {'section': 'settings'});
+          await tester.pumpAndSettle();
+        }
+        expect(controller.centreTerminal, inCentre ? it.terminal.id : isNull);
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(
+          tester.getCenter(inside('window-left', find.text('bubble'))),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('row-remove-$id')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        await tester.pumpAndSettle();
+        void codexEnds() =>
+            it.pty.say('\x1b]133;D;$status\x07\x1b]133;A\x07% \x1b]133;B\x07');
+        if (!late) {
+          codexEnds();
+          await tester.pump(const Duration(seconds: 1));
+          expect(conductor.shellTerminals, [
+            it.terminal,
+          ], reason: 'held until codex has answered');
+        }
+        helper.letGo('confirm_stop');
+        await tester.pumpAndSettle();
+        if (late) {
+          codexEnds();
+          await tester.pump(const Duration(seconds: 1));
+        }
+        helper.publish(snapshotJson());
+        await tester.pumpAndSettle();
+
+        expect(it.opened.consoles.world.removedThreads, [thread]);
+        expect(conductor.shellTerminals, isEmpty);
+        expect(controller.centreTerminal, isNull);
+        expect(controller.holdsCodexWindow(it.terminal.shell.tty), isFalse);
+        if (tab) {
+          expect(controller.centreItem, task);
+          expect(controller.centreProject, isNull);
+        } else if (inCentre) {
+          expect(controller.centreProject, folder);
+        } else {
+          expect(controller.centreProject, isNull);
+          expect(controller.section, DashboardSection.settings);
+        }
+        // The closed terminal's shell is let go in its own time.
+        await tester.pump(const Duration(seconds: 3));
+        await conductor.releaseAll();
+      });
+    }
 
     /// The owner's words of 2026-10-22, 22:43 and 22:50: codex's session in
     /// its own row, not under «Terminals», and its end closes the terminal
