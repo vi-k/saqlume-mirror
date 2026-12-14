@@ -564,13 +564,15 @@ command and then a session with what the command found. A run longer than its
 limit, 2 hours unless you pick another, is stopped and fails; a session's time
 waiting for you does not count. The **Periodic** block lists each task with its
 rule, its next run, its last run and a pill: **RUNNING**, **WAITING FOR YOU**,
-**PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. The tasks on
-pause stand last, under **Paused · N**, folded until you press it. A task's
-tab holds the rule, what it runs, the limit and the next run, which a press
-moves once, with a reason, while no run goes; **Run now**, **Pause** and
-**Resume**, and **Close** as done or dropped. **Runs** above the conversation
-lists the latest runs, each with when, how long, its end and its report; a
-press opens the run's log, or the console of its session while it lives.
+**PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. The tasks whose
+pill says **PAUSED** stand last, under **Paused · N**, folded until you press
+it; one paused while its run goes keeps its place and the run's pill until the
+run ends. A task's tab holds the rule, what it runs, the limit and the next run,
+which a press moves once, with a reason, while no run goes; **Run now**,
+**Pause** and **Resume**, and **Close** as done or dropped. **Runs** above the
+conversation lists the latest runs, each with when, how long, its end and its
+report; a press opens the run's log, or the console of its session while it
+lives.
 saqlume's helper keeps the schedule, so commands run while the window is
 closed, and a session waits until the window is open.
 Runs missed while the Mac slept or saqlume did not run make one line,

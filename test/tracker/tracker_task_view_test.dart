@@ -1501,13 +1501,17 @@ void main() {
     );
 
     await tester.tap(_key('tracker-comment'));
-    await tester.runAsync(() async {
-      await commandV(tester);
-      for (var i = 0; i < 200 && !Directory(pastes).existsSync(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
+    await tester.runAsync(() => commandV(tester));
+    // The files go one by one and the TIFF, the host's, last: the folder of
+    // pastes is there from the first copy on, so under a loaded run only the
+    // third picture under the field says all three were taken.
+    for (var i = 0; i < 500; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+      if (_key('tracker-pasted-2').evaluate().isNotEmpty) break;
+    }
     await tester.pumpAndSettle();
 
     expect(hostAsked, [shots.last]);
