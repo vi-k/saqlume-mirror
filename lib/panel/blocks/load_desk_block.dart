@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
-import 'package:intl/intl.dart' show NumberFormat;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/formatting.dart';
@@ -32,10 +31,10 @@ String loadShareMemory(AppLocalizations words, LoadShare share) {
     value /= 1024;
     unit += 1;
   }
-  final number = NumberFormat(
-    value >= 100 || unit == 0 ? '0' : '0.#',
-    _pointLocale,
-  ).format(value);
+  final number = formatDecimal(
+    value,
+    digits: value >= 100 || unit == 0 ? 0 : 1,
+  );
   return '$number\u00a0${units[unit]}';
 }
 
@@ -137,11 +136,7 @@ _Group _groupOf(LoadRunWhy why) => switch (why) {
 /// Cores as the block says them: «12.4», a point on any language
 /// (`docs/conventions.md`, the owner's word of 2026-09-05).
 String loadCores(BuildContext context, double cores) =>
-    NumberFormat('0.0', _pointLocale).format(cores);
-
-/// The locale whose numbers the block writes: a point for the decimal mark
-/// whatever the window's language.
-const _pointLocale = 'en';
+    formatDecimal(cores, keepNoughts: true);
 
 /// The heavy runs the helper's load desk hands places to (task 151): who
 /// holds a place, who waits for one, what holds a place outside the queue,

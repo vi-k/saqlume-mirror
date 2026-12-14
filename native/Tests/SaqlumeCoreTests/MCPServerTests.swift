@@ -1093,11 +1093,14 @@ final class MCPServerTests: XCTestCase {
         let flatEpicLead = lead.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         for said in [
             "wait for the owner's verdict as a live session", "do not end, clear or leave the session",
-            "do not offer /end or /clear", "even once its last task is closed", "set_task done on the epic",
+            "ends with the epic's close, not before", "do not offer a command or skill that does",
+            "even once its last task is closed", "set_task done on the epic",
         ] {
             XCTAssertTrue(flatEpicLead.contains(said), said)
         }
         XCTAssertFalse(flatEpicLead.contains("the owner closes the epic"), flatEpicLead)
+        // No command or skill of one user's own (task 343).
+        XCTAssertFalse(flatEpicLead.contains("/end"), flatEpicLead)
         // A release passes its gate on the press or the owner's words, and
         // the lead names both (task 290).
         let releaseLead = SaqlumeTools.releaseLeadInstructions

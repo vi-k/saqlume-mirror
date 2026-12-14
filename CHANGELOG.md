@@ -10,9 +10,16 @@ and this project uses
 
 ### Added
 
+- **The whole turn in the Conversation.** A text the agent wrote before
+  calling a tool no longer disappears: a long one stands in the Conversation
+  as an answer, with its time, and a short line between calls, such as
+  «Reading the tracker.», in quiet ink without a time. The answers counted
+  under the console count turns, and a turn the stop guard sent back is one
+  answer.
 - **How long a send from a Conversation waits.** A prompt, a picker's answer
   or a decision on an offer sent from a Conversation waits before it goes, and
-  Esc takes it back meanwhile. **Settings → Conversation** chooses how long:
+  Esc takes it back meanwhile, the first Esc in the open offers too, before it
+  folds them. **Settings → Conversation** chooses how long:
   **At once**, 1, 2 or 3 seconds, 3 until you choose. At once sends with
   nothing to take back, but for a prompt sent while you compact the session,
   which still waits for the compaction to end.
@@ -425,6 +432,11 @@ and this project uses
 
 ### Changed
 
+- **One Esc brings back everything still waiting in a Conversation.**
+  Decide an offer and the next tab opens immediately. Answer a picker and
+  its card disappears. Each pending decision, picker answer and prompt
+  counts down **3, 2, 1** right under it in the conversation over the delay
+  you chose, beside a reminder that Esc takes it back. Esc restores the tabs, the marked answers and the prompts in send order.
 - **A long markdown file shows at once in its Text look.** Its first lines
   show as the tab opens and the rest is laid out below them as you read, as
   in the Source look, where before the window stood still until the whole

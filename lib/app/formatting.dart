@@ -16,6 +16,24 @@ import '../l10n/app_localizations.dart';
 /// the one place that turns it into words, so the same quantity does not appear
 /// as "18.5" on one page and "19%" on another.
 
+/// A number with a decimal point in any language of the window: «7.5 ГБ»,
+/// never «7,5 ГБ». The point is the owner's decision of 2026-09-05
+/// (`docs/conventions.md`): saqlume is written for programmers, and only the
+/// words and units are the language's. The window's language is never passed
+/// in on purpose. This is the one `NumberFormat` of `lib/`:
+/// `test/app/decimal_point_test.dart` lets no other in, as one given the
+/// window's language writes «7,5». `toStringAsFixed`, as in [formatBytes],
+/// writes a point too.
+///
+/// [digits] is how many places stand after the point at most, rounded as
+/// `intl` rounds; with [keepNoughts] they stand always, `12.0`, and without
+/// a nought at the end goes, `16`.
+String formatDecimal(num value, {int digits = 1, bool keepNoughts = false}) {
+  final places = (keepNoughts ? '0' : '#') * digits;
+  final pattern = digits == 0 ? '0' : '0.$places';
+  return NumberFormat(pattern, 'en').format(value);
+}
+
 /// Processor use as a share of the whole machine, which is the base the helper
 /// normalises against: 100% means every core is busy at once.
 String formatMachineCPU(double percent) => formatWholePercent(percent);
@@ -49,7 +67,8 @@ String formatCoreShare(double cores) {
 /// machines, not five digits of megabytes.
 ///
 /// A decimal appears only where the number needs one: an axis is read at a
-/// glance, and `8.0` says nothing `8` does not.
+/// glance, and `8.0` says nothing `8` does not. It is a point in any language,
+/// `4.5 ГБ`, by the owner's decision ([formatDecimal]).
 String formatBytesOnScale(AppLocalizations words, int bytes, int scaleBytes) {
   final units = words.bytePrefixes.split(' ');
   var scale = scaleBytes.toDouble();
@@ -67,7 +86,9 @@ String formatBytesOnScale(AppLocalizations words, int bytes, int scaleBytes) {
 
 /// Binary prefixes, and the letters the language writes them with. The rule for
 /// how many digits does not move with the language: that is a property of the
-/// quantity, and one reading shown two ways would be two readings.
+/// quantity, and one reading shown two ways would be two readings. Nor does
+/// the mark: a point in any language, `7.5 ГБ`, by the owner's decision
+/// ([formatDecimal]).
 String formatBytes(AppLocalizations words, int bytes) {
   final units = words.bytePrefixes.split(' ');
   var value = bytes.toDouble();

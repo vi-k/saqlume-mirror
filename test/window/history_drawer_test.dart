@@ -37,6 +37,7 @@ import 'package:saqlume/tracker/tracker_answer.dart' show TrackerAnswerTyped;
 import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerChange, TrackerEditDecision, TrackerOfferDecision;
 import 'package:saqlume/tracker/tracker_offers.dart' show TrackerOffer;
+import 'package:saqlume/tracker/tracker_questions.dart' show TrackerQuestion;
 import 'package:saqlume/tracker/tracker_session_offers.dart';
 import 'package:saqlume/window/history_drawer.dart';
 import 'package:saqlume/window/window_layout.dart';
@@ -80,7 +81,7 @@ void main() {
     HistoryDrawerPlace place = const HistoryDrawerPlace(),
     AgentSession? row,
     bool noRow = false,
-    Future<bool> Function(PendingPicker picker, List<String?> answers)?
+    Future<bool?> Function(PendingPicker picker, List<String?> answers)?
     onAnswerPicker,
     Future<bool?> Function(PendingPicker picker)? onDeclinePicker,
     FocusNode? consoleKeys,
@@ -482,10 +483,9 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pump();
         expect(written(tester), isEmpty);
-        expect(mark, findsOneWidget, reason: 'the rule says it is held');
-        expect(tester.widget<Text>(mark).data, 'Esc — вернуть');
+        expect(mark, findsNothing);
 
-        expect(heldSends.undoLast(session.id), isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pump();
         expect(written(tester), 'почини тесты');
         expect(text.selection, const TextSelection.collapsed(offset: 6));
@@ -496,7 +496,7 @@ void main() {
         expect(sent, isEmpty);
       });
 
-      testWidgets('two sent, two taken back, the last first, in the order '
+      testWidgets('one Esc takes both back in the order '
           'sent before what is written', (tester) async {
         await show(tester, place: over, consoleKeys: keys);
         await tester.pump();
@@ -507,17 +507,14 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pump();
         await tester.enterText(field, 'третий');
-        heldSends.undoLast(session.id);
-        await tester.pump();
-        expect(written(tester), 'второй\nтретий');
-        heldSends.undoLast(session.id);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pump();
         expect(written(tester), 'первый\nвторой\nтретий');
         await tester.pump(const Duration(seconds: 10));
         expect(sent, isEmpty);
       });
 
-      testWidgets('each goes at its own time, the mark till the last', (
+      testWidgets('each goes at its own time with no label over the field', (
         tester,
       ) async {
         await show(tester, place: over, consoleKeys: keys);
@@ -529,10 +526,43 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pump(const Duration(seconds: 1));
         expect(sent, ['первый']);
-        expect(mark, findsOneWidget);
+        expect(mark, findsNothing);
         await tester.pump(const Duration(seconds: 2));
         expect(sent, ['первый', 'второй']);
         expect(mark, findsNothing);
+      });
+
+      testWidgets('Esc in Tasks returns a hidden prompt only in its session', (
+        tester,
+      ) async {
+        const tasks = HistoryDrawerPlace(
+          full: true,
+          filter: HistoryFilter.tasks,
+        );
+        await show(tester, place: tasks, consoleKeys: keys);
+        await tester.pump();
+        await tester.enterText(field, 'скрытый');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(find.byType(MdGridView), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(written(tester), 'скрытый');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        final other = AgentSession.fromJson({
+          ...agentSessionJson(id: 'other', state: 'idleInferred'),
+          'conversation': {'key': 'claude:other', 'length': 1},
+        });
+        await show(tester, place: over, consoleKeys: keys, row: other);
+        await tester.pump();
+        expect(
+          tester.widget<MdGridView>(find.byType(MdGridView)).text,
+          isNot(contains('скрытый')),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(heldSendDelay);
+        expect(sent, ['скрытый']);
       });
 
       testWidgets('Esc in the field takes it back; on the console\'s tab '
@@ -1410,6 +1440,40 @@ void main() {
         expect(PickerCard.holdsKeys(), isTrue);
       });
 
+      testWidgets(
+        'an undelivered picker restores the marked card and removes the page answer',
+        (tester) async {
+          final reply = Completer<bool?>();
+          await show(
+            tester,
+            place: over,
+            consoleKeys: keys,
+            row: picking(),
+            onAnswerPicker: (_, _) => reply.future,
+          );
+          await tester.pump();
+          await tester.tap(find.text('Красный'));
+          await tester.pump();
+          MdGridView page() =>
+              tester.widget<MdGridView>(find.byType(MdGridView));
+          expect(page().frames.last.mark, '❯');
+          // Its count and Esc right under it (task 330's trial).
+          expect(page().text, endsWith('Красный  \n3 · Esc — вернуть'));
+          await tester.pump(heldSendDelay);
+          expect(card, findsNothing);
+          expect(prompt, findsNothing);
+          expect(page().text, endsWith('Красный'));
+          reply.complete(null);
+          await tester.pump();
+          await tester.pump();
+          expect(page().text, 'ответ');
+          expect(card, findsOneWidget);
+          expect(find.text('●'), findsOneWidget);
+          expect(PickerCard.holdsKeys(), isTrue);
+          expect(prompt, findsNothing);
+        },
+      );
+
       // The card goes as its answers are refused, the snapshot saying the
       // picker waits till the helper says otherwise: with the prompt
       // hidden still, neither would stand there, and the keys would go
@@ -1507,13 +1571,18 @@ void main() {
             row: picking(),
           );
           await tester.pump();
-          await tester.tap(find.text('Красный'));
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           await tester.pump();
-          expect(find.byKey(const ValueKey('picker-held')), findsOneWidget);
+          expect(card, findsNothing);
+          expect(prompt, findsNothing);
+          expect(
+            FocusManager.instance.primaryFocus?.debugLabel,
+            'history-area',
+          );
 
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
           await tester.pump();
-          expect(find.byKey(const ValueKey('picker-held')), findsNothing);
+          expect(card, findsOneWidget);
           expect(declined, isEmpty);
           expect(PickerCard.holdsKeys(), isTrue);
           await tester.pump(heldSendDelay);
@@ -1700,6 +1769,93 @@ void main() {
         expect(tester.getRect(prompt).top, lessThan(promptWas.top));
       });
 
+      testWidgets(
+        'a picker delivery failure leaves the keys in the question being typed',
+        (tester) async {
+          final reply = Completer<bool?>();
+          await show(
+            tester,
+            place: over,
+            consoleKeys: keys,
+            row: picking(),
+            onAnswerPicker: (_, _) => reply.future,
+            offersPlace: place,
+            offers: _Offers(const [
+              SessionOffer(
+                project: '/app',
+                item: 330,
+                itemTitle: 'Esc',
+                offer: 2,
+                kind: SessionOfferKind.question,
+                question: TrackerQuestion(
+                  number: 2,
+                  by: 'agent',
+                  title: 'How?',
+                ),
+              ),
+            ]),
+          );
+          await tester.pump();
+          await tester.tap(find.text('Красный'));
+          await tester.pump(heldSendDelay);
+          await tester.tap(line);
+          await tester.pump();
+          final own = find.descendant(
+            of: find.byKey(const ValueKey('tracker-question-2-own')),
+            matching: find.byType(EditableText),
+          );
+          await tester.enterText(own, 'пишу');
+          await tester.pump();
+          final field = tester.widget<EditableText>(own);
+          expect(field.focusNode.hasFocus, isTrue);
+          reply.complete(null);
+          await tester.pump();
+          await tester.pump();
+          expect(card, findsOneWidget);
+          expect(field.focusNode.hasFocus, isTrue);
+          expect(field.controller.text, 'пишу');
+        },
+      );
+
+      testWidgets(
+        'two decisions empty the block and Esc restores both on the first tab',
+        (tester) async {
+          await showOffers(tester);
+          await tester.tap(line);
+          await tester.pump();
+          await tester.tap(
+            find.byKey(const ValueKey('conversation-offer-task')),
+          );
+          await tester.pump();
+          expect(find.text('Offer 213'), findsOneWidget);
+          await tester.tap(
+            find.byKey(const ValueKey('conversation-offer-drop')),
+          );
+          await tester.pump();
+          await tester.pump();
+          expect(line, findsNothing);
+          expect(keyed(tester), isTrue);
+          final page = tester.widget<MdGridView>(find.byType(MdGridView));
+          expect(page.text, contains('✓ Завести задачу · #209 «Offer 209»'));
+          expect(page.text, contains('✓ Снять · #213 «Offer 213»'));
+          expect('3 · Esc — вернуть'.allMatches(page.text), hasLength(2));
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pump();
+          await tester.pump();
+          expect(
+            place.value,
+            OffersPlace(open: true, shown: offers.offers.first.key),
+          );
+          expect(find.text('Ждут решения · 2'), findsOneWidget);
+          expect(find.text('Offer 209'), findsOneWidget);
+          expect(heldSends.holds(session.id), isFalse);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pump();
+          expect(opened, findsNothing);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      );
+
       testWidgets('a press in them takes the keys from the prompt, Escape '
           'folds them and gives the keys back', (tester) async {
         await showOffers(tester);
@@ -1789,27 +1945,61 @@ void main() {
         );
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-      // The review of task 258, round 1, finding 1: folded over the quiet
-      // card of an answer held, the block gives the keys to the card, and
-      // the next Esc takes the answer back.
-      testWidgets('folded over a quiet card with its answer held, the next '
+      // Open with a picker answer held, the first Esc takes
+      // the answer back, not folds them: «первый Esc отменяет отправку,
+      // а не закрывает блок» (the owner, 2026-12-14, task 317).
+      testWidgets('open with the picker answer held, the first '
           'Esc takes the answer back', (tester) async {
         addTearDown(heldSends.forget);
         await showOffers(tester, row: picking());
         await tester.pump();
         await tester.tap(find.text('Красный'));
         await tester.pump();
-        expect(find.byKey(const ValueKey('picker-held')), findsOneWidget);
+        expect(card, findsNothing);
+        expect(prompt, findsNothing);
         await tester.tap(line);
         await tester.pump();
         await tester.pump();
         expect(opened, findsOneWidget);
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pump();
-        expect(opened, findsNothing);
+        expect(card, findsOneWidget);
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.text('Красный'), findsOneWidget);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // Neither card nor prompt over them, the answer sent: their own
+      // upper rule, as the lower: «у предложения пропадает верхняя линия
+      // (общая с промптом). рисуй её в этот момент тем же цветом, что
+      // нижнюю» (the owner, task 330's trial).
+      testWidgets('the picker answered, card and prompt gone, they draw '
+          'their upper rule in the lower\'s colour; Esc, the card is back '
+          'and the rule its', (tester) async {
+        addTearDown(heldSends.forget);
+        await showOffers(tester, row: picking());
+        await tester.pump();
+        final rules = find.descendant(
+          of: find.byType(ConversationOffers),
+          matching: find.byType(PromptRule),
+        );
+        expect(rules, findsOneWidget);
+        await tester.tap(find.text('Красный'));
+        await tester.pump();
+        await tester.pump();
+        expect(card, findsNothing);
+        expect(prompt, findsNothing);
+        expect(rules, findsNWidgets(2));
+        final [upper, lower] = tester.widgetList<PromptRule>(rules).toList();
+        expect(upper.colour, lower.colour);
+        expect(
+          tester.getRect(find.byWidget(upper)).top,
+          tester.getRect(find.byType(ConversationOffers)).top,
+        );
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pump();
-        expect(find.byKey(const ValueKey('picker-held')), findsNothing);
+        await tester.pump();
+        expect(card, findsOneWidget);
+        expect(rules, findsOneWidget);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       testWidgets('with the console\'s tab shown none stand', (tester) async {

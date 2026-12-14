@@ -581,10 +581,6 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
   _blocks(BuildContext context, AppLocalizations words, TrackerAnalytics data) {
     final now = data.figures;
     final was = data.previous;
-    final number = NumberFormat(
-      '0.#',
-      Localizations.localeOf(context).toString(),
-    );
     String percent(double? share) => switch (share) {
       final share? => words.trackerAnalyticsPercent((share * 100).round()),
       null => '—',
@@ -592,7 +588,7 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
     String? before(String Function(TrackerAnalyticsFigures) of) =>
         was == null ? null : words.trackerAnalyticsWas(of(was));
     String mean(int sum, int over) =>
-        over == 0 ? '—' : number.format(sum / over);
+        over == 0 ? '—' : formatDecimal(sum / over);
     String count(TrackerAnalyticsCount? count) => '${count?.count ?? 0}';
     double? share(int hits, int cases) => cases == 0 ? null : hits / cases;
     String ofAll(TrackerAnalyticsShare share) =>

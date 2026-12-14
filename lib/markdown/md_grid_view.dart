@@ -221,9 +221,10 @@ int _columnAfter(MdScreenLine line, int unit) {
 /// A mouse selects: a press puts a caret, a drag takes the text to where it
 /// goes, scrolling when it goes past the top or the bottom; a double click
 /// takes a word, a triple one a whole node; Shift and a press take the
-/// selection there. Cmd-C copies it as shown ([mdCopyShown]),
-/// Cmd-Option-C as its Markdown ([mdCopyMarkdown]), and so does the menu
-/// of the right button.
+/// selection there. A press on the [scrollbar] is the bar's alone: it
+/// neither selects nor counts as a click. Cmd-C copies the selection as
+/// shown ([mdCopyShown]), Cmd-Option-C as its Markdown ([mdCopyMarkdown]),
+/// and so does the menu of the right button.
 ///
 /// The view takes the keys when it is shown ([autofocus]) and on a press,
 /// unless it hands what it chooses to whoever has them ([chosen]):
@@ -1734,6 +1735,15 @@ class MdGridViewState extends State<MdGridView>
     if (event.buttons & kPrimaryButton == 0) return;
     _press = null;
     _commandAt = null;
+    // The scrollbar's press drags or pages the view; the text does not
+    // see it, nor counts it a click (task 35, the owner's word of
+    // 2026-12-14: «при перемотке за ползунок почему-то начинает за ним
+    // выделяться текст»).
+    if (_onScrollbar(event.position)) {
+      _clickTimer?.cancel();
+      _clicks = 0;
+      return;
+    }
     if (_pressTable(event)) return;
     if (HardwareKeyboard.instance.isMetaPressed) _commandAt = event.position;
     final caret = _caretAt(event.position);
@@ -1765,6 +1775,30 @@ class MdGridViewState extends State<MdGridView>
       _ => mdNodeAround(layout, caret),
     });
     _tellBusy();
+  }
+
+  /// Whether [global] is on the scrollbar the scroll behavior stands at the
+  /// view's side, by the rule its own box keeps presses from the text with
+  /// ([ScrollbarPainter.hitTest]: the track, the thumb on it, while the
+  /// bar shows). The presses come to [_down] past the gesture arena, round
+  /// the whole [Scrollable], the bar's too; asked of the bar itself, the
+  /// answer goes with its theme's thickness and margins, and with its
+  /// fading out, when it takes no presses either.
+  bool _onScrollbar(Offset global) {
+    if (!widget.scrollbar) return false;
+    final top = context.findRenderObject();
+    // The bar's box stands over the grid, under this view's own.
+    for (
+      RenderObject? box = _grid;
+      box != null && box != top;
+      box = box.parent
+    ) {
+      if (box is! RenderCustomPaint) continue;
+      final painter = box.foregroundPainter;
+      if (painter is! ScrollbarPainter) continue;
+      return painter.hitTest(box.globalToLocal(global)) ?? false;
+    }
+    return false;
   }
 
   /// A press in a table moved: into another cell it chooses the rectangle

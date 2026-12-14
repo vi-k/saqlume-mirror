@@ -7910,10 +7910,6 @@
   "@conversationAcceptTask": {
     "description": "The title of the tab of an acceptance under the Conversation's prompt on a task's last stage: accepted, the task closes."
   },
-  "conversationHeldSend": "Esc to take back",
-  "@conversationHeldSend": {
-    "description": "In place of the time of a prompt held a few seconds before it goes, on the picker's card and under the offer whose decision is held, and in the upper rule of History's own prompt while anything of the session is held: Esc puts it back as before the press."
-  },
   "conversationPromptRefused": "Not sent: the session did not take it",
   "@conversationPromptRefused": {
     "description": "Over History's own prompt, in the console's red, once the session refused what was sent from it or never typed it: the text stays in the field, or comes back into it, until it is written again."
@@ -7946,6 +7942,15 @@
   "conversationEmpty": "This conversation's prompts and the agent's answers will be here.",
   "@conversationEmpty": {
     "description": "The History page of a session before anything was said in its conversation."
+  },
+  "conversationHeldUnder": "{state} · Esc to take back",
+  "@conversationHeldUnder": {
+    "description": "Right under a send the window still holds on a session's conversation page (a prompt, a decision on an offer, a picker's answer): its countdown (3, 2, 1) or that it waits for the session's compaction, and that Esc takes it back. «счётчик ... нужно ровно под отправленным текстом. и тогда лучше дописать про Esc, чтобы они вместе были» (the owner, task 330).",
+    "placeholders": {
+      "state": {
+        "type": "String"
+      }
+    }
   },
   "conversationPromptLost": "not delivered",
   "@conversationPromptLost": {

@@ -621,6 +621,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// The last intent, kept only so the decision can be asymmetric about its
     /// thresholds. See `SleepDecision.decide`.
     var lastSleepIntent = SleepIntent.none
+    /// The last answer of each session's turn as the summary keeps it, and
+    /// whether the guard sent that turn back (`TurnAnswer`).
+    var turnAnswers: [String: TurnAnswer] = [:]
     /// Whether a process scan of this run has counted the agents. Until one
     /// has, the zero the helper decides by is nobody's count, and a release it
     /// asks for would let go of a hold the previous run left standing.

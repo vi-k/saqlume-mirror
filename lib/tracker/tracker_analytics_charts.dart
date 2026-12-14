@@ -240,10 +240,7 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
         .firstOrNull;
     if (value == null) return null;
     if (_isShare(row.key)) return '${(value * 100).round()}';
-    return NumberFormat(
-      '0.#',
-      Localizations.localeOf(context).toString(),
-    ).format(value);
+    return formatDecimal(value);
   }
 
   Widget _chart(
@@ -287,7 +284,6 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
     final maxY = share ? 100.0 : _top(highest);
     final locale = Localizations.localeOf(context).toString();
     final dates = DateFormat.MMMd(locale);
-    final number = NumberFormat('0.#', locale);
     final hovered = _hover?.$1 == row.key ? _hover?.$2 : null;
     final line = FlLine(
       color: theme.colorScheme.outlineVariant,
@@ -320,7 +316,7 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
               getTitlesWidget: (value, meta) => SideTitleWidget(
                 meta: meta,
                 space: 6,
-                child: Text(number.format(value), style: faint),
+                child: Text(formatDecimal(value), style: faint),
               ),
             ),
           ),
@@ -570,10 +566,9 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
     );
     final value = point.value;
     if (value == null) return words.trackerAnalyticsPointNone(when);
-    final number = NumberFormat('0.#', locale);
     final said = switch (row.key) {
       'first_defects' => words.trackerAnalyticsPointMean(
-        number.format(value),
+        formatDecimal(value),
         words.trackerAnalyticsDefectsOver(point.hits, point.cases),
       ),
       'hours' => words.trackerAnalyticsPointMean(

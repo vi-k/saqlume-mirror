@@ -13958,9 +13958,10 @@ extension TrackerRouteTests {
     }
 
     /// Task 233: while the session leads an open epic, set_summary refuses
-    /// a way that would end, clear or leave it, a draft too: the lead of
-    /// epic #105 offered the owner /end at its summary. Before it leads
-    /// one, and words that only look like the commands, pass.
+    /// a way that would end, clear or leave it by a command of Claude Code
+    /// or Codex, a draft too. Before it leads one, and words that only look
+    /// like the commands, pass; so does a command of the owner's own, such
+    /// as a skill: Saqlume knows none of them (task 343).
     func testSetSummaryRefusesEndingTheSessionOfAnOpenEpicsLead() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -13988,19 +13989,25 @@ extension TrackerRouteTests {
                 return nil
             }
         }
-        var refused = await suggest(["/end"])
+        var refused = await suggest(["/clear"])
         XCTAssertNil(refused, "no epic led yet")
         _ = try await running.daemon.handle(
             try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
 
-        refused = await suggest(["посмотри итог", "/end"])
-        XCTAssertEqual(refused, SummaryEndRefusal(suggestion: "/end", epic: epic))
+        refused = await suggest(["посмотри итог", "/clear"])
+        XCTAssertEqual(refused, SummaryEndRefusal(suggestion: "/clear", epic: epic))
         XCTAssertEqual(refused?.routeFailureCode, "summary_ends_the_session")
         XCTAssertTrue(refused?.routeFailureMessage.contains("epic \(epic)") ?? false)
         refused = await suggest(["Запусти /clear."], drafts: ["Запусти /clear."])
         XCTAssertEqual(refused?.suggestion, "Запусти /clear.", "a draft too")
         refused = await suggest(["/EXIT"])
         XCTAssertNotNil(refused)
+        for command in ["/new", "/reset", "/quit", "/stop", "/archive", "/delete"] {
+            refused = await suggest([command])
+            XCTAssertEqual(refused?.suggestion, command, "a command of Claude Code or Codex")
+        }
+        refused = await suggest(["/end"])
+        XCTAssertNil(refused, "a skill of the owner's own, no command of an agent")
         refused = await suggest(["посмотри /endpoint", "закончи задачу"])
         XCTAssertNil(refused, "words that only look like the commands")
         await running.runtime.shutdown()

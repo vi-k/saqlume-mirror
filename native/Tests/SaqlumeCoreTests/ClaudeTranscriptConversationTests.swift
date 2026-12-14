@@ -24,8 +24,10 @@ final class ClaudeTranscriptConversationTests: XCTestCase {
         line(flags.merging(["type": "user", "message": ["role": "user", "content": content]]) { $1 })
     }
 
-    private func assistant(_ blocks: [[String: Any]], sidechain: Bool = false) -> String {
-        line(["type": "assistant", "isSidechain": sidechain, "message": ["role": "assistant", "content": blocks]])
+    private func assistant(_ blocks: [[String: Any]], id: String? = nil, sidechain: Bool = false) -> String {
+        var message: [String: Any] = ["role": "assistant", "content": blocks]
+        if let id { message["id"] = id }
+        return line(["type": "assistant", "isSidechain": sidechain, "message": message])
     }
 
     private func text(_ words: String) -> [String: Any] { ["type": "text", "text": words] }
@@ -44,7 +46,8 @@ final class ClaudeTranscriptConversationTests: XCTestCase {
     }
 
     /// The owner's message and the last text of each turn, as the hooks
-    /// give them: the texts between tool calls are not the answer.
+    /// give them; a text before a tool call is the turn's, a short line
+    /// quiet, and not its answer (task 340).
     func testThePromptsAndTheLastTextOfEachTurn() {
         let got = entries([
             #"{"type":"custom-title","customTitle":"hisbible"}"#,
@@ -56,8 +59,8 @@ final class ClaudeTranscriptConversationTests: XCTestCase {
             user("влей"),
             assistant([text("Влил.")]),
         ])
-        XCTAssertEqual(got.map(\.0), [.prompt, .answer, .prompt, .answer])
-        XCTAssertEqual(got.map(\.1), ["почини панель", "Починил.", "влей", "Влил."])
+        XCTAssertEqual(got.map(\.0), [.prompt, .aside, .answer, .prompt, .answer])
+        XCTAssertEqual(got.map(\.1), ["почини панель", "Смотрю код.", "Починил.", "влей", "Влил."])
     }
 
     /// The error an API failure ended the turn on, as Claude Code 2.1.337
@@ -82,11 +85,48 @@ final class ClaudeTranscriptConversationTests: XCTestCase {
             user("продолжай"),
             assistant([text("Починил.")]),
         ])
-        XCTAssertEqual(got.map(\.0), [.prompt, .failure, .prompt, .answer])
+        XCTAssertEqual(got.map(\.0), [.prompt, .aside, .failure, .prompt, .answer])
         XCTAssertEqual(
             got.map(\.1),
-            ["почини панель", "API Error: Connection lost mid-response.", "продолжай", "Починил."]
+            ["почини панель", "Смотрю код.", "API Error: Connection lost mid-response.", "продолжай", "Починил."]
         )
+    }
+
+    /// The text with no call the error came right after is the turn's
+    /// answer: no `Stop` carries it, and it was lost to History. «Серый —
+    /// не дефект, выпавший — дефект, чинить» (the owner's answer on task
+    /// 340).
+    func testTheTextAnErrorCameAfterIsTheTurnsAnswer() {
+        let failed = line([
+            "type": "assistant", "isApiErrorMessage": true,
+            "message": ["id": "e", "role": "assistant", "content": [text("API Error: 529")]],
+        ])
+        let got = entries([
+            user("почини"),
+            assistant([text("Начинаю правку.")], id: "a"),
+            failed,
+        ])
+        XCTAssertEqual(got.map(\.0), [.prompt, .answer, .failure])
+        XCTAssertEqual(got.map(\.1), ["почини", "Начинаю правку.", "API Error: 529"])
+    }
+
+    /// A text with no call that another answer of the model follows is the
+    /// answer of a `Stop` the guard sent back, the ways to go on under it;
+    /// a text before a call, of the same answer though written on lines of
+    /// its own, is the turn's, a long one shown as an answer (`interim`).
+    func testATurnTheGuardSentBackHasTwoAnswers() {
+        let long = Array(repeating: "Развёрнутый ответ.", count: 10).joined(separator: " ")
+        let got = entries([
+            user("сделай"),
+            assistant([text(long)], id: "a"),
+            assistant([tool("mcp__saqlume__set_summary", ["suggestions": ["да"]])], id: "a"),
+            result(),
+            assistant([text("Сделал.")], id: "b"),
+            user([text("Stop hook feedback: строка не обновлена")], ["isMeta": true]),
+            assistant([text("Обновил.")], id: "c"),
+        ])
+        XCTAssertEqual(got.map(\.0), [.prompt, .interim, .answer, .suggestions, .answer, .suggestions])
+        XCTAssertEqual(got.map(\.1), ["сделай", long, "Сделал.", "да", "Обновил.", "да"])
     }
 
     /// What is not the owner's is no prompt: a command, a background task's
@@ -107,7 +147,7 @@ final class ClaudeTranscriptConversationTests: XCTestCase {
             assistant([text("Фоновая задача кончилась.")]),
             assistant([text("subagent's words")], sidechain: true),
         ])
-        XCTAssertEqual(got.map(\.1), ["сделай", "Сделал.", "Фоновая задача кончилась."])
+        XCTAssertEqual(got.map(\.1), ["сделай", "Беру скилл.", "Сделал.", "Фоновая задача кончилась."])
     }
 
     /// `set_summary` gives the task and «Сейчас» where it was called, a line

@@ -794,17 +794,21 @@ final class TrackerWorkflowTests: XCTestCase {
     // alive, and nothing ends, clears or leaves it before the epic closes;
     // the verdict is their Accept or the phrase set_task review answers,
     // and the lead closes the epic itself once it cleaned up; the close
-    // ends the lead's work (task 233: epic #105's lead offered /end while
-    // its summary waited for the owner); a copy hears of it by version 28.
+    // ends the lead's work (task 233: epic #105's lead offered the end of
+    // its session while its summary waited for the owner); a copy hears of
+    // it by version 28. The texts name no command of the user's own, such
+    // as a skill, by version 29 (task 343).
     func testTheEpicsSummaryWaitsForTheVerdictWithTheSessionAlive() throws {
-        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 28)
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 29)
         let words: [AppLanguage.Resolved: (summary: [String], done: [String])] = [
             .en: (["wait for the owner's verdict as a live session", "their Accept on the epic or the phrase",
-                   "accept_word", "do not end, clear or leave the session", "/end or /clear",
+                   "accept_word", "ends with the epic's close, not before", "do not end, clear or leave the session",
+                   "a command or skill that does",
                    "close the epic with set_task done"],
                   ["your work as its lead is over", "Then end the session"]),
             .ru: (["жди вердикта владельца живой сессией", "его «Принять» на эпике или фразу", "accept_word",
-                   "не завершай, не очищай сессию и не выходи из неё", "/end и /clear",
+                   "кончается закрытием эпика, не раньше", "не очищай сессию и не выходи из неё",
+                   "команд и скиллов, которые это делают",
                    "закрой эпик через set_task done"],
                   ["работа ведущей окончена", "затем заверши сессию"]),
         ]
@@ -817,6 +821,9 @@ final class TrackerWorkflowTests: XCTestCase {
             let expected = try XCTUnwrap(words[language])
             for said in expected.summary { XCTAssertTrue(summary.contains(said), "\(language): \(said) in \(summary)") }
             for said in expected.done { XCTAssertTrue(done.contains(said), "\(language): \(said) in \(done)") }
+            // Only the built-in commands of the agents may be named: no
+            // command or skill of one user's own (task 343).
+            XCTAssertFalse(TrackerWorkflowStandard.text(language).contains("/end"), "\(language)")
         }
     }
 

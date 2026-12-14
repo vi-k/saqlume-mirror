@@ -59,6 +59,53 @@ void main() {
     });
   });
 
+  test('each countdown keeps its thirds when the setting changes', () {
+    fakeAsync((time) {
+      final start = DateTime.utc(2026, 12, 14);
+      final book = HeldSends(
+        delay: const Duration(seconds: 1),
+        clock: () => start.add(time.elapsed),
+      );
+      final held = send('a');
+      book.hold('s', held);
+      book.delay = Duration.zero;
+      expect(held.due, start.add(const Duration(seconds: 1)));
+      expect(held.step, const Duration(microseconds: 333333));
+      expect(book.stateOf(held), HeldState.counting);
+      expect(held.digit(start), 3);
+      expect(held.digit(start.add(const Duration(milliseconds: 333))), 3);
+      expect(held.digit(start.add(const Duration(milliseconds: 334))), 2);
+      expect(held.digit(start.add(const Duration(milliseconds: 667))), 1);
+      expect(held.digit(held.due), 1);
+      time.elapse(const Duration(seconds: 1));
+      expect(book.stateOf(held), isNull);
+      expect(said, ['go a']);
+    });
+  });
+
+  test('undoAll returns the session in reverse including a waiting prompt', () {
+    fakeAsync((time) {
+      final first = send('a');
+      final book = HeldSends(delay: Duration.zero)
+        ..compacting({'s', 't'})
+        ..hold('s', first)
+        ..hold('t', send('other'))
+        ..delay = heldSendDelay
+        ..hold('s', send('b', kind: HeldKind.picker))
+        ..hold('s', send('c', kind: HeldKind.offer));
+      expect(first.step, Duration.zero);
+      expect(book.stateOf(first), HeldState.waiting);
+      expect(book.undoAll('s'), isTrue);
+      expect(book.undoAll('s'), isFalse);
+      expect(book.stateOf(first), isNull);
+      expect(book.waits('t'), isTrue);
+      expect(said, ['back c', 'back b', 'back a']);
+      book.compacting({});
+      time.elapse(heldSendDelay);
+      expect(said, ['back c', 'back b', 'back a', 'go other']);
+    });
+  });
+
   test('returnAll puts back everything, the last of each first', () {
     fakeAsync((time) {
       final book = HeldSends()

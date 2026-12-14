@@ -111,6 +111,22 @@ void main() {
     expect(en.tileProcessCount(1), '1 process');
   });
 
+  /// The owner's decision (`docs/conventions.md`): a point in any language.
+  /// Intl's own default language is Russian here, and the point still stands.
+  test('a fraction has a point in any language', () {
+    final was = Intl.defaultLocale;
+    addTearDown(() => Intl.defaultLocale = was);
+    Intl.defaultLocale = 'ru';
+    expect(formatDecimal(7.5), '7.5');
+    expect(formatDecimal(16.0), '16');
+    expect(formatDecimal(12.04), '12');
+    expect(formatDecimal(12.0, keepNoughts: true), '12.0');
+    expect(formatDecimal(6.94, keepNoughts: true), '6.9');
+    expect(formatDecimal(-1.25, digits: 2), '-1.25');
+    expect(formatDecimal(240.4, digits: 0), '240');
+    expect(formatDecimal(12345.5), '12345.5', reason: 'no grouping either');
+  });
+
   test('byte prefixes are written in the language\'s own letters', () {
     expect(formatBytes(en, 1536), '1.5 KB');
     expect(formatBytes(ru, 1536), '1.5 КБ');

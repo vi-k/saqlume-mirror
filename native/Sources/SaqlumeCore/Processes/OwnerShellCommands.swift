@@ -9,6 +9,40 @@ struct OwnerShellCommand: Equatable, Sendable {
     let at: Date
 }
 
+/// What a conversation's file says that no hook tells, for History: a
+/// command the owner ran with `!`, or a text of the agent's turn that its
+/// `Stop` does not carry.
+struct ConversationSaid: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        /// The owner's command with `!` (`OwnerShellCommand`).
+        case command
+        /// A text the agent wrote before a tool call of its turn: «давай
+        /// показывать весь текст хода» (the owner's task 340, 2026-12-14).
+        case between
+        /// The last text of a turn no `Stop` ends: an error of the API or
+        /// the owner's Esc cut it short, and only here is the text seen
+        /// («выпавший — дефект, чинить», the owner's answer on task 340).
+        case unanswered
+    }
+
+    let kind: Kind
+    let text: String
+    let at: Date
+}
+
+/// Where the session's turn stands at the event a conversation's file is
+/// read at: what becomes of a text of the agent's with no call after it.
+enum TurnMoment: Equatable, Sendable {
+    /// The turn goes on: the text waits for its call, or for the next answer.
+    case going
+    /// The turn ended with its answer, `Stop`, or a new one began: the text
+    /// was the answer, and is not said again.
+    case answered
+    /// The turn ended with no answer, `Interrupt` or `StopFailure`: the text
+    /// is said as its answer.
+    case cut
+}
+
 /// The commands the owner ran with `!` in a session's console, for its
 /// conversation in History: «можем ли мы отслеживать промпты, начинающиеся
 /// с !», then «делай, только команду» (the owner, 2026-11-27).
@@ -19,11 +53,22 @@ struct OwnerShellCommand: Equatable, Sendable {
 /// and no hook at all. Both write it in the conversation's own file, and only
 /// there is it seen.
 protocol OwnerShellCommandReading: Sendable {
-    /// The commands the owner ran in the conversation [sessionID] of [vendor]
-    /// since the last time it was asked about, each later than [floor]; the
+    /// What the conversation [sessionID] of [vendor] said since the last time
+    /// it was asked about, in its order, each later than [floor]: the owner's
+    /// commands and the agent's texts no `Stop` carries, as [turn] tells; the
     /// first time, those of the file's end later than [floor], or than the
     /// reader's own start when [floor] is none.
-    func newCommands(vendor: AgentVendor, sessionID: String, after floor: Date?) -> [OwnerShellCommand]
+    func newSaid(vendor: AgentVendor, sessionID: String, after floor: Date?, turn: TurnMoment) -> [ConversationSaid]
+}
+
+extension OwnerShellCommandReading {
+    /// The owner's commands of what the conversation said since it was last
+    /// asked about (`newSaid`).
+    func newCommands(vendor: AgentVendor, sessionID: String, after floor: Date?) -> [OwnerShellCommand] {
+        newSaid(vendor: vendor, sessionID: sessionID, after: floor, turn: .going).compactMap {
+            $0.kind == .command ? OwnerShellCommand(text: $0.text, at: $0.at) : nil
+        }
+    }
 }
 
 /// The owner's commands read from the agents' files of their conversations:
@@ -64,6 +109,9 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
         let url: URL
         /// Where the next reading starts; none before the first.
         var offset: UInt64?
+        /// The texts of Claude Code's last answer read with no call after
+        /// them yet.
+        var turn = ClaudeTurnTexts()
     }
 
     init(
@@ -80,14 +128,19 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
         born = clock()
     }
 
-    func newCommands(vendor: AgentVendor, sessionID: String, after floor: Date?) -> [OwnerShellCommand] {
+    func newSaid(vendor: AgentVendor, sessionID: String, after floor: Date?, turn: TurnMoment) -> [ConversationSaid] {
         let key = "\(vendor.rawValue):\(sessionID)"
         return lock.withLock {
             guard var place = places[key] ?? locate(vendor, sessionID, key: key) else { return [] }
-            guard let read = Self.read(place.url, from: place.offset, vendor: vendor) else {
+            guard var read = Self.read(place.url, from: place.offset, vendor: vendor, turn: &place.turn) else {
                 // Gone: moved, or taken by `codex delete`. Looked for again.
                 places.removeValue(forKey: key)
                 return []
+            }
+            switch turn {
+            case .going: break
+            case .answered: _ = place.turn.end(answered: true)
+            case .cut: read.said += Self.said(place.turn.end(answered: false))
             }
             place.offset = read.next
             if places.count >= DarwinAgentSessionMetadataReader.cacheCapacity, places[key] == nil {
@@ -95,7 +148,7 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
             }
             places[key] = place
             let after = floor ?? born
-            return read.commands.filter { $0.at > after }
+            return read.said.filter { $0.at > after }
         }
     }
 
@@ -133,47 +186,83 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
         ConversationTail.isFile(url)
     }
 
-    /// The commands in the whole lines of [url] from [offset] on, and where
-    /// the next reading starts: after the last whole line. Read from the last
+    /// What the whole lines of [url] from [offset] on say, the texts of
+    /// Claude Code's answers taken apart with [turn], and where the next
+    /// reading starts: after the last whole line. Read from the last
     /// [firstLook] bytes when [offset] is none, from the last [mostRead] when
     /// the file grew more than that since, and from the last [firstLook] again
     /// when it is shorter than [offset], written anew. A reading that does not
     /// start at [offset] starts inside a line, and that line is left out.
     /// Nothing when the file cannot be read.
     static func read(
-        _ url: URL, from offset: UInt64?, vendor: AgentVendor
-    ) -> (commands: [OwnerShellCommand], next: UInt64)? {
-        let mark: String
-        let command: (Data) -> OwnerShellCommand?
+        _ url: URL, from offset: UInt64?, vendor: AgentVendor, turn: inout ClaudeTurnTexts
+    ) -> (said: [ConversationSaid], next: UInt64)? {
+        let marks: [String]
         switch vendor {
-        case .claude:
-            mark = claudeOpen
-            command = claudeCommand
-        case .codex:
-            mark = codexOpen
-            command = codexCommand
-        default:
-            // No line of a conversation's file holds a NUL: none is taken
-            // apart, and the file is read on all the same.
-            mark = "\u{0}"
-            command = { _ in nil }
+        case .claude: marks = [claudeOpen, claudeAnswer]
+        case .codex: marks = [codexOpen, codexCommentary]
+        // No line of a conversation's file holds a NUL: none is taken
+        // apart, and the file is read on all the same.
+        default: marks = ["\u{0}"]
         }
         guard let read = ConversationTail.markedLines(
-            url, from: offset, mark: Array(mark.utf8), firstLook: firstLook, mostRead: mostRead
+            url, from: offset, marks: marks.map { Array($0.utf8) }, firstLook: firstLook, mostRead: mostRead
         ) else { return nil }
-        return (read.lines.compactMap(command), read.next)
+        var said: [ConversationSaid] = []
+        for line in read.lines {
+            switch vendor {
+            case .claude: said += claudeSaid(line, turn: &turn)
+            case .codex: said += [codexCommand(line), codexText(line)].compactMap { $0 }
+            default: continue
+            }
+        }
+        return (said, read.next)
     }
 
     static let claudeOpen = "<bash-input>"
     static let claudeClose = "</bash-input>"
+    static let claudeAnswer = #""type":"assistant""#
     static let codexOpen = "<user_shell_command>"
+    static let codexCommentary = #""phase":"commentary""#
+
+    /// What one of Claude Code's lines says: the owner's command, or what a
+    /// line of the model's answer in the conversation itself, not in a
+    /// subagent's, tells of the texts before it ([turn]). An error of the
+    /// API ends the turn with no `Stop` (2.1.332).
+    static func claudeSaid(_ line: Data, turn: inout ClaudeTurnTexts) -> [ConversationSaid] {
+        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              object["isSidechain"] as? Bool != true else { return [] }
+        switch object["type"] as? String {
+        case "user":
+            return claudeCommand(object).map { [ConversationSaid(kind: .command, text: $0.text, at: $0.at)] } ?? []
+        case "assistant":
+            if object["isApiErrorMessage"] as? Bool == true { return said(turn.end(answered: false)) }
+            guard let message = object["message"] as? [String: Any],
+                  let at = (object["timestamp"] as? String).flatMap(moment) else { return [] }
+            return said(turn.read(
+                messageID: message["id"] as? String, blocks: message["content"] as? [[String: Any]] ?? [], at: at
+            ))
+        default:
+            return []
+        }
+    }
+
+    /// The texts of [texts] no `Stop` carries.
+    static func said(_ texts: [ClaudeTurnTexts.Said]) -> [ConversationSaid] {
+        texts.compactMap { text in
+            switch text.kind {
+            case .between: ConversationSaid(kind: .between, text: text.text, at: text.at)
+            case .unanswered: ConversationSaid(kind: .unanswered, text: text.text, at: text.at)
+            case .last: nil
+            }
+        }
+    }
 
     /// The command of one of Claude Code's lines, if it is one: a message of
     /// the owner's in the conversation itself, not in a subagent's, whose words
     /// are `<bash-input> command</bash-input>` (2.1.310 to 2.1.332).
-    static func claudeCommand(_ line: Data) -> OwnerShellCommand? {
-        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-              object["type"] as? String == "user", object["isSidechain"] as? Bool != true,
+    static func claudeCommand(_ object: [String: Any]) -> OwnerShellCommand? {
+        guard object["type"] as? String == "user", object["isSidechain"] as? Bool != true,
               let message = object["message"] as? [String: Any],
               let content = message["content"] as? String,
               content.hasPrefix(claudeOpen), content.hasSuffix(claudeClose),
@@ -186,7 +275,7 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
     /// conversation from the owner whose words start `<user_shell_command>`,
     /// the command between `<command>` and `</command>` on lines of their own,
     /// its output after them (0.172.0).
-    static func codexCommand(_ line: Data) -> OwnerShellCommand? {
+    static func codexCommand(_ line: Data) -> ConversationSaid? {
         guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               object["type"] as? String == "response_item",
               let payload = object["payload"] as? [String: Any],
@@ -198,6 +287,26 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
               let close = words.range(of: "\n</command>", range: open.upperBound ..< words.endIndex),
               let at = (object["timestamp"] as? String).flatMap(moment) else { return nil }
         return said(String(words[open.upperBound ..< close.lowerBound]), at: at)
+            .map { ConversationSaid(kind: .command, text: $0.text, at: $0.at) }
+    }
+
+    /// The text of one of codex's lines, if it is one the agent wrote between
+    /// the steps of its turn: an item of the conversation from the agent of
+    /// the phase `commentary`, which its `Stop` does not carry; its last
+    /// text is of the phase `final_answer` (0.172.0). The same text in an
+    /// `event_msg` is not read.
+    static func codexText(_ line: Data) -> ConversationSaid? {
+        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              object["type"] as? String == "response_item",
+              let payload = object["payload"] as? [String: Any],
+              payload["type"] as? String == "message", payload["role"] as? String == "assistant",
+              payload["phase"] as? String == "commentary",
+              let content = payload["content"] as? [[String: Any]],
+              let at = (object["timestamp"] as? String).flatMap(moment) else { return nil }
+        let text = content.compactMap { $0["type"] as? String == "output_text" ? $0["text"] as? String : nil }
+            .joined(separator: "\n")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? nil : ConversationSaid(kind: .between, text: text, at: at)
     }
 
     private static func said(_ words: String, at: Date) -> OwnerShellCommand? {

@@ -115,9 +115,10 @@ enum SaqlumeTools {
         If the owner released the epic, stop working on it and on its tasks. At the end \
         post a summary into the epic's feed, set_task review on the epic at its last stage and \
         wait for the owner's verdict as a live session: their Accept, or their words that \
-        accept (set_task review's accept_word). Until the epic is closed, do not end, clear or \
-        leave the session, do not offer /end or /clear and do not say it may be closed, even \
-        once its last task is closed and whatever a text of a task's close says. Once they \
+        accept (set_task review's accept_word). Your work as its lead ends with the epic's close, \
+        not before: until then do not end, clear or leave the session, do not offer a command or \
+        skill that does and do not say it may be closed, even once its last task is closed and \
+        whatever a text of a task's close says. Once they \
         accept, clean up after yourself as the project's rules say, post what came of it into \
         the epic's feed and set_task done on the epic: its answer says what is left, and then \
         your work as its lead is over. However the epic closes, its close ends that work.
@@ -1530,7 +1531,7 @@ enum SaqlumeTools {
             + "a gate, or lets a stopped task go on, the tracker would not count (no #N, a bare word, "
             + "not the phrase set_task review answered) is refused, summary_words_not_counted, with "
             + "the phrase that would, and nothing changes; drafts are not looked at. While you lead "
-            + "an open epic, one that ends, clears or leaves the session (/end, /clear, /exit), drafts "
+            + "an open epic, one that ends, clears or leaves the session (/clear, /exit), drafts "
             + "too, is refused, summary_ends_the_session, and nothing changes.",
         properties: [
             "overall": .object([

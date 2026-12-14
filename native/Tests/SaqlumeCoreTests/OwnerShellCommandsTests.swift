@@ -176,6 +176,160 @@ final class OwnerShellCommandsTests: XCTestCase {
         XCTAssertEqual(looked.value, 0)
     }
 
+    // MARK: - The texts of the agent's turn
+
+    /// A text the agent wrote before a tool call of its answer is said, in
+    /// the file's order among the owner's commands; the answer's last text,
+    /// with no call after it, is the one its `Stop` carries and is not.
+    /// «давай показывать весь текст хода» (the owner's task 340).
+    func testAClaudeTextBeforeACallIsSaidAndTheLastIsNot() throws {
+        let file = try claudeFile(in: "-Users-owner-solo")
+        try write([
+            claudeAnswer("A", [text("Читаю трекер."), call()], at: "2026-12-14T13:00:01Z"),
+            claudeLine("<bash-input>ls</bash-input>", at: "2026-12-14T13:00:02Z"),
+            claudeAnswer("B", [text("Ответ до вызова.")], at: "2026-12-14T13:00:03Z"),
+            claudeAnswer("B", [call()], at: "2026-12-14T13:00:04Z"),
+            claudeAnswer("C", [thinking(), text("Жду решения.")], at: "2026-12-14T13:00:05Z"),
+        ], to: file)
+        let reader = reader()
+
+        XCTAssertEqual(reader.newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .answered), [
+            ConversationSaid(kind: .between, text: "Читаю трекер.", at: moment("2026-12-14T13:00:01Z")),
+            ConversationSaid(kind: .command, text: "ls", at: moment("2026-12-14T13:00:02Z")),
+            ConversationSaid(kind: .between, text: "Ответ до вызова.", at: moment("2026-12-14T13:00:03Z")),
+        ])
+        // The last text went with the turn's answer: an Esc of the next turn
+        // does not say it.
+        XCTAssertEqual(reader.newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .cut), [])
+    }
+
+    /// The call of a text may be written after the reading that found the
+    /// text: the text waits for it, under its answer's id.
+    func testAClaudeTextWaitsForItsCallAcrossReadings() throws {
+        let file = try claudeFile(in: "-Users-owner-solo")
+        try write([claudeAnswer("A", [text("Смотрю код.")], at: "2026-12-14T13:00:01Z")], to: file)
+        let reader = reader()
+        XCTAssertEqual(reader.newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .going), [])
+
+        try append(claudeAnswer("A", [call()], at: "2026-12-14T13:00:02Z") + "\n", to: file)
+        XCTAssertEqual(
+            reader.newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .going),
+            [ConversationSaid(kind: .between, text: "Смотрю код.", at: moment("2026-12-14T13:00:01Z"))]
+        )
+    }
+
+    /// A text with no call that another answer of the model follows is the
+    /// answer of a `Stop` the guard sent back: its `Stop` carried it.
+    func testAClaudeTextAnotherAnswerFollowsIsNotSaid() throws {
+        let file = try claudeFile(in: "-Users-owner-solo")
+        try write([
+            claudeAnswer("A", [text("Первый ответ.")], at: "2026-12-14T13:00:01Z"),
+            claudeAnswer("B", [text("Второй ответ.")], at: "2026-12-14T13:00:02Z"),
+        ], to: file)
+        XCTAssertEqual(reader().newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .answered), [])
+    }
+
+    /// The last text of a turn an error of the API or the owner's Esc ended
+    /// is said as its answer: no `Stop` carries it, and it was lost to
+    /// History. «Серый — не дефект, выпавший — дефект, чинить» (the owner's
+    /// answer on task 340).
+    func testTheLastClaudeTextOfACutTurnIsSaidUnanswered() throws {
+        let file = try claudeFile(in: "-Users-owner-solo")
+        try write([
+            claudeAnswer("A", [text("Начинаю правку.")], at: "2026-12-14T13:00:01Z"),
+            claudeAnswer("E", [text("API Error: 529 Overloaded")], at: "2026-12-14T13:00:02Z", apiError: true),
+            claudeAnswer("B", [text("Ещё текст.")], at: "2026-12-14T13:00:03Z"),
+        ], to: file)
+        let reader = reader()
+        XCTAssertEqual(reader.newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .going), [
+            ConversationSaid(kind: .unanswered, text: "Начинаю правку.", at: moment("2026-12-14T13:00:01Z")),
+        ])
+        XCTAssertEqual(reader.newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .cut), [
+            ConversationSaid(kind: .unanswered, text: "Ещё текст.", at: moment("2026-12-14T13:00:03Z")),
+        ])
+    }
+
+    /// Claude Code writes the agent's words between calls as a `thinking`
+    /// block too, its signature saying `narration`: they are the turn's text
+    /// as a `text` block is. A thought is not, though its words were there
+    /// (the trial of task 340). The signatures' heads are Claude Code
+    /// 2.1.346's.
+    func testANarrationBlockIsATextAndAThoughtIsNot() throws {
+        let file = try claudeFile(in: "-Users-owner-solo")
+        try write([
+            claudeAnswer("A", [thought("Думаю, что дальше.", narration: false)], at: "2026-12-14T13:00:01Z"),
+            claudeAnswer("A", [thought("Сейчас окно показывает другую сессию.", narration: true)],
+                         at: "2026-12-14T13:00:01.500Z"),
+            claudeAnswer("A", [call()], at: "2026-12-14T13:00:02Z"),
+        ], to: file)
+        XCTAssertEqual(
+            reader().newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .going),
+            [ConversationSaid(
+                kind: .between, text: "Сейчас окно показывает другую сессию.",
+                at: moment("2026-12-14T13:00:01.500Z")
+            )]
+        )
+    }
+
+    /// A subagent's texts are not the conversation's.
+    func testASubagentsTextIsNotSaid() throws {
+        let file = try claudeFile(in: "-Users-owner-solo")
+        try write([
+            claudeAnswer("A", [text("Ищу файлы."), call()], at: "2026-12-14T13:00:01Z", sidechain: true),
+        ], to: file)
+        XCTAssertEqual(reader().newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .going), [])
+    }
+
+    /// codex writes a text between the steps of its turn as an item of the
+    /// phase `commentary`, and the same words as an event: the item alone is
+    /// said. Its last text, `final_answer`, its `Stop` carries.
+    func testACodexCommentaryIsSaidOnce() throws {
+        let file = root.appendingPathComponent("rollout-2026-12-14T10-45-40-\(thread).jsonl")
+        func said(_ text: String, phase: String) -> [String: Any] {
+            ["type": "message", "role": "assistant", "phase": phase,
+             "content": [["type": "output_text", "text": text]]]
+        }
+        try write([
+            codexLine(type: "event_msg", payload: [
+                "type": "item_completed", "item": ["type": "AgentMessage", "phase": "commentary",
+                                                   "content": [["type": "Text", "text": "Читаю правила."]]],
+            ], at: "2026-12-14T13:00:01Z"),
+            codexLine(type: "response_item", payload: said("Читаю правила.", phase: "commentary"),
+                      at: "2026-12-14T13:00:01.100Z"),
+            codexLine(type: "response_item", payload: said("Готово.", phase: "final_answer"),
+                      at: "2026-12-14T13:00:09Z"),
+        ], to: file)
+        let reader = DarwinOwnerShellCommands(
+            home: root, folders: { [] }, rollouts: { [thread] _ in [thread: file] },
+            clock: { Date(timeIntervalSince1970: 0) }
+        )
+        XCTAssertEqual(
+            reader.newSaid(vendor: .codex, sessionID: thread, after: nil, turn: .answered),
+            [ConversationSaid(kind: .between, text: "Читаю правила.", at: moment("2026-12-14T13:00:01.100Z"))]
+        )
+    }
+
+    private func claudeAnswer(
+        _ id: String, _ blocks: [[String: Any]], at: String, sidechain: Bool = false, apiError: Bool = false
+    ) -> String {
+        var object: [String: Any] = [
+            "parentUuid": "3a27b03f-294e-4d4a-94b7-bebc148d3f11", "isSidechain": sidechain, "type": "assistant",
+            "message": ["id": "msg_\(id)", "type": "message", "role": "assistant", "content": blocks],
+            "timestamp": at, "sessionId": conversation, "version": "2.1.332",
+        ]
+        if apiError { object["isApiErrorMessage"] = true }
+        return line(object)
+    }
+
+    private func text(_ words: String) -> [String: Any] { ["type": "text", "text": words] }
+    private func call() -> [String: Any] { ["type": "tool_use", "id": "toolu_1", "name": "Bash", "input": [:]] }
+    private func thinking() -> [String: Any] { ["type": "thinking", "thinking": "…"] }
+    private func thought(_ words: String, narration: Bool) -> [String: Any] {
+        ["type": "thinking", "thinking": words, "signature": narration
+            ? "CAQS2AYKEQgUGAI4AUIJbmFycmF0aW9uEgw4Ad0b9me3I5t9mYwaDADVI8nD3uunAAAA"
+            : "CAQSzgUKEAgUGAI4AUIIdGhpbmtpbmcSDGWPp3mnwdSrjhQdSxoM/SFaPmDTKwErAAAA"]
+    }
+
     private func reader() -> DarwinOwnerShellCommands {
         DarwinOwnerShellCommands(home: root, rollouts: { _ in [:] }, clock: { Date(timeIntervalSince1970: 0) })
     }

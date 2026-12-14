@@ -2,8 +2,8 @@ import Foundation
 
 /// The end of a conversation as Claude Code's own transcript holds it, in the
 /// entries the hooks give the helper's book (`SessionConversationBook`): the
-/// owner's messages, the answer that ends each turn, and what the session
-/// says of its work with `set_summary`.
+/// owner's messages, the texts of each turn (`ClaudeTurnTexts`), the answer
+/// that ends it, and what the session says of its work with `set_summary`.
 ///
 /// The book keeps a conversation three days after its last message, and a
 /// sleeping job is often older: History over it stood empty till the job was
@@ -33,7 +33,10 @@ enum ClaudeTranscriptConversation {
     ///
     /// A turn's answer is the last text the agent wrote before the next
     /// message came in, as the hook gives the book the last message at the
-    /// turn's end. A notice of a background task or a command ends a turn
+    /// turn's end; a text with no call before another answer of the model is
+    /// an answer too, of a `Stop` the guard sent back. A text the agent wrote
+    /// before a tool call is the turn's, as the helper reads it from the file
+    /// at the turn's events (task 340). A notice of a background task or a command ends a turn
     /// as well and is no prompt. A tool's result and the words Claude Code
     /// puts in itself (`isMeta`: a skill, a hook's feedback) come inside a
     /// turn. A subagent's lines are not the conversation's.
@@ -65,13 +68,13 @@ enum ClaudeTranscriptConversation {
                 // carries no answer, and the book has the session's words
                 // between its tools no more than its hooks gave them (the
                 // codex review of task 130, 2026-12-06).
-                reading.answer = nil
+                reading.take(reading.turn.end(answered: false))
                 let blocks = message["content"] as? [[String: Any]] ?? []
                 let text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
                     .joined(separator: "\n")
                 reading.add(.failure, text, at: at)
             case "assistant":
-                reading.read(message["content"] as? [[String: Any]] ?? [], at: at)
+                reading.read(message["id"] as? String, message["content"] as? [[String: Any]] ?? [], at: at)
             default:
                 continue
             }
@@ -108,17 +111,16 @@ enum ClaudeTranscriptConversation {
 
     private struct Reading {
         var entries: [ConversationEntry] = []
-        /// The last text of the turn so far, and when it was written.
-        var answer: (text: String, at: Date)?
+        /// The texts of the turn's answer with no call after them yet.
+        var turn = ClaudeTurnTexts()
         /// The ways to go on the session last gave, shown under each answer
         /// until the owner's next message.
         var ways: String?
 
-        mutating func read(_ blocks: [[String: Any]], at moment: Date) {
+        mutating func read(_ messageID: String?, _ blocks: [[String: Any]], at moment: Date) {
+            take(turn.read(messageID: messageID, blocks: blocks, at: moment))
             for block in blocks {
                 switch block["type"] as? String {
-                case "text":
-                    if let text = block["text"] as? String { answer = (text, moment) }
                 case "tool_use":
                     guard (block["name"] as? String)?.hasSuffix("__set_summary") == true,
                           let input = block["input"] as? [String: Any] else { continue }
@@ -134,10 +136,21 @@ enum ClaudeTranscriptConversation {
         }
 
         mutating func endTurn() {
-            guard let said = answer else { return }
-            answer = nil
-            add(.answer, said.text, at: said.at)
-            if let ways { add(.suggestions, ways, at: said.at) }
+            take(turn.end(answered: true))
+        }
+
+        /// Adds the texts of the turn: one before a call as the book's own
+        /// reading of the file would, a short line quiet; the last of an
+        /// answer as its `Stop` would, the ways to go on under it.
+        mutating func take(_ texts: [ClaudeTurnTexts.Said]) {
+            for said in texts {
+                switch said.kind {
+                case .between: add(SessionSummary.isAside(said.text) ? .aside : .interim, said.text, at: said.at)
+                case .unanswered: add(.answer, said.text, at: said.at)
+                case .last: add(.answer, said.text, at: said.at)
+                }
+            }
+            if let last = texts.last, last.kind == .last, let ways { add(.suggestions, ways, at: last.at) }
         }
 
         mutating func add(_ kind: ConversationEntryKind, _ text: String, at moment: Date) {

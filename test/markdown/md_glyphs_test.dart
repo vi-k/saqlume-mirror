@@ -4,6 +4,7 @@ import 'package:saqlume/console/console_font.dart';
 import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/markdown/md_glyphs.dart';
 import 'package:saqlume/markdown/md_inline.dart';
+import 'package:saqlume/panel/blocks/section_colours.dart';
 
 void main() {
   MdGlyphs glyphs(Brightness brightness) =>
@@ -270,12 +271,13 @@ void main() {
     ]);
   });
 
-  test("the judge's words are in the panels' yellow, in either theme, "
+  test("the judge's words are in the panels' lime, in either theme, "
       'over bold and quiet ink too', () {
-    // Task 266: «пусть пока будет жёлтый цвет» (the owner, 2026-12-12).
-    for (final (brightness, yellow) in [
-      (Brightness.light, const Color(0xFF826819)),
-      (Brightness.dark, const Color(0xFFD9B23A)),
+    // Task 337: «слова судьи сделай лаймовым», «судья остаётся лаймовым»
+    // (the owner, 2026-12-14); task 266 had them yellow.
+    for (final (brightness, lime) in [
+      (Brightness.light, const Color(0xFF527523)),
+      (Brightness.dark, const Color(0xFF8DC63F)),
     ]) {
       final each = glyphs(brightness);
       addTearDown(each.dispose);
@@ -284,9 +286,15 @@ void main() {
         MdInk.judge | MdInk.bold,
         MdInk.judge | MdInk.quiet,
       ]) {
-        expect(each.styleOf(ink).color, yellow, reason: '$brightness $ink');
+        expect(each.styleOf(ink).color, lime, reason: '$brightness $ink');
       }
-      expect(each.styleOf(0).color, isNot(yellow), reason: '$brightness');
+      expect(each.styleOf(0).color, isNot(lime), reason: '$brightness');
+      // Another session's words keep the panels' yellow.
+      expect(
+        each.styleOf(MdInk.otherSession).color,
+        sectionHueColour(SectionHue.yellow, brightness),
+        reason: '$brightness',
+      );
     }
   });
 }

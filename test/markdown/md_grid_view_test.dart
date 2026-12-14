@@ -1072,6 +1072,132 @@ void main() {
     expect(render.selection!.end, greaterThan(before));
   });
 
+  // Task 35, the owner's word of 2026-12-14: «при перемотке за ползунок
+  // почему-то начинает за ним выделяться текст».
+  group('the scrollbar', () {
+    /// The box the view's scrollbar paints in, its painter in front.
+    RenderCustomPaint barBox(WidgetTester tester) {
+      RenderCustomPaint? found;
+      void visit(RenderObject object) {
+        if (found != null) return;
+        if (object is RenderCustomPaint &&
+            object.foregroundPainter is ScrollbarPainter) {
+          found = object;
+          return;
+        }
+        object.visitChildren(visit);
+      }
+
+      visit(tester.renderObject(grid));
+      return found ?? (throw StateError('No scrollbar under the view'));
+    }
+
+    /// A point on the scrollbar's thumb at the view's top: the mouse
+    /// comes over it first, so that the bar shows, as it does in the app.
+    Future<(TestGesture, Offset)> overThumb(WidgetTester tester) async {
+      final thumb = tester.getTopRight(grid) + const Offset(-3, 6);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: thumb - const Offset(40, 0));
+      await mouse.moveTo(thumb);
+      await tester.pumpAndSettle();
+      final box = barBox(tester);
+      final painter = box.foregroundPainter! as ScrollbarPainter;
+      expect(
+        painter.hitTestOnlyThumbInteractive(
+          box.globalToLocal(thumb),
+          PointerDeviceKind.mouse,
+        ),
+        isTrue,
+        reason: 'the point is on the thumb',
+      );
+      return (mouse, thumb);
+    }
+
+    testWidgets('a drag of the thumb scrolls and selects nothing', (
+      tester,
+    ) async {
+      await show(tester, paragraphs(2000, 'абзац'));
+      final render = mdGridUnder(tester, grid);
+      final (mouse, thumb) = await overThumb(tester);
+      await mouse.down(thumb);
+      await tester.pump();
+      for (var i = 1; i <= 5; i++) {
+        await mouse.moveTo(thumb + Offset(0, 20.0 * i));
+        await tester.pump();
+      }
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(scrolled(tester).pixels, greaterThan(0));
+      expect(render.selection, isNull);
+      await mouse.removePointer();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('presses on the thumb count as no clicks', (tester) async {
+      await show(tester, paragraphs(2000, 'абзац'));
+      final render = mdGridUnder(tester, grid);
+      final (mouse, thumb) = await overThumb(tester);
+      final text = at(tester, 0, 2);
+      // The text clicked, the thumb pressed twice and the text clicked
+      // again, all at once: neither a word under the thumb is taken nor
+      // one on the text, whose second click is a first one.
+      await tester.tapAt(text, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      for (var i = 0; i < 2; i++) {
+        await mouse.down(thumb);
+        await mouse.up();
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(render.selection, isNull);
+      await tester.tapAt(text, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(render.selection, isNull);
+      await mouse.removePointer();
+      await tester.pump(const Duration(seconds: 1));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a drag on the text beside the bar still selects', (
+      tester,
+    ) async {
+      await show(tester, paragraphs(2000, 'абзац'));
+      final render = mdGridUnder(tester, grid);
+      final (mouse, thumb) = await overThumb(tester);
+      final box = barBox(tester);
+      final beside = thumb - const Offset(16, 0);
+      expect(
+        (box.foregroundPainter! as ScrollbarPainter).hitTest(
+          box.globalToLocal(beside),
+        ),
+        isFalse,
+        reason: 'the point is off the bar',
+      );
+      await mouse.down(beside);
+      await tester.pump();
+      await mouse.moveTo(at(tester, 4, 3));
+      await tester.pump();
+      await mouse.up();
+      await tester.pump();
+      expect(scrolled(tester).pixels, 0);
+      expect(render.selection?.isEmpty, isFalse);
+      await mouse.removePointer();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a view with none selects at its edge', (tester) async {
+      await show(tester, paragraphs(2000, 'абзац'), scrollbar: false);
+      final render = mdGridUnder(tester, grid);
+      final edge = tester.getTopRight(grid) + const Offset(-3, 6);
+      final drag = await tester.startGesture(
+        edge,
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveTo(at(tester, 4, 3));
+      await tester.pump();
+      await drag.up();
+      await tester.pump();
+      expect(scrolled(tester).pixels, 0);
+      expect(render.selection?.isEmpty, isFalse);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  });
+
   testWidgets('Esc lets a selection go, then dismisses', (tester) async {
     var dismissed = 0;
     tester.view

@@ -208,10 +208,15 @@ final class MdPaint {
   /// [frameInks] say it; the owner's words' with none.
   late final asking = frameInks?.asking ?? said;
 
-  /// The colour of [MdInk.otherSession] and [MdInk.judge]: the yellow of the panels'
-  /// palette, «желтый из нашей палитры панелей» (the owner's task 252,
-  /// 2026-12-10).
+  /// The colour of [MdInk.otherSession]: the yellow of the panels' palette,
+  /// «желтый из нашей палитры панелей» (the owner's task 252, 2026-12-10).
   late final otherSession = sectionHueColour(SectionHue.yellow, brightness);
+
+  /// The colour of [MdInk.judge], the judge's words in a feed: the lime of
+  /// the panels' palette, as the tracker's `trackerJudgeColour` elsewhere —
+  /// «слова судьи сделай лаймовым», «судья остаётся лаймовым» (the owner's
+  /// task 337, 2026-12-14). They shared [otherSession]'s yellow till then.
+  late final judge = sectionHueColour(SectionHue.lime, brightness);
 
   /// The colour of [MdInk.step] over [MdInk.accent]: a step's words.
   late final step = frameInks?.step ?? accent;
@@ -388,7 +393,7 @@ final class MdGlyphs {
       style = style.copyWith(color: paint.asking);
     }
     if (ink & MdInk.judge != 0) {
-      style = style.copyWith(color: paint.otherSession);
+      style = style.copyWith(color: paint.judge);
     }
     // A log's colours and the rest of its ANSI escape codes' look.
     final ansi = MdInk.ansiOf(ink);

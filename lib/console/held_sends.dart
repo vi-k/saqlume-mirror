@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart' as time;
 import 'package:flutter/foundation.dart';
+
+import '../core/model/pending_picker.dart';
 
 /// How long the window holds what the owner sent from a Conversation
 /// before it goes: «окно держит отправленный промпт, пикер и ответ
@@ -28,6 +31,9 @@ enum HeldKind {
   offer,
 }
 
+/// A send still in the book counts down or waits out a compaction.
+enum HeldState { counting, waiting }
+
 /// One send held: [go] gives it to whom it is for once its time comes,
 /// [back] puts it back where it was sent from, as before the press. Each
 /// is called once at most, and never both.
@@ -39,14 +45,29 @@ final class HeldSend {
     this.text = '',
     this.images = const [],
     this.picker,
+    this.questions = const [],
+    this.answers = const [],
+    this.said = '',
     this.offer,
     this.busy,
   });
 
   final HeldKind kind;
 
-  /// When it was sent: a prompt held stands on the page by it.
-  final at = DateTime.now();
+  /// The moment of the press, the deadline and one third of the delay
+  /// chosen then. Later changes to the setting leave all three alone.
+  late final DateTime at;
+  late final DateTime due;
+  late final Duration step;
+
+  /// The digit while counting down. A frame may arrive just before the
+  /// timer fires, or the clock may have moved back since the press.
+  int digit(DateTime now) {
+    if (step == Duration.zero) return 1;
+    return (due.difference(now).inMicroseconds / step.inMicroseconds)
+        .ceil()
+        .clamp(1, 3);
+  }
 
   final void Function() go;
   final void Function() back;
@@ -55,8 +76,14 @@ final class HeldSend {
   final String text;
   final List<String> images;
 
-  /// The picker answered, by its id: its card, built again, stands quiet.
+  /// The picker answered, and what the page shows until the transcript
+  /// brings it. A null answer leaves its question unanswered.
   final String? picker;
+  final List<PickerQuestion> questions;
+  final List<String?> answers;
+
+  /// The decision on the page, in the language of the press.
+  final String said;
 
   /// The offer decided, by its key (`SessionOfferKey`).
   final Object? offer;
@@ -68,17 +95,13 @@ final class HeldSend {
   final bool Function()? busy;
 }
 
-/// A send held and its timer: none for one given at once that waits for
-/// its compaction to end ([HeldSends.delay]).
-typedef _Held = (HeldSend, Timer?);
-
 /// A prompt [HeldSends] gave at its time: when, by the window's clock.
 typedef GoneSend = ({HeldSend send, DateTime at});
 
 /// See [heldSends].
 final class HeldSends extends ChangeNotifier {
   HeldSends({this.delay = heldSendDelay, DateTime Function()? clock})
-    : clock = clock ?? DateTime.now;
+    : clock = clock ?? (() => time.clock.now());
 
   /// How long a send is held; [Duration.zero] gives it at once, unheld,
   /// but for a prompt in its session's compaction, which waits for it to
@@ -95,7 +118,7 @@ final class HeldSends extends ChangeNotifier {
 
   /// The prompts whose time came in their session's compaction, the first
   /// sent first: they stay in the book until it ends ([compacting]).
-  final _waiting = <_Held>{};
+  final _waiting = <HeldSend>{};
 
   /// The prompts given, by session, the first first, for [goneKept]: one
   /// typed in a compaction the window had not heard of yet the agent
@@ -150,9 +173,11 @@ final class HeldSends extends ChangeNotifier {
   void _paceOut(String session) {
     _pacing.remove(session)?.cancel();
     while (!_compacting.contains(session)) {
-      final _Held? entry = _held[session]?.where(_waiting.contains).firstOrNull;
+      final HeldSend? entry = _held[session]
+          ?.where(_waiting.contains)
+          .firstOrNull;
       final again = _again[session];
-      final next = entry?.$1 ?? again?.firstOrNull;
+      final next = entry ?? again?.firstOrNull;
       if (next == null) {
         _again.remove(session);
         if (_lastOut[session]?.busy?.call() ?? false) {
@@ -210,46 +235,57 @@ final class HeldSends extends ChangeNotifier {
     _gone.removeWhere((_, list) => list.isEmpty);
   }
 
-  /// Each session's sends held, the first sent first, with their timers.
-  final _held = <String, List<_Held>>{};
+  /// Each session's sends held, the first sent first.
+  final _held = <String, List<HeldSend>>{};
+  final _timers = <HeldSend, Timer>{};
+
+  /// The state of [send] while held, null once given or taken back.
+  HeldState? stateOf(HeldSend send) {
+    if (_waiting.contains(send)) return HeldState.waiting;
+    return _timers.containsKey(send) ? HeldState.counting : null;
+  }
 
   /// Holds [send] of [session]: it goes [delay] from now, unless taken
   /// back first; with no [delay], now.
   void hold(String session, HeldSend send) {
-    final held = _held.putIfAbsent(session, () => []);
-    final now = delay <= Duration.zero;
-    late final _Held entry;
-    entry = (send, now ? null : Timer(delay, () => _due(session, entry)));
-    held.add(entry);
-    if (now) {
-      _due(session, entry);
+    send.at = clock();
+    send.due = send.at.add(delay);
+    send.step = delay ~/ 3;
+    (_held[session] ??= []).add(send);
+    if (delay <= Duration.zero) {
+      _due(session, send);
     } else {
+      _timers[send] = Timer(delay, () => _due(session, send));
       notifyListeners();
     }
   }
 
-  /// [entry]'s time came: out of the book, then given. Told after the
+  /// [send]'s time came: out of the book, then given. Told after the
   /// giving, the page sees the prompt sent where it saw it held, in one
   /// build.
-  void _due(String session, _Held entry) {
-    final (send, _) = entry;
+  void _due(String session, HeldSend send) {
+    _timers.remove(send);
     if (send.kind == HeldKind.prompt && _compacting.contains(session)) {
-      if (_waiting.add(entry)) notifyListeners();
+      if (_waiting.add(send)) notifyListeners();
       return;
     }
     // While the prompts out of a compaction still go one by one, one due
     // now goes after them, not beside the one typed (the review of task
     // 318, round 2, finding 1).
     if (send.kind == HeldKind.prompt &&
-        !_waiting.contains(entry) &&
+        !_waiting.contains(send) &&
         _pacing.containsKey(session)) {
-      _waiting.add(entry);
+      _waiting.add(send);
       notifyListeners();
       return;
     }
-    if (!_drop(session, entry)) return;
+    if (!_drop(session, send)) return;
     try {
       if (send.kind == HeldKind.prompt) _given(session, send);
+      if (send.kind == HeldKind.picker && send.due.isAfter(send.at)) {
+        _forgetPickers();
+        (_pickers[session] ??= []).add(send);
+      }
       send.go();
     } finally {
       notifyListeners();
@@ -257,7 +293,7 @@ final class HeldSends extends ChangeNotifier {
   }
 
   /// Takes [entry] out of [session]'s; false where it is not there.
-  bool _drop(String session, _Held entry) {
+  bool _drop(String session, HeldSend entry) {
     _waiting.remove(entry);
     final held = _held[session];
     if (held == null || !held.remove(entry)) return false;
@@ -271,13 +307,21 @@ final class HeldSends extends ChangeNotifier {
     final held = _held[session];
     if (held == null || held.isEmpty) return false;
     final entry = held.last;
-    entry.$2?.cancel();
+    _timers.remove(entry)?.cancel();
     _drop(session, entry);
     try {
-      entry.$1.back();
+      entry.back();
     } finally {
       notifyListeners();
     }
+    return true;
+  }
+
+  /// Returns everything still held for [session]. Each prompt goes in
+  /// front of the field's words, so the last goes back first (task 330).
+  bool undoAll(String session) {
+    if (!holds(session)) return false;
+    _return([session]);
     return true;
   }
 
@@ -293,14 +337,17 @@ final class HeldSends extends ChangeNotifier {
     }
     _pacing.clear();
     if (_held.isEmpty) return;
-    final sessions = [..._held.keys];
+    _return([..._held.keys]);
+  }
+
+  void _return(List<String> sessions) {
     final backs = <void Function()>[];
     for (final session in sessions) {
-      for (final (send, timer) in _held.remove(session)!.reversed) {
-        timer?.cancel();
+      for (final send in _held.remove(session)!.reversed) {
+        _timers.remove(send)?.cancel();
+        _waiting.remove(send);
         backs.add(send.back);
       }
-      _waiting.clear();
     }
     try {
       for (final back in backs) {
@@ -311,10 +358,43 @@ final class HeldSends extends ChangeNotifier {
     }
   }
 
+  /// Answers that stood on the page while held stay there until the
+  /// transcript catches up, even across a change of session (task 330).
+  static const pickerKept = Duration(minutes: 1);
+  final _pickers = <String, List<HeldSend>>{};
+
+  void _forgetPickers() {
+    if (_pickers.isEmpty) return;
+    final floor = clock().subtract(pickerKept);
+    for (final sends in _pickers.values) {
+      sends.removeWhere((send) => !send.due.isAfter(floor));
+    }
+    _pickers.removeWhere((_, sends) => sends.isEmpty);
+  }
+
+  /// The sent answers still ahead of the transcript.
+  Iterable<HeldSend> sentPickers(String session) {
+    _forgetPickers();
+    return _pickers[session] ?? const [];
+  }
+
+  /// The transcript brought an answered question of [session] at [at].
+  void confirmPickers(String session, DateTime at) {
+    _pickers[session]?.removeWhere((send) => at.isAfter(send.at));
+  }
+
+  /// The helper did not take the answers. Their card or the terminal's
+  /// answer replaces them.
+  void pickerFailed(String session, String picker) {
+    final sends = _pickers[session];
+    if (sends == null) return;
+    sends.removeWhere((send) => send.picker == picker);
+    if (sends.isEmpty) _pickers.remove(session);
+    notifyListeners();
+  }
+
   /// [session]'s sends held, the first sent first.
-  List<HeldSend> of(String session) => [
-    for (final (send, _) in _held[session] ?? const <_Held>[]) send,
-  ];
+  List<HeldSend> of(String session) => [...?_held[session]];
 
   /// Whether anything of [session]'s is held.
   bool holds(String session) => _held[session]?.isNotEmpty ?? false;
@@ -339,12 +419,12 @@ final class HeldSends extends ChangeNotifier {
   /// the window's book.
   @visibleForTesting
   void forget() {
-    for (final held in _held.values) {
-      for (final (_, timer) in held) {
-        timer?.cancel();
-      }
+    for (final timer in _timers.values) {
+      timer.cancel();
     }
+    _timers.clear();
     _held.clear();
+    _pickers.clear();
     _waiting.clear();
     _gone.clear();
     _again.clear();

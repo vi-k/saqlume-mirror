@@ -83,9 +83,10 @@ abstract final class MdInk {
   /// 2026-12-10).
   static const otherSession = 1 << 38;
 
-  /// In the same yellow over a frame's own colour: what the judge found of
-  /// an offer, in a task's feed, «текст судьи должен быть виден. пусть пока
-  /// будет жёлтый цвет» (the owner's task 266, 2026-12-12).
+  /// In the panels' lime over a frame's own colour: what the judge found of
+  /// an offer, in a task's feed, «текст судьи должен быть виден» (the
+  /// owner's task 266, 2026-12-12), «слова судьи сделай лаймовым» (task 337,
+  /// 2026-12-14); yellow, as [otherSession], till then.
   static const judge = 1 << 39;
 }
 

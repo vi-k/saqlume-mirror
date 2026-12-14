@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show listEquals, mapEquals, visibleForTesting;
 import 'package:flutter/gestures.dart'
     show
         Drag,
@@ -284,13 +285,66 @@ class _ConversationViewState extends State<ConversationView> {
   /// Where [sentPrompts] keeps the prompts sent to the session.
   String get _sentKey => sentKeyOf(widget.session);
 
-  /// The prompts of the session the window holds a few seconds before they
-  /// go ([heldSends]), as the page's entries, each the same entry as long
-  /// as it is held.
+  /// The sends at the foot of the page. A picker's entries stay in place
+  /// after delivery until the transcript brings an answered question.
   List<ConversationEntry> get _held => [
-    for (final send in heldSends.of(widget.session.id))
-      if (send.kind == HeldKind.prompt) ?_heldEntryOf(send),
+    for (final send in heldSends.sentPickers(widget.session.id))
+      ..._entriesOf(send),
+    for (final send in heldSends.of(widget.session.id)) ..._entriesOf(send),
   ];
+
+  Timer? _heldTimer;
+  Map<ConversationEntry, String> _pageHeld = const {};
+
+  /// Each send has its own deadline. Wake only at the next change of
+  /// digit or expiry of an answer still ahead of the transcript.
+  Map<ConversationEntry, String> _heldAside(AppLocalizations words) {
+    _heldTimer?.cancel();
+    if (widget.filter == HistoryFilter.tasks) return const {};
+    final labels = Map<ConversationEntry, String>.identity();
+    final now = heldSends.clock();
+    DateTime? next;
+    void wake(DateTime at) {
+      if (next == null || at.isBefore(next!)) next = at;
+    }
+
+    for (final send in heldSends.of(widget.session.id)) {
+      final String label;
+      switch (heldSends.stateOf(send)) {
+        case HeldState.waiting:
+          label = words.agentStateCompacting;
+        case HeldState.counting:
+          final digit = send.digit(now);
+          label = '$digit';
+          if (digit > 1) wake(send.due.subtract(send.step * (digit - 1)));
+        case null:
+          continue;
+      }
+      // Quiet all; the count and Esc right under the last of them, the
+      // answer of a picker's pair: «счётчик слишком далеко. его не видно.
+      // нужно ровно под отправленным текстом. и тогда лучше дописать про
+      // Esc, чтобы они вместе были» (the owner, task 330's trial).
+      final entries = _entriesOf(send);
+      for (final entry in entries) {
+        labels[entry] = identical(entry, entries.last)
+            ? words.conversationHeldUnder(label)
+            : '';
+      }
+    }
+    for (final send in heldSends.sentPickers(widget.session.id)) {
+      wake(send.due.add(HeldSends.pickerKept));
+    }
+    if (next case final at?) {
+      // Timers truncate to milliseconds. Round up so a fractional third
+      // never wakes the page just before the digit changes.
+      final micros = at.difference(now).inMicroseconds;
+      _heldTimer = Timer(
+        Duration(milliseconds: (micros + 999) ~/ 1000),
+        _sentChanged,
+      );
+    }
+    return labels;
+  }
 
   SentPrompts get _book => widget.sent ?? sentPrompts;
 
@@ -301,7 +355,7 @@ class _ConversationViewState extends State<ConversationView> {
   /// permission it waits on ([_permission]). [_given]'s entries themselves with
   /// none sent and no question.
   ///
-  /// The prompts held a few seconds ([_held]) stand after the ones sent:
+  /// The sends held a few seconds ([_held]) stand after the ones sent:
   /// sent at their time, each is where it stood.
   List<ConversationEntry> get _all {
     final given = _given.entries;
@@ -555,6 +609,8 @@ class _ConversationViewState extends State<ConversationView> {
     for (final entry in entries) {
       switch (entry.kind) {
         case ConversationEntryKind.answer ||
+            ConversationEntryKind.interim ||
+            ConversationEntryKind.aside ||
             ConversationEntryKind.question ||
             ConversationEntryKind.unanswered ||
             ConversationEntryKind.failure:
@@ -562,7 +618,8 @@ class _ConversationViewState extends State<ConversationView> {
         case ConversationEntryKind.prompt:
           if (since) answered.add(entry);
           since = false;
-        case ConversationEntryKind.task ||
+        case ConversationEntryKind.decision ||
+            ConversationEntryKind.task ||
             ConversationEntryKind.now ||
             ConversationEntryKind.suggestions ||
             ConversationEntryKind.permission ||
@@ -1463,6 +1520,7 @@ class _ConversationViewState extends State<ConversationView> {
     _book.removeListener(_sentChanged);
     heldSends.removeListener(_sentChanged);
     _lostTimer?.cancel();
+    _heldTimer?.cancel();
     HardwareKeyboard.instance.removeHandler(_metaChanged);
     widget.trackerTasks?.removeListener(_tasksChanged);
     _pressWait?.cancel();
@@ -1700,6 +1758,15 @@ class _ConversationViewState extends State<ConversationView> {
     // Each picker's answer under its question, on every page alike: the
     // whole one a filtered page opens ([_openWhole]) as well.
     final entries = pickerAnswersInPlace(read);
+    if (heldSends.sentPickers(widget.session.id).isNotEmpty) {
+      for (var i = entries.length - 1; i > 0; i--) {
+        if (_answersAt(entries, i) ||
+            entries[i].kind == ConversationEntryKind.unanswered) {
+          heldSends.confirmPickers(widget.session.id, entries[i].at);
+          break;
+        }
+      }
+    }
     if (!_readDone) {
       _readDone = true;
       _askLit();
@@ -1824,6 +1891,7 @@ class _ConversationViewState extends State<ConversationView> {
       }
     }
     _wakeForLost(sentKey, sent, working: inTurn);
+    final heldAside = _heldAside(words);
     final before = _made;
     final was = _pageOf;
     final page =
@@ -1835,6 +1903,7 @@ class _ConversationViewState extends State<ConversationView> {
             _pageWorking == working &&
             identical(_pageRecommended, recommended) &&
             identical(_pageDrafts, drafts) &&
+            mapEquals(_pageHeld, heldAside) &&
             listEquals(_pageLost, lost)
         ? _made!
         : _made = conversationPage(
@@ -1843,8 +1912,7 @@ class _ConversationViewState extends State<ConversationView> {
             time: time,
             answered: _answeredIn(_all),
             sent: Set.identity()..addAll(sent.map((each) => each.entry)),
-            held: Set.identity()..addAll(_allHeld),
-            heldAside: words.conversationHeldSend,
+            heldAside: heldAside,
             lost: Set.identity()..addAll(lost),
             lostAside: words.conversationPromptLost,
             unanswered: words.conversationPickerUnanswered,
@@ -1872,6 +1940,7 @@ class _ConversationViewState extends State<ConversationView> {
     _pageOf = shown;
     _gridTasks = widget.trackerTasks?.revision;
     _pageLost = lost;
+    _pageHeld = heldAside;
     _pageDay = day;
     _pageLocale = locale;
     _pageChosen = chosen;
@@ -1924,10 +1993,13 @@ class _ConversationViewState extends State<ConversationView> {
         // the page's end while it is asked, and go with the answer. Nor
         // the word that a picker's question went unanswered: no prompt.
         ConversationEntryKind.answer ||
+        ConversationEntryKind.interim ||
+        ConversationEntryKind.aside ||
         ConversationEntryKind.question ||
         ConversationEntryKind.unanswered ||
         ConversationEntryKind.suggestions ||
         ConversationEntryKind.permission ||
+        ConversationEntryKind.decision ||
         ConversationEntryKind.permissionAnswers => false,
       },
     );
@@ -1978,8 +2050,9 @@ class _ConversationViewState extends State<ConversationView> {
   }
 
   /// [page] with the picker the session waits on under it, in sight
-  /// whatever the page's scroll: History over the whole agent no longer
-  /// goes down for it. At most most of the place, its own scroll past it.
+  /// whatever the page's scroll. Keep the card state mounted while it
+  /// hides its contents so it hears an undo or a failed delivery even
+  /// after the book has let go of the answers.
   Widget _withPicker(Widget page) {
     final picker = widget.session.picker;
     final answer = widget.onAnswerPicker;
@@ -2400,10 +2473,13 @@ class _HistoryMap extends StatefulWidget {
     ConversationEntryKind.now ||
     ConversationEntryKind.failure => true,
     ConversationEntryKind.answer ||
+    ConversationEntryKind.interim ||
+    ConversationEntryKind.aside ||
     ConversationEntryKind.question ||
     ConversationEntryKind.unanswered ||
     ConversationEntryKind.suggestions ||
     ConversationEntryKind.permission ||
+    ConversationEntryKind.decision ||
     ConversationEntryKind.permissionAnswers => false,
   };
 
@@ -3270,8 +3346,7 @@ class ConversationToEnd extends StatelessWidget {
   required String Function(DateTime at) time,
   Set<ConversationEntry> answered = const {},
   Set<ConversationEntry> sent = const {},
-  Set<ConversationEntry> held = const {},
-  String heldAside = '',
+  Map<ConversationEntry, String> heldAside = const {},
   Set<ConversationEntry> lost = const {},
   String lostAside = '',
   String unanswered = '—',
@@ -3290,9 +3365,12 @@ class ConversationToEnd extends StatelessWidget {
   for (final (index, entry) in entries.indexed) {
     if (index > 0) text.write('\n\n');
     final start = text.length;
+    // A held send's: quiet, and its count and Esc, if any, under it.
+    final label = heldAside[entry];
     final aside = time(entry.at);
+    final under = label == null || label.isEmpty ? null : _escaped(label);
     switch (entry.kind) {
-      case ConversationEntryKind.prompt:
+      case ConversationEntryKind.decision || ConversationEntryKind.prompt:
         final answer = answers(index);
         // A picker answer's questions bold: «в истории и сводке в строке
         // после пикера сделай вопрос со стрелкой другим цветом», at last
@@ -3321,6 +3399,8 @@ class ConversationToEnd extends StatelessWidget {
                 lineBreak: '  \n',
               );
         text.write(said.text);
+        final underAt = under == null ? null : text.length + 3;
+        if (under != null) text.write('  \n$under');
         // A task's number links in the owner's words too: «номер задачи
         // в промпте в Беседе должен открывать задачу по Cmd-click как
         // в ленте Беседы» (the owner's task 295). Not in a command, which
@@ -3347,23 +3427,19 @@ class ConversationToEnd extends StatelessWidget {
         // to go on spent; one that did not get there, it seems, with its
         // mark red and that said where its time stands (the owner's task
         // 99: «приглушённым, с пометкой "не дошло"»).
-        // One held a few seconds before it goes quiet too, Esc to take it
-        // back said where its time will stand (the owner's task 258).
+        // A held send is quiet, its countdown in place of the time.
         final missed = lost.contains(entry);
-        final holds = held.contains(entry);
         frames.add(
           MdFrame(
             start: start,
             mark: command ? '!' : '❯',
-            ink: sent.contains(entry) || holds
+            ink: sent.contains(entry) || label != null
                 ? MdInk.said | MdInk.quiet
                 : MdInk.said,
             markInk: missed ? _lostInk : 0,
             ground: MdGround.said,
             aside: answer
                 ? null
-                : holds
-                ? heldAside
                 : missed
                 ? lostAside
                 : aside,
@@ -3377,7 +3453,9 @@ class ConversationToEnd extends StatelessWidget {
             close:
                 answer ||
                 index > 0 &&
-                    entries[index - 1].kind == ConversationEntryKind.prompt &&
+                    (entries[index - 1].kind == ConversationEntryKind.prompt ||
+                        entries[index - 1].kind ==
+                            ConversationEntryKind.decision) &&
                     !_pickedAt(entries, index - 1) &&
                     !_pickedAt(entries, index) &&
                     !answered.contains(entry),
@@ -3387,6 +3465,13 @@ class ConversationToEnd extends StatelessWidget {
                   start: start + question.start,
                   end: start + question.end,
                   ink: MdInk.question,
+                ),
+              // In italics, as no words of the owner's are.
+              if (underAt != null)
+                (
+                  start: underAt,
+                  end: underAt + under!.length,
+                  ink: MdInk.italic,
                 ),
             ],
           ),
@@ -3400,6 +3485,8 @@ class ConversationToEnd extends StatelessWidget {
       case ConversationEntryKind.unanswered:
         final written = _escaped(unanswered);
         text.write(written);
+        final underAt = under == null ? null : text.length + 3;
+        if (under != null) text.write('  \n$under');
         frames.add(
           MdFrame(
             start: start,
@@ -3410,10 +3497,33 @@ class ConversationToEnd extends StatelessWidget {
             // The words in italics, the mark upright as the answer's.
             spans: [
               (start: start, end: start + written.length, ink: MdInk.italic),
+              if (underAt != null)
+                (
+                  start: underAt,
+                  end: underAt + under!.length,
+                  ink: MdInk.italic,
+                ),
             ],
           ),
         );
-      case ConversationEntryKind.answer || ConversationEntryKind.question:
+      // A short line between the agent's tool calls, «Читаю…»: an
+      // answer's mark and words, quiet as the ways spent, and no time:
+      // «Тише, серым, как отработанные подсказки» (the owner's answer on
+      // task 340, 2026-12-14).
+      case ConversationEntryKind.aside:
+        final said = conversationLinesBroken(entry.text);
+        text.write(said);
+        frames.add(
+          MdFrame(
+            start: start,
+            mark: '⏺',
+            markInk: MdInk.quiet,
+            spans: [(start: start, end: start + said.length, ink: MdInk.quiet)],
+          ),
+        );
+      case ConversationEntryKind.answer ||
+          ConversationEntryKind.interim ||
+          ConversationEntryKind.question:
         final asked = entry.kind == ConversationEntryKind.question;
         final said = asked
             ? _questionNamesMarked(ways ? entry.text : _withoutWays(entry.text))
@@ -3431,6 +3541,7 @@ class ConversationToEnd extends StatelessWidget {
           MdFrame(
             start: start,
             mark: asked ? '?' : '⏺',
+            ink: label == null ? 0 : MdInk.quiet,
             // The `?` in the questions' colour too, and bold: «знак вопроса
             // от пикера в Беседе сделать тоже бирюзовым», «и сделай знак
             // вопроса жирным» (the owner's task 120, 2026-12-05).
@@ -3659,6 +3770,8 @@ class ConversationToEnd extends StatelessWidget {
     // the owner's prompts, where they are written above.
     if (entry.kind
         case ConversationEntryKind.answer ||
+            ConversationEntryKind.interim ||
+            ConversationEntryKind.aside ||
             ConversationEntryKind.question ||
             ConversationEntryKind.task ||
             ConversationEntryKind.now) {
@@ -4003,7 +4116,12 @@ final class ConversationShow {
           (entry) => entry.kind == ConversationEntryKind.prompt,
         );
         for (var index = prompt + 1; index < shown.length; index++) {
-          if (shown[index].kind == ConversationEntryKind.answer) return index;
+          // The turn's first text: where its answer starts.
+          if (shown[index].kind
+              case ConversationEntryKind.answer ||
+                  ConversationEntryKind.interim) {
+            return index;
+          }
         }
         return null;
       default:
@@ -4171,7 +4289,9 @@ WindowWays? windowWaysLast(
   for (var index = all.length - 1; index >= 0; index--) {
     final entry = all[index];
     switch (entry.kind) {
-      case ConversationEntryKind.task || ConversationEntryKind.now:
+      case ConversationEntryKind.task ||
+          ConversationEntryKind.now ||
+          ConversationEntryKind.decision:
         continue;
       default:
         final own = given.windowWays[entry];
@@ -4247,11 +4367,15 @@ Object _sessionWaysList(DateTime at) => (sessionWaysAt: at);
 ) {
   for (var after = index + 1; after < entries.length; after++) {
     switch (entries[after].kind) {
-      case ConversationEntryKind.task || ConversationEntryKind.now:
+      case ConversationEntryKind.task ||
+          ConversationEntryKind.now ||
+          ConversationEntryKind.decision:
         continue;
       case ConversationEntryKind.prompt:
         return (prompt: entries[after]);
       case ConversationEntryKind.answer ||
+          ConversationEntryKind.interim ||
+          ConversationEntryKind.aside ||
           ConversationEntryKind.question ||
           ConversationEntryKind.unanswered ||
           ConversationEntryKind.failure ||
@@ -4629,21 +4753,44 @@ final class HistoryMapFrame {
   double inPage(double y) => (y - _base + _slid) / scale;
 }
 
-/// The page's entry of a prompt held ([HeldSend]), made once a send: its
-/// words as the sent one's will be ([sentText]), its pictures marked; none
-/// for nothing to show.
-ConversationEntry? _heldEntryOf(HeldSend send) {
-  if (_heldEntries[send] case final entry?) return entry;
-  final said = sentText(withImageLabels(send.text, send.images.length));
-  if (said == null) return null;
-  return _heldEntries[send] = ConversationEntry(
-    kind: ConversationEntryKind.prompt,
-    text: said,
-    at: send.at,
-  );
+/// Stable entries for each press, including the frame in which a picker
+/// goes from held to sent. Its questions and answers share one moment,
+/// as after [pickerAnswersInPlace].
+List<ConversationEntry> _entriesOf(HeldSend send) =>
+    _heldEntries[send] ??= _makeEntries(send);
+
+final _heldEntries = Expando<List<ConversationEntry>>('held send');
+
+List<ConversationEntry> _makeEntries(HeldSend send) {
+  ConversationEntry entry(ConversationEntryKind kind, String text) =>
+      ConversationEntry(kind: kind, text: text, at: send.at);
+  switch (send.kind) {
+    case HeldKind.prompt:
+      final text = sentText(withImageLabels(send.text, send.images.length));
+      return [if (text != null) entry(ConversationEntryKind.prompt, text)];
+    case HeldKind.offer:
+      return [entry(ConversationEntryKind.decision, send.said)];
+    case HeldKind.picker:
+      return [
+        for (final (index, question) in send.questions.indexed) ...[
+          entry(ConversationEntryKind.question, _pickerQuestion(question)),
+          switch (send.answers.elementAtOrNull(index)) {
+            final answer? => entry(ConversationEntryKind.prompt, answer),
+            null => entry(ConversationEntryKind.unanswered, ''),
+          },
+        ],
+      ];
+  }
 }
 
-final _heldEntries = Expando<ConversationEntry>('held prompt');
+/// The helper's question as written by HookSanitizer.pickerQuestions.
+String _pickerQuestion(PickerQuestion question) => [
+  if (question.header case final header? when header != question.question)
+    '**$header**',
+  question.question,
+  for (final option in question.options)
+    '- ${option.label}${option.description == null ? '' : ' — ${option.description}'}',
+].join('\n');
 
 /// [given] with [sent], the prompts the window sent that the conversation has
 /// not brought yet, each last — «ставь сразу» (the owner's task 99) — but

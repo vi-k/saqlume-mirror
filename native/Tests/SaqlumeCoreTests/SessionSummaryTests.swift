@@ -35,6 +35,22 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertEqual(SessionSummary.answerText(String(repeating: "я", count: 20_000))?.count, 20_000)
     }
 
+    /// A short line between the agent's tool calls is one paragraph of at
+    /// most 150 characters, its edges' spaces left out; anything longer, or
+    /// of two lines, is a text of the turn shown as an answer (task 340: the
+    /// judge's measure of 4537 one-line texts, of which 170 past 150 were
+    /// paragraphs of answers).
+    func testAShortLineIsOneLineOfAtMost150Characters() {
+        let line150 = String(repeating: "я", count: 150)
+        XCTAssertTrue(SessionSummary.isAside("Читаю трекер."))
+        XCTAssertTrue(SessionSummary.isAside(line150))
+        XCTAssertTrue(SessionSummary.isAside("  \n" + line150 + "\n  "))
+        XCTAssertFalse(SessionSummary.isAside(line150 + "я"))
+        XCTAssertFalse(SessionSummary.isAside("Читаю.\nДальше."))
+        XCTAssertFalse(SessionSummary.isAside("Читаю.\r\nДальше."))
+        XCTAssertFalse(SessionSummary.isAside("   "))
+    }
+
     func testTheOwnersMessageIsStillFolded() {
         XCTAssertEqual(SessionSummary.askText("a   b\n  c"), "a b\nc")
     }
@@ -788,6 +804,170 @@ final class SessionSummaryTests: XCTestCase {
             .array([.string("answer"), .string("Ещё раз.")]),
         ])
         await running.runtime.shutdown()
+    }
+
+    /// The texts the agent wrote before the calls of its turn stand in the
+    /// conversation at the moments of its file, read at the turn's events:
+    /// a short line between calls quiet (`aside`), a longer text as an
+    /// answer (`interim`). The summary's answer is the whole turn's text, its
+    /// short lines left out. «давай показывать весь текст хода» (the owner's
+    /// task 340).
+    func testTheTextsOfATurnStandBeforeItsAnswer() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        let long = Array(repeating: "Развёрнутый ответ.", count: 10).joined(separator: " ")
+        func hook(_ event: String, prompt: String? = nil, answer: String? = nil, at: TimeInterval = 0) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: event, sessionID: Self.sessionA,
+                cwdBasename: "project", timestamp: Self.now.addingTimeInterval(at), prompt: prompt, answer: answer
+            )), context: .unknown)
+        }
+        try await hook("UserPromptSubmit", prompt: "сколько задач?")
+        fixture.ownerCommands.wrote(
+            .between, "Читаю трекер.", at: Self.now.addingTimeInterval(1), vendor: .claude, sessionID: Self.sessionA
+        )
+        try await hook("PreToolUse", at: 1)
+        fixture.ownerCommands.wrote(
+            .between, long, at: Self.now.addingTimeInterval(2), vendor: .claude, sessionID: Self.sessionA
+        )
+        try await hook("PreToolUse", at: 2)
+        try await hook("Stop", answer: "Жду решения.", at: 3)
+
+        let entries = try await said(running)
+        XCTAssertEqual(entries, [
+            [.string("prompt"), .string("сколько задач?")],
+            [.string("aside"), .string("Читаю трекер.")],
+            [.string("interim"), .string(long)],
+            [.string("answer"), .string("Жду решения.")],
+        ])
+        XCTAssertEqual(fixture.ownerCommands.turns.suffix(4), [.answered, .going, .going, .answered])
+        XCTAssertEqual(answers(running), [long + "\n\nЖду решения."])
+        await running.runtime.shutdown()
+    }
+
+    /// A text the book has from before the helper restarted, in whole
+    /// seconds, is not said again when the agent's file is read anew; the
+    /// last text of a turn the owner's Esc cut is its answer.
+    func testATextReadAgainIsNotSaidTwiceAndACutTurnsLastIsItsAnswer() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        func hook(_ event: String, prompt: String? = nil, at: TimeInterval) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: event, sessionID: Self.sessionA,
+                cwdBasename: "project", timestamp: Self.now.addingTimeInterval(at), prompt: prompt
+            )), context: .unknown)
+        }
+        try await hook("UserPromptSubmit", prompt: "правь", at: 0)
+        let written = Self.now.addingTimeInterval(1.5)
+        fixture.ownerCommands.wrote(.between, "Правлю.", at: written, vendor: .claude, sessionID: Self.sessionA)
+        try await hook("PreToolUse", at: 2)
+        // Read again, as after a restart, a second earlier than kept.
+        fixture.ownerCommands.wrote(.between, "Правлю.", at: written, vendor: .claude, sessionID: Self.sessionA)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "PostToolUse", sessionID: Self.sessionA, cwdBasename: "project",
+            timestamp: Self.now.addingTimeInterval(3)
+        )), context: .unknown)
+        fixture.ownerCommands.wrote(
+            .unanswered, "Начинаю вторую правку.", at: Self.now.addingTimeInterval(4), vendor: .claude,
+            sessionID: Self.sessionA
+        )
+        try await hook("Interrupt", at: 5)
+
+        let entries = try await said(running)
+        XCTAssertEqual(entries, [
+            [.string("prompt"), .string("правь")],
+            [.string("aside"), .string("Правлю.")],
+            [.string("answer"), .string("Начинаю вторую правку.")],
+        ])
+        XCTAssertEqual(fixture.ownerCommands.turns.last, .cut)
+        await running.runtime.shutdown()
+    }
+
+    /// A turn the guard sent back is one turn with the one that follows:
+    /// its next `Stop` gives the summary the whole turn's answer in the place
+    /// of the first, whichever of the `Stop` and the guard's word came
+    /// first, and «ответов: N» counts turns (the review of task 340's
+    /// design, finding 1). Both answers stay in the conversation.
+    func testATurnTheGuardSentBackIsOneAnswer() async throws {
+        for wordFirst in [false, true] {
+            let fixture = try Self.fixture()
+            defer { fixture.remove() }
+            let running = try await fixture.start()
+            await running.daemon.runSamplingCycle()
+            func hook(_ event: String, prompt: String? = nil, answer: String? = nil, at: TimeInterval) async throws {
+                _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                    vendor: .claude, event: event, sessionID: Self.sessionA,
+                    cwdBasename: "project", timestamp: Self.now.addingTimeInterval(at), prompt: prompt, answer: answer
+                )), context: .unknown)
+            }
+            try await hook("UserPromptSubmit", prompt: "сделай", at: 0)
+            if wordFirst { try await hook(HookEvent.stopSentBack, at: 2) }
+            try await hook("Stop", answer: "Сделал.", at: 2)
+            if !wordFirst { try await hook(HookEvent.stopSentBack, at: 2) }
+            fixture.ownerCommands.wrote(
+                .between, "Обновляю строку.", at: Self.now.addingTimeInterval(3), vendor: .claude,
+                sessionID: Self.sessionA
+            )
+            try await hook("PreToolUse", at: 3)
+            try await hook("Stop", answer: "Готово.", at: 4)
+            // The short line between calls is not in it.
+            XCTAssertEqual(answers(running), ["Сделал.\n\nГотово."], "word first: \(wordFirst)")
+            // The next turn's answer is its own.
+            try await hook("UserPromptSubmit", prompt: "дальше", at: 5)
+            try await hook("Stop", answer: "Дальше.", at: 6)
+            XCTAssertEqual(answers(running), ["Дальше."], "word first: \(wordFirst)")
+            let entries = try await said(running)
+            XCTAssertEqual(entries.filter { $0.first == .string("answer") }, [
+                [.string("answer"), .string("Сделал.")],
+                [.string("answer"), .string("Готово.")],
+                [.string("answer"), .string("Дальше.")],
+            ])
+            await running.runtime.shutdown()
+        }
+    }
+
+    /// The same without an owner's message between: the turn sent back is
+    /// one answer, the whole turn's.
+    func testATurnSentBackGivesTheWholeTurnsAnswer() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        func hook(_ event: String, prompt: String? = nil, answer: String? = nil, at: TimeInterval) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: event, sessionID: Self.sessionA,
+                cwdBasename: "project", timestamp: Self.now.addingTimeInterval(at), prompt: prompt, answer: answer
+            )), context: .unknown)
+        }
+        try await hook("UserPromptSubmit", prompt: "сделай", at: 0)
+        try await hook("Stop", answer: "Сделал.", at: 2)
+        try await hook(HookEvent.stopSentBack, at: 2)
+        try await hook("Stop", answer: "Готово.", at: 4)
+        // A turn not sent back is a turn of its own.
+        try await hook("Stop", answer: "Ещё.", at: 6)
+
+        XCTAssertEqual(answers(running), ["Сделал.\n\nГотово.", "Ещё."])
+        await running.runtime.shutdown()
+    }
+
+    /// The answers the summary of the session A in Claude Code keeps.
+    private func answers(_ running: RunningDaemon) -> [String]? {
+        running.daemon.sessionSummaries.summary(vendor: .claude, ids: [Self.sessionA])?.answers?.map(\.text)
+    }
+
+    /// The kinds and words of the session A's conversation in Claude Code.
+    private func said(_ running: RunningDaemon) async throws -> [[JSONValue]] {
+        let key = "claude:\(Self.sessionA.lowercased())"
+        let answer = try await running.daemon.handle(.describeConversation(key: key))
+        guard case let .array(entries)? = answer.payload["entries"] else { return [] }
+        return entries.map { entry -> [JSONValue] in
+            guard case let .object(entry) = entry else { return [] }
+            return [entry["kind"] ?? .null, entry["text"] ?? .null]
+        }
     }
 
     /// The picker's question stands in the conversation right before the

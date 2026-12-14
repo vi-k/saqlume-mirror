@@ -199,12 +199,28 @@ extension LiveHelperDaemon {
                 if event.vendor == .codex {
                     takeCodexTurnFailures(threadID: event.sessionID, cwdBasename: event.cwdBasename)
                 }
-                takeOwnerCommands(vendor: event.vendor, sessionID: event.sessionID)
+                takeOwnerCommands(vendor: event.vendor, sessionID: event.sessionID, turn: Self.turnMoment(of: event))
+            }
+            if event.subagentID == nil, event.event == HookEvent.stopSentBack {
+                noteSentBack(stoppedAt: event.timestamp, vendor: event.vendor, sessionID: event.sessionID)
+            } else if event.subagentID == nil, ["UserPromptSubmit", "Interrupt", "StopFailure"].contains(event.event) {
+                forgetTurnAnswer(vendor: event.vendor, sessionID: event.sessionID)
             }
             if let answer = event.answer {
-                sessionConversations.add(
-                    .answer, text: answer, vendor: event.vendor, sessionID: event.sessionID, at: moment
-                )
+                // The texts of the turn before its last, read just now: the
+                // summary's answer is the whole turn's (task 340).
+                let turnSoFar = sessionConversations.turnSoFar(vendor: event.vendor, sessionID: event.sessionID)
+                let texts = turnSoFar.filter { $0.kind == .interim }.map(\.text)
+                // An answer that is a text the turn already said before a
+                // call is not said again: the turn ended right after it.
+                let said = SessionSummary.answerText(answer).map { answer in
+                    turnSoFar.contains { ($0.kind == .interim || $0.kind == .aside) && $0.text == answer }
+                } ?? false
+                if !said {
+                    sessionConversations.add(
+                        .answer, text: answer, vendor: event.vendor, sessionID: event.sessionID, at: moment
+                    )
+                }
                 // The ways to go on under it, as the field shows them under
                 // the answer: «добавь подсказки в историю» (the owner,
                 // 2026-11-26). Under each answer they still go with: over
@@ -217,7 +233,10 @@ extension LiveHelperDaemon {
                         sessionID: event.sessionID, at: moment, sinceAnswer: true
                     )
                 }
-                await noteAgentsAnswer(answer, vendor: event.vendor, sessionID: event.sessionID)
+                await noteAgentsAnswer(
+                    answer, texts: said ? texts.filter { $0 != SessionSummary.answerText(answer) } : texts,
+                    stoppedAt: event.timestamp, vendor: event.vendor, sessionID: event.sessionID
+                )
             }
             // The error that ended the turn, in History as Claude Code wrote
             // it: «мне было бы интересно увидеть саму ошибку в Беседе» (the

@@ -1016,7 +1016,7 @@ void main() {
   });
 
   test("an offer's verdict stands over its text in the judge's ink", () {
-    // Task 266: what the judge found is seen, in yellow, before the text of
+    // Task 266: what the judge found is seen, in lime, before the text of
     // the session that offers.
     const note =
         'offer 1 by claude app: The parser drops tabs\n'

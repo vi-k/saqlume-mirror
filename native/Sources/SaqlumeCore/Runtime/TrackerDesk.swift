@@ -1414,8 +1414,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             "Epic \(number) closes on the owner's verdict on its last stage: hand it over there with "
                 + "set_task review and wait for the verdict as a live session, their Accept on the epic in the "
                 + "window or their words «\(phrase)»; once they accept, clean up after yourself and set_task "
-                + "done on the epic. Until it is closed, do not end, clear or leave the session, and do not "
-                + "offer the owner /end or /clear."
+                + "done on the epic. Your work as its lead ends with its close, not before: until then do not "
+                + "end, clear or leave the session, and do not offer the owner a command or skill that does."
         case let .noSuchStage(number, key):
             "The workflow of item \(number) has no stage \(key). Use a stage key it lists."
         case let .notHeld(number):
@@ -7124,8 +7124,8 @@ actor TrackerDesk {
     /// [closing] names the items the change closes, when it closes [number]:
     /// a session with other work hears it named between the head and the
     /// text, and that the text is about [number] alone (task 173). A text
-    /// such as "run /end", written ahead for a task's close, no longer reads
-    /// as the end of all the session's work.
+    /// such as "end the session", written ahead for a task's close, no
+    /// longer reads as the end of all the session's work.
     private func cycleEvent(
         _ number: Int, session holder: TrackerHeld?, calling: Bool = false, head: String, text: String?,
         closing: Set<Int> = [], out: inout String
@@ -7204,11 +7204,13 @@ actor TrackerDesk {
         }
         let kind = current.item(number).map { Self.kind(of: $0).rawValue } ?? "item"
         let line = "You still have other work here: \(named.joined(separator: ", ")). "
-        // A text such as "run /end", written for the close of the session's
-        // last task, said to a lead whose epic is open still: the lead of
-        // epic #105 offered the owner /end at its summary (task 233).
-        let keep = "While that work is open, do not run or offer the owner a command that ends or clears "
-            + "the session (/end, /clear), and do not say it may be closed"
+        // A text such as "end the session", written for the close of the
+        // session's last task, said to a lead whose epic is open still: the
+        // lead of epic #105 offered the owner the end of its session at its
+        // summary (task 233). The text is the user's, and so are the
+        // commands it names: the line names none (task 343).
+        let keep = "Your work here ends when that work is closed, not before: until then do not run or offer "
+            + "the owner a command or skill that ends or clears the session, and do not say it may be closed"
         guard before else {
             return line + "This close is about \(kind) \(number) alone: go on with the rest, and keep the "
                 + "session and whatever that work uses. \(keep): clean up only after \(kind) \(number)."

@@ -1877,9 +1877,9 @@ final class TrackerStagesTests: XCTestCase {
     private func otherWork(_ rest: String, closed kind: String, _ number: Int) -> String {
         "You still have other work here: \(rest). What follows is about \(kind) \(number) alone: do it "
             + "for that \(kind), go on with the rest, and keep the session and whatever that work uses. "
-            + "While that work is open, do not run or offer the owner a command that ends or clears the "
-            + "session (/end, /clear), and do not say it may be closed, whatever follows says: clean up "
-            + "only after \(kind) \(number)."
+            + "Your work here ends when that work is closed, not before: until then do not run or offer the "
+            + "owner a command or skill that ends or clears the session, and do not say it may be closed, "
+            + "whatever follows says: clean up only after \(kind) \(number)."
     }
 
     // Task 173: the session dropped one task of two hears the cycle's text
@@ -1974,9 +1974,10 @@ final class TrackerStagesTests: XCTestCase {
             event.text,
             "[event 1-1] Saqlume: the owner dropped task 1 \"First\".\n\n"
                 + "You still have other work here: task 2 \"Other\" (stage build). This close is about task 1 "
-                + "alone: go on with the rest, and keep the session and whatever that work uses. While that "
-                + "work is open, do not run or offer the owner a command that ends or clears the session "
-                + "(/end, /clear), and do not say it may be closed: clean up only after task 1.")
+                + "alone: go on with the rest, and keep the session and whatever that work uses. Your work "
+                + "here ends when that work is closed, not before: until then do not run or offer the owner a "
+                + "command or skill that ends or clears the session, and do not say it may be closed: clean up "
+                + "only after task 1.")
     }
 
     // Task 173: an epic the session leads is its work too, named for a task
@@ -2916,9 +2917,11 @@ extension TrackerStagesTests {
 
     // Task 233, the case of epic #105: the lead closes the epic's last task
     // on the owner's word while the epic waits at its summary, and the
-    // text of the task's close says to run /end. The answer says the epic
-    // is still the lead's work, and that no command ending or clearing the
-    // session is run or offered while it is open, whatever the text says.
+    // text of the task's close, the user's own, says to run a skill that
+    // ends the session. The answer says the epic is still the lead's work,
+    // that the work ends with its close, and that no command or skill
+    // ending or clearing the session is run or offered while it is open,
+    // whatever the text says.
     func testTheLastTaskClosedAtTheEpicsSummaryForbidsEndingTheSession() async throws {
         let desk = try await summaryDesk([
             "title": "a", "status": "working", "session": a.holder, "workflow": "1",
@@ -2942,7 +2945,8 @@ extension TrackerStagesTests {
                 otherWork("epic 1 \"Эпик\" (stage summary)", closed: "task", 2)
                     + "\n\nУбери за собой. Запусти /end."),
             event.text)
-        XCTAssertTrue(event.text.contains("do not run or offer the owner a command that ends"), event.text)
+        XCTAssertTrue(event.text.contains("Your work here ends when that work is closed, not before"), event.text)
+        XCTAssertTrue(event.text.contains("do not run or offer the owner a command or skill that ends"), event.text)
         XCTAssertTrue(event.text.contains("clean up only after task 2"), event.text)
         XCTAssertNotNil(write.index.item(1), "the epic is still open")
     }

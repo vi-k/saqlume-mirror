@@ -25,6 +25,7 @@ import 'package:saqlume/console/session_words.dart'
     show ClosedTask, HeldTask, HeldTasks;
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/conversation.dart';
+import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart'
@@ -1834,6 +1835,36 @@ void main() {
     expect(ConversationShow.answers.indexIn(said), 6);
     expect(ConversationShow.task.indexIn(said.sublist(1, 3)), isNull);
     expect(const ConversationShow.prompt().endIn(said, 5), 6);
+  });
+
+  // «давай показывать весь текст хода» (the owner's task 340): «ответов: N»
+  // leads to the first text of the last turn shown as an answer, its short
+  // lines between calls passed over; the helper's new kinds are read in
+  // their places.
+  test('the answers start at the turn\'s first text shown as an answer', () {
+    ConversationEntry entry(ConversationEntryKind kind, String text) =>
+        ConversationEntry(kind: kind, text: text, at: DateTime.utc(2026));
+    final said = [
+      entry(ConversationEntryKind.prompt, 'сколько задач?'),
+      entry(ConversationEntryKind.aside, 'Читаю трекер.'),
+      entry(ConversationEntryKind.interim, 'Открытых задач — 14.'),
+      entry(ConversationEntryKind.aside, 'Обновляю строку.'),
+      entry(ConversationEntryKind.answer, 'Жду решения.'),
+    ];
+    expect(ConversationShow.answers.indexIn(said), 2);
+    expect(ConversationShow.answers.indexIn(said.sublist(0, 2)), isNull);
+    expect(const ConversationShow.prompt().endIn(said, 0), 1);
+    expect(
+      conversationEntriesInPlace({
+        'entries': [
+          for (final kind in ['interim', 'aside', 'later'])
+            {'kind': kind, 'text': kind, 'at': '2026-12-14T13:00:00Z'},
+        ],
+      }).map((entry) => entry?.kind),
+      [ConversationEntryKind.interim, ConversationEntryKind.aside, null],
+    );
+    expect(HistoryFilter.prompts.shows(ConversationEntryKind.aside), isFalse);
+    expect(HistoryFilter.tasks.shows(ConversationEntryKind.interim), isFalse);
   });
 
   // The summary has a picker's answer one message of the owner's, and the
@@ -5884,6 +5915,18 @@ void main() {
         tester.widget<MdGridView>(find.byType(MdGridView)).frames;
     String text(WidgetTester tester) =>
         tester.widget<MdGridView>(find.byType(MdGridView)).text;
+    // The count and Esc right under a held send, not in its time's place:
+    // «счётчик ... нужно ровно под отправленным текстом» (the owner, task
+    // 330's trial).
+    String? under(WidgetTester tester, MdFrame frame) {
+      final all = frames(tester);
+      final at = all.indexOf(frame);
+      final page = text(tester);
+      final end = at + 1 < all.length ? all[at + 1].start : page.length;
+      final said = page.substring(frame.start, end).trimRight();
+      return RegExp(r'  \n(.+) · Esc — вернуть$').firstMatch(said)?.group(1);
+    }
+
     void hold() => heldSends.hold(
       session.id,
       HeldSend(
@@ -5894,24 +5937,218 @@ void main() {
       ),
     );
 
-    testWidgets('stands last, quiet, «Esc — вернуть» for its time; sent, '
+    testWidgets('stands last, quiet, counting down in thirds; sent, '
         'its time on the same line', (tester) async {
       await show(tester);
       hold();
       await tester.pump();
       final page = text(tester);
       final last = frames(tester).last;
-      expect(page.substring(last.start), 'почини тесты');
-      expect(last.aside, 'Esc — вернуть');
+      expect(page.substring(last.start), 'почини тесты  \n3 · Esc — вернуть');
+      expect(under(tester, last), '3');
       expect(last.ink, MdInk.said | MdInk.quiet);
       final count = frames(tester).length;
-
-      await tester.pump(heldSendDelay);
+      await tester.pump(const Duration(seconds: 1));
+      expect(under(tester, frames(tester).last), '2');
+      await tester.pump(const Duration(seconds: 1));
+      expect(under(tester, frames(tester).last), '1');
+      await tester.pump(const Duration(seconds: 1));
       final sent = frames(tester).last;
       expect(frames(tester), hasLength(count), reason: 'the same line');
       expect(text(tester).substring(sent.start), 'почини тесты');
       expect(sent.aside, matches(RegExp(r'^\d\d:\d\d$')));
       expect(sent.ink, MdInk.said | MdInk.quiet);
+    });
+
+    HeldSend decide() {
+      final send = HeldSend(
+        kind: HeldKind.offer,
+        said: '✓ Снять · #330 «Тесты»',
+        go: () {},
+        back: () {},
+      );
+      heldSends.hold(session.id, send);
+      return send;
+    }
+
+    HeldSend pick() {
+      final send = HeldSend(
+        kind: HeldKind.picker,
+        picker: 'p1',
+        questions: const [
+          PickerQuestion(
+            question: 'Какой цвет?',
+            header: 'Цвет',
+            options: [PickerOption(label: 'Красный', description: 'Тёплый')],
+          ),
+          PickerQuestion(question: 'Размер?', options: []),
+        ],
+        answers: const ['Красный', null],
+        go: () {},
+        back: () {},
+      );
+      heldSends.hold(session.id, send);
+      return send;
+    }
+
+    testWidgets('a decision counts down without spending agent suggestions', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        said: [
+          ConversationEntry(
+            kind: ConversationEntryKind.suggestions,
+            text: 'дальше',
+            at: DateTime.utc(2026, 12, 14),
+          ),
+        ],
+      );
+      heldSends.delay = const Duration(seconds: 1);
+      addTearDown(() => heldSends.delay = heldSendDelay);
+      final decision = decide();
+      await tester.pump();
+      expect(text(tester), contains(decision.said));
+      expect(frames(tester).first.ink & MdInk.quiet, 0);
+      expect(frames(tester).last.ink, MdInk.said | MdInk.quiet);
+      expect(frames(tester).last.mark, '❯');
+      expect(under(tester, frames(tester).last), '3');
+      heldSends.delay = heldSendDelay;
+      await tester.pump(const Duration(milliseconds: 334));
+      expect(under(tester, frames(tester).last), '2');
+      await tester.pump(const Duration(milliseconds: 333));
+      expect(under(tester, frames(tester).last), '1');
+      await tester.pump(const Duration(milliseconds: 333));
+      expect(text(tester), 'дальше');
+    });
+
+    testWidgets(
+      'each send has its own digit and the earliest change wakes the page',
+      (tester) async {
+        await show(tester, said: []);
+        hold();
+        await tester.pump(const Duration(milliseconds: 500));
+        decide();
+        await tester.pump(const Duration(milliseconds: 500));
+        pick();
+        await tester.pump();
+        List<String?> labels() =>
+            frames(tester).map((frame) => under(tester, frame)).toList();
+        // The count under the last of the picker's pair: its second
+        // question, sent unanswered.
+        expect(labels(), ['2', '3', null, null, null, '3']);
+        expect(frames(tester)[2].mark, '?');
+        expect(frames(tester)[3].mark, '❯');
+        expect(frames(tester)[3].close, isTrue);
+        expect(
+          frames(tester).every((frame) => frame.ink & MdInk.quiet != 0),
+          isTrue,
+        );
+        expect(text(tester), contains('Красный — Тёплый'));
+        expect(text(tester), contains('Размер?'));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(labels(), ['2', '2', null, null, null, '3']);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(labels(), ['1', '2', null, null, null, '2']);
+        heldSends.undoAll(session.id);
+        await tester.pump();
+        expect(find.byType(MdGridView), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a prompt waiting out compaction has its own words even at zero delay',
+      (tester) async {
+        await show(tester, said: []);
+        addTearDown(() => heldSends.delay = heldSendDelay);
+        heldSends
+          ..compacting({session.id})
+          ..delay = Duration.zero;
+        hold();
+        heldSends.delay = heldSendDelay;
+        hold();
+        await tester.pump();
+        expect(under(tester, frames(tester).first), 'сжимает контекст');
+        expect(under(tester, frames(tester).last), '3');
+        await tester.pump(const Duration(seconds: 1));
+        expect(under(tester, frames(tester).last), '2');
+        await tester.pump(const Duration(seconds: 2));
+        expect(
+          frames(tester).map((frame) => under(tester, frame)),
+          everyElement('сжимает контекст'),
+        );
+        heldSends.undoAll(session.id);
+        await tester.pump();
+        expect(find.byType(MdGridView), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a sent picker stays until a newer answered question replaces it',
+      (tester) async {
+        await show(tester, said: []);
+        final picked = pick();
+        await tester.pump();
+        final before = text(tester);
+        await tester.pump(heldSendDelay);
+        // Sent, the pair stays; its count and Esc go.
+        expect(
+          text(tester),
+          before.replaceAll(RegExp(r'  \n\d · Esc — вернуть'), ''),
+        );
+        expect(under(tester, frames(tester).first), isNot('1'));
+        Future<void> readAt(DateTime at, int length) => show(
+          tester,
+          of: AgentSession.fromJson({
+            ...agentSessionJson(state: 'idleInferred'),
+            'conversation': {'key': 'claude:abc', 'length': length},
+          }),
+          said: [
+            ConversationEntry(
+              kind: ConversationEntryKind.question,
+              text: 'Новый вопрос?',
+              at: at,
+            ),
+            ConversationEntry(
+              kind: ConversationEntryKind.prompt,
+              text: 'Новый ответ',
+              at: at,
+            ),
+          ],
+        );
+        await readAt(picked.at, 61);
+        expect(text(tester), contains('Какой цвет?'));
+        await readAt(picked.at.add(const Duration(seconds: 1)), 62);
+        expect(text(tester), isNot(contains('Какой цвет?')));
+        expect(text(tester), contains('Новый ответ'));
+        expect(frames(tester), hasLength(2));
+      },
+    );
+
+    testWidgets('a sent picker expires after a minute without another read', (
+      tester,
+    ) async {
+      await show(tester, said: []);
+      pick();
+      await tester.pump(heldSendDelay);
+      await tester.pump(const Duration(seconds: 59));
+      expect(text(tester), contains('Какой цвет?'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(MdGridView), findsNothing);
+    });
+
+    testWidgets('at once leaves no decision or picker on the page', (
+      tester,
+    ) async {
+      await show(tester);
+      final before = text(tester);
+      heldSends.delay = Duration.zero;
+      addTearDown(() => heldSends.delay = heldSendDelay);
+      decide();
+      pick();
+      await tester.pump();
+      expect(text(tester), before);
+      expect(heldSends.undoAll(session.id), isFalse);
     });
 
     testWidgets('taken back, it is gone from the page', (tester) async {
@@ -5925,16 +6162,24 @@ void main() {
     });
 
     testWidgets('the filter of tasks shows it not', (tester) async {
-      await show(tester, filter: HistoryFilter.tasks);
-      hold();
-      await tester.pump();
-      expect(
-        tester
-            .widgetList<MdGridView>(find.byType(MdGridView))
-            .map((view) => view.text),
-        everyElement(isNot(contains('почини тесты'))),
+      await show(
+        tester,
+        filter: HistoryFilter.tasks,
+        said: [
+          ConversationEntry(
+            kind: ConversationEntryKind.task,
+            text: 'задача',
+            at: DateTime.utc(2026),
+          ),
+        ],
       );
-      await tester.pump(heldSendDelay);
+      hold();
+      decide();
+      pick();
+      await tester.pump();
+      expect(text(tester), 'задача');
+      heldSends.undoAll(session.id);
+      await tester.pump();
     });
   });
 

@@ -75,6 +75,17 @@ final class ConversationMark {
 enum ConversationEntryKind {
   prompt,
   answer,
+
+  /// A text of the agent's written before a tool call of its turn, long
+  /// enough to be an answer: whole and as an answer, before the turn's
+  /// last text. «давай показывать весь текст хода» (the owner's task 340,
+  /// 2026-12-14).
+  interim,
+
+  /// A short line of the agent's between its tool calls, «Читаю…»: one
+  /// line of at most 150 characters, quiet as the ways spent, «Тише,
+  /// серым, как отработанные подсказки» (the owner's answer on task 340).
+  aside,
   question,
   task,
   now,
@@ -82,12 +93,19 @@ enum ConversationEntryKind {
   failure,
   permission,
   permissionAnswers,
+
+  /// A tracker decision shown only until delivery. It does not spend
+  /// suggestions addressed to the owner by the agent.
+  decision,
   unanswered;
 
   /// Whether the window makes entries of this kind itself, from the row or
   /// of the helper's entries: the helper's book never holds them.
   bool get isWindows =>
-      this == permission || this == permissionAnswers || this == unanswered;
+      this == permission ||
+      this == permissionAnswers ||
+      this == decision ||
+      this == unanswered;
 }
 
 /// Which of a conversation's entries History shows: «добавить в Историю

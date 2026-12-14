@@ -35,7 +35,10 @@
   `Saqlume/` в Application Support, типы вроде `SaqlumeHelper`) не трогаются.
 - **Десятичный разделитель — точка**, на любом языке интерфейса: saqlume
   написана для программистов (решение владельца 2026-09-05). Локализуются слова
-  и единицы, но не сам знак.
+  и единицы, но не сам знак. `NumberFormat` в `lib/` один — в
+  `formatDecimal` (`lib/app/formatting.dart`), с языком `en`; это держит
+  `test/app/decimal_point_test.dart` (задача 341). `toStringAsFixed`
+  в `formatBytes` и других местах тоже всегда пишет точку.
 
 ## Исторические записи
 

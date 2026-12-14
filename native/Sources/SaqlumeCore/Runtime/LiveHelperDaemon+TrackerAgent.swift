@@ -1164,9 +1164,12 @@ extension LiveHelperDaemon {
     /// leads an open epic of its project (task 233): one that runs a
     /// command ending, clearing or leaving the session (`endsTheSession`)
     /// is refused, whole, before anything changes, drafts too, which the
-    /// owner sends as well. The lead of epic #105 offered the owner /end
-    /// while the epic waited at its summary. The owner's own /end typed
-    /// into the console is theirs and nothing here holds it.
+    /// owner sends as well. The lead of epic #105 offered the owner the
+    /// end of its session while the epic waited at its summary. A command
+    /// of the user's own, such as a skill, Saqlume knows nothing of: the
+    /// texts tell the lead its work ends with the epic's close (task 343).
+    /// A command the owner types into the console is theirs, and nothing
+    /// here holds it.
     func checkSuggestedEnd(_ suggestions: [String], context: RequestContext) async throws {
         guard let said = suggestions.first(where: Self.endsTheSession),
               let agent = try? await trackerAgent(context),
@@ -1180,9 +1183,13 @@ extension LiveHelperDaemon {
         throw SummaryEndRefusal(suggestion: said, epic: epic)
     }
 
-    /// The commands of Claude Code and Codex, and the owner's skill, that
-    /// end, clear or leave a session.
-    static let endingCommands: Set<String> = ["/end", "/clear", "/exit", "/quit"]
+    /// The built-in commands of Claude Code and Codex that end, clear or
+    /// leave a session: Claude Code's /clear with its /reset and /new,
+    /// /exit with its /quit, and /stop of a background session; Codex's
+    /// /new, /clear, /exit, /quit, /archive and /delete.
+    static let endingCommands: Set<String> = [
+        "/clear", "/reset", "/new", "/exit", "/quit", "/stop", "/archive", "/delete",
+    ]
 
     /// Whether [suggestion] runs a command of [endingCommands]: a word of it
     /// that is one, quotes and punctuation around it aside, in any case.
@@ -1206,8 +1213,9 @@ extension SummaryEndRefusal: HelperRouteFailure, DiagnosticallyNameable {
 
     var routeFailureMessage: String {
         "The suggestion «\(suggestion)» would end, clear or leave this session, which leads epic \(epic), "
-            + "still open: until the epic is closed, offer the owner no /end, /clear or way out of the session, "
-            + "and do not say it may be closed. Nothing was changed."
+            + "still open: your work as its lead ends with the epic's close, not before. Until then offer the "
+            + "owner no command or skill that ends, clears or leaves the session, and do not say it may be "
+            + "closed. Nothing was changed."
     }
 
     var diagnosticReason: String { routeFailureCode }

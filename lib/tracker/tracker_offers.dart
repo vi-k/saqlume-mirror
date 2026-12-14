@@ -121,10 +121,11 @@ TrackerOffer? trackerOfferOf(String text) {
 }
 
 /// The colour of what the judge says of an offer: its verdict and the star
-/// of the decision it recommends. «текст судьи должен быть виден. пусть пока
-/// будет жёлтый цвет» (the owner's task 266, 2026-12-12).
+/// of the decision it recommends. «текст судьи должен быть виден» (the
+/// owner's task 266, 2026-12-12); lime since «слова судьи сделай лаймовым»,
+/// «судья остаётся лаймовым» (task 337, 2026-12-14), yellow before.
 Color trackerJudgeColour(Brightness brightness) =>
-    sectionHueColour(SectionHue.yellow, brightness);
+    sectionHueColour(SectionHue.lime, brightness);
 
 /// The words [label] of a press under an offer, its star in the judge's
 /// colour when [judged].

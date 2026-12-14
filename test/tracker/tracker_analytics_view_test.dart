@@ -382,6 +382,29 @@ void main() {
     expect(top('offers'), greaterThan(top('gates')));
   });
 
+  /// The owner's decision (`docs/conventions.md`): a point in any language.
+  /// The page wrote the window's mark, «1,5» in Russian (task 341).
+  testWidgets('a mean has a point in a Russian window too', (tester) async {
+    final data = _full();
+    (data['figures']! as Map<String, Object?>)['defects_by_round'] = {
+      '1': _count(3, [12, 11]),
+    };
+    final helper = _Helper((_) => data);
+    await _pump(tester, helper, locale: const Locale('ru'));
+
+    final said = [
+      for (final text in tester.widgetList<RichText>(
+        find.descendant(
+          of: _key('tracker-analytics-fig-first_defects'),
+          matching: find.byType(RichText),
+        ),
+      ))
+        text.text.toPlainText(),
+    ].join(' | ');
+    expect(said, contains('1.5'));
+    expect(said, isNot(contains('1,5')));
+  });
+
   testWidgets('a number pressed opens its tasks and findings under its '
       'line; a task opens; another period closes the list', (tester) async {
     final helper = _Helper((_) => _full());

@@ -535,8 +535,9 @@ until none of its tasks is open or at work, and closes the tasks still on
 review with the epic. At the epic's Summary your verdict is **Accept** or the
 phrase its lead names ("#12 accept epic"), as on a task: the lead cleans up
 after itself and closes the epic, its tasks on review with it, and with no lead
-live the epic closes at once. Until then the lead keeps its session and offers
-you no `/end` or `/clear`. Once the epic is closed, by you or by its lead on
+live the epic closes at once. The lead's work ends with the epic's close, not
+before: until then it keeps its session and offers you no command that ends or
+clears it. Once the epic is closed, by you or by its lead on
 your verdict, or you press **End the session** in its ⋯, the window waits for
 the lead's turn to be over and tells it to wrap up: to clean up after itself as
 its project's rules say and then call saqlume's `ready_to_end`. Once it has and
@@ -716,8 +717,11 @@ the folder its shell stands in.
 
 Beside a session's **Console** stands its **Conversation**: your prompts and
 the agent's answers one after another, with the goal and the steps the session
-reports about itself (see the summary below). It is a tab of its own over the
-centre, always there for an agent's session, with no close. The **Console** tab
+reports about itself (see the summary below). A text the agent writes before
+calling a tool stands there too: a long one as an answer, and a short line
+between calls, such as «Reading the tracker.», in quiet ink without a time. It
+is a tab of its own over the centre, always there for an agent's session, with
+no close. The **Console** tab
 is indigo, the **Conversation** tab orange, and a task's tab wears the colour
 of the block its task stands in, In Progress, Backlog, Deferred, Releases or
 Archive, whether a session holds it or not, grey while the block has none: a

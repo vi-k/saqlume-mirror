@@ -193,6 +193,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CallerSession.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeJobReader.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeLogin.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeTranscriptConversation.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeTurnTexts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeViewerReader.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexSessionName.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexThreadMemory.swift

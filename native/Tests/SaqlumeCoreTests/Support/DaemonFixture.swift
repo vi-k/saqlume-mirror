@@ -1350,17 +1350,28 @@ final class FixtureConversationWrites: ConversationWritesReading, @unchecked Sen
 
 final class FixtureOwnerCommands: OwnerShellCommandReading, @unchecked Sendable {
     private let lock = NSLock()
-    private var waiting: [String: [OwnerShellCommand]] = [:]
+    private var waiting: [String: [ConversationSaid]] = [:]
+    /// The turns the cases' readings stood at, in their order.
+    private(set) var turns: [TurnMoment] = []
 
     /// The owner ran [command] at [at] in the session [sessionID] of [vendor].
     func ran(_ command: String, at: Date, vendor: AgentVendor, sessionID: String) {
-        lock.withLock { waiting["\(vendor.rawValue):\(sessionID)", default: []].append(.init(text: command, at: at)) }
+        wrote(.command, command, at: at, vendor: vendor, sessionID: sessionID)
     }
 
-    func newCommands(vendor: AgentVendor, sessionID: String, after floor: Date?) -> [OwnerShellCommand] {
+    /// The conversation's file of the session [sessionID] of [vendor] says
+    /// [text] of [kind] written at [at].
+    func wrote(_ kind: ConversationSaid.Kind, _ text: String, at: Date, vendor: AgentVendor, sessionID: String) {
         lock.withLock {
+            waiting["\(vendor.rawValue):\(sessionID)", default: []].append(.init(kind: kind, text: text, at: at))
+        }
+    }
+
+    func newSaid(vendor: AgentVendor, sessionID: String, after floor: Date?, turn: TurnMoment) -> [ConversationSaid] {
+        lock.withLock {
+            turns.append(turn)
             let said = waiting.removeValue(forKey: "\(vendor.rawValue):\(sessionID)") ?? []
-            return said.filter { command in floor.map { command.at > $0 } ?? true }
+            return said.filter { said in floor.map { said.at > $0 } ?? true }
         }
     }
 }

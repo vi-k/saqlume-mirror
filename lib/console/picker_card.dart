@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -51,10 +52,9 @@ import 'prompt_rule.dart';
 /// terminal's «Submit» does: «вот здесь я ошибся ... сейчас она НЕ
 /// активна, а должна быть активна и должна отправлять» (the owner,
 /// 2026-12-10). One question of several choices has its button under the
-/// field. Sent, the
-/// card stands quiet until the picker leaves the session's row; refused —
-/// the terminal answered first — it goes at once, and the conversation's
-/// line says what was answered.
+/// field. Sending takes the card off the page at once. Esc while the
+/// answers are held, or a send that did not reach the helper, brings
+/// it back with the same marks and words.
 ///
 /// Esc takes the question back from the session, as Esc in Claude Code's
 /// terminal does: the turn stops and the session waits for the owner's
@@ -106,6 +106,11 @@ class PickerCard extends StatefulWidget {
         context.findAncestorWidgetOfExactType<PickerCard>() != null;
   }
 
+  /// The picker whose card stands hidden, its answers held or on their
+  /// way: with the prompt hidden under it too, the offers under them draw
+  /// their own upper rule ([ConversationOffers.ruled]).
+  static ValueListenable<String?> get hidden => _hiddenPicker;
+
   /// Where the card keeps what the owner marked and typed; none, it is
   /// lost with the card.
   final PickerDrafts? drafts;
@@ -129,17 +134,12 @@ class PickerCard extends StatefulWidget {
 /// meanwhile — its session shown again — stands as the one that sent
 /// them, and hears what becomes of them (task 258).
 final class _PickerSend extends ChangeNotifier {
-  _PickerSend(this.answers, this.draft);
-
-  final List<String?> answers;
+  _PickerSend(this.draft);
 
   /// What was marked and typed as they went: back in the drafts, and on a
   /// card built while they were on their way, when the helper is not
   /// reached (the review of task 258, round 1, finding 2).
   final PickerDraft draft;
-
-  /// Held still: Esc takes them back.
-  var held = true;
 
   /// Taken back: the card is as it was.
   var back = false;
@@ -155,10 +155,21 @@ final class _PickerSend extends ChangeNotifier {
 /// See [_PickerSend].
 final _pickerSends = <String, _PickerSend>{};
 
+/// See [PickerCard.hidden].
+final _hiddenPicker = ValueNotifier<String?>(null);
+
 /// Gives the keys to the card shown ([PickerCard.keys]): History's own
 /// prompt stands hidden under it, and the keys it would have go there.
 final class PickerKeys {
-  PickerKeys({this.onRefused});
+  PickerKeys({this.onRefused, this.onSent, this.canResume});
+
+  /// Keeps the keys in the Conversation while both card and prompt are
+  /// hidden, so Escape can still take the answers back.
+  final VoidCallback? onSent;
+
+  /// Whether the Conversation still has the keys it took on delivery.
+  /// A late failure must leave a new field its keys.
+  final bool Function()? canResume;
 
   bool Function()? _take;
   bool Function()? _decline;
@@ -172,7 +183,7 @@ final class PickerKeys {
 
   /// The owner's Esc to the card shown: the question taken back from the
   /// session ([PickerCard.onDecline]). False when the card takes none of
-  /// it — none shown, none to send it to, one sent and standing quiet, or
+  /// it — none shown, none to send it to, one already sent, or
   /// an input method composing in its field —, and the key goes on.
   bool decline() => _decline?.call() ?? false;
 }
@@ -201,8 +212,11 @@ class _PickerCardState extends State<PickerCard> {
   late final _sendKeys = FocusNode(debugLabel: 'picker-send')
     ..addListener(_keysMoved);
 
-  /// The answers sent, standing quiet; nothing before.
-  List<String?>? _sent;
+  /// Sent directly or taken by the helper, awaiting the next snapshot.
+  var _sent = false;
+
+  /// Only the send by picker id spans both the delay and delivery.
+  bool get _hidden => _sent || _sending != null;
 
   /// Whether the picker did not take them: the card is gone.
   var _refused = false;
@@ -215,15 +229,11 @@ class _PickerCardState extends State<PickerCard> {
   var _undelivered = false;
 
   /// Whether the card waits on the helper's word, its answers sent or its
-  /// Esc: it stands quiet and takes no keys.
-  bool get _busy => _sent != null || _declining;
+  /// Esc. Neither takes another press.
+  bool get _busy => _hidden || _declining;
 
   /// The answers sent and held or on their way ([_pickerSends]), heard.
   _PickerSend? _sending;
-
-  /// Whether they were sent from a card before this one: built from the
-  /// draft dropped as they went, it takes their draft back if they are.
-  var _adopted = false;
 
   /// Hears [send], the card's answers held or on their way.
   void _hear(_PickerSend send) {
@@ -237,23 +247,24 @@ class _PickerCardState extends State<PickerCard> {
   void _sendChanged() {
     final send = _sending;
     if (send == null || !mounted) return;
-    if (send.back) {
-      _sending = null;
-      send.removeListener(_sendChanged);
-      setState(() => _sent = null);
-      _keep();
-      // Taken back by Esc in the Conversation: the keys to the card.
-      if (widget.keys?._take == _take) _take();
-      return;
-    }
-    if (!send.answered) {
-      setState(() {});
-      return;
-    }
+    if (!send.back && !send.answered) return;
     _sending = null;
     send.removeListener(_sendChanged);
-    if (send.taken == null && _adopted) setState(() => _restore(send.draft));
-    _answered(send.taken);
+    if (send.back) {
+      _bringBack(undo: true);
+    } else {
+      _answered(send.taken);
+    }
+  }
+
+  /// The focus nodes are attached again only once the card is drawn.
+  void _bringBack({bool undo = false}) {
+    setState(() => _sent = false);
+    _keep();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.keys?._take != _take) return;
+      if (undo || (widget.keys?.canResume?.call() ?? true)) _take();
+    });
   }
 
   List<PickerQuestion> get _questions => widget.picker.questions;
@@ -329,26 +340,20 @@ class _PickerCardState extends State<PickerCard> {
     for (final (index, focus) in _focus.indexed) {
       focus.addListener(_fieldListeners[index]);
     }
-    final draft = widget.drafts?.of(
-      widget.picker.sessionId,
-      _texts,
-      since: widget.picker.since,
-    );
-    if (draft != null) _restore(draft);
-    // Its answers held or on their way, sent from a card before it: it
-    // stands quiet as that one did. Held still only while the book holds
-    // them: one it forgot is no more.
-    final id = widget.picker.id;
-    if (_pickerSends[id] case final send?) {
-      final row = widget.heldFor;
-      if (row != null && (!send.held || heldSends.pickerOf(row, id) != null)) {
-        _sent = send.answers;
-        _adopted = true;
-        _hear(send);
-      } else if (send.held) {
-        _pickerSends.remove(id);
-      }
+    // A new page can arrive after the book let go and before the
+    // helper replied. The send still carries the draft dropped on delivery.
+    if (widget.heldFor != null) {
+      final send = _pickerSends[widget.picker.id];
+      if (send != null) _hear(send);
     }
+    final draft =
+        _sending?.draft ??
+        widget.drafts?.of(
+          widget.picker.sessionId,
+          _texts,
+          since: widget.picker.since,
+        );
+    if (draft != null) _restore(draft);
     // One question has no tabs, «Submit» none: a draft of the build before
     // them, or one kept on «Submit», would lock the keys out of its options
     // (review of task 209, finding 2).
@@ -395,7 +400,7 @@ class _PickerCardState extends State<PickerCard> {
       // window's restart asks for the keys after it ([holdsKeys]).
       WidgetsBinding.instance.addPostFrameCallback((_) {
         scheduleMicrotask(() {
-          if (mounted) _focus[focus].requestFocus();
+          if (mounted && !_busy) _focus[focus].requestFocus();
         });
       });
     }
@@ -412,11 +417,9 @@ class _PickerCardState extends State<PickerCard> {
   }
 
   /// The keys to the tab shown: the item its pointer is on, or «Submit».
-  /// Not on a card sent and standing quiet, nor on one gone.
+  /// Only a card still waiting for an answer takes the keys.
   bool _take() {
-    // Quiet with its answers held, it takes them: Esc from it takes them
-    // back (the review of task 258, round 1, finding 1).
-    if (_refused || (_busy && !(_sending?.held ?? false))) return false;
+    if (_refused || _busy) return false;
     final node = _nodeOf(_tab);
     if (node.context == null) return false;
     if (!node.hasPrimaryFocus) node.requestFocus();
@@ -432,6 +435,7 @@ class _PickerCardState extends State<PickerCard> {
 
   @override
   void dispose() {
+    _tellHidden(false);
     _sending?.removeListener(_sendChanged);
     if (widget.keys?._take == _take) widget.keys?._take = null;
     if (widget.keys?._decline == _decline) widget.keys?._decline = null;
@@ -502,7 +506,7 @@ class _PickerCardState extends State<PickerCard> {
   }
 
   /// What is marked and typed, kept for the card shown again. Sent, it
-  /// is not: the card stands quiet till the picker goes.
+  /// is not: the send has its own copy of the draft.
   void _keep() {
     if (_busy) return;
     widget.drafts?.keep(widget.picker.sessionId, _draft);
@@ -561,14 +565,11 @@ class _PickerCardState extends State<PickerCard> {
     for (var index = 0; index < _questions.length; index++) _answer(index),
   ];
 
-  /// The answers sent: held a few seconds first where the card stands in
-  /// a Conversation ([PickerCard.heldFor]), the card quiet with «Esc —
-  /// вернуть» on it, what is marked kept as it stands — a click on an
-  /// option of a picker of one question marks it as it sends. Held, they
-  /// go at their time from wherever the owner is ([heldSends]); taken
-  /// back, the card is as it was.
+  /// The answers leave the card at once. The book holds them for the
+  /// page and the send keeps their draft until the helper replies.
   void _send(List<String?> answers) {
     if (_busy) return;
+    widget.keys?.onSent?.call();
     final row = widget.heldFor;
     if (row == null) {
       unawaited(_deliver(answers));
@@ -578,26 +579,25 @@ class _PickerCardState extends State<PickerCard> {
     final picker = widget.picker;
     final drafts = widget.drafts;
     final onAnswer = widget.onAnswer;
-    final send = _pickerSends[picker.id] = _PickerSend(answers, _draft);
+    final send = _pickerSends[picker.id] = _PickerSend(_draft);
     setState(() {
-      _sent = answers;
+      _hear(send);
       _undelivered = false;
     });
-    _hear(send);
     heldSends.hold(
       row,
       HeldSend(
         kind: HeldKind.picker,
         picker: picker.id,
+        questions: picker.questions,
+        answers: answers,
         go: () {
-          send
-            ..held = false
-            .._tell();
           // Dropped as the answers go, as [_deliver] does.
           drafts?.drop(picker.sessionId);
           unawaited(
             onAnswer(answers).then((taken) {
               _pickerSends.remove(picker.id);
+              if (taken != true) heldSends.pickerFailed(row, picker.id);
               // Not reached: the question still waits, and the owner's
               // words wait with it, the card shown or not.
               if (taken == null) drafts?.keep(picker.sessionId, send.draft);
@@ -611,7 +611,6 @@ class _PickerCardState extends State<PickerCard> {
         back: () {
           _pickerSends.remove(picker.id);
           send
-            ..held = false
             ..back = true
             .._tell();
         },
@@ -622,7 +621,7 @@ class _PickerCardState extends State<PickerCard> {
   /// The answers to the helper at once.
   Future<void> _deliver(List<String?> answers) async {
     setState(() {
-      _sent = answers;
+      _sent = true;
       _undelivered = false;
     });
     // Dropped as the answers go, not when the helper's word comes back: a
@@ -636,7 +635,11 @@ class _PickerCardState extends State<PickerCard> {
 
   /// The helper's word on the answers sent.
   void _answered(bool? taken) {
-    if (!mounted || taken == true) return;
+    if (!mounted) return;
+    if (taken == true) {
+      _sent = true;
+      return;
+    }
     if (taken == false) {
       // The terminal was first: the card goes. Told while the card has the
       // keys still, for them to go on.
@@ -648,15 +651,14 @@ class _PickerCardState extends State<PickerCard> {
     // was, its draft with it, and the window says what failed; gone, the
     // owner's words were lost while the picker still waited (codex's
     // review of 2026-12-03, finding 4).
-    setState(() => _sent = null);
-    _keep();
+    _bringBack();
   }
 
   /// The owner's Esc, from wherever the card has the keys: the question
   /// taken back from the session. Not while an input method composes in a
   /// field: Esc is its own then. The card stands quiet till the helper
-  /// says, as with the answers sent ([_send]); its draft dropped as the Esc
-  /// goes, and kept again if it is back.
+  /// says. The draft is dropped as the Esc goes, and kept again if it
+  /// comes back.
   bool _decline() {
     final decline = widget.onDecline;
     if (decline == null || _refused || _busy) return false;
@@ -696,8 +698,7 @@ class _PickerCardState extends State<PickerCard> {
   void _press(int question, int option) {
     if (_busy) return;
     if (_atOnce) {
-      // Marked as on any card, the quiet card showing what went by its
-      // marks alone: own words that read as an option lit the option too.
+      // Mark the choice before sending so it comes back marked on Esc.
       setState(() {
         _at[question] = option;
         _picked[question]
@@ -921,17 +922,27 @@ class _PickerCardState extends State<PickerCard> {
     return KeyEventResult.ignored;
   }
 
+  /// Tells [PickerCard.hidden] after the frame: not while building.
+  void _tellHidden(bool hidden) {
+    final id = widget.picker.id;
+    if ((_hiddenPicker.value == id) == hidden) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (hidden && mounted) {
+        _hiddenPicker.value = id;
+      } else if (!hidden && _hiddenPicker.value == id) {
+        _hiddenPicker.value = null;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_refused) return const SizedBox.shrink();
+    _tellHidden(_hidden && !_refused);
+    if (_refused || _hidden) return const SizedBox.shrink();
     final words = AppLocalizations.of(context)!;
     final brightness = Theme.of(context).brightness;
     final ink = _Ink.of(brightness, TrackerGrid.of(ConsoleFont.of(context)));
     final onSend = !_tabbed || _tab == _questions.length;
-    // Held, «Esc — вернуть» inside the rules, where the red line of an Esc
-    // not delivered stands, not quiet with the card: it is to be read (the
-    // owner's task 258).
-    final held = _sending?.held ?? false;
     final quiet = _busy ? 0.5 : 1.0;
     return Column(
       key: const ValueKey('picker-card'),
@@ -1027,16 +1038,6 @@ class _PickerCardState extends State<PickerCard> {
             ),
           ),
         ),
-        if (held)
-          Padding(
-            padding: EdgeInsets.only(left: ink.grid.across(PromptFrame.lead)),
-            child: Text(
-              words.conversationHeldSend,
-              key: const ValueKey('picker-held'),
-              style: ink.quiet,
-              strutStyle: ink.strut,
-            ),
-          ),
         Opacity(
           opacity: quiet,
           child: PromptRule(grid: ink.grid, colour: ink.question),
@@ -1050,7 +1051,7 @@ class _PickerCardState extends State<PickerCard> {
     final count = question.options.length;
     // The pointer where the keys are, or where they will come back to: not
     // while «Submit» has them.
-    final pointing = !_sendKeys.hasFocus && _sent == null;
+    final pointing = !_sendKeys.hasFocus;
     final at = _at[index].clamp(0, count);
     String mark(bool on) =>
         question.multiSelect ? (on ? '☑' : '☐') : (on ? '●' : '○');

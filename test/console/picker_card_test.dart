@@ -112,11 +112,7 @@ void main() {
     expect(sent, [
       ['Blue'],
     ]);
-    // Sent, it stands quiet and takes no second answer.
-    await tester.tap(option(0, 0), warnIfMissed: false);
-    await tester.pump();
-    expect(sent, hasLength(1));
-    expect(find.byKey(const ValueKey('picker-card')), findsOneWidget);
+    expect(find.byKey(const ValueKey('picker-card')), findsNothing);
   });
 
   // «пикер беседы надо сделать похожим на пикер Claude. сейчас у нас
@@ -210,10 +206,10 @@ void main() {
   // вкладку» (the owner, 2026-12-10); then «кнопка ... должна быть активна
   // и должна отправлять» (the owner, 2026-12-10, 15:51): on Send with a
   // question unanswered, Enter, Command-Enter and Space send, the card
-  // staying on Send.
+  // leaving the page.
   testWidgets('of several, a tab chosen with the keys in a field gives them '
       "to its question's field; Enter, Command-Enter and Space on Send "
-      'with one unanswered send, staying on Send', (tester) async {
+      'with one unanswered send and close the card', (tester) async {
     final sent = await show(tester, [colour, size]);
     Finder own(int at) => find.byKey(ValueKey('picker-own-$at'));
     bool keys(int at) =>
@@ -259,7 +255,7 @@ void main() {
       expect(sent, [
         [null, null],
       ], reason: '$how: no answer to either');
-      expect(answer, findsOneWidget, reason: '$how: Send stays open');
+      expect(answer, findsNothing, reason: '$how: sent');
       expect(option(0, 0), findsNothing, reason: '$how: not the first tab');
     }
   });
@@ -386,10 +382,7 @@ void main() {
     ]);
   });
 
-  // Sent, the card stands quiet till the helper says, showing what went:
-  // of several choices, every option marked and his own words (task 209,
-  // 2026-12-10).
-  testWidgets('sent, the quiet card shows every option that went and the '
+  testWidgets('undelivered, the card shows every option that went and the '
       'own words', (tester) async {
     const colours = PickerQuestion(
       question: 'Which colours?',
@@ -412,6 +405,9 @@ void main() {
     expect(sent, [
       ['Red, Blue, Teal'],
     ]);
+    expect(find.byKey(const ValueKey('picker-card')), findsNothing);
+    waiting.complete(null);
+    await tester.pump();
     Finder marked(Finder row, String mark) =>
         find.descendant(of: row, matching: find.text(mark));
     expect(marked(option(0, 0), '☑'), findsOneWidget);
@@ -422,33 +418,35 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Teal'), findsOneWidget);
-    waiting.complete(true);
-    await tester.pump();
   });
 
-  testWidgets('sent, own words that read as an option light only the own '
-      'answer', (tester) async {
-    final waiting = Completer<bool?>();
-    final sent = await show(tester, [colour], answered: waiting.future);
-    final field = find.byKey(const ValueKey('picker-own-0'));
-    await tester.tap(field);
-    await tester.enterText(field, 'Red');
-    await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pump();
-    expect(sent, [
-      ['Red'],
-    ]);
-    Finder marked(Finder row, String mark) =>
-        find.descendant(of: row, matching: find.text(mark));
-    expect(marked(option(0, 0), '○'), findsOneWidget, reason: 'not picked');
-    expect(
-      marked(find.byKey(const ValueKey('picker-own-row-0')), '●'),
-      findsOneWidget,
-    );
-    waiting.complete(true);
-    await tester.pump();
-  });
+  testWidgets(
+    'undelivered, own words that read as an option light only the own '
+    'answer',
+    (tester) async {
+      final waiting = Completer<bool?>();
+      final sent = await show(tester, [colour], answered: waiting.future);
+      final field = find.byKey(const ValueKey('picker-own-0'));
+      await tester.tap(field);
+      await tester.enterText(field, 'Red');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(sent, [
+        ['Red'],
+      ]);
+      expect(find.byKey(const ValueKey('picker-card')), findsNothing);
+      waiting.complete(null);
+      await tester.pump();
+      Finder marked(Finder row, String mark) =>
+          find.descendant(of: row, matching: find.text(mark));
+      expect(marked(option(0, 0), '○'), findsOneWidget, reason: 'not picked');
+      expect(
+        marked(find.byKey(const ValueKey('picker-own-row-0')), '●'),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('an answer of the owner\'s own, sent by Enter', (tester) async {
     final sent = await show(tester, [colour]);
@@ -1746,29 +1744,62 @@ void main() {
   // время возвращает назад: ... пикер показывает снова» (the owner's task
   // 258).
   group('held a few seconds', () {
-    final held = find.byKey(const ValueKey('picker-held'));
-    double opacity(WidgetTester tester) => tester
-        .widget<Opacity>(
-          find.ancestor(of: option(0, 0), matching: find.byType(Opacity)).first,
-        )
-        .opacity;
+    final card = find.byKey(const ValueKey('picker-card'));
     tearDown(heldSends.forget);
 
-    testWidgets('a click answers it at its time, the card quiet with Esc to '
-        'take it back meanwhile', (tester) async {
-      final sent = await show(tester, [colour], heldFor: 'row');
+    testWidgets('a click hides the card, through delivery and the reply', (
+      tester,
+    ) async {
+      final reply = Completer<bool?>();
+      final sent = await show(
+        tester,
+        [colour],
+        heldFor: 'row',
+        answered: reply.future,
+      );
       await tester.tap(option(0, 2));
       await tester.pump();
       expect(sent, isEmpty);
-      expect(held, findsOneWidget);
-      expect(tester.widget<Text>(held).data, 'Esc — вернуть');
-      expect(opacity(tester), 0.5);
+      expect(card, findsNothing);
+      final held = heldSends.of('row').single;
+      expect(held.questions, [colour]);
+      expect(held.answers, ['Blue']);
       await tester.pump(heldSendDelay);
       expect(sent, [
         ['Blue'],
       ]);
-      expect(held, findsNothing);
-      expect(opacity(tester), 0.5, reason: 'quiet till the helper says');
+      expect(card, findsNothing);
+      reply.complete(true);
+      await tester.pump();
+      expect(card, findsNothing);
+    });
+
+    testWidgets('at once hides the card in flight without a page entry', (
+      tester,
+    ) async {
+      heldSends.delay = Duration.zero;
+      addTearDown(() => heldSends.delay = heldSendDelay);
+      final reply = Completer<bool?>();
+      final sent = await show(
+        tester,
+        [colour],
+        heldFor: 'row',
+        answered: reply.future,
+      );
+      await tester.tap(option(0, 1));
+      await tester.pump();
+      expect(card, findsNothing);
+      expect(sent, [
+        ['Green'],
+      ]);
+      expect(heldSends.of('row'), isEmpty);
+      expect(heldSends.sentPickers('row'), isEmpty);
+      reply.complete(null);
+      await tester.pump();
+      expect(
+        find.descendant(of: option(0, 1), matching: find.text('●')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('taken back, the card is as it was, its mark and the keys '
@@ -1789,10 +1820,12 @@ void main() {
       expect(drafts.of('s1', ['Which colour?'])?.picked, [
         {'Green'},
       ], reason: 'what was marked as it went');
-      expect(heldSends.undoLast('row'), isTrue);
+      expect(heldSends.undoAll('row'), isTrue);
       await tester.pump();
-      expect(held, findsNothing);
-      expect(opacity(tester), 1);
+      expect(
+        find.descendant(of: option(0, 1), matching: find.text('●')),
+        findsOneWidget,
+      );
       expect(PickerCard.holdsKeys(), isTrue);
       await tester.pump(const Duration(seconds: 10));
       expect(sent, isEmpty);
@@ -1804,7 +1837,7 @@ void main() {
       ]);
     });
 
-    testWidgets('a card built again while they are held stands quiet, and '
+    testWidgets('a card built again while they are held stays hidden, and '
         'hears them taken back', (tester) async {
       final sent = await show(tester, [colour], heldFor: 'row');
       await tester.tap(option(0, 0));
@@ -1812,16 +1845,17 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await show(tester, [colour], heldFor: 'row');
       await tester.pump();
-      expect(held, findsOneWidget);
-      expect(opacity(tester), 0.5);
-      heldSends.undoLast('row');
+      expect(card, findsNothing);
+      heldSends.undoAll('row');
       await tester.pump();
-      expect(opacity(tester), 1);
-      expect(held, findsNothing);
+      expect(
+        find.descendant(of: option(0, 0), matching: find.text('●')),
+        findsOneWidget,
+      );
       expect(sent, isEmpty);
     });
 
-    testWidgets('a card built again after they went waits quiet for the '
+    testWidgets('a card built again after they went stays hidden for the '
         "helper's word, and goes at its refusal", (tester) async {
       final word = Completer<bool?>();
       await show(tester, [colour], heldFor: 'row', answered: word.future);
@@ -1831,8 +1865,7 @@ void main() {
       await tester.pump(heldSendDelay);
       await show(tester, [colour], heldFor: 'row');
       await tester.pump();
-      expect(held, findsNothing, reason: 'gone, no more to take back');
-      expect(opacity(tester), 0.5);
+      expect(card, findsNothing);
       word.complete(false);
       await tester.pump();
       await tester.pump();
@@ -1858,7 +1891,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'мой ответ');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
-      expect(held, findsOneWidget);
+      expect(card, findsNothing);
       await tester.pumpWidget(const SizedBox());
       await tester.pump(heldSendDelay);
       expect(sent, [
@@ -1920,7 +1953,7 @@ void main() {
       await tester.tap(option(0, 0));
       await tester.pump();
       expect(keys.decline(), isFalse, reason: 'quiet, it takes no Esc');
-      heldSends.undoLast('row');
+      heldSends.undoAll('row');
       await tester.pump();
       expect(keys.decline(), isTrue);
       expect(declined, 1);

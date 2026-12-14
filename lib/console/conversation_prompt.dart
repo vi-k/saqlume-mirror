@@ -255,7 +255,6 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     conversationPromptDrafts.listen(_draftKey, _heard);
     if (!widget.holds) chosenWays.offer(widget.session.id, _take);
     widget.chosen?.addListener(_pageChose);
-    heldSends.addListener(_heldChanged);
     _refused = _refusalAway();
   }
 
@@ -268,16 +267,6 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     _refusedAway.remove(_draftKey);
     return words;
   }
-
-  /// What the window holds of the session shown changed: the upper rule
-  /// says «Esc — вернуть» while anything is held.
-  void _heldChanged() {
-    final holds = heldSends.holds(widget.session.id);
-    if (holds != _holds && mounted) setState(() => _holds = holds);
-  }
-
-  /// Whether anything of the session shown is held ([heldSends]).
-  late var _holds = heldSends.holds(widget.session.id);
 
   /// The draft of the key shown changed, put by another: a prompt come
   /// back to a field gone, or written in a second row of the conversation.
@@ -330,7 +319,6 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     _forgetRefusals();
     _put(_took(_draftFor(widget.session)));
     _refused = _refusalAway();
-    _holds = heldSends.holds(id);
   }
 
   /// What is said of pictures not taken goes.
@@ -347,7 +335,6 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     conversationPromptDrafts.unlisten(_draftKey, _heard);
     widget.chosen?.removeListener(_pageChose);
     chosenWays.withdraw(widget.session.id, _take);
-    heldSends.removeListener(_heldChanged);
     _text.dispose();
     super.dispose();
   }
@@ -588,7 +575,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
 
   /// What is written, and the pictures before it, to the session's
   /// console, held [heldSendDelay] first: the field empties at once, Esc
-  /// in the Conversation meanwhile puts it back ([HeldSends.undoLast]),
+  /// in the Conversation meanwhile puts it back ([HeldSends.undoAll]),
   /// and it goes at its time to the console shown now, bound to it
   /// ([ChosenWays.bindPrompt]) — after a change of session too (task 258).
   /// Left in the field where no console takes it, and back in it where the
@@ -710,8 +697,6 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final prompt = PromptFrame(
       key: const ValueKey('conversation-prompt'),
       grid: grid,
-      label: _holds ? words.conversationHeldSend : null,
-      labelStyle: quiet,
       rule: line,
       // In the colour of the ways to go on the page offers.
       sign: '❯',

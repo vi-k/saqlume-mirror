@@ -190,14 +190,84 @@ extension LiveHelperDaemon {
     /// `event`), `[event 3-1] Saqlume: …`.
     nonisolated static let windowsEventMark = #"^\[event [0-9]+-[0-9]+\] "# + windowsMark
 
-    /// The agent's last message of a turn, from its `Stop` hook: kept beside
-    /// the owner's, and on disk with it. The owner's word of 2026-11-09,
-    /// «возьми последнее сообщение. выведи в сводку».
-    func noteAgentsAnswer(_ answer: String, vendor: AgentVendor, sessionID: String) async {
+    /// The agent's answer of a turn, from its `Stop` hook: kept beside the
+    /// owner's, and on disk with it. The owner's word of 2026-11-09,
+    /// «возьми последнее сообщение. выведи в сводку». The answer is the
+    /// whole text of the turn, [texts] written before its calls and the
+    /// last, [answer], as History shows it, its short lines between calls
+    /// left out: «давай показывать весь текст хода» (task 340). A turn the
+    /// guard sent back goes on, and its next `Stop` gives the whole turn's
+    /// answer in the place of this one: «ответов: N» counts turns.
+    func noteAgentsAnswer(
+        _ answer: String, texts: [String] = [], stoppedAt: Date? = nil, vendor: AgentVendor, sessionID: String
+    ) async {
+        let key = "\(vendor.rawValue):\(sessionID)"
+        let before = turnAnswers[key]
+        let sentBack = before?.sentBack == true
+        let whole = ((sentBack ? [before?.text].compactMap { $0 } : []) + texts + [answer])
+            .joined(separator: "\n\n")
         let summary = sessionSummaries.setAnswer(
-            vendor: vendor, sessionID: sessionID, answer: answer, at: dependencies.clock()
+            vendor: vendor, sessionID: sessionID, answer: whole, at: dependencies.clock(), replacingLast: sentBack
+        )
+        if turnAnswers.count >= Self.turnAnswersKept, before == nil { turnAnswers = [:] }
+        turnAnswers[key] = TurnAnswer(
+            stopAt: stoppedAt, text: whole,
+            sentBack: stoppedAt.flatMap { stop in before?.sentBackAt.map { Self.pairs($0, stop) } } ?? false
         )
         await show(summary, of: .session(vendor: vendor, sessionID: sessionID))
+    }
+
+    /// The guard sent back the turn its `Stop` stamped [stoppedAt] ended:
+    /// the bridge says so beside the `Stop`, and either may come first
+    /// (`HookEvent.stopSentBack`).
+    func noteSentBack(stoppedAt: Date, vendor: AgentVendor, sessionID: String) {
+        let key = "\(vendor.rawValue):\(sessionID)"
+        var answer = turnAnswers[key] ?? TurnAnswer()
+        if let stopAt = answer.stopAt, Self.pairs(stopAt, stoppedAt) {
+            answer.sentBack = true
+        } else {
+            answer.sentBackAt = stoppedAt
+        }
+        if turnAnswers.count >= Self.turnAnswersKept, turnAnswers[key] == nil { turnAnswers = [:] }
+        turnAnswers[key] = answer
+    }
+
+    /// A new turn of the session began, or one ended with no answer: what
+    /// the turn before answered is not the next one's.
+    func forgetTurnAnswer(vendor: AgentVendor, sessionID: String) {
+        turnAnswers.removeValue(forKey: "\(vendor.rawValue):\(sessionID)")
+    }
+
+    /// The last answer of a session's turn as the summary keeps it, and
+    /// whether the guard sent that turn back.
+    struct TurnAnswer {
+        /// The stamp of the `Stop` that gave it.
+        var stopAt: Date?
+        var text: String?
+        /// The guard sent the turn back: the next `Stop` is the same turn's.
+        var sentBack = false
+        /// The stamp of the `Stop` the guard said it sent back before that
+        /// `Stop` came.
+        var sentBackAt: Date?
+    }
+
+    /// Where the turn of [event]'s session stands, for the texts read at it
+    /// (`TurnMoment`).
+    nonisolated static func turnMoment(of event: HookEvent) -> TurnMoment {
+        switch event.event {
+        case "Stop", "UserPromptSubmit": .answered
+        case "Interrupt", "StopFailure": .cut
+        default: .going
+        }
+    }
+
+    /// How many sessions' last answers are kept before all are let go.
+    nonisolated static let turnAnswersKept = 512
+
+    /// Whether the guard's word and a `Stop` stamped [a] and [b] are one pair
+    /// (`SessionTracker.sentBackPairing`).
+    nonisolated static func pairs(_ a: Date, _ b: Date) -> Bool {
+        abs(a.timeIntervalSince(b)) <= SessionTracker.sentBackPairing
     }
 
     /// Puts a summary on its session's row at once rather than with the next
@@ -233,12 +303,37 @@ extension LiveHelperDaemon {
     /// owner, 2026-11-27). On the actor with nothing awaited between the
     /// reading and the writing, so that a hook's event and a cycle reading
     /// the same file never put a command after what came later.
-    func takeOwnerCommands(vendor: AgentVendor, sessionID: String) {
-        let floor = sessionConversations.lastSaid(vendor: vendor, sessionID: sessionID)
-        for command in dependencies.ownerCommands.newCommands(vendor: vendor, sessionID: sessionID, after: floor) {
-            sessionConversations.add(
-                .prompt, text: "!" + command.text, vendor: vendor, sessionID: sessionID, at: command.at
-            )
+    ///
+    /// The texts the agent wrote before the calls of its turn come the same
+    /// way, in the file's order with the commands and at the moments the
+    /// file gives: «давай показывать весь текст хода» (the owner's task
+    /// 340). A short line between calls is an `aside`, the rest `interim`
+    /// (`SessionSummary.isAside`); the last text of a turn [turn] cut short
+    /// is its answer. A text the book already has from before a restart of
+    /// the helper is not said again.
+    func takeOwnerCommands(vendor: AgentVendor, sessionID: String, turn: TurnMoment = .going) {
+        let floor = sessionConversations.lastSaid(
+            vendor: vendor, sessionID: sessionID, of: [.prompt, .answer, .interim, .aside]
+        )
+        let read = dependencies.ownerCommands.newSaid(vendor: vendor, sessionID: sessionID, after: floor, turn: turn)
+        for said in read {
+            let kind: ConversationEntryKind
+            let text: String
+            switch said.kind {
+            case .command:
+                kind = .prompt
+                text = "!" + said.text
+            case .between:
+                kind = SessionSummary.isAside(said.text) ? .aside : .interim
+                text = said.text
+            case .unanswered:
+                kind = .answer
+                text = said.text
+            }
+            guard said.kind == .command || !sessionConversations.hasSaid(
+                text, kind: kind, inTheSecondOf: said.at, vendor: vendor, sessionID: sessionID
+            ) else { continue }
+            sessionConversations.add(kind, text: text, vendor: vendor, sessionID: sessionID, at: said.at)
         }
     }
 

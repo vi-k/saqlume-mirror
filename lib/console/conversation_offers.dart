@@ -76,10 +76,12 @@ abstract interface class SessionOffers implements Listenable {
 
 /// A decision on an offer held a few seconds ([heldSends]) or on its way,
 /// by the row and the offer ([_offerSends]): a block built again meanwhile
-/// — its session shown again — stands as the one that pressed it, quiet,
-/// and hears the refusal (task 258).
+/// hides the same tab and hears a refusal (task 330).
 final class _OfferSend {
-  _OfferSend(this.lit);
+  _OfferSend(this.lit, this.stage);
+
+  /// Acceptances of successive stages share a key.
+  final String? stage;
 
   /// The press the keys lit as it went: lit again, taken back.
   final int? lit;
@@ -337,17 +339,17 @@ int offerTextLines(String? text, int columns) {
 /// the item's card, quiet under the line that names the question they wait
 /// for while one holds them.
 ///
-/// A press decides as the feed's does ([SessionOffers.decide]), the offer's
-/// presses quiet till it went; then its tab goes with the list that says it
-/// decided, and the one that stood right of it is shown, or the one left
-/// of the last. A refusal stays in red under the presses. The last decided,
+/// A press decides as the feed's does ([SessionOffers.decide]). In a
+/// Conversation its tab goes at once, showing the neighbour to the right,
+/// or to the left of the last. A refusal brings the tab back with the
+/// tracker's words in red under the presses. The last decided,
 /// the whole block goes, and is folded when the next comes («Н-А»).
 ///
 /// The keys come to it with a press in it ([focusNode]): ←/→ and Tab over
 /// the tabs, ↓/↑ over the presses, ↓ past a question's last answer into its
 /// field and ↑ out of it, Enter or Space presses the one lit,
-/// Escape folds them, open, and gives the keys back ([onKeysBack]), as a
-/// press on their line that folds them does, Command-C copies what the text has chosen. Nothing hints at them: «убери их» (the owner, 2026-12-10).
+/// Escape takes all held sends back first, then folds the block and
+/// gives the keys back ([onKeysBack]). Command-C copies the selection.
 class ConversationOffers extends StatefulWidget {
   const ConversationOffers({
     super.key,
@@ -360,7 +362,15 @@ class ConversationOffers extends StatefulWidget {
     this.focusNode,
     this.onKeysBack,
     this.heldFor,
+    this.ruled = false,
   });
+
+  /// Whether they draw their own upper rule, in the colour of the lower:
+  /// neither the prompt nor the picker's card stands over them, the card
+  /// gone with its answers sent: «у предложения пропадает верхняя линия
+  /// (общая с промптом). рисуй её в этот момент тем же цветом, что нижнюю»
+  /// (the owner, task 330's trial).
+  final bool ruled;
 
   final SessionOffers offers;
 
@@ -486,11 +496,11 @@ class _ConversationOffersState extends State<ConversationOffers> {
     widget.offers.addListener(_changed);
     _focus.addListener(_keysMoved);
     _typing.addListener(_keysMoved);
-    _was = widget.offers.offers;
+    _answeredSends();
+    _was = _visible;
     _forgetDone(building: true);
     _offerSendsTold.addListener(_sendsChanged);
     _hearBacks();
-    _answeredSends();
   }
 
   /// Hears the decisions of [ConversationOffers.heldFor] taken back.
@@ -500,6 +510,12 @@ class _ConversationOffersState extends State<ConversationOffers> {
     }
     if (widget.heldFor case final row?) _offerBacks[row] = _takenBack;
   }
+
+  /// A hidden tab is gone for navigation, counting and layout alike.
+  List<SessionOffer> get _visible => [
+    for (final offer in widget.offers.offers)
+      if (_sendOf(offer.key) == null) offer,
+  ];
 
   /// A decision held or on its way of this block's row on [key]: held
   /// still only while the book holds it, one it forgot is no more.
@@ -524,14 +540,20 @@ class _ConversationOffersState extends State<ConversationOffers> {
         if (key.$1 == row && value.answered) (key, value),
     ];
     for (final ((_, offer), send) in answered) {
+      final present = widget.offers.offers.any(
+        (each) => each.key == offer && each.actions?.stage == send.stage,
+      );
+      // A successful reply may precede the list that removes the offer.
+      if (present && send.refused == null) continue;
+      if (!present && !widget.offers.known) continue;
       _offerSends.remove((row, offer));
-      if (send.refused case final refused?) _refused[offer] = refused;
+      if (present && send.refused != null) _refused[offer] = send.refused!;
     }
   }
 
   void _sendsChanged() {
     if (!mounted) return;
-    setState(_answeredSends);
+    _changed();
   }
 
   /// The decision on [key] taken back by Esc in the Conversation: the
@@ -539,7 +561,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
   /// до нажатия» (the design of task 258).
   void _takenBack(SessionOfferKey key, int? lit) {
     if (!mounted) return;
-    final offers = widget.offers.offers;
+    final offers = _visible;
     if (!offers.any((offer) => offer.key == key)) return;
     _tell(OffersPlace(open: true, shown: key));
     setState(() => _lit = lit);
@@ -592,7 +614,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
   void _keysMoved() {
     if (!mounted) return;
     if (!_focus.hasFocus || _typing.hasFocus) _lit = null;
-    final offers = widget.offers.offers;
+    final offers = _visible;
     if (_typing.hasFocus && offers.isNotEmpty) {
       _typingFor = offers[_shownIn(offers)].key;
       _adopt();
@@ -607,7 +629,8 @@ class _ConversationOffersState extends State<ConversationOffers> {
   /// session's, whose tabs the ones before say nothing of.
   void _changed({bool building = false, bool anew = false}) {
     if (!mounted) return;
-    final offers = widget.offers.offers;
+    _answeredSends();
+    final offers = _visible;
     final keys = [for (final offer in offers) offer.key];
     final was = anew ? offers : _was;
     _was = offers;
@@ -620,6 +643,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     final place = _place;
     if (keys.isEmpty) {
       _lit = null;
+      if (was.isNotEmpty && _focus.hasFocus) _keysBack();
       _forgetDone(building: building);
     } else if (_back(offers) case final back?) {
       // The one chosen is back: shown again, where it stands now (task
@@ -778,7 +802,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
   /// gone comes back (task 283).
   void _adopt() {
     final place = _place;
-    final offers = widget.offers.offers;
+    final offers = _visible;
     if (place.chosen == null || offers.isEmpty) return;
     _tell(OffersPlace(open: place.open, shown: offers[_shownIn(offers)].key));
   }
@@ -800,7 +824,11 @@ class _ConversationOffersState extends State<ConversationOffers> {
   // The offers read as it is pressed: held, it goes from a block gone.
   Future<void> _decide(SessionOffer offer, TrackerOfferDecision decision) {
     final offers = widget.offers;
-    return _send(offer, () => offers.decide(offer, decision));
+    final label = trackerOfferPressWords(
+      AppLocalizations.of(context)!,
+      decision,
+    );
+    return _send(offer, label, () => offers.decide(offer, decision));
   }
 
   /// [press] under the edit [offer] is: its decision sent, or the task's
@@ -812,19 +840,39 @@ class _ConversationOffersState extends State<ConversationOffers> {
       return;
     }
     final offers = widget.offers;
-    unawaited(_send(offer, () => offers.decideEdit(offer, decision)));
+    final label = trackerEditPressWords(AppLocalizations.of(context)!, press);
+    unawaited(_send(offer, label, () => offers.decideEdit(offer, decision)));
   }
 
   Future<void> _answer(SessionOffer offer, int? option, String said) async {
     final offers = widget.offers;
-    await _send(offer, () => offers.answer(offer, option, said));
+    await _send(offer, said, () => offers.answer(offer, option, said));
     // The field goes with its question: the keys stay in the list.
     if (mounted &&
         _typing.hasFocus &&
         _typingFor == offer.key &&
+        _visible.isNotEmpty &&
         !_refused.containsKey(offer.key)) {
       _focus.requestFocus();
     }
+  }
+
+  /// The tracker still counts questions with answers on their way.
+  /// Only an unanswered tab can be opened from the acceptance.
+  SessionOffer? _answerFirst(SessionOffer offer) {
+    final asked = offer.actions?.asked;
+    if (asked == null || asked.isEmpty) return null;
+    final visible = _visible;
+    for (final number in asked) {
+      for (final other in visible) {
+        if (other.project == offer.project &&
+            other.item == offer.item &&
+            other.offer == number) {
+          return other;
+        }
+      }
+    }
+    return null;
   }
 
   void _accept(SessionOffer offer, TrackerAcceptance press) {
@@ -832,22 +880,19 @@ class _ConversationOffersState extends State<ConversationOffers> {
     if (actions == null) return;
     switch (press) {
       case TrackerAcceptance.answerFirst:
-        final asked = actions.asked.firstOrNull;
-        for (final other in widget.offers.offers) {
-          if (other.project == offer.project &&
-              other.item == offer.item &&
-              other.offer == asked) {
-            _show(other);
-            return;
-          }
-        }
+        if (_answerFirst(offer) case final question?) _show(question);
       case TrackerAcceptance.accept || TrackerAcceptance.acceptSkip:
         final change = press == TrackerAcceptance.accept
             ? actions.accepted
             : actions.acceptedSkipping;
         if (change == null) return;
         final offers = widget.offers;
-        unawaited(_send(offer, () => offers.accept(offer, change)));
+        final words = AppLocalizations.of(context)!;
+        final label =
+            press == TrackerAcceptance.acceptSkip && actions.skip != null
+            ? words.trackerStageAcceptSkip(actions.nameOf(actions.skip!))
+            : words.trackerStageAccept;
+        unawaited(_send(offer, label, () => offers.accept(offer, change)));
     }
   }
 
@@ -869,7 +914,10 @@ class _ConversationOffersState extends State<ConversationOffers> {
         offer.actions ?? TrackerStageActions.none,
         1 << 20,
       ).presses)
-        if (press.enabled) () => _accept(offer, press.kind),
+        if (press.enabled &&
+            (press.kind != TrackerAcceptance.answerFirst ||
+                _answerFirst(offer) != null))
+          () => _accept(offer, press.kind),
     ],
     SessionOfferKind.edit => [
       for (final press in _editPresses(
@@ -883,13 +931,23 @@ class _ConversationOffersState extends State<ConversationOffers> {
 
   Future<void> _send(
     SessionOffer offer,
+    String label,
     Future<String?> Function() send,
   ) async {
     final key = offer.key;
     if (_sendOf(key) != null) return;
     if (widget.heldFor case final row?) {
       if (_deciding.contains(key)) return;
-      _hold(row, key, send);
+      final title = switch (offer.actions) {
+        final actions? when actions.stage != null => actions.nameOf(
+          actions.stage!,
+        ),
+        _ => offerTitle(AppLocalizations.of(context)!, offer),
+      };
+      final said = offer.kind == SessionOfferKind.question
+          ? '? $title → $label'
+          : '✓ $label · #${offer.item} «$title»';
+      _hold(row, offer, said, send);
       return;
     }
     if (!_deciding.add(key)) return;
@@ -903,23 +961,32 @@ class _ConversationOffersState extends State<ConversationOffers> {
     });
   }
 
-  /// The decision on [key] held a few seconds before it goes ([heldSends]):
-  /// the presses of its tab quiet, «Esc — вернуть» where a refusal would
-  /// stand, the tab and the keys where they are. Gone, a refusal stands in
-  /// red under its tab, in this block or in the one built since; taken
-  /// back, [_takenBack].
-  void _hold(String row, SessionOfferKey key, Future<String?> Function() send) {
-    _adopt();
-    final entry = _offerSends[(row, key)] = _OfferSend(_lit);
-    setState(() => _refused.remove(key));
+  /// The decision leaves the block at once. Its press is lit again on
+  /// return, and the tracker can still put a refusal under its tab.
+  void _hold(
+    String row,
+    SessionOffer offer,
+    String said,
+    Future<String?> Function() send,
+  ) {
+    final key = offer.key;
+    // Remember even a first tab shown only by position, for a refusal.
+    if (_place.shown != key || _place.chosen != null) {
+      _tell(OffersPlace(open: _place.open, shown: key));
+    }
+    final entry = _offerSends[(row, key)] = _OfferSend(
+      _lit,
+      offer.actions?.stage,
+    );
+    _refused.remove(key);
     heldSends.hold(
       row,
       HeldSend(
         kind: HeldKind.offer,
         offer: key,
+        said: said,
         go: () {
           entry.held = false;
-          _offerSendsTold.tell();
           unawaited(
             send().then((refused) {
               entry
@@ -936,11 +1003,16 @@ class _ConversationOffersState extends State<ConversationOffers> {
         },
       ),
     );
+    _offerSendsTold.tell();
   }
 
   /// Open, they fold as a press on their line folds them: «пусть Esc
-  /// сворачивает предложения» (the owner, 2026-12-10).
+  /// сворачивает предложения» (the owner, 2026-12-10). But a send the
+  /// window still holds for this session comes back first: «первый Esc
+  /// отменяет отправку, а не закрывает блок» (the owner, 2026-12-14,
+  /// task 317); a decision comes back on its tab ([_takenBack]).
   void _escape() {
+    if (widget.heldFor case final row? when heldSends.undoAll(row)) return;
     if (_open) _tell(const OffersPlace());
     setState(() => _lit = null);
     _keysBack();
@@ -951,7 +1023,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
-    final offers = widget.offers.offers;
+    final offers = _visible;
     final open = _open && offers.isNotEmpty;
     final at = _shownIn(offers);
     void go(int to) {
@@ -1003,7 +1075,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
 
   @override
   Widget build(BuildContext context) {
-    final offers = widget.offers.offers;
+    final offers = _visible;
     if (offers.isEmpty) return const SizedBox.shrink();
     final words = AppLocalizations.of(context)!;
     final ink = _OffersInk.of(
@@ -1063,6 +1135,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (widget.ruled) PromptRule(grid: grid, colour: ink.teal),
                 if (open) _tab(context, words, ink, offers, box),
                 line,
                 PromptRule(grid: grid, colour: ink.teal),
@@ -1089,16 +1162,9 @@ class _ConversationOffersState extends State<ConversationOffers> {
     final wide = columns - PromptFrame.lead;
     final textColumns = offerTextColumns(box.maxWidth, cell);
     final room = box.maxHeight.isFinite
-        ? (box.maxHeight / cell.height).floor() - 2
+        // Their line and lower rule, and the upper one when they draw it.
+        ? (box.maxHeight / cell.height).floor() - (widget.ruled ? 3 : 2)
         : 1 << 20;
-    // Under a tab, its refusal, or, its decision held, «Esc — вернуть» in
-    // its place: as high as the tab with it.
-    final said = {
-      ..._refused,
-      for (final each in offers)
-        if (_sendOf(each.key)?.held ?? false)
-          each.key: words.conversationHeldSend,
-    };
     final at = _shownIn(offers);
     final offer = offers[at];
     final lines = math.max(
@@ -1111,15 +1177,13 @@ class _ConversationOffersState extends State<ConversationOffers> {
           columns: columns,
           textColumns: textColumns,
           words: words,
-          refused: said,
+          refused: _refused,
         ),
       ),
     );
     final aside = offerAside(words, offer);
-    final sending = _sendOf(offer.key);
-    final deciding = _deciding.contains(offer.key) || sending != null;
-    final held = sending?.held ?? false;
-    final refused = said[offer.key];
+    final deciding = _deciding.contains(offer.key);
+    final refused = _refused[offer.key];
     final lead = grid.across(PromptFrame.lead);
     Widget plain(List<String> said, TextStyle style, {Key? key}) => Padding(
       key: key,
@@ -1260,10 +1324,8 @@ class _ConversationOffersState extends State<ConversationOffers> {
       if (refused != null)
         plain(
           consoleWrap(refused, wide),
-          held ? ink.quiet : ink.type.copyWith(color: ink.red),
-          key: ValueKey(
-            held ? 'conversation-offer-held' : 'conversation-offer-refused',
-          ),
+          ink.type.copyWith(color: ink.red),
+          key: const ValueKey('conversation-offer-refused'),
         ),
     ];
     final body = text.isEmpty
@@ -1398,6 +1460,10 @@ class _ConversationOffersState extends State<ConversationOffers> {
             ),
         ];
       case SessionOfferKind.acceptance:
+        final first = _answerFirst(offer);
+        bool enabled(TrackerAcceptance kind) =>
+            !deciding &&
+            (kind != TrackerAcceptance.answerFirst || first != null);
         final laid = trackerAcceptancePresses(
           words,
           offer.actions ?? TrackerStageActions.none,
@@ -1417,10 +1483,14 @@ class _ConversationOffersState extends State<ConversationOffers> {
                       ),
                 TrackerActionWord(
                   key: ValueKey('conversation-accept-${press.kind.name}'),
-                  word: press.label,
-                  lit: press.enabled && lit == index,
-                  enabled: press.enabled && !deciding,
-                  onPressed: press.enabled && !deciding
+                  word:
+                      press.kind == TrackerAcceptance.answerFirst &&
+                          first != null
+                      ? words.trackerStageAnswerFirst(first.offer)
+                      : press.label,
+                  lit: press.enabled && enabled(press.kind) && lit == index,
+                  enabled: press.enabled && enabled(press.kind),
+                  onPressed: press.enabled && enabled(press.kind)
                       ? () => _accept(offer, press.kind)
                       : null,
                 ),

@@ -12,6 +12,16 @@ import Foundation
 enum ConversationEntryKind: String, Codable, Equatable, Sendable {
     case prompt
     case answer
+    /// A text of the agent's written before a tool call of its turn, long
+    /// enough to be an answer ([SessionSummary.isAside] false): «давай
+    /// показывать весь текст хода» (the owner's task 340, 2026-12-14). A
+    /// window built before it passes it over, as a helper built before it
+    /// drops it from the book's file.
+    case interim
+    /// A short line of the agent's between its tool calls, «Читаю…»
+    /// ([SessionSummary.isAside]), which History shows quietly: «Тише,
+    /// серым, как отработанные подсказки» (the owner's answer on task 340).
+    case aside
     case question
     case task
     case now
@@ -260,6 +270,38 @@ final class SessionConversationBook: @unchecked Sendable {
     ) -> Date? {
         lock.withLock {
             kept[Self.key(vendor, sessionID)]?.entries.last(where: { kinds.contains($0.kind) })?.at
+        }
+    }
+
+    /// Whether an entry of [kind] saying [text] in the whole second of
+    /// [moment] is among the last of the session's conversation: a text read
+    /// again from the agent's file after the helper restarted is one the book
+    /// keeps in whole seconds alone (its `.iso8601` moments), and is not
+    /// said twice.
+    func hasSaid(
+        _ text: String, kind: ConversationEntryKind, inTheSecondOf moment: Date, vendor: AgentVendor,
+        sessionID: String
+    ) -> Bool {
+        guard let text = SessionSummary.answerText(text) else { return false }
+        let second = floor(moment.timeIntervalSince1970)
+        return lock.withLock {
+            (kept[Self.key(vendor, sessionID)]?.entries.suffix(Self.sameSecondLook) ?? []).contains {
+                $0.kind == kind && $0.text == text && floor($0.at.timeIntervalSince1970) == second
+            }
+        }
+    }
+
+    /// How many of a conversation's last entries a text read again is looked
+    /// for among ([hasSaid]).
+    static let sameSecondLook = 64
+
+    /// The entries of the session's turn so far: those after its last
+    /// prompt or answer.
+    func turnSoFar(vendor: AgentVendor, sessionID: String) -> [ConversationEntry] {
+        lock.withLock {
+            let entries = kept[Self.key(vendor, sessionID)]?.entries ?? []
+            let start = entries.lastIndex(where: { $0.kind == .prompt || $0.kind == .answer }).map { $0 + 1 } ?? 0
+            return Array(entries[start...])
         }
     }
 

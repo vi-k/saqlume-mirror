@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 28
+    static let version = 29
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -350,9 +350,10 @@ first, and the offer carries the judge's verdict and recommendation.
 Sum up for the owner: what was done, what was not and why, what is left for
 later. Post it into the epic's feed, hand the epic over with set_task review
 and wait for the owner's verdict as a live session: their Accept on the epic
-or the phrase the answer's accept_word names; give them both. Until the epic
-is closed, do not end, clear or leave the session, do not offer the owner
-/end or /clear and do not say the session may be closed. Once they accept,
+or the phrase the answer's accept_word names; give them both. Your work as
+its lead ends with the epic's close, not before: until then do not end, clear
+or leave the session, do not offer the owner a command or skill that does and
+do not say the session may be closed. Once they accept,
 clean up after yourself and after its tasks (your work's notes, worktrees,
 branches, temporary files), post what came of it into the epic's feed and
 close the epic with set_task done.
@@ -717,9 +718,10 @@ take_task. Сначала прочти комментарий владельца
 Подведи итог для владельца: что сделано, что нет и почему, что осталось
 на потом. Напиши его в ленту эпика, сдай эпик через set_task review и жди
 вердикта владельца живой сессией: его «Принять» на эпике или фразу
-из accept_word ответа — назови ему и то и другое. Пока эпик не закрыт,
-не завершай, не очищай сессию и не выходи из неё, не предлагай владельцу
-/end и /clear и не говори, что сессию можно закрыть. Принял — убери за собой
+из accept_word ответа — назови ему и то и другое. Работа ведущей кончается
+закрытием эпика, не раньше: до него не завершай, не очищай сессию и не выходи
+из неё, не предлагай владельцу команд и скиллов, которые это делают, и
+не говори, что сессию можно закрыть. Принял — убери за собой
 и за его задачами (записи своей работы, worktree, ветки, временные файлы),
 напиши в ленту эпика, чем кончилось, и закрой эпик через set_task done.
 

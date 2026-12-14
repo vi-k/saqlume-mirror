@@ -182,7 +182,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// The page's own render object, under all it shows: a press on it
   /// leaves History's own prompt its keys ([_onPage]).
   final _pageArea = GlobalKey(debugLabel: 'history-page');
-  final _childArea = FocusNode(canRequestFocus: false, skipTraversal: true);
+  final _childArea = FocusNode(debugLabel: 'history-area', skipTraversal: true);
 
   /// The keys of History's own prompt over the whole agent
   /// ([ConversationPrompt]).
@@ -204,7 +204,13 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
 
   /// Gives the keys to the picker's card on the page, where the prompt
   /// stands hidden under it ([_picking]).
-  late final _pickerKeys = PickerKeys(onRefused: _pickerRefused);
+  late final _pickerKeys = PickerKeys(
+    onRefused: _pickerRefused,
+    canResume: () => _childArea.hasPrimaryFocus,
+    onSent: () {
+      if (widget.place.full) _childArea.requestFocus();
+    },
+  );
 
   /// The picker whose card is gone, its answers refused, while the
   /// snapshot still says it waits: the prompt is back over it.
@@ -212,7 +218,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
 
   void _pickerRefused(String picker) {
     if (!mounted) return;
-    final hadKeys = PickerCard.holdsKeys();
+    final hadKeys = PickerCard.holdsKeys() || _childArea.hasPrimaryFocus;
     setState(() => _refusedPicker = picker);
     if (!hadKeys) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -410,8 +416,8 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     } else if (full &&
         wasPicking &&
         !picking &&
-        _drawerArea.hasFocus &&
-        PickerCard.holdsKeys()) {
+        (_childArea.hasPrimaryFocus ||
+            _drawerArea.hasFocus && PickerCard.holdsKeys())) {
       // Gone, the card gives the keys back to the prompt come back.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.place.full) _keysToPrompt();
@@ -453,7 +459,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         // Escape come up from what holds the keys here, the prompt or the
         // picker's card, closes a menu open over the page first: the page
         // takes none (the fourth review of task 86, finding 1). With none
-        // open, it takes back the last the window holds of what was sent
+        // open, it takes back everything the window holds that was sent
         // from the Conversation (the owner's task 258); with none held, from
         // the card it takes the picker's question back from the session
         // (the owner's task 209); else the key goes on its way.
@@ -532,23 +538,27 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     final onPlace = widget.onOffersPlace;
     if (offers == null || onPlace == null) return null;
     final picker = widget.session?.picker?.id;
-    return ConversationOffers(
-      key: _offersArea,
-      offers: offers,
-      heldFor: widget.session?.id,
-      links: widget.links,
-      place: widget.offersPlace,
-      onPlace: onPlace,
-      folded: _picking(widget) && _offersUnder != picker,
-      onUnfold: () {
-        setState(() => _offersUnder = picker);
-        final place = widget.offersPlace;
-        if (!place.open) {
-          onPlace(place.opened);
-        }
-      },
-      focusNode: _offersKeys,
-      onKeysBack: _keysToPrompt,
+    return ValueListenableBuilder(
+      valueListenable: PickerCard.hidden,
+      builder: (context, hidden, _) => ConversationOffers(
+        ruled: _picking(widget) && picker != null && hidden == picker,
+        key: _offersArea,
+        offers: offers,
+        heldFor: widget.session?.id,
+        links: widget.links,
+        place: widget.offersPlace,
+        onPlace: onPlace,
+        folded: _picking(widget) && _offersUnder != picker,
+        onUnfold: () {
+          setState(() => _offersUnder = picker);
+          final place = widget.offersPlace;
+          if (!place.open) {
+            onPlace(place.opened);
+          }
+        },
+        focusNode: _offersKeys,
+        onKeysBack: _keysToPrompt,
+      ),
     );
   }
 
@@ -684,7 +694,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     null => false,
   };
 
-  /// Escape in the Conversation shown: the last of its session's sends the
+  /// Escape in the Conversation shown: all of its session's sends the
   /// window holds a few seconds ([heldSends]) taken back, put where it was
   /// sent from. Not on the console's tab: the console has its own Esc, and
   /// a send of a Conversation not shown goes at its time (task 258,
@@ -697,7 +707,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         !widget.place.full) {
       return null;
     }
-    return heldSends.undoLast(session.id) ? KeyEventResult.handled : null;
+    return heldSends.undoAll(session.id) ? KeyEventResult.handled : null;
   }
 
   /// Escape from the picker's card, wherever on it the keys are: the
@@ -719,7 +729,10 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// The keys to History's own prompt, or, hidden under the picker's card,
   /// to the card: true where one took them.
   bool _keysToPrompt() {
-    if (_picking(widget)) return _pickerKeys.take();
+    if (_picking(widget)) {
+      if (!_pickerKeys.take()) _childArea.requestFocus();
+      return true;
+    }
     if (_prompt.context == null) return false;
     if (!_prompt.hasPrimaryFocus) _prompt.requestFocus();
     return true;
