@@ -1,0 +1,365 @@
+import Darwin
+import Foundation
+
+/// The helper's side of the periodic tasks (task 84): the one
+/// `PeriodicDesk`, its tick in the cycle, its pointer kept as the trackers
+/// change and its summary in the snapshot.
+extension LiveHelperDaemon {
+    /// Where `PeriodicPrints` keeps the prints of the commands the owner
+    /// saved, beside the settings.
+    static func periodicPrintsURL(in baseDirectory: URL) -> URL {
+        baseDirectory.appendingPathComponent("periodic-prints.json")
+    }
+
+    /// The logs of the periodic commands, beside the tracker's archive
+    /// cache.
+    static func periodicLogs(baseDirectory: URL) -> String {
+        (trackerSnapshotCache(baseDirectory: baseDirectory) as NSString)
+            .deletingLastPathComponent + "/periodic-runs"
+    }
+
+    /// The desk, made on first use; none after the helper stopped.
+    func periodicDesk() -> PeriodicDesk? {
+        if let made = trackerState.periodic { return made }
+        guard !trackerState.stopped else { return nil }
+        let base = baseDirectory
+        let runner = PeriodicCommandRunner(
+            root: Self.periodicLogs(baseDirectory: base), path: trackerState.terminalPath)
+        let desk = PeriodicDesk(
+            trackers: { [weak self] project in
+                guard let self else { throw LiveHelperDaemonError.stageUnavailable }
+                return try await self.sessionTrackerDesk(project: project)
+            },
+            commands: runner,
+            window: PeriodicWindowPort(
+                isOpen: { [weak self] in await self?.periodicWindowOpen() ?? false },
+                launch: { [weak self] order in await self?.askWindowToLaunch(order) },
+                end: { [weak self] order in await self?.endPeriodicSession(order) }),
+            prints: PeriodicPrints(url: Self.periodicPrintsURL(in: base)),
+            clock: dependencies.clock, monotonic: dependencies.monotonicClock,
+            zone: dependencies.timeZone)
+        trackerState.periodic = desk
+        return desk
+    }
+
+    /// The app runs and takes the helper's calls: a session can be started.
+    func periodicWindowOpen() async -> Bool {
+        await socket?.router.hasAppCallSubscriber ?? false
+    }
+
+    /// Reads every project the helper knows for its periodic tasks, as the
+    /// helper starts: only a scan, no write.
+    func readPeriodicTasks() async {
+        guard let desk = periodicDesk() else { return }
+        await desk.refresh(projects: Set(trackerState.desks.keys).union(trackerState.projects))
+        await notePeriodicSummary()
+    }
+
+    /// The pointer of [project] read anew after its tracker changed.
+    func notePeriodicChange(project: String) async {
+        guard let desk = trackerState.periodic else {
+            // A tracker with a periodic task makes the desk.
+            guard TrackerScan.scan(project: project).items.contains(where: \.isPeriodic) else { return }
+            await periodicDesk()?.refresh(project: project)
+            await notePeriodicSummary()
+            return
+        }
+        await desk.refresh(project: project)
+        await notePeriodicSummary()
+    }
+
+    /// The tick of the periodic tasks, from the cycle.
+    func tickPeriodicTasks() async {
+        guard let desk = trackerState.periodic else { return }
+        let facts = await periodicTickFacts()
+        guard await desk.tick(facts) else { return }
+        await notePeriodicSummary()
+    }
+
+    /// The window and the sessions as the tick reads them.
+    func periodicTickFacts() async -> PeriodicTickFacts {
+        let (sessions, shape) = sessionRegistry.sessionsAndShape()
+        let rows = shared.snapshot()?.agents ?? []
+        let busy = Self.busyHolders(sessions: sessions, shape: shape, rows: rows)
+        let registry = sessionRegistry
+        let unloaded = shared.snapshot()?.unloadedSessions ?? []
+        let failures: [String: String] = Dictionary(
+            sessions.compactMap { session in
+                guard let id = session.agentSessionID, let failure = session.turnFailure else { return nil }
+                return ("\(session.vendor.rawValue) \(id.lowercased())", failure)
+            },
+            uniquingKeysWith: { one, _ in one })
+        return PeriodicTickFacts(windowOpen: await periodicWindowOpen()) { value in
+            guard let holder = Self.trackerHolder(value) else { return (false, false, nil) }
+            let alive = Self.isLive(holder, in: registry, rows: rows)
+                || Self.asleep(holder, among: unloaded, in: registry)
+            let key = value.lowercased()
+            return (alive, busy.contains(key), failures[key])
+        }
+    }
+
+    /// Keeps the desk's summary for the snapshot and publishes it when it
+    /// changed.
+    func notePeriodicSummary() async {
+        guard let desk = trackerState.periodic, let summary = await desk.changedSummary() else { return }
+        trackerState.periodicSummary = summary
+        guard let current = shared.snapshot() else { return }
+        await publish(current)
+    }
+
+    /// `app_call periodic_launch`: the window starts the run's session
+    /// without a dialog. Unanswered, the run waits in `launching` and fails
+    /// `session not started` after its patience; refused, at once: its
+    /// `refused` says why (`folder_not_trusted`, anything else is a session
+    /// that did not start).
+    func askWindowToLaunch(_ order: PeriodicLaunch) async -> PeriodicWhy? {
+        guard let appCalls = socket?.appCalls else { return nil }
+        var arguments: [String: JSONValue] = [
+            "project": .string(order.project), "number": .number(Double(order.number)),
+            "run": .string(order.run), "agent": .string(order.agent), "prompt": .string(order.prompt),
+        ]
+        arguments["login"] = order.login.map(JSONValue.string) ?? .null
+        arguments["model"] = order.model.map(JSONValue.string) ?? .null
+        let answer = try? await appCalls.call("periodic_launch", arguments: arguments, timeout: Self.periodicCallTimeout)
+        return Self.launchRefusal(answer)
+    }
+
+    /// Why the window's answer to `periodic_launch` says it did not start
+    /// the session, or nil.
+    static func launchRefusal(_ answer: [String: JSONValue]?) -> PeriodicWhy? {
+        switch answer?["refused"] {
+        case nil, .null?: nil
+        case .string("folder_not_trusted")?: .folderNotTrusted
+        default: .sessionNotStarted
+        }
+    }
+
+    /// Ends a run's session: the window's `periodic_end` while it is open;
+    /// without it a Claude session's process by SIGTERM, so that it spends no
+    /// limit till morning. A Codex thread waits for the window.
+    func endPeriodicSession(_ order: PeriodicSessionEnd) async {
+        if await periodicWindowOpen(), let appCalls = socket?.appCalls {
+            var arguments: [String: JSONValue] = [
+                "project": .string(order.project), "number": .number(Double(order.number)),
+                "run": .string(order.run), "holder": .string(order.holder), "idle": .bool(order.idle),
+            ]
+            if let process = order.process { arguments["process"] = Self.processObject(process) }
+            if (try? await appCalls.call("periodic_end", arguments: arguments, timeout: Self.periodicCallTimeout)) != nil {
+                return
+            }
+        }
+        guard order.holder.hasPrefix(AgentVendor.claude.rawValue + " "), let process = order.process,
+            ProcessIdentity.current(process.pid) == process
+        else { return }
+        kill(process.pid, SIGTERM)
+    }
+
+    static let periodicCallTimeout: Duration = .seconds(30)
+}
+
+// MARK: - The owner's routes
+
+extension LiveHelperDaemon {
+    /// The owner's Run now, from the window; from any other of the owner's
+    /// processes — `saqlume-run-periodic` in a script or a git hook — a
+    /// trigger, as a session's `run_periodic` is, and only of an open task.
+    func periodicRun(project: String, number: Int, context: RequestContext) async throws -> HelperRouteResponse {
+        let owner = try await passesOwnersLocks(context)
+        let desk = try await trackerDesk(for: project)
+        let key = await desk.index().project
+        guard let item = await desk.index().item(number) else { throw TrackerRefusal.noSuchItem(number) }
+        guard let state = item.periodic else { throw TrackerRefusal.notPeriodic(number) }
+        guard let periodic = periodicDesk() else { throw LiveHelperDaemonError.stageUnavailable }
+        await periodic.refresh(project: key)
+        guard state.run == nil else { throw TrackerRefusal.periodicRunning(number) }
+        guard owner || state.status == .open else { throw TrackerRefusal.periodicNotOpen(number) }
+        guard await periodic.startNow(
+            project: key, number: number, by: owner ? .owner : .trigger, windowOpen: await periodicWindowOpen())
+        else { throw owner ? TrackerRefusal.periodicClosed(number) : TrackerRefusal.periodicNotOpen(number) }
+        await notePeriodicSummary()
+        return HelperRouteResponse(type: "periodic_run", payload: [:])
+    }
+
+    /// The window announced ends of a periodic task.
+    func periodicAnnounced(
+        project: String, number: Int, ids: [String], through: String? = nil, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        let desk = try await trackerDesk(for: project)
+        _ = try await desk.apply(.periodic(number: number, change: .announced(ids, through: through)))
+        return HelperRouteResponse(type: "periodic_announced", payload: [:])
+    }
+
+    /// What an owner's change of a periodic task does beside the tracker:
+    /// saved settings keep their print, and a closed task's run is stopped
+    /// now rather than at the next tick.
+    func notePeriodicOwnersChange(_ change: TrackerChange, desk: TrackerDesk, project: String) async {
+        switch change {
+        case let .addPeriodic(_, _, settings, _, _):
+            guard let number = await desk.lastMade else { return }
+            await periodicDesk()?.saved(project: project, number: number, print: settings.print)
+        case let .periodic(number, .settings(settings)):
+            await periodicDesk()?.saved(project: project, number: number, print: settings.print)
+        case let .periodic(number, .close):
+            await periodicDesk()?.decideNow(project: project, number: number, facts: await periodicTickFacts())
+        default:
+            return
+        }
+        await notePeriodicSummary()
+    }
+}
+
+// MARK: - A session's tools
+
+extension LiveHelperDaemon {
+    /// The rules of a run, told in `take_task`'s answer as a stage's text is
+    /// told on a task.
+    static let periodicRunRules = """
+        This is one run of a periodic task: do what its text asks, once. \
+        End it with finish_run: nothing when there is nothing new, found when the owner should \
+        see something, stopped when the condition the task waits for has come. The report is one \
+        line; the full report goes in details. state is the task's memory for the next run: keep \
+        in it what tells this run's findings from the next one's, so that nothing is told twice. \
+        Add a task (add_task with periodic) only when the text says to, after checking the tasks \
+        its runs added (describe_tracker lists them): never one for a finding already there. \
+        Ask the owner nothing: the owner reads the history.
+        """
+
+    /// Whether [number] is a periodic task of the caller's tracker. A
+    /// caller outside a session or a tracker is not: the task's path
+    /// refuses it as it refuses any.
+    func isPeriodicTask(_ number: Int, context: RequestContext) async throws -> Bool {
+        guard (try? await trackerAgent(context)) != nil, let place = try? await agentTrackerDesk(context) else {
+            return false
+        }
+        return place.index.item(number)?.isPeriodic == true
+    }
+
+    /// `take_task` of a periodic task: the session takes the run the
+    /// helper started for it, waiting in `launching`; nothing else.
+    func takePeriodic(_ number: Int, context: RequestContext) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        guard let item = place.index.item(number), let periodic = item.periodic else {
+            throw TrackerRefusal.noSuchItem(number)
+        }
+        guard let run = periodic.run, periodic.phase == .launching, item.session == nil else {
+            throw TrackerRefusal.periodicNotRunning(number)
+        }
+        _ = try await place.desk.apply(.periodic(
+            number: number, change: .took(run: run, holder: agent.holder, process: agent.process)))
+        await notePeriodicChange(project: place.index.project)
+        return HelperRouteResponse(type: "tracker_taken", payload: [
+            "number": .number(Double(number)), "run": .string(run),
+            "periodic": .bool(true), "stage_text": .string(Self.periodicRunRules),
+        ])
+    }
+
+    /// `finish_run`: the holder of a run ends it.
+    func finishRun(
+        _ number: Int, outcome: PeriodicOutcome, report: String, details: String?, state: Data?, next: Date?,
+        nextReason: String?, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        guard let item = place.index.item(number), let periodic = item.periodic else {
+            throw TrackerRefusal.noSuchItem(number)
+        }
+        guard let run = periodic.run, periodic.phase == .agent,
+            item.session?.lowercased() == agent.holder.lowercased()
+        else { throw TrackerRefusal.periodicNotRunning(number) }
+        guard let desk = periodicDesk() else { throw LiveHelperDaemonError.stageUnavailable }
+        let project = place.index.project
+        var log: String?
+        let runner = PeriodicCommandRunner(
+            root: Self.periodicLogs(baseDirectory: baseDirectory), path: trackerState.terminalPath)
+        let path = runner.log(project: project, number: number, id: run)
+        if let details, !details.isEmpty {
+            Self.appendDetails(details, to: path)
+        }
+        if FileManager.default.fileExists(atPath: path) { log = run }
+        let end = PeriodicEnd(
+            outcome: outcome, report: PeriodicFormat.line(report, limit: PeriodicFormat.reportLimit),
+            session: agent.holder, log: log, next: next,
+            nextReason: nextReason.map { PeriodicFormat.line($0, limit: PeriodicFormat.reasonLimit) },
+            at: dependencies.clock())
+        _ = try await desk.sessionFinished(project: project, number: number, run: run, end: end, state: state)
+        await notePeriodicSummary()
+        return HelperRouteResponse(type: "periodic_finished", payload: [
+            "number": .number(Double(number)), "run": .string(run),
+        ])
+    }
+
+    /// A session's full report after what the run's log already holds (a
+    /// command's output of `command_then_agent`), beneath a line between.
+    static func appendDetails(_ details: String, to path: String) {
+        let manager = FileManager.default
+        try? manager.createDirectory(
+            atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        let before = manager.fileExists(atPath: path)
+        if !before { manager.createFile(atPath: path, contents: nil) }
+        guard let handle = FileHandle(forWritingAtPath: path) else { return }
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        let text = (before ? "\n--- the session's report ---\n" : "") + details + (details.hasSuffix("\n") ? "" : "\n")
+        try? handle.write(contentsOf: Data(text.utf8))
+    }
+
+    /// `run_periodic`: a session triggers a run of an open periodic task.
+    func runPeriodic(_ number: Int, context: RequestContext) async throws -> HelperRouteResponse {
+        _ = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        guard let item = place.index.item(number) else { throw TrackerRefusal.noSuchItem(number) }
+        guard let periodic = item.periodic else { throw TrackerRefusal.notPeriodic(number) }
+        guard periodic.run == nil else { throw TrackerRefusal.periodicRunning(number) }
+        guard periodic.status == .open else { throw TrackerRefusal.periodicNotOpen(number) }
+        guard let desk = periodicDesk() else { throw LiveHelperDaemonError.stageUnavailable }
+        let project = place.index.project
+        await desk.refresh(project: project)
+        guard await desk.startNow(project: project, number: number, by: .trigger, windowOpen: await periodicWindowOpen())
+        else { throw TrackerRefusal.periodicRunning(number) }
+        await notePeriodicSummary()
+        return HelperRouteResponse(type: "periodic_run", payload: ["number": .number(Double(number))])
+    }
+}
+
+// MARK: - A periodic task read by a session
+
+extension LiveHelperDaemon {
+    /// The entries of a periodic task's feed `describe_tracker` gives without
+    /// `feed: true`.
+    static let periodicFeedShown = 10
+    /// The lines of its history it gives.
+    static let periodicRunsShown = 10
+    /// The lines of its history the window's tab shows.
+    static let periodicRunsInTab = 50
+
+    /// What `describe_tracker {task}` adds for a periodic task: its rule and
+    /// runner, its memory, its last runs and the tasks its runs added, open
+    /// and in the archive.
+    static func periodicFields(
+        of item: TrackerItem, in index: TrackerIndex, project: String, runs shown: Int = periodicRunsShown
+    ) -> [String: JSONValue] {
+        guard let periodic = item.periodic else { return [:] }
+        let folder = project + "/" + TrackerScan.folderName + "/" + item.folder
+        var fields: [String: JSONValue] = [:]
+        // Spelled as the wire spells every key.
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        func value<T: Encodable>(_ thing: T) -> JSONValue? {
+            (try? encoder.encode(thing)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+        }
+        fields["periodic"] = value(periodic)
+        let state = FileManager.default.contents(atPath: folder + "/" + PeriodicFormat.stateFile)
+            .flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+        fields["state"] = state ?? .null
+        let history = (try? String(contentsOfFile: folder + "/" + PeriodicFormat.runsFile, encoding: .utf8)) ?? ""
+        let runs = PeriodicFormat.runs(in: history).suffix(shown)
+        fields["runs"] = .array(runs.compactMap(value))
+        let open = index.items.filter { $0.periodicOrigin == item.number }.map { compact($0, in: index) }
+        let archived = (index.archive?.rows ?? []).filter { $0.periodic == item.number }.map(archiveRowObject)
+        fields["added_tasks"] = .array(open + archived)
+        return fields
+    }
+}

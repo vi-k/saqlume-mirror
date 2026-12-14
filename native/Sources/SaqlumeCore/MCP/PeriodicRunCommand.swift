@@ -1,0 +1,69 @@
+import Foundation
+
+/// `saqlume-run-periodic <number>` (task 84): a script's or a git hook's way
+/// to start a run of periodic task `<number>` of the project the current
+/// folder is in — a worktree's is its main checkout's — as a session's
+/// `run_periodic` starts one, `by: trigger`.
+///
+/// It is the MCP server's binary under a link of this name beside it in
+/// `~/Library/Application Support/Saqlume/bin/` (`StableHookManager`), told
+/// apart by the name it was started by. The answer is one line and the exit
+/// code: 0 the run began, 1 the helper refused it, 2 the arguments are not a
+/// number, 3 no helper answered, 4 a run of the task goes on already. Any of
+/// the owner's processes may call it: the helper's socket is open to him
+/// alone.
+public struct PeriodicRunCommand: Sendable {
+    public static let name = "saqlume-run-periodic"
+
+    /// How long the helper's answer is worth waiting for: it starts the run
+    /// before it answers.
+    static let patience: Duration = .seconds(15)
+
+    let arguments: [String]
+
+    /// Nil for a program not started by `name`.
+    public init?(arguments: [String]) {
+        guard let first = arguments.first, (first as NSString).lastPathComponent == Self.name else { return nil }
+        self.arguments = Array(arguments.dropFirst())
+    }
+
+    /// Asks the helper at `socketURL` and says its answer: `say(line, failed)`
+    /// once, to standard error when `failed`. The exit code is returned.
+    public func run(
+        directory: String,
+        socketURL: URL?,
+        say: (String, Bool) -> Void
+    ) -> Int32 {
+        run(directory: directory, say: say) { route, payload in
+            guard let socketURL else { throw HelperLineError.noHelper(path: "~/Library/Application Support") }
+            var line = UnixSocketHelperLine(socketURL: socketURL)
+            line.client = Self.name
+            return try line.askBlocking(route, payload, patience: Self.patience)
+        }
+    }
+
+    func run(
+        directory: String,
+        say: (String, Bool) -> Void,
+        ask: (String, [String: JSONValue]) throws -> JSONValue
+    ) -> Int32 {
+        guard arguments.count == 1, let number = Int(arguments[0].drop { $0 == "#" }), number > 0 else {
+            say("usage: \(Self.name) <number of a periodic task>", true)
+            return 2
+        }
+        do {
+            _ = try ask("periodic_run", ["project": .string(directory), "number": .number(Double(number))])
+            say("\(Self.name): a run of #\(number) began", false)
+            return 0
+        } catch let refusal as HelperRefusal {
+            say("\(Self.name): \(refusal.message) (\(refusal.code))", true)
+            return refusal.code == "tracker_periodic_running" ? 4 : 1
+        } catch let trouble as HelperLineError {
+            say("\(Self.name): Saqlume did not answer: \(trouble.message)", true)
+            return 3
+        } catch {
+            say("\(Self.name): \(error)", true)
+            return 3
+        }
+    }
+}

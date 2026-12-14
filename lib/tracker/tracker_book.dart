@@ -38,7 +38,8 @@ const trackerToldMark = 'Saqlume: ';
 /// them, and for a task its kind, a feature until another is chosen
 /// (task 82), whether it is put off (task 76), the epic it goes into,
 /// none outside epics, its release, none for the next, and the release
-/// it was found in (task 160).
+/// it was found in (task 160); for a periodic task, its settings as typed
+/// (task 84).
 typedef TrackerNewDraft = ({
   String title,
   String body,
@@ -49,6 +50,7 @@ typedef TrackerNewDraft = ({
   int? epic,
   int? release,
   int? foundIn,
+  PeriodicFormText? periodic,
 });
 
 /// The window's access to the task trackers of the projects it watches: what
@@ -528,6 +530,7 @@ final class TrackerBook extends ChangeNotifier {
     Object? epic = _epicOfTab,
     int? release,
     int? foundIn,
+    PeriodicFormText? periodic,
   }) {
     if (_disposed) return;
     final ofTab = trackerNewTabOf(path)?.epic;
@@ -540,7 +543,8 @@ final class TrackerBook extends ChangeNotifier {
         !deferred &&
         into == ofTab &&
         release == null &&
-        foundIn == null) {
+        foundIn == null &&
+        periodic == null) {
       _newDrafts.remove(path);
     } else {
       _newDrafts[path] = (
@@ -553,6 +557,7 @@ final class TrackerBook extends ChangeNotifier {
         epic: into,
         release: release,
         foundIn: foundIn,
+        periodic: periodic,
       );
     }
   }
@@ -570,7 +575,9 @@ final class TrackerBook extends ChangeNotifier {
       draft.title.trim().isNotEmpty ||
           draft.body.trim().isNotEmpty ||
           (draft.folder ?? '').trim().isNotEmpty ||
-          trackerTagsOf(draft.tags).isNotEmpty,
+          trackerTagsOf(draft.tags).isNotEmpty ||
+          (draft.periodic?.rule ?? '').trim().isNotEmpty ||
+          (draft.periodic?.command ?? '').trim().isNotEmpty,
     null => false,
   };
 
@@ -854,7 +861,8 @@ final class TrackerBook extends ChangeNotifier {
     assert(
       change is TrackerAddTask ||
           change is TrackerAddEpic ||
-          change is TrackerNewRelease,
+          change is TrackerNewRelease ||
+          change is TrackerAddPeriodic,
       'only an added item has a number to answer',
     );
     final answer = await _change(project, change, words: words);
@@ -951,6 +959,11 @@ final class TrackerBook extends ChangeNotifier {
   /// The console is asked again as the words go ([_type]): one gone busy
   /// meanwhile is waited for; one now asking the owner, or never taking
   /// them, is told to the window ([TrackerSessions.missed]).
+  /// Starts a run of [project]'s periodic task [number] now (task 84):
+  /// the helper refuses one going or a task not open.
+  Future<void> runPeriodic(String project, int number) =>
+      _controller.periodicRun(_keyOf(project), number);
+
   Future<void> change(
     String project,
     TrackerChange change, {
@@ -1203,7 +1216,9 @@ final class TrackerBook extends ChangeNotifier {
   /// that it may be ended, «да, делай сигнал от сессии, и удаляй после
   /// него».
   void _endIdleLeads() {
-    if (_ending.isEmpty || _disposed) return;
+    if (_disposed) return;
+    _endIdleRuns();
+    if (_ending.isEmpty) return;
     final sessions = this.sessions;
     for (final MapEntry(key: place, value: ending) in [..._ending.entries]) {
       final holder = ending.holder;
@@ -1267,6 +1282,57 @@ final class TrackerBook extends ChangeNotifier {
       if (input.heardAt?.isBefore(ready) ?? false) continue;
       _ending.remove(place);
       input.remove();
+    }
+  }
+
+  /// The sessions of periodic runs that ended «nothing», by holder, with
+  /// their process when the helper knew it: each is ended once its turn is
+  /// over ([_endIdleRuns]). By the session alone: its project need not be
+  /// open in the window, nor its task in a list.
+  final Map<String, TrackerProcess?> _endingRuns = {};
+
+  /// `periodic_end` of the helper (task 84): the session [holder] of a
+  /// periodic run is ended — once its turn is over when [idle], its run
+  /// having ended «nothing», at once, a turn going cut off, when not.
+  /// False when the window cannot end it: no console of the window's, or
+  /// one it cannot end; the helper ends its process then.
+  bool endRunSession(
+    String holder,
+    TrackerProcess? process, {
+    required bool idle,
+  }) {
+    final input = sessions?.consoleOf(holder, process);
+    if (_disposed || input == null || !input.canEnd) return false;
+    if (!idle) {
+      _endingRuns.remove(holder);
+      input.end();
+      return true;
+    }
+    _endingRuns[holder] = process;
+    _endIdleRuns();
+    return true;
+  }
+
+  /// Ends each session of [_endingRuns] whose turn is over, as a lead
+  /// without words is ended ([_endIdleLeads]); forgets one gone, or one
+  /// the window can no longer end.
+  void _endIdleRuns() {
+    if (_endingRuns.isEmpty) return;
+    final sessions = this.sessions;
+    for (final MapEntry(key: holder, value: process) in [
+      ..._endingRuns.entries,
+    ]) {
+      final input = sessions?.consoleOf(holder, process);
+      if (sessions == null ||
+          !sessions.liveOf(holder, process) ||
+          input == null ||
+          !input.canEnd) {
+        _endingRuns.remove(holder);
+        continue;
+      }
+      if (input.atWork) continue;
+      _endingRuns.remove(holder);
+      input.end();
     }
   }
 

@@ -144,6 +144,11 @@ final class WindowController extends ChangeNotifier {
   void setTrackerWaitingOnly(bool only) =>
       _change(_layout.withTrackerWaitingOnly(only));
 
+  /// Whether [project]'s Archive block stands its rows by number rather
+  /// than by the time they closed ([WindowLayout.trackerArchiveByNumber]).
+  void setTrackerArchiveByNumber(String project, bool byNumber) =>
+      _change(_layout.withTrackerArchiveByNumber(project, byNumber));
+
   /// Whether [project]'s Releases block shows the closed releases too
   /// ([WindowLayout.trackerAllReleases]).
   void setTrackerAllReleases(String project, bool all) =>

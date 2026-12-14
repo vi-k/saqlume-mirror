@@ -1775,7 +1775,12 @@ void main() {
 
     shownView.value = TrackerRowsView.archive;
     await tester.pumpAndSettle();
-    expect(find.text('Task 2'), findsNothing);
+    expect(
+      find.text('Task 2'),
+      findsOneWidget,
+      reason: 'in the Archive too, alone (task 136)',
+    );
+    expect(find.text('Storage'), findsNothing, reason: 'its epic is open');
   });
 
   // «сделать возможность сворачивать открытые и отложенные задачи как сейчас
@@ -2201,7 +2206,12 @@ void main() {
     shownView.value = TrackerRowsView.archive;
     await tester.pumpAndSettle();
     expect(find.text('Task 4'), findsNothing, reason: 'the Archive');
-    expect(find.text('Task 3'), findsNothing);
+    expect(
+      find.text('Task 3'),
+      findsOneWidget,
+      reason: 'alone, its epic open (task 136)',
+    );
+    expect(tester.widget<TrackerPill>(_key('tracker-pill-3')).dim, isTrue);
     expect(find.text('Task 5'), findsOneWidget);
     expect(tester.widget<TrackerPill>(_key('tracker-pill-5')).dim, isTrue);
   });
@@ -2434,8 +2444,8 @@ void main() {
         archived: [_archived(3, epic: 1), _archived(4)],
       );
       // The archived task of an epic not closed stands under it in its
-      // block (task 168).
-      expect(find.text('Old 3'), findsNothing, reason: 'the Backlog\'s');
+      // block (task 168), and in the Archive alone (task 136).
+      expect(find.text('Old 3'), findsOneWidget, reason: 'alone');
       expect(find.text('Epic 1'), findsNothing);
       expect(find.text('Task 2'), findsNothing, reason: 'the Backlog\'s');
       expect(find.text('Task 5'), findsNothing);
@@ -2559,7 +2569,11 @@ void main() {
             'a live epic not closed stands in its block with its archived '
             'task (task 168)',
       );
-      expect(find.text('Old 7'), findsNothing);
+      expect(
+        find.text('Old 7'),
+        findsOneWidget,
+        reason: 'its archived task alone (task 136)',
+      );
       expect(
         find.descendant(
           of: _key('tracker-archived-epic-3'),
@@ -4985,6 +4999,65 @@ void main() {
       expect(shown.book.tags(_project, shelf: TrackerShelf.deferred), isEmpty);
       expect(find.text('Task 2'), findsOneWidget);
       expect(find.text('Task 3'), findsNothing, reason: 'narrowed');
+    });
+
+    // A closed task of an epic not closed stands in the Archive too
+    // (task 136): its tag there narrows the Archive, not its epic's block.
+    testWidgets('a tag in the Archive narrows the Archive, whoever holds the '
+        'task besides', (tester) async {
+      rowsView = TrackerRowsView.archive;
+      final shown = await pumpRows(tester, [
+        _item(1, isEpic: true, title: 'Storage'),
+        _item(
+          2,
+          epic: 1,
+          status: 'done',
+          closed: '2026-12-02T10:00:00+05:00',
+          tags: ['ui'],
+        ),
+        _item(3, status: 'done', closed: '2026-12-01T10:00:00+05:00'),
+      ]);
+      expect(find.text('Task 2'), findsOneWidget);
+      await tester.tap(_key('tracker-tag-2-ui'));
+      await tester.pumpAndSettle();
+      expect(shown.book.tags(_project, shelf: TrackerShelf.archive), {'ui'});
+      expect(shown.book.tags(_project), isEmpty, reason: 'not the Backlog\'s');
+      expect(find.text('Task 3'), findsNothing, reason: 'narrowed');
+    });
+
+    // «по номеру: эпик отдельно, его задачи отдельно, ровно по своим
+    // номерам» (the owner, task 136): by number a closed epic's heading is a
+    // row of no section, with no fold.
+    testWidgets('by number the Archive has no sections and nothing folds', (
+      tester,
+    ) async {
+      rowsView = TrackerRowsView.archive;
+      await pumpRows(tester, [
+        _item(
+          1,
+          isEpic: true,
+          title: 'Storage',
+          closed: '2026-12-02T10:00:00+05:00',
+        ),
+        _item(2, epic: 1, status: 'done', closed: '2026-12-01T10:00:00+05:00'),
+      ]);
+      expect(_key('tracker-fold-1-epic'), findsOneWidget);
+      expect(_key('tracker-epic-1-epic'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Storage')).dy,
+        lessThan(tester.getTopLeft(find.text('Task 2')).dy),
+        reason: 'by the time closed, a section',
+      );
+
+      window.setTrackerArchiveByNumber(_project, true);
+      await tester.pumpAndSettle();
+      expect(_key('tracker-fold-1-epic'), findsNothing);
+      expect(_key('tracker-epic-1-epic'), findsNothing, reason: 'no section');
+      expect(
+        tester.getTopLeft(find.text('Task 2')).dy,
+        lessThan(tester.getTopLeft(find.text('Storage')).dy),
+        reason: 'the greater number first',
+      );
     });
 
     // Task 82: a press on a tag ticks only it in the block's filter; the

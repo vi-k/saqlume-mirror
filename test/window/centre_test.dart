@@ -21,6 +21,7 @@ import 'package:saqlume/console/drawer_line.dart'
     show DrawerLine, drawerLineColours;
 import 'package:saqlume/console/held_header.dart' show HeldHeader;
 import 'package:saqlume/console/held_plates.dart' show HeldTaskPlate;
+import 'package:saqlume/console/held_sends.dart' show heldSendDelay;
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/sent_prompts.dart'
@@ -2578,6 +2579,8 @@ void main() {
         ),
       );
       await tester.tap(find.byKey(const ValueKey('conversation-offer-drop')));
+      // Held a few seconds before it goes (task 258).
+      await tester.pump(heldSendDelay);
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       final changes = [
@@ -2708,6 +2711,7 @@ void main() {
       expect(book.draft(path)?.answers, {1: 'One list'});
       helper.reply('tracker_change', list(2, 'answered'));
       await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(heldSendDelay);
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       List<Object?> changes() => [
@@ -2733,6 +2737,7 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey('conversation-accept-accept')),
       );
+      await tester.pump(heldSendDelay);
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       expect(changes().last, {

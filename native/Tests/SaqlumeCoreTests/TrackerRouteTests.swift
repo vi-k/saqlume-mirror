@@ -626,6 +626,17 @@ final class TrackerRouteTests: XCTestCase {
         ])
         XCTAssertEqual(changes, [
             .create,
+            .addPeriodic(
+                title: "Почта", body: "Проверить почту.",
+                settings: PeriodicSettings(rule: "every 30m", runner: .command, command: "tool/mail.sh", limit: 600)),
+            .periodic(number: 84, change: .settings(PeriodicSettings(
+                rule: "at 03:00 daily", zone: "Asia/Yekaterinburg", runner: .agent, agent: "claude",
+                login: "/Users/owner/.claude-work", model: "opus"))),
+            .periodic(number: 84, change: .nextOnce(
+                PeriodicFormat.moment("2026-12-14T09:00:00+05:00")!, reason: "after the release")),
+            .periodic(number: 84, change: .pause),
+            .periodic(number: 84, change: .resume(next: nil)),
+            .periodic(number: 84, change: .close(.done)),
             .addTask(epic: 3, title: "Fix the login form", body: "It forgets the email.", after: 12),
             .addEpic(title: "Payments", body: "Cards and refunds.", after: 3),
             .addTask(
@@ -14187,5 +14198,354 @@ extension TrackerRouteTests {
         XCTAssertNil(doc.accepted)
         XCTAssertEqual(doc.foreign, [doc.entries.count - 1])
         await running.runtime.shutdown()
+    }
+}
+
+// MARK: - Periodic tasks (task 84, step 9 of the plan)
+
+extension TrackerRouteTests {
+    private static func periodicSettings(_ command: String) -> JSONValue {
+        .object(["rule": .string("every 30m"), "runner": .string("command"), "command": .string(command)])
+    }
+
+    private static func periodicRefusal(
+        _ request: HelperRouteRequest, _ running: RunningDaemon
+    ) async -> TrackerRefusal? {
+        do {
+            _ = try await running.daemon.handle(request, context: windowCaller)
+            return nil
+        } catch let refusal as TrackerRefusal {
+            return refusal
+        } catch {
+            XCTFail("\(error)")
+            return nil
+        }
+    }
+
+    /// The owner's settings keep their print in the helper; an edit of the
+    /// file past the window does not.
+    func testTheOwnersSettingsKeepTheirPrintAndAnEditPastTheWindowDoesNot() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "settings": Self.periodicSettings("tool/mail.sh"),
+        ]), context: Self.windowCaller)
+        let state = await running.daemon.trackerState
+        let periodic = try XCTUnwrap(state.periodic)
+        let saved = PeriodicSettings.print(runner: .command, command: "tool/mail.sh")
+        let matches = await periodic.printMatches(project: project, number: 2, print: saved)
+        XCTAssertTrue(matches)
+
+        let path = project + "/.tracker/2-mail/periodic.md"
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        try text.replacingOccurrences(of: "command: tool/mail.sh", with: "command: tool/other.sh")
+            .write(toFile: path, atomically: false, encoding: .utf8)
+        let desks = await running.daemon.trackerState.desks
+        await desks[project]?.rescan()
+        let edited = await periodic.printMatches(
+            project: project, number: 2, print: PeriodicSettings.print(runner: .command, command: "tool/other.sh"))
+        XCTAssertFalse(edited, "an edit past the window keeps the owner's print")
+
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("periodic"), "number": .number(2), "action": .string("settings"),
+            "settings": Self.periodicSettings("tool/other.sh"),
+        ]), context: Self.windowCaller)
+        let allowed = await periodic.printMatches(
+            project: project, number: 2, print: PeriodicSettings.print(runner: .command, command: "tool/other.sh"))
+        XCTAssertTrue(allowed, "the owner's save allows the changed command")
+    }
+
+    /// Run now is only for a periodic task with no run; from a process
+    /// other than the window (`saqlume-run-periodic`) only for an open one; a
+    /// pause of a task not open is refused.
+    func testTheOwnersPressesOnAPeriodicTaskAreRefusedWhereTheyDoNotFit() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "settings": Self.periodicSettings("tool/mail.sh"),
+        ]), context: Self.windowCaller)
+
+        let runTask = try HelperRouteRequest.decode(
+            kind: .periodicRun, payload: ["project": .string(project), "number": .number(1)])
+        let notPeriodic = await Self.periodicRefusal(runTask, running)
+        XCTAssertEqual(notPeriodic, .notPeriodic(1))
+
+        let pause = try Self.change(project, [
+            "kind": .string("periodic"), "number": .number(2), "action": .string("pause"),
+        ])
+        _ = try await running.daemon.handle(pause, context: Self.windowCaller)
+        let twice = await Self.periodicRefusal(pause, running)
+        XCTAssertEqual(twice, .periodicNotOpen(2))
+        let pausedByAScript = await Self.sessionRefusal(try HelperRouteRequest.decode(
+            kind: .periodicRun, payload: ["project": .string(project), "number": .number(2)]), running)
+        XCTAssertEqual(pausedByAScript, .periodicNotOpen(2), "a paused task waits for the owner")
+
+        // A run going on, as the header says it.
+        let path = project + "/.tracker/2-mail/periodic.md"
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        try text.replacingOccurrences(
+            of: "status: paused",
+            with: "status: open\nrun: 2-1 owner 2026-12-13T10:00:00Z 2026-12-13T10:00:00Z command 2026-12-13T10:00:00Z"
+        ).write(toFile: path, atomically: false, encoding: .utf8)
+        let desks = await running.daemon.trackerState.desks
+        await desks[project]?.rescan()
+        let runPeriodic = try HelperRouteRequest.decode(
+            kind: .periodicRun, payload: ["project": .string(project), "number": .number(2)])
+        let going = await Self.periodicRefusal(runPeriodic, running)
+        XCTAssertEqual(going, .periodicRunning(2))
+        let goingForAScript = await Self.sessionRefusal(runPeriodic, running)
+        XCTAssertEqual(goingForAScript, .periodicRunning(2))
+    }
+
+    /// `saqlume-run-periodic` from a script: a run of an open task begins,
+    /// by a trigger, not by the owner.
+    func testAScriptsRunOfAnOpenTaskIsATrigger() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "settings": Self.periodicSettings("tool/mail.sh"),
+        ]), context: Self.windowCaller)
+
+        _ = try await running.daemon.handle(try HelperRouteRequest.decode(
+            kind: .periodicRun, payload: ["project": .string(project), "number": .number(2)]),
+            context: Self.sessionCaller)
+
+        let header = try String(contentsOfFile: project + "/.tracker/2-mail/periodic.md", encoding: .utf8)
+        XCTAssertTrue(header.contains("run: 2-1 trigger "), header)
+    }
+
+    /// A command edited past the window is said in the task's tab until the
+    /// owner saves it again.
+    func testTheTabSaysACommandChangedPastTheWindow() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let added = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "settings": Self.periodicSettings("tool/mail.sh"),
+        ]), context: Self.windowCaller)
+        // The number it got, for the new tab to become its tab.
+        XCTAssertEqual(added.payload["made"], .number(2))
+        let read = try HelperRouteRequest.decode(
+            kind: .trackerTask, payload: ["project": .string(project), "number": .number(2)])
+        var tab = try await running.daemon.handle(read, context: Self.windowCaller)
+        XCTAssertEqual(tab.payload["command_changed"], .bool(false))
+
+        let path = project + "/.tracker/2-mail/periodic.md"
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        try text.replacingOccurrences(of: "tool/mail.sh", with: "tool/other.sh")
+            .write(toFile: path, atomically: false, encoding: .utf8)
+        let desks = await running.daemon.trackerState.desks
+        await desks[project]?.rescan()
+        tab = try await running.daemon.handle(read, context: Self.windowCaller)
+        XCTAssertEqual(tab.payload["command_changed"], .bool(true))
+
+        // The owner's Allow: the same settings saved again.
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("periodic"), "number": .number(2), "action": .string("settings"),
+            "settings": Self.periodicSettings("tool/other.sh"),
+        ]), context: Self.windowCaller)
+        tab = try await running.daemon.handle(read, context: Self.windowCaller)
+        XCTAssertEqual(tab.payload["command_changed"], .bool(false))
+    }
+
+    /// The window's announcement marks the lines it names.
+    func testTheWindowsAnnouncementMarksTheLines() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "settings": Self.periodicSettings("tool/mail.sh"),
+        ]), context: Self.windowCaller)
+        let runs = project + "/.tracker/2-mail/runs.jsonl"
+        var history = ""
+        for id in ["2-1", "2-2"] {
+            history = PeriodicFormat.appending(
+                PeriodicRunLine(id: id, started: "s", ended: "e", by: .schedule, outcome: .found, report: id), to: history)
+        }
+        try history.write(toFile: runs, atomically: false, encoding: .utf8)
+        let desks = await running.daemon.trackerState.desks
+        await desks[project]?.rescan()
+        _ = try await running.daemon.handle(try HelperRouteRequest.decode(
+            kind: .periodicAnnounced,
+            payload: ["project": .string(project), "number": .number(2), "ids": .array([.string("2-1")])]),
+            context: Self.windowCaller)
+        let lines = PeriodicFormat.runs(in: try String(contentsOfFile: runs, encoding: .utf8))
+        XCTAssertEqual(lines.map(\.announced), [true, false])
+    }
+}
+
+// MARK: - A session's tools on a periodic task (task 84, step 10)
+
+extension TrackerRouteTests {
+    /// A tracker with task 1 and periodic task 2, its run 2-1 in phase
+    /// [phase], held by [holder].
+    private static func periodicWithARun(
+        _ project: String, _ running: RunningDaemon, phase: String, holder: String? = nil
+    ) async throws {
+        try await trackerWithATask(project, running)
+        _ = try await running.daemon.handle(try change(project, [
+            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "settings": .object([
+                "rule": .string("every 1h"), "runner": .string("agent"), "agent": .string("claude"),
+            ]),
+        ]), context: windowCaller)
+        // The cycle places the session, and its tick of the periodic
+        // tasks comes now, before the run: the next is a minute away.
+        await running.daemon.runSamplingCycle()
+        let path = project + "/.tracker/2-mail/periodic.md"
+        var text = try String(contentsOfFile: path, encoding: .utf8)
+        let moment = PeriodicFormat.stamp(await running.daemon.dependencies.clock(), zone: TimeZone(identifier: "UTC")!)
+        text = text.replacingOccurrences(
+            of: "runs: 0",
+            with: "runs: 1\nrun: 2-1 schedule \(moment) \(moment) \(phase) \(moment)"
+                + (holder.map { "\nsession: \($0)" } ?? ""))
+        try text.write(toFile: path, atomically: false, encoding: .utf8)
+        let desks = await running.daemon.trackerState.desks
+        await desks[project]?.rescan()
+    }
+
+    private static func sessionRefusal(_ request: HelperRouteRequest, _ running: RunningDaemon) async -> TrackerRefusal? {
+        do {
+            _ = try await running.daemon.handle(request, context: sessionCaller)
+            return nil
+        } catch let refusal as TrackerRefusal {
+            return refusal
+        } catch {
+            XCTFail("\(error)")
+            return nil
+        }
+    }
+
+    func testASessionTakesTheRunWaitingForItAndEndsIt() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.periodicWithARun(project, running, phase: "launching")
+
+        let taken = try await running.daemon.handle(try Self.agent(.takeTask, ["task": .number(2)]), context: Self.sessionCaller)
+        XCTAssertEqual(taken.payload["run"], .string("2-1"))
+        XCTAssertEqual(taken.payload["stage_text"], .string(LiveHelperDaemon.periodicRunRules))
+        let path = project + "/.tracker/2-mail/periodic.md"
+        var doc = TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
+        XCTAssertEqual(doc.periodicRun?.phase, .agent)
+        XCTAssertEqual(doc.session, "claude \(Self.claudeSession)")
+        let again = await Self.sessionRefusal(try Self.agent(.takeTask, ["task": .number(2)]), running)
+        XCTAssertEqual(again, .periodicNotRunning(2))
+
+        // A task the run found, under its periodic task.
+        let added = try await running.daemon.handle(try Self.agent(.addTask, [
+            "title": .string("Answer the letter"), "periodic": .number(2),
+        ]), context: Self.sessionCaller)
+        let number = try XCTUnwrap(added.payload["number"].flatMap { value -> Int? in
+            if case let .number(n) = value { return Int(n) } else { return nil }
+        })
+
+        _ = try await running.daemon.handle(try Self.agent(.finishRun, [
+            "task": .number(2), "outcome": .string("found"), "report": .string("one letter"),
+            "details": .string("The letter from the bank."), "state": .object(["seen": .number(3)]),
+        ]), context: Self.sessionCaller)
+        doc = TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
+        XCTAssertNil(doc.periodicRun)
+        XCTAssertNil(doc.session)
+        let lines = PeriodicFormat.runs(in: try String(contentsOfFile: project + "/.tracker/2-mail/runs.jsonl", encoding: .utf8))
+        XCTAssertEqual(lines.map(\.outcome), [.found])
+        XCTAssertEqual(lines.first?.report, "one letter")
+        XCTAssertEqual(lines.first?.session, "claude \(Self.claudeSession)")
+        XCTAssertEqual(lines.first?.log, "2-1")
+        let base = await running.daemon.baseDirectory
+        let logs = PeriodicCommandRunner(root: LiveHelperDaemon.periodicLogs(baseDirectory: base), path: TerminalPath())
+        let log = try String(contentsOfFile: logs.log(project: project, number: 2, id: "2-1"), encoding: .utf8)
+        XCTAssertEqual(log, "The letter from the bank.\n")
+        XCTAssertEqual(
+            try String(contentsOfFile: project + "/.tracker/2-mail/state.json", encoding: .utf8), #"{"seen":3}"#)
+
+        // The read: its rule, memory, runs and the task its run added.
+        let read = try await running.daemon.handle(
+            try Self.agent(.describeTracker, ["task": .number(2)]), context: Self.sessionCaller)
+        XCTAssertEqual(read.payload["state"], .object(["seen": .number(3)]))
+        guard case let .array(runs)? = read.payload["runs"], case let .array(addedTasks)? = read.payload["added_tasks"]
+        else { return XCTFail("\(read.payload)") }
+        XCTAssertEqual(runs.count, 1)
+        XCTAssertEqual(addedTasks.count, 1)
+        if case let .object(row)? = addedTasks.first { XCTAssertEqual(row["number"], .number(Double(number))) }
+        guard case let .object(periodic)? = read.payload["periodic"] else { return XCTFail("no periodic") }
+        XCTAssertEqual(periodic["rule"], .string("every 1h"))
+
+        // The window's tab reads them too.
+        let tab = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(2)]),
+            context: Self.windowCaller)
+        guard case let .array(tabRuns)? = tab.payload["runs"] else { return XCTFail("\(tab.payload)") }
+        XCTAssertEqual(tabRuns.count, 1)
+        if case let .object(line)? = tabRuns.first {
+            XCTAssertEqual(line["log_path"], .string(logs.log(project: project, number: 2, id: "2-1")))
+        }
+        XCTAssertEqual(tab.payload["state"], .object(["seen": .number(3)]))
+        XCTAssertNotNil(periodic["next_reason"] ?? periodic["runs"], "keys as the wire spells them")
+        XCTAssertNil(periodic["nextReason"])
+    }
+
+    /// The window's and the sessions' periodic routes read their fixtures.
+    func testThePeriodicRoutesReadTheirFixtures() throws {
+        func payload(_ route: String) throws -> [String: JSONValue] {
+            let line = try XCTUnwrap(try Self.fixtureLines(route).first)
+            return try ProtocolCodec.decodeRequest(Data(line.utf8)).payload
+        }
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .finishRun, payload: try payload("finish_run")),
+            .finishRun(
+                task: 84, outcome: .found, report: "2 new issues", details: "#12 and #14 are new.",
+                state: Data(#"{"seen":[12,14]}"#.utf8), next: PeriodicFormat.moment("2026-12-14T09:00:00+05:00"),
+                nextReason: "after the release"))
+        XCTAssertEqual(try HelperRouteRequest.decode(kind: .runPeriodic, payload: try payload("run_periodic")), .runPeriodic(task: 84))
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .periodicRun, payload: try payload("periodic_run")),
+            .periodicRun(project: "/Users/owner/dev/app", number: 84))
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .periodicAnnounced, payload: try payload("periodic_announced")),
+            .periodicAnnounced(project: "/Users/owner/dev/app", number: 84, ids: ["84-216"], through: "84-219"))
+    }
+
+    func testOnlyTheRunsHolderEndsItOrAddsTasksUnderIt() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.periodicWithARun(project, running, phase: "agent", holder: "claude other-session")
+        let end = try Self.agent(.finishRun, ["task": .number(2), "outcome": .string("nothing"), "report": .string("")])
+        let notHolder = await Self.sessionRefusal(end, running)
+        XCTAssertEqual(notHolder, .periodicNotRunning(2))
+        let add = try Self.agent(.addTask, ["title": .string("X"), "periodic": .number(2)])
+        let notHolderAdds = await Self.sessionRefusal(add, running)
+        XCTAssertEqual(notHolderAdds, .periodicNotRunning(2))
+        let failed = try? HelperRouteRequest.decode(
+            kind: .finishRun, payload: ["task": .number(2), "outcome": .string("failed"), "report": .string("")])
+        XCTAssertNil(failed, "failed is the helper's")
+        let going = await Self.sessionRefusal(try Self.agent(.runPeriodic, ["task": .number(2)]), running)
+        XCTAssertEqual(going, .periodicRunning(2))
+        let aTask = await Self.sessionRefusal(try Self.agent(.runPeriodic, ["task": .number(1)]), running)
+        XCTAssertEqual(aTask, .notPeriodic(1))
+        let setStage = await Self.sessionRefusal(try Self.agent(.setTask, ["task": .number(2), "status": .string("review")]), running)
+        XCTAssertEqual(setStage, .periodicOwnerOnly(2))
     }
 }

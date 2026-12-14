@@ -1,4 +1,10 @@
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"create"}}}
+{"protocol_version":1,"request_id":"req-p1","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"add_periodic","title":"Почта","body":"Проверить почту.","settings":{"rule":"every 30m","runner":"command","command":"tool/mail.sh","limit":600}}}}
+{"protocol_version":1,"request_id":"req-p2","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"periodic","number":84,"action":"settings","settings":{"rule":"at 03:00 daily","zone":"Asia/Yekaterinburg","runner":"agent","agent":"claude","login":"/Users/owner/.claude-work","model":"opus"}}}}
+{"protocol_version":1,"request_id":"req-p3","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"periodic","number":84,"action":"next_once","next":"2026-12-14T09:00:00+05:00","reason":"after the release"}}}
+{"protocol_version":1,"request_id":"req-p4","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"periodic","number":84,"action":"pause"}}}
+{"protocol_version":1,"request_id":"req-p5","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"periodic","number":84,"action":"resume"}}}
+{"protocol_version":1,"request_id":"req-p6","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"periodic","number":84,"action":"close","status":"done"}}}
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"add_task","epic":3,"title":"Fix the login form","body":"It forgets the email.","after":12}}}
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"add_epic","title":"Payments","body":"Cards and refunds.","after":3}}}
 {"protocol_version":1,"request_id":"req-66","type":"tracker_change","payload":{"project":"/Users/owner/dev/app","change":{"kind":"add_task","title":"Fix the login form","slug":"login-form","tags":["auth","ios"]}}}

@@ -57,10 +57,17 @@ enum TrackerScan {
             let isRelease = !isEpic
                 && fileManager.fileExists(
                     atPath: (entry.path as NSString).appendingPathComponent(releaseFile))
+            // After the three: a folder with `task.md` too is the task it
+            // always was.
+            let isPeriodic = !isEpic && !isRelease
+                && !fileManager.fileExists(atPath: (entry.path as NSString).appendingPathComponent("task.md"))
+                && fileManager.fileExists(
+                    atPath: (entry.path as NSString).appendingPathComponent(PeriodicFormat.file))
+            let kind: TrackerItemKind = isEpic ? .epic : isRelease ? .release : isPeriodic ? .periodic : .task
             guard
                 var row = makeRow(
-                    entry, file: isEpic ? "epic.md" : isRelease ? releaseFile : "task.md",
-                    isEpic: isEpic, isRelease: isRelease, epic: nil, fileManager: fileManager)
+                    entry, file: kind.file, isEpic: isEpic, isRelease: isRelease,
+                    isPeriodic: isPeriodic, epic: nil, fileManager: fileManager)
             else { continue }
             if isEpic {
                 row.children = inner.compactMap {
@@ -199,7 +206,7 @@ enum TrackerScan {
     }
 
     private static func holdsAnItem(_ path: String, _ fileManager: FileManager) -> Bool {
-        ["task.md", "epic.md", releaseFile].contains {
+        TrackerItemKind.files.contains {
             fileManager.fileExists(atPath: (path as NSString).appendingPathComponent($0))
         }
     }
@@ -225,8 +232,8 @@ enum TrackerScan {
     // MARK: Items
 
     private static func makeRow(
-        _ entry: Entry, file: String, isEpic: Bool, isRelease: Bool = false, epic: Int?,
-        fileManager: FileManager
+        _ entry: Entry, file: String, isEpic: Bool, isRelease: Bool = false, isPeriodic: Bool = false,
+        epic: Int?, fileManager: FileManager
     ) -> Row? {
         let filePath = (entry.path as NSString).appendingPathComponent(file)
         guard fileManager.fileExists(atPath: filePath) else { return nil }
@@ -240,27 +247,33 @@ enum TrackerScan {
         let names = ((try? fileManager.contentsOfDirectory(atPath: entry.path)) ?? [])
             .filter { isTaskEntry($0, in: entry.path) }.sorted()
         let images = names.filter(isImageName).count
+        // Neither an epic, a release nor a periodic task has a task's
+        // status, tags, type, release or wait.
+        let other = isEpic || isRelease || isPeriodic
         var item = TrackerItem(
-            number: number, folder: entry.relative, isEpic: isEpic, isRelease: isRelease,
+            number: number, folder: entry.relative, isEpic: isEpic, isRelease: isRelease, isPeriodic: isPeriodic,
+            periodic: isPeriodic ? TrackerItemPeriodic(doc) : nil,
             epic: epic, title: doc.title ?? slugTitle(entry.name),
-            status: isEpic || isRelease ? nil : doc.status,
+            status: other ? nil : doc.status,
             order: doc.order ?? number * 1024, created: doc.created, closed: doc.closed,
             entries: doc.entries.count, images: images, headerBroken: doc.headerBroken,
             duplicate: false, session: doc.session, mode: doc.mode,
-            tags: isEpic || isRelease ? [] : doc.tags, type: isEpic || isRelease ? nil : doc.taskType,
-            stage: doc.stage, entered: doc.entered,
-            skipped: doc.skipped, accepted: doc.accepted, heard: doc.heard, atGate: doc.atGate,
-            marked: doc.workflowMark, waitSince: doc.waitSince,
-            release: isEpic || isRelease ? nil : doc.release, next: isRelease && doc.next,
-            foundIn: isEpic || isRelease ? nil : doc.foundIn,
-            waits: !isEpic && !isRelease && doc.status == .waiting ? doc.waits : [],
-            woke: isEpic || isRelease ? nil : doc.woke,
-            offers: isRelease ? nil : TrackerItemOffer.list(doc.offers))
+            tags: other ? [] : doc.tags, type: other ? nil : doc.taskType,
+            stage: isPeriodic ? nil : doc.stage, entered: isPeriodic ? [] : doc.entered,
+            skipped: isPeriodic ? [] : doc.skipped, accepted: isPeriodic ? nil : doc.accepted,
+            heard: isPeriodic ? nil : doc.heard, atGate: isPeriodic ? nil : doc.atGate,
+            marked: !isPeriodic && doc.workflowMark, waitSince: isPeriodic ? nil : doc.waitSince,
+            release: other ? nil : doc.release, next: isRelease && doc.next,
+            foundIn: other ? nil : doc.foundIn,
+            waits: !other && doc.status == .waiting ? doc.waits : [],
+            woke: other ? nil : doc.woke,
+            offers: isRelease || isPeriodic ? nil : TrackerItemOffer.list(doc.offers))
         item.stamp = stamp(text: text, folder: entry.path, names: names)
-        if !isEpic, !isRelease {
+        if !other {
             item.limits = TrackerItemLimits(doc)
             item.resumedWait = TrackerDesk.resumedWait(doc)
         }
+        item.periodicOrigin = other ? nil : doc.periodicOrigin
         item.heldBy = doc.heldBy
         item.heldBefore = doc.heldBefore
         item.closeOrder = doc.closeOrder
@@ -371,7 +384,8 @@ extension TrackerItem {
     /// limits were lost here before task 182.
     fileprivate func marked(duplicate: Bool) -> TrackerItem {
         var item = TrackerItem(
-            number: number, folder: folder, isEpic: isEpic, isRelease: isRelease, epic: epic,
+            number: number, folder: folder, isEpic: isEpic, isRelease: isRelease,
+            isPeriodic: isPeriodic, periodic: periodic, epic: epic,
             title: title,
             status: status, order: order, created: created, closed: closed, entries: entries,
             images: images, headerBroken: headerBroken, duplicate: duplicate, session: session, mode: mode,
@@ -379,6 +393,7 @@ extension TrackerItem {
             heard: heard, atGate: atGate, marked: marked, waitSince: waitSince, release: release, next: next,
             foundIn: foundIn, waits: waits, woke: woke, offers: offers, stamp: stamp)
         item.limits = limits
+        item.periodicOrigin = periodicOrigin
         item.heldBy = heldBy
         item.heldBefore = heldBefore
         item.closeOrder = closeOrder

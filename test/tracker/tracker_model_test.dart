@@ -156,6 +156,60 @@ void main() {
     expect(none.accepted, isNull);
   });
 
+  test('a periodic task is read with its header and is not a task', () {
+    final periodic = TrackerItem.fromJson(
+      _row(
+        84,
+        more: {
+          'status': null,
+          'is_periodic': true,
+          'periodic': {
+            'status': 'open',
+            'rule': 'every 30m',
+            'zone': 'Asia/Almaty',
+            'next': '2026-12-14T09:30:00+05:00',
+            'runner': 'command_then_agent',
+            'command': 'tool/issues.sh',
+            'agent': 'claude',
+            'limit': 600,
+            'run': '84-12',
+            'phase': 'command',
+            'run_started': '2026-12-14T09:00:00+05:00',
+            'phase_started': '2026-12-14T09:00:00+05:00',
+            'runs': 12,
+          },
+        },
+      ),
+    );
+    final added = TrackerItem.fromJson(_row(90, more: {'periodic_origin': 84}));
+    final list = TrackerList(
+      project: '/p',
+      exists: true,
+      revision: 1,
+      items: [periodic, added, TrackerItem.fromJson(_row(91))],
+      aliases: const {},
+      notes: null,
+    );
+
+    expect(periodic.isPeriodic, isTrue);
+    expect(periodic.isTask, isFalse);
+    final header = periodic.periodic!;
+    expect(header.status, PeriodicStatus.open);
+    expect(header.runner, PeriodicRunner.commandThenAgent);
+    expect(header.rule, 'every 30m');
+    expect(header.zone, 'Asia/Almaty');
+    expect(header.next, DateTime.utc(2026, 12, 14, 4, 30));
+    expect(header.command, 'tool/issues.sh');
+    expect(header.limit, 600);
+    expect(header.run, '84-12');
+    expect(header.phase, PeriodicPhase.command);
+    expect(header.runs, 12);
+    expect(list.tasksOf(null).map((item) => item.number), [90, 91]);
+    expect(list.openCount(), 2, reason: 'a periodic task counts in no list');
+    expect(list.periodicTasks().map((item) => item.number), [84]);
+    expect(list.tasksOfPeriodic(84).map((item) => item.number), [90]);
+  });
+
   test('the release fields are read, and default when the row has none', () {
     final release = TrackerItem.fromJson(
       _row(7, more: {'is_release': true, 'next': true}),

@@ -1074,6 +1074,40 @@ final class HookStateTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("data/bin/saqlume-run").path))
     }
 
+    // MARK: - saqlume-run-periodic, the server under another name
+
+    /// `saqlume-run-periodic` (task 84) is the server under another name: a
+    /// link to it beside it, made once, and put back over whatever stands
+    /// in its place.
+    func testTheRunCommandIsALinkToTheServerBesideIt() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        try writeExecutable("mcp-binary", to: root.appendingPathComponent("bundle/saqlume-mcp"))
+
+        XCTAssertTrue(try manager.manager.publishMCP())
+
+        let command = root.appendingPathComponent("data/bin/saqlume-run-periodic")
+        XCTAssertEqual(manager.manager.runCommandURL, command)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: command.path), "saqlume-mcp")
+        XCTAssertEqual(try Data(contentsOf: command), Data("mcp-binary".utf8))
+        XCTAssertFalse(try manager.manager.publishMCP(), "the link stands")
+
+        try FileManager.default.removeItem(at: command)
+        try writeExecutable("someone's", to: command)
+        XCTAssertTrue(try manager.manager.publishMCP())
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: command.path), "saqlume-mcp")
+        let left = try FileManager.default.contentsOfDirectory(atPath: command.deletingLastPathComponent().path)
+        XCTAssertFalse(left.contains { $0.contains(".stage-") }, "no staged link is left: \(left)")
+    }
+
+    func testNoServerNoRunCommand() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+
+        _ = try manager.manager.publishMCP()
+
+        let command = root.appendingPathComponent("data/bin/saqlume-run-periodic")
+        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: command.path))
+    }
+
     /// «Install» on a vendor's row is one press for the hook and the server;
     /// «Remove» takes both. The state says each half for itself.
     func testOnePressInstallsTheServerBesideTheHook() throws {

@@ -37,6 +37,7 @@ TrackerArchiveRow _row(
   bool isEpic = false,
   String closed = '2026-11-30T14:02:11+05:00',
   String? type = 'feature',
+  int? closeOrder,
 }) => TrackerArchiveRow(
   number: number,
   isEpic: isEpic,
@@ -48,6 +49,7 @@ TrackerArchiveRow _row(
   closed: closed,
   commit: 'abc',
   type: isEpic ? null : TrackerTaskType.fromWire(type),
+  closeOrder: closeOrder,
 );
 
 TrackerList _list(List<TrackerItem> items) => TrackerList(
@@ -64,11 +66,12 @@ List<String> _said(List<TrackerRowEntry> entries) => [
   for (final entry in entries)
     switch (entry) {
       TrackerLooseTaskEntry(:final item) => 'task ${item.number}',
-      TrackerEpicEntry(:final epic, :final folded) =>
-        'epic ${epic.number}${folded ? ' folded' : ''}',
+      TrackerEpicEntry(:final epic, :final folded, :final alone) =>
+        'epic ${epic.number}${folded ? ' folded' : ''}${alone ? ' alone' : ''}',
       TrackerEpicTaskEntry(:final item, :final epic) =>
         'task ${item.number} of ${epic.number}',
-      TrackerArchivedEpicEntry(:final row) => 'archived epic ${row.number}',
+      TrackerArchivedEpicEntry(:final row, :final alone) =>
+        'archived epic ${row.number}${alone ? ' alone' : ''}',
       TrackerArchivedTaskEntry(:final row) =>
         'archived ${row.number}${row.epic == null ? '' : ' of ${row.epic}'}',
       TrackerGroupFoldEntry(
@@ -91,11 +94,13 @@ List<String> _entries(
   Set<int> openFolded = const {},
   Set<int> deferredFolded = const {},
   Set<int> here = const {},
+  TrackerArchiveOrder order = TrackerArchiveOrder.closed,
 }) => _said(
   trackerRowEntries(
     list: _list(items),
     archive: archive,
     shelf: shelf,
+    order: order,
     filter: filter,
     folds: TrackerEpicFolds(
       epics: folded,
@@ -110,8 +115,8 @@ List<String> _entries(
 const _led = {'session': 'claude abc'};
 
 void main() {
-  test('each block holds the tasks of its status by number, the archive the '
-      'greater first', () {
+  test('each block holds the tasks of its status by number, the archive by '
+      'the time closed or the greater first', () {
     final items = [
       _item(9, status: 'deferred'),
       _item(5),
@@ -137,13 +142,23 @@ void main() {
       'task 2',
       'task 9',
     ]);
-    expect(_entries(items, archive: archive, shelf: TrackerShelf.archive), [
-      'archived 10',
-      'archived 8',
-      'task 6',
-      'task 4',
-      'archived 1',
-    ], reason: 'closed live tasks among archived ones, each number once');
+    expect(
+      _entries(
+        items,
+        archive: archive,
+        shelf: TrackerShelf.archive,
+        order: TrackerArchiveOrder.number,
+      ),
+      ['archived 10', 'archived 8', 'task 6', 'task 4', 'archived 1'],
+      reason: 'closed live tasks among archived ones, each number once',
+    );
+    expect(
+      _entries(items, archive: archive, shelf: TrackerShelf.archive),
+      ['archived 8', 'archived 10', 'archived 1', 'task 6', 'task 4'],
+      reason:
+          'the latest closed first, by the moment and not the text; those '
+          'with no time at the end, the greater first (task 136)',
+    );
   });
 
   test('epics stand among the tasks by number', () {
@@ -290,8 +305,10 @@ void main() {
     );
     expect(
       _entries(items, archive: archive, shelf: TrackerShelf.archive),
-      isEmpty,
-      reason: 'the archived tasks of an epic not closed stand under it',
+      ['archived 14 of 10', 'archived 12 of 10', 'task 11'],
+      reason:
+          'the closed tasks of an epic not closed stand in the archive too, '
+          'each alone (task 136)',
     );
   });
 
@@ -339,11 +356,10 @@ void main() {
       ],
       reason: 'a group folds alone, in its own epic',
     );
-    expect(
-      _entries(items, archive: archive, shelf: TrackerShelf.archive),
-      isEmpty,
-      reason: 'an open epic is no archive\'s',
-    );
+    expect(_entries(items, archive: archive, shelf: TrackerShelf.archive), [
+      'archived 17 of 10',
+      'task 14',
+    ], reason: 'an open epic is no archive\'s, its closed tasks are, alone');
   });
 
   // «при открытии вкладки со свернутой задачей временно разворачивать,
@@ -418,8 +434,13 @@ void main() {
     final items = [
       _item(20, isEpic: true),
       _item(21, epic: 20),
-      _item(22, epic: 20, status: 'done'),
-      _item(24, isEpic: true, more: {'closed': '2026-11-30 10:00'}),
+      _item(
+        22,
+        epic: 20,
+        status: 'done',
+        more: {'closed': '2026-12-01T09:00:00+05:00'},
+      ),
+      _item(24, isEpic: true, more: {'closed': '2026-12-02T10:00:00+05:00'}),
     ];
     final archive = [
       _row(30, isEpic: true),
@@ -430,15 +451,45 @@ void main() {
       _row(14, epic: 12),
       _row(40, epic: 99),
     ];
-    expect(_entries(items, archive: archive, shelf: TrackerShelf.archive), [
-      'archived 40 of 99',
-      'archived epic 30',
-      'archived 31 of 30',
-      'epic 24',
-      'archived epic 12',
-      'archived 14 of 12',
-      'archived 13 of 12',
-    ]);
+    expect(
+      _entries(items, archive: archive, shelf: TrackerShelf.archive),
+      [
+        'epic 24',
+        'task 22',
+        'archived 40 of 99',
+        'archived epic 30',
+        'archived 31 of 30',
+        'archived 23 of 20',
+        'archived epic 12',
+        'archived 14 of 12',
+        'archived 13 of 12',
+      ],
+      reason:
+          'by the time closed: an epic a section on its own time, the closed '
+          'tasks of an open one alone; one second by the greater number',
+    );
+    expect(
+      _entries(
+        items,
+        archive: archive,
+        shelf: TrackerShelf.archive,
+        order: TrackerArchiveOrder.number,
+      ),
+      [
+        'archived 40 of 99',
+        'archived 31 of 30',
+        'archived epic 30 alone',
+        'epic 24 alone',
+        'archived 23 of 20',
+        'task 22',
+        'archived 14 of 12',
+        'archived 13 of 12',
+        'archived epic 12 alone',
+      ],
+      reason:
+          'by number no sections: «эпик отдельно, его задачи отдельно, '
+          'ровно по своим номерам» (the owner, task 136)',
+    );
     expect(
       _entries(items, archive: archive, closedOpen: {20}),
       [
@@ -452,6 +503,142 @@ void main() {
       reason:
           'archived and closed epics are the archive\'s, the closed '
           'tasks of an open one its own',
+    );
+  });
+
+  // «последние первыми» (the owner, task 136).
+  test('the archive by the time closed: one second by the order closed, '
+      'else the greater number; no time at the end', () {
+    const second = '2026-12-01T10:00:00+05:00';
+    final archive = [
+      _row(1, closed: '2026-11-30 10:00'),
+      _row(2, closed: second),
+      _row(5, closed: second, closeOrder: 2),
+      _row(7, closed: second, closeOrder: 1),
+      _row(8, closed: '2026-12-01T09:59:59+05:00'),
+    ];
+    expect(
+      _entries(const [], archive: archive, shelf: TrackerShelf.archive),
+      ['archived 5', 'archived 7', 'archived 2', 'archived 8', 'archived 1'],
+      reason:
+          'the later of one second has the greater order; with it known '
+          'for one only, the greater number; a stamp the helper does not '
+          'read is no time',
+    );
+    expect(
+      _entries(
+        const [],
+        archive: archive,
+        shelf: TrackerShelf.archive,
+        order: TrackerArchiveOrder.number,
+      ),
+      ['archived 8', 'archived 7', 'archived 5', 'archived 2', 'archived 1'],
+    );
+  });
+
+  test('a closed epic stands a section on its own time, its tasks in it by '
+      'theirs; by number each on its own', () {
+    final items = [
+      _item(40, isEpic: true, more: {'closed': '2026-12-02T10:00:00+05:00'}),
+      _item(
+        41,
+        epic: 40,
+        status: 'done',
+        more: {'closed': '2026-12-02T11:00:00+05:00'},
+      ),
+      _item(
+        42,
+        epic: 40,
+        status: 'dropped',
+        more: {'closed': '2026-12-02T09:00:00+05:00'},
+      ),
+      _item(50, status: 'done', more: {'closed': '2026-12-02T10:30:00+05:00'}),
+    ];
+    final archive = [
+      _row(43, epic: 40, closed: '2026-12-02T08:00:00+05:00'),
+      _row(30, closed: '2026-12-03T08:00:00+05:00'),
+    ];
+    expect(_entries(items, archive: archive, shelf: TrackerShelf.archive), [
+      'archived 30',
+      'task 50',
+      'epic 40',
+      'task 41 of 40',
+      'task 42 of 40',
+      'archived 43 of 40',
+    ], reason: 'a task closed after its epic stays in its section');
+    expect(
+      _entries(
+        items,
+        archive: archive,
+        shelf: TrackerShelf.archive,
+        folded: {40},
+      ),
+      ['archived 30', 'task 50', 'epic 40 folded'],
+    );
+    expect(
+      _entries(
+        items,
+        archive: archive,
+        shelf: TrackerShelf.archive,
+        folded: {40},
+        order: TrackerArchiveOrder.number,
+      ),
+      [
+        'task 50',
+        'archived 43 of 40',
+        'task 42',
+        'task 41',
+        'epic 40 alone',
+        'archived 30',
+      ],
+      reason: 'by number nothing folds: a fold of the epic is kept for later',
+    );
+  });
+
+  test('by number an epic no task of whose the filter shows goes while it '
+      'narrows', () {
+    final archive = [
+      _row(30, isEpic: true),
+      _row(31, epic: 30, type: 'bug'),
+      _row(12, isEpic: true),
+      _row(13, epic: 12),
+    ];
+    const noBugs = TrackerFilter(hiddenTypes: {TrackerTaskType.bug});
+    for (final order in TrackerArchiveOrder.values) {
+      expect(
+        _entries(
+          const [],
+          archive: archive,
+          shelf: TrackerShelf.archive,
+          order: order,
+          filter: noBugs,
+        ),
+        switch (order) {
+          TrackerArchiveOrder.closed => [
+            'archived epic 12',
+            'archived 13 of 12',
+          ],
+          TrackerArchiveOrder.number => [
+            'archived 13 of 12',
+            'archived epic 12 alone',
+          ],
+        },
+        reason: '$order',
+      );
+    }
+    expect(
+      _entries(
+        const [],
+        archive: archive,
+        shelf: TrackerShelf.archive,
+        order: TrackerArchiveOrder.number,
+      ),
+      [
+        'archived 31 of 30',
+        'archived epic 30 alone',
+        'archived 13 of 12',
+        'archived epic 12 alone',
+      ],
     );
   });
 

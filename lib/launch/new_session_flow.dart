@@ -16,6 +16,7 @@ final class NewSessionLaunch {
     this.sectionId,
     this.prompt,
     this.mode,
+    this.model,
   });
 
   final String folder;
@@ -37,12 +38,17 @@ final class NewSessionLaunch {
   /// the start had no mode to choose.
   final TrackerMode? mode;
 
+  /// The model the session starts with: set by a periodic run's (task 84);
+  /// null for the agent's own.
+  final String? model;
+
   @override
   String toString() =>
       'NewSessionLaunch($folder, ${agent.name}, $login, $name'
       '${sectionId == null ? '' : ', $sectionId'}'
       '${prompt == null ? '' : ', with a prompt'}'
-      '${mode == null ? '' : ', ${mode!.name}'})';
+      '${mode == null ? '' : ', ${mode!.name}'}'
+      '${model == null ? '' : ', $model'})';
 }
 
 /// From a press to a launch: the picker, unless the start names its folder

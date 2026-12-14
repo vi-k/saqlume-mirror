@@ -17,6 +17,7 @@ import '../console/conversation_view.dart';
 import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
 import '../console/drawer_menu.dart';
+import '../console/held_sends.dart' show heldSends;
 import '../console/held_view.dart';
 import '../console/history_slot.dart';
 import '../console/offers_place.dart';
@@ -452,10 +453,14 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         // Escape come up from what holds the keys here, the prompt or the
         // picker's card, closes a menu open over the page first: the page
         // takes none (the fourth review of task 86, finding 1). With none
-        // open, from the card it takes the picker's question back from the
-        // session (the owner's task 209); else the key goes on its way.
+        // open, it takes back the last the window holds of what was sent
+        // from the Conversation (the owner's task 258); with none held, from
+        // the card it takes the picker's question back from the session
+        // (the owner's task 209); else the key goes on its way.
         onKeyEvent: (_, event) =>
-            _chosen.dismissOn(event) ?? _declinePicker(event),
+            _chosen.dismissOn(event) ??
+            _undoHeld(event) ??
+            _declinePicker(event),
         // The frame round the agent places the page, its filters and its
         // prompt ([HistorySlot]).
         child: HistorySlot(
@@ -530,6 +535,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     return ConversationOffers(
       key: _offersArea,
       offers: offers,
+      heldFor: widget.session?.id,
       links: widget.links,
       place: widget.offersPlace,
       onPlace: onPlace,
@@ -677,6 +683,22 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
       drawer.onAnswerPicker != null && picker.id != _refusedPicker,
     null => false,
   };
+
+  /// Escape in the Conversation shown: the last of its session's sends the
+  /// window holds a few seconds ([heldSends]) taken back, put where it was
+  /// sent from. Not on the console's tab: the console has its own Esc, and
+  /// a send of a Conversation not shown goes at its time (task 258,
+  /// requirements 4 and 7). Null where it takes none.
+  KeyEventResult? _undoHeld(KeyEvent event) {
+    final session = widget.session;
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        session == null ||
+        !widget.place.full) {
+      return null;
+    }
+    return heldSends.undoLast(session.id) ? KeyEventResult.handled : null;
+  }
 
   /// Escape from the picker's card, wherever on it the keys are: the
   /// question taken back from the session, as Esc in Claude Code's terminal

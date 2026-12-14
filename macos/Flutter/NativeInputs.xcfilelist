@@ -39,6 +39,9 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LidDisplayState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadBook.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadDeskState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/OwnSessions.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PeriodicBook.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PeriodicFormat.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PeriodicRule.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PhoneSpelling.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PickerQuestion.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RateLimits.swift
@@ -117,6 +120,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/SaqlumeRunMain.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/MCP/HelperLine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/MCP/MCPProtocol.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/MCP/MCPServer.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/MCP/PeriodicRunCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/MCP/SaqlumeTools.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/BatteryProvider.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/ClamshellFactsMonitor.swift
@@ -231,6 +235,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+DeviceLease.sw
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ios.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+OwnSessions.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Periodic.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Permission.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Picker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+PrivacyPrompts.swift
@@ -250,6 +255,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveTelegramRuntime.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadPlaceFiles.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ObservedTelegramCredentialStore.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PeriodicCommandRunner.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PeriodicDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PickerDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetDisplaySleepCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetSleepDisableCommand.swift
@@ -258,8 +265,11 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/QuestionDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RuntimeSupervisor.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SleepController.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SleepDecision.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SpawnedProcess.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SystemSleepFlag.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TerminalPath.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Archive.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Periodic.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Questions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Releases.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk.swift

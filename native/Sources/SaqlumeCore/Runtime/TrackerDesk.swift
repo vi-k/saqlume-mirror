@@ -362,10 +362,12 @@ enum TrackerChange: Equatable, Sendable {
     /// `from`, the owner's entries of the session's own project. The first
     /// note then ends ` on the owner's word: <entry>`, the whole entry the
     /// quote stands in (`quoted`), as a done on the owner's words says it.
+    /// `periodic` names the periodic task whose run the session holds
+    /// (task 84): the new task's header keeps it, and its runs find it.
     case agentAddTask(
         epic: Int?, title: String, body: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, by: TrackerAgent, from: String? = nil,
-        quote: String? = nil, heard: [String] = [])
+        quote: String? = nil, heard: [String] = [], periodic: Int? = nil)
     /// `set_task open` of a session on a deferred task `number` (task 187):
     /// back into the plan, as the owner's "Into the plan", on the owner's
     /// order typed into this session's console since the task was
@@ -489,6 +491,39 @@ enum TrackerChange: Equatable, Sendable {
     /// with the note `title <title> by owner` and no lead needed. Refused
     /// for a closed release and with releases off, as `newRelease`.
     case retitleRelease(number: Int, title: String, workflow: TrackerWorkflowChoice? = nil)
+    /// The owner's new periodic task (task 84), among the items outside
+    /// epics after `after`, or last.
+    case addPeriodic(title: String, body: String?, settings: PeriodicSettings, after: Int? = nil, slug: String? = nil)
+    /// A change of periodic task `number`: the owner's or the schedule's.
+    case periodic(number: Int, change: PeriodicChange)
+}
+
+extension TrackerChange {
+    /// The item of a change only a task or an epic has: a status, a stage,
+    /// a mode, a type, tags, a wait, an epic, a release, offers and
+    /// questions. A periodic task has none of them (task 84): its own
+    /// changes come by `PeriodicChange`. A move among the items outside
+    /// epics is not here: a periodic task is ordered as any.
+    var taskOnly: Int? {
+        switch self {
+        case let .setStatus(number, _, _, _), let .setWaits(number, _), let .setMode(number, _, _),
+            let .setTags(number, _), let .setType(number, _), let .agentStatus(number, _, _, _, _, _, _, _, _, _),
+            let .agentStage(number, _, _, _, _, _, _), let .acceptStage(number, _, _, _, _, _),
+            let .stageLimit(number, _, _, _, _), let .returnToStage(number, _, _, _),
+            let .agentUndefer(number, _, _, _), let .agentOffer(number, _, _, _, _, _, _, _),
+            let .agentReview(number, _, _, _, _), let .decideOffer(number, _, _, _, _),
+            let .agentAsk(number, _, _, _, _), let .answerQuestion(number, _, _),
+            let .agentEndQuestion(number, _, _, _, _), let .agentEditRequest(number, _, _, _, _),
+            let .moveToRelease(number, _, _), let .setFoundIn(number, _, _):
+            return number
+        case let .place(number, epic, _):
+            return epic == nil ? nil : number
+        case let .agentPlace(number, epic, _, _):
+            return epic == nil ? nil : number
+        default:
+            return nil
+        }
+    }
 }
 
 /// Where `moveToRelease` puts a task.
@@ -516,6 +551,8 @@ extension TrackerChange {
     var summary: String {
         switch self {
         case .create: "Tracker started"
+        case let .addPeriodic(title, _, _, _, _): "Add periodic task: \(title)"
+        case let .periodic(number, change): "#\(number) \(change.summary)"
         case let .addTask(_, title, _, _, _, _, _, _): "Add task: \(title)"
         case let .addEpic(title, _, _, _): "Add epic: \(title)"
         case let .edit(number, _, _): "Edit #\(number)"
@@ -555,7 +592,7 @@ extension TrackerChange {
         case let .returnToStage(number, stage, _, _): "#\(number) returned to stage \(stage)"
         case .stageClock: "Stages' clocks"
         case let .stageLimit(number, stage, _, action, _): "Stage \(stage) of #\(number): \(action.rawValue)"
-        case let .agentAddTask(_, title, _, _, _, _, _, _, from, _, _):
+        case let .agentAddTask(_, title, _, _, _, _, _, _, from, _, _, _):
             from == nil ? "Add task by a session: \(title)" : "Add task by a session of another project: \(title)"
         case let .agentUndefer(number, _, _, _): "#\(number) back into the plan by a session"
         case let .agentOffer(number, _, title, _, _, _, _, _): "Offer on #\(number) by a session: \(title)"
@@ -651,6 +688,28 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case noSuchItem(Int)
     case headerBroken(Int)
     case notAnEpic(Int)
+    /// A periodic task asked to be changed by a session: only the owner
+    /// changes it (task 84). `tracker_periodic_owner_only`.
+    case periodicOwnerOnly(Int)
+    /// A periodic task asked for what only a task has: a status, a stage,
+    /// an epic, a release, a wait. `tracker_is_periodic`.
+    case isPeriodic(Int)
+    /// A periodic change of an item that is not a periodic task.
+    /// `tracker_not_periodic`.
+    case notPeriodic(Int)
+    /// Settings or a moment a periodic task does not take; the code says
+    /// which (`periodic_rule_too_often`, `periodic_no_command`…).
+    case badPeriodic(String)
+    /// A periodic task closed: nothing but its archive. `tracker_periodic_closed`.
+    case periodicClosed(Int)
+    /// A periodic task not open asked for what only an open one does: a
+    /// pause, a run once. `tracker_periodic_not_open`.
+    case periodicNotOpen(Int)
+    /// A run is going on already. `tracker_periodic_running`.
+    case periodicRunning(Int)
+    /// No such run is going on, or not in that phase.
+    /// `tracker_periodic_not_running`.
+    case periodicNotRunning(Int)
     /// Asked for as a task, which an epic is not: `tracker_no_such_item`, and
     /// the message says what to ask instead.
     case isAnEpic(Int)
@@ -897,6 +956,14 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .noSuchItem: "tracker_no_such_item"
         case .headerBroken: "tracker_header_broken"
         case .notAnEpic: "tracker_not_an_epic"
+        case .periodicOwnerOnly: "tracker_periodic_owner_only"
+        case .isPeriodic: "tracker_is_periodic"
+        case .notPeriodic: "tracker_not_periodic"
+        case let .badPeriodic(code): code
+        case .periodicClosed: "tracker_periodic_closed"
+        case .periodicNotOpen: "tracker_periodic_not_open"
+        case .periodicRunning: "tracker_periodic_running"
+        case .periodicNotRunning: "tracker_periodic_not_running"
         case .isAnEpic: "tracker_no_such_item"
         case .badStatus, .deferredStatus, .waitingStatus: "tracker_bad_status"
         case .badType: "tracker_bad_type"
@@ -1006,6 +1073,24 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "Fix the lines between the --- marks; comments still go through."
         case let .notAnEpic(number):
             "Item \(number) is a task, not an epic."
+        case let .periodicOwnerOnly(number):
+            "Item \(number) is a periodic task: only the owner changes it. A session writes in its feed "
+                + "and its files; one running it takes the run with take_task and ends it with finish_run."
+        case let .isPeriodic(number):
+            "Item \(number) is a periodic task: it has no status of a task, no stages, epic, release "
+                + "or wait. The owner pauses, resumes or closes it in its tab."
+        case let .notPeriodic(number):
+            "Item \(number) is not a periodic task."
+        case let .badPeriodic(code):
+            "The periodic task does not take that (\(code))."
+        case let .periodicClosed(number):
+            "Periodic task \(number) is closed."
+        case let .periodicNotOpen(number):
+            "Periodic task \(number) is not open: it is paused, stopped or closed."
+        case let .periodicRunning(number):
+            "A run of periodic task \(number) is going on already."
+        case let .periodicNotRunning(number):
+            "No run of periodic task \(number) waits for that now."
         case let .badStatus(number):
             "Item \(number) is an epic: the owner sets it done or open, and a session leads it "
                 + "(working), lets it go (open) or hands it over at a gate (review)."
@@ -1486,6 +1571,8 @@ actor TrackerDesk {
     /// (task 163): the hours and minutes the owner saw.
     private let currentZone: @Sendable () -> TimeZone
     nonisolated var writingZone: TimeZone { currentZone() }
+    /// The desk's clock now.
+    var now: Date { clock() }
     /// The index as the last scan and the preparation left it.
     var current: TrackerIndex
     /// Whether `prepare` went through once: from then on it asks git's
@@ -1564,7 +1651,7 @@ actor TrackerDesk {
     /// folders went: the answer and the notes are told from it, for the
     /// list no longer has the items. Nil after a change that archived
     /// nothing.
-    private(set) var lastArchived: TrackerArchived?
+    var lastArchived: TrackerArchived?
     /// What the sessions are to hear of the last change that moved an item's
     /// status, stage or gate (the design's "Events"), chosen in the change
     /// by the workflow it was given and the holders before it. Empty after
@@ -2114,7 +2201,7 @@ actor TrackerDesk {
     }
 
     /// The files an item's folder has the item in.
-    private static let itemFiles = ["task.md", "epic.md", TrackerScan.releaseFile]
+    private static let itemFiles = TrackerItemKind.files
 
     /// The folders, not hidden and not links, right in `path`.
     private static func folders(in path: String) -> [String] {
@@ -2261,10 +2348,18 @@ actor TrackerDesk {
     /// Makes the change; false when there was nothing to write.
     private func perform(_ change: TrackerChange) throws -> Bool {
         if change != .create, !current.exists { throw TrackerRefusal.noTracker }
+        if let number = change.taskOnly, current.item(number)?.isPeriodic == true {
+            throw TrackerRefusal.isPeriodic(number)
+        }
         switch change {
         case .create:
             try create()
             return true
+        case let .addPeriodic(title, body, settings, after, slug):
+            try addPeriodic(title: title, body: body, settings: settings, after: after, slug: slug)
+            return true
+        case let .periodic(number, periodicChange):
+            return try performPeriodic(number, periodicChange)
         case let .addTask(epic, title, body, after, slug, tags, type, deferred):
             let number = try freshNumber()
             let parent = try parentFolder(epic: epic)
@@ -2385,7 +2480,17 @@ actor TrackerDesk {
         case let .returnToStage(number, stage, text, workflow):
             try returnToStage(number: number, stage: stage, text: text, workflow: workflow)
             return true
-        case let .agentAddTask(epic, title, body, slug, type, tags, deferred, by, from, quote, heard):
+        case let .agentAddTask(epic, title, body, slug, type, tags, deferred, by, from, quote, heard, periodic):
+            // Only the session of a run going on adds a task for its
+            // periodic task, and only open, here.
+            if let periodic {
+                let owner = try item(periodic)
+                guard owner.isPeriodic else { throw TrackerRefusal.notPeriodic(periodic) }
+                guard owner.periodic?.run != nil, owner.session?.lowercased() == by.holder.lowercased() else {
+                    throw TrackerRefusal.periodicNotRunning(periodic)
+                }
+                guard !deferred, from == nil else { throw TrackerRefusal.badPeriodic("periodic_task_open_here") }
+            }
             // LaterOnlyOnOwnersWord: before anything is written (task 167).
             // The first note quotes the words, as a done on them does: the
             // owner sees what the task was added on (codex review of task
@@ -2406,7 +2511,8 @@ actor TrackerDesk {
                 firstNote: (from.map { "added from \($0) by \(by.name)" } ?? "added by \(by.name)")
                     + (said.map { " on the owner's word: \($0)" } ?? ""),
                 slug: slug, tags: tags, type: type ?? .feature, deferred: deferred || from != nil,
-                addedBy: from == nil ? nil : by.holder)
+                addedBy: from == nil ? nil : by.holder,
+                fields: periodic.map { [("periodic", String($0))] } ?? [])
             return true
         case let .agentUndefer(number, by, quote, heard):
             try agentUndefer(number: number, by: by, quote: quote, heard: heard)
@@ -2916,8 +3022,8 @@ actor TrackerDesk {
                 }
                 throw TrackerRefusal.badWait(number, "the tracker has no task #\(other)")
             }
-            if item.isEpic || item.isRelease {
-                throw TrackerRefusal.badWait(number, "#\(other) is an epic or a release, not a task")
+            if item.isEpic || item.isRelease || item.isPeriodic {
+                throw TrackerRefusal.badWait(number, "#\(other) is an epic, a release or a periodic task, not a task")
             }
             if item.status == .done || item.status == .dropped || item.closed != nil {
                 throw TrackerRefusal.badWait(number, "#\(other) is closed")
@@ -3719,12 +3825,12 @@ actor TrackerDesk {
     }
 
     /// `name` when nothing is there and the tracker keeps no file of its own
-    /// under it (`task.md`, `epic.md`, `img-N.ext`); otherwise `name` with
+    /// under it (`ownFiles`, `img-N.ext`); otherwise `name` with
     /// `-2`, `-3` before the extension, the first free.
     static func freeOwnFileName(_ name: String, exists: (String) -> Bool) -> String {
         func taken(_ candidate: String) -> Bool {
             let lower = candidate.lowercased()
-            if lower == "task.md" || lower == "epic.md" { return true }
+            if Self.ownFiles.contains(lower) { return true }
             if lower.hasPrefix("img-") {
                 let rest = lower.dropFirst(4)
                 let digits = rest.prefix { $0.isASCII && $0.isNumber }
@@ -3892,7 +3998,7 @@ actor TrackerDesk {
         // In any case: a volume that does not tell case finds `task.md` by
         // `Task.md` too.
         guard !name.isEmpty, !name.contains("/"), !name.hasPrefix("."),
-            !["task.md", "epic.md"].contains(name.lowercased())
+            !Self.ownFiles.contains(name.lowercased())
         else { throw TrackerRefusal.badFileName }
         let file = fileOf(item)
         let path = absolute(item.folder + "/" + name)
@@ -7064,7 +7170,15 @@ actor TrackerDesk {
         return wrote
     }
 
-    private static let reservedFileNames: Set<String> = ["task.md", "epic.md", "release.md", "notes.md"]
+    private static let reservedFileNames: Set<String> =
+        ownFiles.union(["release.md", "notes.md"])
+
+    /// The names in an item's folder nobody but the desk writes or takes
+    /// away: an item's own file, and a periodic task's history and memory,
+    /// which a file laid beside before its first run would forge (task 84).
+    static let ownFiles: Set<String> = [
+        "task.md", "epic.md", PeriodicFormat.file, PeriodicFormat.runsFile, PeriodicFormat.stateFile,
+    ]
 
     private static func isGoodFileName(_ name: String) -> Bool {
         let scalars = Array(name.unicodeScalars)
@@ -7329,7 +7443,7 @@ actor TrackerDesk {
             folder = target
         }
         try renumber(place.renumber)
-        try setOrder(place.order, folder: folder, isEpic: item.isEpic, number: number, note: note)
+        try setOrder(place.order, folder: folder, file: item.file, number: number, note: note)
         return true
     }
 
@@ -7512,7 +7626,7 @@ actor TrackerDesk {
     }
 
     func fileOf(_ item: TrackerItem) -> String {
-        item.folder + "/" + (item.isEpic ? "epic.md" : item.isRelease ? TrackerScan.releaseFile : "task.md")
+        item.folder + "/" + item.file
     }
 
     /// The item's file as it is on disk now, refused when its header is broken.
@@ -7559,7 +7673,8 @@ actor TrackerDesk {
     func makeItem(
         number: Int, title: String, body: String?, parent: String, order: Int, kind: TrackerItemKind,
         firstNote: String = "created", slug folderSlug: String? = nil, tags: [String] = [],
-        type: TrackerTaskType? = nil, deferred: Bool = false, next: Bool = false, addedBy: String? = nil
+        type: TrackerTaskType? = nil, deferred: Bool = false, next: Bool = false, addedBy: String? = nil,
+        fields: [(String, String?)] = []
     ) throws -> String {
         try commit("\(number)\n", file: TrackerScan.lastNumberFile, folder: "")
         lastMade = number
@@ -7590,11 +7705,14 @@ actor TrackerDesk {
         if kind == .task, !made.isEmpty { doc.set("tags", made.joined(separator: ", ")) }
         if kind == .task, let type { doc.set("type", type.rawValue) }
         if kind == .task, let addedBy { doc.set("added_by", addedBy) }
-        doc.set("workflow", TrackerFormat.workflowMark)
+        for (key, value) in fields { doc.set(key, value) }
+        // A periodic task goes by no stages: no mark puts it under their
+        // rules (task 84).
+        if kind != .periodic { doc.set("workflow", TrackerFormat.workflowMark) }
         if next { doc.set("next", "true") }
         let text = TrackerFormat.appending(
             entry(author: "note", text: firstNote), to: TrackerFormat.render(doc))
-        let file = folder + "/" + (kind == .epic ? "epic.md" : kind == .release ? TrackerScan.releaseFile : "task.md")
+        let file = folder + "/" + kind.file
         do {
             try commit(text, file: file, folder: folder)
         } catch {
@@ -7674,9 +7792,9 @@ actor TrackerDesk {
     }
 
     private func setOrder(
-        _ order: Int, folder: String, isEpic: Bool, number: Int, note: String? = nil
+        _ order: Int, folder: String, file name: String, number: Int, note: String? = nil
     ) throws {
-        let file = folder + "/" + (isEpic ? "epic.md" : "task.md")
+        let file = folder + "/" + name
         let text = try read(file)
         var doc = TrackerFormat.parse(text)
         guard !doc.headerBroken else { throw TrackerRefusal.headerBroken(number) }
@@ -7723,7 +7841,7 @@ actor TrackerDesk {
         hooks.afterMove?(self, item.folder)
         let link = Self.relativeLink(from: item.folder, to: target)
         if symlink(link, from) != 0 {
-            let file = target + "/" + (item.isEpic ? "epic.md" : "task.md")
+            let file = target + "/" + item.file
             let note =
                 "Moved from \(item.folder) to \(target). Something already took the old name, "
                 + "so no link to the new folder was left there."

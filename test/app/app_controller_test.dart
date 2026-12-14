@@ -6,6 +6,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:saqlume/agents/desk/capture_book.dart';
 import 'package:saqlume/agents/desk/consent.dart';
 import 'package:saqlume/agents/desk/run_book.dart';
@@ -38,6 +39,9 @@ import '../support/snapshot_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // The window's localizations load the formats of its dates; a banner of
+  // an overdue periodic task says its time with them.
+  setUpAll(initializeDateFormatting);
 
   late FakeHelper helper;
   late FakeNativeHost host;
@@ -3933,6 +3937,112 @@ void main() {
       expect(banners.first['id'], banners.last['id']);
       expect(banners.first.containsKey('quiet'), isFalse);
       expect(banners.last['quiet'], isTrue);
+    });
+
+    // The periodic tasks of the helper's summary (task 84): one banner a
+    // task, its most important end with how many more, then all marked.
+    Map<String, Object?> periodic({
+      Map<String, Object?>? unannounced,
+      int others = 0,
+      String? through,
+      String? next,
+      String? phase,
+    }) => {
+      'project': '/p',
+      'number': 84,
+      'title': 'Watch',
+      'status': 'open',
+      'runner': 'command',
+      'rule': 'every 30m',
+      'next': ?next,
+      'phase': ?phase,
+      'unannounced': ?unannounced,
+      'unannounced_others': others,
+      'unannounced_through': ?through,
+    };
+    Map<String, Object?> end(String id, String outcome, {String? why}) => {
+      'id': id,
+      'started': '2026-08-24T08:00:00Z',
+      'ended': '2026-08-24T08:01:00Z',
+      'by': 'schedule',
+      'outcome': outcome,
+      'report': outcome == 'found' ? '2 new issues' : '',
+      'why': ?why,
+      'announced': false,
+    };
+    List<Object?> announced() => [
+      for (final request in helper.requests)
+        if (request.type == 'periodic_announced') request.payload,
+    ];
+
+    waitingTest("a periodic task's most important end is said once, with "
+        'how many more, opens its tab and marks them all', (time, _) {
+      helper.reply('periodic_announced', const <String, Object?>{});
+      final found = periodic(
+        unannounced: end('84-7', 'found'),
+        others: 2,
+        through: '84-9',
+      );
+      helper.publish(snapshotJson()..['periodic_tasks'] = [found]);
+      time.flushMicrotasks();
+      helper.publish(snapshotJson()..['periodic_tasks'] = [found]);
+      time.flushMicrotasks();
+
+      final banner = _banners(host).single;
+      expect(banner['id'], 'periodic:${trackerTabPath('/p', 84)}@84-7');
+      expect(banner['title'], '#84 Watch');
+      expect(banner['body'], '2 new issues and 2 more ends');
+      expect(banner['item'], trackerTabPath('/p', 84));
+      expect(announced(), [
+        {
+          'project': '/p',
+          'number': 84,
+          'ids': ['84-7'],
+          'through': '84-9',
+        },
+      ]);
+
+      // A failure after it: a banner of its own; «nothing» says none.
+      helper.publish(
+        snapshotJson()
+          ..['periodic_tasks'] = [
+            periodic(
+              unannounced: end('84-10', 'failed', why: 'exit 3'),
+              through: '84-10',
+            ),
+          ],
+      );
+      time.flushMicrotasks();
+      expect(_banners(host).last['body'], 'failed: exit 3');
+      expect(_banners(host), hasLength(2));
+    });
+
+    waitingTest('a periodic task overdue half an hour is said, and taken '
+        'back once it runs', (time, _) {
+      // fixedCapturedAt is 09:00Z.
+      final late = periodic(next: '2026-08-24T08:40:00Z');
+      helper.publish(snapshotJson()..['periodic_tasks'] = [late]);
+      time.flushMicrotasks();
+      expect(_banners(host), isEmpty, reason: 'twenty minutes is not yet');
+
+      final later = periodic(next: '2026-08-24T08:25:00Z');
+      helper.publish(snapshotJson()..['periodic_tasks'] = [later]);
+      time.flushMicrotasks();
+      final banner = _banners(host).single;
+      expect(banner['body'], startsWith('Overdue: due '));
+      expect(banner['item'], trackerTabPath('/p', 84));
+      helper.publish(snapshotJson()..['periodic_tasks'] = [later]);
+      time.flushMicrotasks();
+      expect(_banners(host), hasLength(1));
+
+      helper.publish(
+        snapshotJson()
+          ..['periodic_tasks'] = [
+            periodic(next: '2026-08-24T08:25:00Z', phase: 'command'),
+          ],
+      );
+      time.flushMicrotasks();
+      expect(_withdrawn(host), [banner['id']]);
     });
 
     // A task whose stage's time ran out (task 72): its session works on and

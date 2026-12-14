@@ -307,7 +307,7 @@ void main() {
       final signs = {
         for (final kind in CompactBlockKind.values) ?blockSign(kind),
       };
-      expect(signs, hasLength(14));
+      expect(signs, hasLength(15));
       expect(blockSign(CompactBlockKind.agents), isNull);
 
       await open(tester, snapshot: snapshotJson(), side: WindowSide.right);
@@ -776,6 +776,8 @@ void main() {
             cwdBasename: 'tt2375-user-recon',
             parentSessionName: 'arch',
             parentSessionId: 'parent',
+            // Waiting, for a sign to measure: a child at work wears none.
+            state: 'waitingInput',
           ),
         ],
       ),
@@ -800,9 +802,57 @@ void main() {
     // And the step takes the mark column with it rather than moving the name
     // alone: the row stands under its parent whole.
     expect(
-      _markLeft(tester, 'working-child') - _markLeft(tester, 'working-parent'),
+      _markLeft(tester, 'waiting-child') - _markLeft(tester, 'working-parent'),
       closeTo(8, 0.5),
       reason: 'the mark of a child steps in with its row',
+    );
+  });
+
+  /// The robot at work is on no row under another, and the row keeps its
+  /// mark column: the owner's word of 2026-12-14, task 305, «убрать у
+  /// дочерних сессий в Агентах значок cup», «но отступ оставить».
+  testWidgets('a session started from another wears no robot at work', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      snapshot: snapshotJson(
+        agents: [
+          agentSessionJson(id: 'parent', name: 'arch'),
+          agentSessionJson(
+            id: 'child',
+            vendor: 'codex',
+            name: 'worker',
+            parentSessionName: 'arch',
+            parentSessionId: 'parent',
+          ),
+          agentSessionJson(
+            id: 'sibling',
+            vendor: 'codex',
+            name: 'caller',
+            parentSessionName: 'arch',
+            parentSessionId: 'parent',
+            state: 'waitingInput',
+          ),
+        ],
+      ),
+    );
+
+    expect(find.byKey(const Key('working-parent')), findsOneWidget);
+    expect(
+      find.byKey(const Key('working-child')),
+      findsNothing,
+      reason: 'a child at work wears no robot',
+    );
+    expect(
+      find.byKey(const Key('waiting-sibling')),
+      findsOneWidget,
+      reason: 'the other signs of a child stay',
+    );
+    expect(
+      _labelLeft(tester, '› worker'),
+      closeTo(_labelLeft(tester, '› caller'), 0.5),
+      reason: 'the empty mark column keeps the name where it stood',
     );
   });
 
@@ -4263,6 +4313,7 @@ void main() {
         'openFiles',
         'mainFiles',
         'trackerWorking',
+        'trackerPeriodic',
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
@@ -4333,6 +4384,7 @@ void main() {
         'openFiles',
         'mainFiles',
         'trackerWorking',
+        'trackerPeriodic',
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
@@ -4370,6 +4422,7 @@ void main() {
         'openFiles',
         'mainFiles',
         'trackerWorking',
+        'trackerPeriodic',
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
@@ -4635,6 +4688,7 @@ void main() {
         'openFiles',
         'mainFiles',
         'trackerWorking',
+        'trackerPeriodic',
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
@@ -8488,6 +8542,10 @@ void main() {
         final room = Directory.systemTemp.createTempSync('saqlume-project');
         addTearDown(() => room.deleteSync(recursive: true));
         final folder = room.path;
+        // A project of its own: a temporary folder inside another repository
+        // — the clone a review runs in keeps its TMPDIR there — would be read
+        // as that repository's, and the tracker looked for at its root.
+        Directory('$folder/.git').createSync();
         Directory('$folder/.tracker').createSync();
         Map<String, Object?> item(int number, String status) => {
           'number': number,

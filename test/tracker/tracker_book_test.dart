@@ -4005,9 +4005,55 @@ void main() {
       // The line names the session the window types into, beside the
       // change (`typing`).
       TrackerComment(number: 14, text: 'Refunds first.'),
+      // A periodic task's (task 84).
+      TrackerAddPeriodic(
+        title: 'Почта',
+        body: 'Проверить почту.',
+        settings: PeriodicSettingsDraft(
+          rule: 'every 30m',
+          runner: PeriodicRunner.command,
+          command: 'tool/mail.sh',
+          limit: 600,
+        ),
+      ),
+      TrackerPeriodicSettings(
+        number: 84,
+        settings: PeriodicSettingsDraft(
+          rule: 'at 03:00 daily',
+          zone: 'Asia/Yekaterinburg',
+          runner: PeriodicRunner.agent,
+          agent: 'claude',
+          login: '/Users/owner/.claude-work',
+          model: 'opus',
+        ),
+      ),
+      TrackerPeriodicPause(number: 84),
+      TrackerPeriodicResume(number: 84),
+      TrackerPeriodicClose(number: 84, status: PeriodicStatus.done),
     ];
 
-    expect(fixtures.length, changes.length);
+    // The next run once is written in the Mac's zone: its line is the
+    // same moment.
+    final next = TrackerPeriodicNextOnce(
+      number: 84,
+      next: DateTime.parse('2026-12-14T09:00:00+05:00'),
+      reason: 'after the release',
+    ).toJson();
+    final nextLine = fixtures.whereType<Map<String, Object?>>().singleWhere(
+      (line) => line['action'] == 'next_once',
+    );
+    expect(
+      DateTime.parse(next['next']! as String)
+          .isAtSameMomentAs(DateTime.parse(nextLine['next']! as String)),
+      isTrue,
+    );
+    expect(
+      next['next'],
+      matches(RegExp(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$')),
+    );
+    expect({...next, 'next': nextLine['next']}, nextLine);
+
+    expect(fixtures.length, changes.length + 1);
     for (final change in changes) {
       final json = change.toJson();
       expect(fixtures, contains(equals(json)), reason: '${json['kind']}');
@@ -4307,5 +4353,62 @@ void main() {
         expect(book.problem(folder), 'the folder is locked');
       },
     );
+  });
+
+  // `periodic_end` of the helper: by the session alone, its project open
+  // in the window or not (task 84).
+  group("a periodic run's session", () {
+    test('that found nothing is ended once its turn is over', () async {
+      final (_, book) = await connected();
+      final session = FakeSessionInput(atWork: true);
+      book.sessions = fakeSessions(inputs: {'claude r1': session});
+
+      expect(book.endRunSession('claude r1', null, idle: true), isTrue);
+      expect(session.ended, 0, reason: 'its turn goes on');
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      expect(session.ended, 0);
+
+      session.atWork = false;
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      expect(session.ended, 1);
+      expect(session.removed, 0, reason: 'its conversation kept');
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      expect(session.ended, 1, reason: 'once');
+    });
+
+    test('that failed is ended at once, a turn cut off', () async {
+      final (_, book) = await connected();
+      final session = FakeSessionInput(atWork: true);
+      book.sessions = fakeSessions(inputs: {'codex t1': session});
+      expect(book.endRunSession('codex t1', null, idle: false), isTrue);
+      expect(session.ended, 1);
+    });
+
+    test('the window cannot end is the helper\'s, and one gone is '
+        'forgotten', () async {
+      final (_, book) = await connected();
+      final away = FakeSessionInput(canEnd: false);
+      final going = FakeSessionInput(atWork: true);
+      final inputs = {'claude away': away, 'claude going': going};
+      book.sessions = fakeSessions(inputs: inputs);
+      expect(book.endRunSession('claude away', null, idle: true), isFalse);
+      expect(book.endRunSession('claude none', null, idle: true), isFalse);
+      expect(book.endRunSession('claude going', null, idle: true), isTrue);
+
+      // Gone before its turn was over: nothing to end when one of that
+      // name comes again.
+      book.sessions = fakeSessions();
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      going.atWork = false;
+      book.sessions = fakeSessions(inputs: inputs);
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      expect(going.ended, 0);
+      expect(away.ended, 0);
+    });
   });
 }

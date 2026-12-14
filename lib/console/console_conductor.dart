@@ -539,6 +539,22 @@ final class ConsoleConductor extends ChangeNotifier {
       ..forCodex = true;
     terminal.shell.runAtPrompt(command);
     _runtime.note('terminal ${terminal.id}: woken unseen');
+    _startUnseen(terminal);
+    return terminal;
+  }
+
+  /// A new terminal in [folder] that runs [command] at its first prompt,
+  /// its shell started out of sight: a periodic run's codex (task 84), as
+  /// [wakeTerminal] wakes a thread.
+  ShellTerminal openUnseen(String folder, String command) {
+    final terminal = openTerminal(folder);
+    terminal.shell.runAtPrompt(command);
+    _runtime.note('terminal ${terminal.id}: opened unseen');
+    _startUnseen(terminal);
+    return terminal;
+  }
+
+  void _startUnseen(ShellTerminal terminal) {
     final grid = consoleGrid(_centre, style: _style);
     unawaited(
       terminal.shell.start(
@@ -547,17 +563,23 @@ final class ConsoleConductor extends ChangeNotifier {
         rows: grid.rows,
       ),
     );
-    return terminal;
   }
 
-  /// A new console launching [request], made room for and shown.
-  ConsoleSession launch(LaunchRequest request) {
+  /// A new console launching [request], made room for and shown; out of
+  /// sight when not [shown], the centre left as it is (a periodic run's,
+  /// task 84).
+  ConsoleSession launch(LaunchRequest request, {bool shown = true}) {
     _makeRoom();
     final console = _started(
       ConsoleSession.launch(launch: request, runtime: _runtime),
     );
     _consoles.add(console);
-    show(console);
+    if (shown) {
+      show(console);
+    } else {
+      _runtime.note('console ${console.name}: launched unseen');
+      notifyListeners();
+    }
     return console;
   }
 

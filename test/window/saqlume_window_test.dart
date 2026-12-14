@@ -20,6 +20,7 @@ import 'package:saqlume/console/conversation_prompt.dart'
     show conversationPromptDrafts;
 import 'package:saqlume/console/drawer_colour.dart' show DrawerColour;
 import 'package:saqlume/console/drawer_line.dart' show drawerLineColours;
+import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/history_list.dart';
 import 'package:saqlume/console/project_history.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
@@ -1898,6 +1899,7 @@ void main() {
       expect(layout.blocksOf(PanelTab.todo), [
         CompactBlockKind.trackerReleases,
         CompactBlockKind.trackerWorking,
+        CompactBlockKind.trackerPeriodic,
         CompactBlockKind.todo,
         CompactBlockKind.trackerDeferred,
         CompactBlockKind.trackerArchive,
@@ -1937,6 +1939,7 @@ void main() {
       expect(layout.blocksOf(PanelTab.todo), [
         CompactBlockKind.trackerReleases,
         CompactBlockKind.trackerWorking,
+        CompactBlockKind.trackerPeriodic,
         devices,
         CompactBlockKind.todo,
         CompactBlockKind.trackerDeferred,
@@ -6226,6 +6229,62 @@ void main() {
       const PromptDraft('почини это', base: 2, extent: 4),
     );
     expect(drafts.of('sent'), isNull);
+  });
+
+  // «окно держит отправленный промпт ... около 3 секунд» (the owner's task
+  // 258): a quit asked meanwhile takes it back, the question first, before
+  // anything can go while it stands; the quit writes its draft.
+  testWidgets('Cmd-Q takes back what is held: nothing goes after the '
+      'question, and the quit writes the prompt into its draft', (
+    tester,
+  ) async {
+    addTearDown(conversationPromptDrafts.clear);
+    addTearDown(heldSends.forget);
+    final opened = await openWindow(tester, helper);
+    final drafts = opened.consoles.conductor.promptDrafts;
+    var went = 0;
+    String? back;
+    heldSends.hold(
+      'row',
+      HeldSend(
+        kind: HeldKind.prompt,
+        text: 'почини',
+        go: () => went++,
+        back: () {
+          back = 'почини';
+          conversationPromptDrafts.put('abc', PromptDraft.atEnd('почини'));
+        },
+      ),
+    );
+
+    expect(await hostAsks(tester, 'quitQuestion'), isNull);
+    expect(back, 'почини');
+    expect(heldSends.holds('row'), isFalse);
+    await tester.pump(heldSendDelay);
+    expect(went, 0);
+
+    expect(await hostAsks(tester, 'beforeQuit'), isNull);
+    expect(drafts.of('abc'), PromptDraft.atEnd('почини'));
+  });
+
+  testWidgets('a quit past the question takes back what is held before it '
+      'writes the drafts', (tester) async {
+    addTearDown(conversationPromptDrafts.clear);
+    addTearDown(heldSends.forget);
+    final opened = await openWindow(tester, helper);
+    final drafts = opened.consoles.conductor.promptDrafts;
+    heldSends.hold(
+      'row',
+      HeldSend(
+        kind: HeldKind.prompt,
+        text: 'почини',
+        go: () {},
+        back: () =>
+            conversationPromptDrafts.put('abc', PromptDraft.atEnd('почини')),
+      ),
+    );
+    expect(await hostAsks(tester, 'beforeQuit'), isNull);
+    expect(drafts.of('abc'), PromptDraft.atEnd('почини'));
   });
 
   /// Removing saqlume with its data: the data folder goes to the Trash and

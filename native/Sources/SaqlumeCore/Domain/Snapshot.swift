@@ -240,6 +240,10 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// published, never carried over; nil when nobody is owed, and from a
     /// helper that predates it.
     private(set) var trackerOwed: [TrackerOwed]?
+    /// The periodic tasks of every project the helper knows (task 84), each
+    /// with its state, its last end and what the window has not announced:
+    /// the window watches only the trackers it opened. No field for none.
+    private(set) var periodicTasks: [PeriodicSummary]?
 
     /// The Claude Code limits each login last reported through its status
     /// line, one entry per login, in the order of the account slot with the
@@ -336,11 +340,14 @@ struct Snapshot: Codable, Equatable, Sendable {
 
     /// The same snapshot naming [live] as the sessions the helper calls live,
     /// and [sleeping] as those asleep: none is written as no field.
-    func naming(live: [String], sleeping: [String] = [], owed: [TrackerOwed] = []) -> Snapshot {
+    func naming(
+        live: [String], sleeping: [String] = [], owed: [TrackerOwed] = [], periodic: [PeriodicSummary] = []
+    ) -> Snapshot {
         var named = self
         named.liveSessions = live
         named.sleepingSessions = sleeping.isEmpty ? nil : sleeping
         named.trackerOwed = owed.isEmpty ? nil : owed
+        named.periodicTasks = periodic.isEmpty ? nil : periodic
         return named
     }
 
@@ -366,6 +373,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         case liveSessions
         case sleepingSessions
         case trackerOwed
+        case periodicTasks
 
         case rateLimits
         case codexRateLimits
@@ -425,6 +433,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         liveSessions = try container.decodeIfPresent([String].self, forKey: .liveSessions)
         sleepingSessions = try container.decodeIfPresent([String].self, forKey: .sleepingSessions)
         trackerOwed = try container.decodeIfPresent([TrackerOwed].self, forKey: .trackerOwed)
+        periodicTasks = try container.decodeIfPresent([PeriodicSummary].self, forKey: .periodicTasks)
 
         rateLimits = try container.decodeIfPresent([LoginRateLimits].self, forKey: .rateLimits) ?? []
         codexRateLimits = try container.decodeIfPresent(LoginRateLimits.self, forKey: .codexRateLimits)

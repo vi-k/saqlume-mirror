@@ -114,20 +114,22 @@ void main() {
       return true;
     }
 
+    TakePrompt bind() => take;
+    final bound = bind;
     void drop(String text) => dropped.add(text);
     expect(
       ways.sendPrompt('s', 'a', onDropped: () => drop('a')),
       isFalse,
       reason: 'none takes it',
     );
-    ways.offerPrompt('s', take);
+    ways.offerPrompt('s', bound);
     expect(ways.takesPrompt('s'), isTrue);
     expect(
       ways.sendPrompt('s', 'почини\nтесты', onDropped: () => drop('почини')),
       isTrue,
     );
     expect(ways.sendPrompt('other', 'b', onDropped: () => drop('b')), isFalse);
-    ways.withdrawPrompt('s', take);
+    ways.withdrawPrompt('s', bound);
     expect(ways.sendPrompt('s', 'c', onDropped: () => drop('c')), isFalse);
     expect(sent, ['почини\nтесты']);
     expect(dropped, ['почини'], reason: "the console's to call");

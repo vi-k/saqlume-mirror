@@ -1,0 +1,1 @@
+{"protocol_version":1,"request_id":"req-fr","type":"finish_run","payload":{"task":84,"outcome":"found","report":"2 new issues","details":"#12 and #14 are new.","state":{"seen":[12,14]},"next":"2026-12-14T09:00:00+05:00","next_reason":"after the release"}}

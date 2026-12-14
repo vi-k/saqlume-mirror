@@ -51,6 +51,7 @@ import 'blocks/incidents_block.dart';
 import 'blocks/machine_block.dart';
 import 'blocks/open_files_block.dart';
 import 'blocks/todo_block.dart';
+import 'blocks/tracker_periodic_block.dart';
 import 'blocks/tracker_releases_block.dart';
 import 'blocks/tracker_shelf_block.dart';
 import 'blocks/tracker_working_block.dart';
@@ -2218,6 +2219,17 @@ class _CompactPanelState extends State<CompactPanel>
         ),
         null => const SizedBox.shrink(),
       },
+      // The periodic tasks of the same project, as the helper's summary
+      // says them (task 84).
+      CompactBlockKind.trackerPeriodic => switch (widget.todo) {
+        final todo? => TrackerPeriodicBlock(
+          book: todo.book,
+          tasks: widget.controller.snapshot?.periodicTasks ?? const [],
+          links: todo.links,
+          tracker: todo.tracker,
+        ),
+        null => const SizedBox.shrink(),
+      },
       // The releases of the tracker of the same project.
       CompactBlockKind.trackerReleases => switch (widget.todo) {
         final todo? => TrackerReleasesBlock(
@@ -2438,6 +2450,13 @@ class _CompactPanelState extends State<CompactPanel>
           settings.pinnedDevices,
           controller.adbProblems,
           controller.adbPressesUnderWay,
+        ],
+        // The helper's summary, and the sessions that may wait for the
+        // owner; a minute moves an overdue mark.
+        CompactBlockKind.trackerPeriodic => [
+          snapshot?.periodicTasks,
+          clock.now().minute,
+          ...sessions(),
         ],
         CompactBlockKind.todo ||
         CompactBlockKind.trackerWorking ||

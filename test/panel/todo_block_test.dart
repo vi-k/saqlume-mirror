@@ -24,6 +24,7 @@ import 'package:saqlume/todo/todo_rows.dart';
 import 'package:saqlume/todo/todo_text.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
+import 'package:saqlume/tracker/tracker_filter_menu.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerAddTask, TrackerTaskType, trackerTabPath;
 import 'package:saqlume/tracker/tracker_rows.dart';
@@ -2645,6 +2646,76 @@ void main() {
         lessThan(tester.getTopLeft(key('tracker-filter-tag-ui')).dy),
         reason: 'the more carried first',
       );
+    });
+
+    // «последние первыми», «надо сделать отдельную кнопку для сортировки»
+    // (the owner, task 136): the Archive's own button turns its order, by
+    // the time closed at first.
+    blockTest('the Archive\'s order button turns it by the time closed or by '
+        'number', (tester) async {
+      await trackerShown(
+        tester,
+        [task(4, 'Four', status: 'done', closed: '2026-12-02T10:00:00+05:00')],
+        links: tabLinks([]),
+        archived: [archivedTask(5), archivedTask(6)],
+        shelf: TrackerShelf.archive,
+      );
+      List<String> shown() {
+        final titles = ['Four', 'Old 5', 'Old 6'];
+        return titles..sort(
+          (a, b) => tester
+              .getTopLeft(find.text(a))
+              .dy
+              .compareTo(tester.getTopLeft(find.text(b)).dy),
+        );
+      }
+
+      const button = 'tracker-archive-order@archive';
+      Color? sign() => tester
+          .widget<AgentMark>(
+            find.descendant(of: key(button), matching: find.byType(AgentMark)),
+          )
+          .color;
+      final lit = Theme.of(tester.element(key(button))).colorScheme.primary;
+
+      expect(shown(), ['Four', 'Old 6', 'Old 5'], reason: 'the latest first');
+      expect(
+        tester.getCenter(key(button)).dx,
+        lessThan(tester.getCenter(key('tracker-filter@archive')).dx),
+        reason: 'before the funnel',
+      );
+      expect(sign(), isNull);
+      expect(find.byTooltip(en.trackerArchiveOrder('closed')), findsOneWidget);
+      expect(
+        (ru.trackerArchiveOrder('closed'), ru.trackerArchiveOrder('number')),
+        ('Порядок: по времени завершения', 'Порядок: по номеру'),
+      );
+
+      await press(tester, button);
+      expect(window.layout.trackerArchiveByNumber, {project});
+      expect(shown(), ['Old 6', 'Old 5', 'Four']);
+      expect(sign(), lit, reason: 'not the usual order');
+      expect(find.byTooltip(en.trackerArchiveOrder('number')), findsOneWidget);
+
+      await press(tester, button);
+      expect(window.layout.trackerArchiveByNumber, isEmpty);
+      expect(shown(), ['Four', 'Old 6', 'Old 5']);
+      expect(sign(), isNull);
+
+      await press(tester, 'tracker-filter@archive');
+      expect(key('tracker-filter-type-feature'), findsOneWidget);
+      expect(
+        find.text(en.trackerArchiveOrder('closed')),
+        findsNothing,
+        reason: 'the funnel keeps no order (task 136)',
+      );
+    });
+
+    blockTest('only the Archive has an order button', (tester) async {
+      await trackerShown(tester, [task(1, 'Plain')], links: tabLinks([]));
+      expect(key('tracker-filter'), findsOneWidget);
+      expect(key('tracker-archive-order@archive'), findsNothing);
+      expect(find.byType(TrackerArchiveOrderButton), findsNothing);
     });
 
     blockTest('the funnel lights while the choice is not the usual one', (

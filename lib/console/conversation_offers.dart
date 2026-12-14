@@ -27,6 +27,7 @@ import 'console_palette.dart';
 import 'console_tabs.dart';
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
+import 'held_sends.dart';
 import 'offers_place.dart';
 import 'prompt_rule.dart';
 
@@ -67,6 +68,38 @@ abstract interface class SessionOffers implements Listenable {
   /// (codex review of task 283, finding 5).
   Object? get session;
 }
+
+/// A decision on an offer held a few seconds ([heldSends]) or on its way,
+/// by the row and the offer ([_offerSends]): a block built again meanwhile
+/// — its session shown again — stands as the one that pressed it, quiet,
+/// and hears the refusal (task 258).
+final class _OfferSend {
+  _OfferSend(this.lit);
+
+  /// The press the keys lit as it went: lit again, taken back.
+  final int? lit;
+
+  /// Held still: Esc takes it back.
+  var held = true;
+
+  /// The tracker's word came: [refused], or none.
+  var answered = false;
+  String? refused;
+}
+
+final _offerSends = <(String, SessionOfferKey), _OfferSend>{};
+
+/// Tells the blocks shown that a decision held went, was answered, or was
+/// taken back.
+final class _OfferSendsTold extends ChangeNotifier {
+  void tell() => notifyListeners();
+}
+
+final _offerSendsTold = _OfferSendsTold();
+
+/// The block shown of each row, told a decision taken back: open on its
+/// tab, the keys in it and the press lit as before it.
+final _offerBacks = <String, void Function(SessionOfferKey key, int? lit)>{};
 
 /// The lines the [labels] of [ConsoleTabs] take in [columns] cells: each a
 /// cell wider either side, from a cell before the column of the words.
@@ -300,9 +333,16 @@ class ConversationOffers extends StatefulWidget {
     this.onUnfold,
     this.focusNode,
     this.onKeysBack,
+    this.heldFor,
   });
 
   final SessionOffers offers;
+
+  /// The row (`AgentSession.id`) whose Conversation they stand in: a press
+  /// is held a few seconds there before it goes ([heldSends]), Esc in the
+  /// Conversation meanwhile giving it back (the owner's task 258). None, it
+  /// goes at once.
+  final String? heldFor;
   final ConsoleLinks links;
 
   /// Open or folded, and the tab shown, as the session's row keeps them.
@@ -422,6 +462,62 @@ class _ConversationOffersState extends State<ConversationOffers> {
     _typing.addListener(_keysMoved);
     _was = widget.offers.offers;
     _forgetDone(building: true);
+    _offerSendsTold.addListener(_sendsChanged);
+    _hearBacks();
+    _answeredSends();
+  }
+
+  /// Hears the decisions of [ConversationOffers.heldFor] taken back.
+  void _hearBacks([String? before]) {
+    if (before != null && _offerBacks[before] == _takenBack) {
+      _offerBacks.remove(before);
+    }
+    if (widget.heldFor case final row?) _offerBacks[row] = _takenBack;
+  }
+
+  /// A decision held or on its way of this block's row on [key]: held
+  /// still only while the book holds it, one it forgot is no more.
+  _OfferSend? _sendOf(SessionOfferKey key) {
+    final row = widget.heldFor;
+    if (row == null) return null;
+    final send = _offerSends[(row, key)];
+    if (send == null || !send.held || heldSends.offerOf(row, key) != null) {
+      return send;
+    }
+    _offerSends.remove((row, key));
+    return null;
+  }
+
+  /// The tracker's words on decisions sent from this row's block, taken:
+  /// a refusal stands under its tab as it does when the block waited.
+  void _answeredSends() {
+    final row = widget.heldFor;
+    if (row == null) return;
+    final answered = [
+      for (final MapEntry(:key, :value) in _offerSends.entries)
+        if (key.$1 == row && value.answered) (key, value),
+    ];
+    for (final ((_, offer), send) in answered) {
+      _offerSends.remove((row, offer));
+      if (send.refused case final refused?) _refused[offer] = refused;
+    }
+  }
+
+  void _sendsChanged() {
+    if (!mounted) return;
+    setState(_answeredSends);
+  }
+
+  /// The decision on [key] taken back by Esc in the Conversation: the
+  /// block open on its tab, the keys in it, the press lit that went, «как
+  /// до нажатия» (the design of task 258).
+  void _takenBack(SessionOfferKey key, int? lit) {
+    if (!mounted) return;
+    final offers = widget.offers.offers;
+    if (!offers.any((offer) => offer.key == key)) return;
+    _tell(OffersPlace(open: true, shown: key));
+    setState(() => _lit = lit);
+    _focus.requestFocus();
   }
 
   @override
@@ -442,6 +538,10 @@ class _ConversationOffersState extends State<ConversationOffers> {
       (old.focusNode ?? _ownFocus)?.removeListener(_keysMoved);
       _focus.addListener(_keysMoved);
     }
+    if (old.heldFor != widget.heldFor) {
+      _hearBacks(old.heldFor);
+      _answeredSends();
+    }
     // Another session's, as History's drawer hands them on, or another
     // place: whatever stood before.
     _forgetDone(building: true);
@@ -449,6 +549,10 @@ class _ConversationOffersState extends State<ConversationOffers> {
 
   @override
   void dispose() {
+    _offerSendsTold.removeListener(_sendsChanged);
+    if (widget.heldFor case final row? when _offerBacks[row] == _takenBack) {
+      _offerBacks.remove(row);
+    }
     widget.offers.removeListener(_changed);
     _focus.removeListener(_keysMoved);
     _ownFocus?.dispose();
@@ -667,11 +771,15 @@ class _ConversationOffersState extends State<ConversationOffers> {
     _tell(OffersPlace(open: true, shown: offer.key));
   }
 
-  Future<void> _decide(SessionOffer offer, TrackerOfferDecision decision) =>
-      _send(offer, () => widget.offers.decide(offer, decision));
+  // The offers read as it is pressed: held, it goes from a block gone.
+  Future<void> _decide(SessionOffer offer, TrackerOfferDecision decision) {
+    final offers = widget.offers;
+    return _send(offer, () => offers.decide(offer, decision));
+  }
 
   Future<void> _answer(SessionOffer offer, int? option, String said) async {
-    await _send(offer, () => widget.offers.answer(offer, option, said));
+    final offers = widget.offers;
+    await _send(offer, () => offers.answer(offer, option, said));
     // The field goes with its question: the keys stay in the list.
     if (mounted &&
         _typing.hasFocus &&
@@ -700,7 +808,8 @@ class _ConversationOffersState extends State<ConversationOffers> {
             ? actions.accepted
             : actions.acceptedSkipping;
         if (change == null) return;
-        unawaited(_send(offer, () => widget.offers.accept(offer, change)));
+        final offers = widget.offers;
+        unawaited(_send(offer, () => offers.accept(offer, change)));
     }
   }
 
@@ -731,6 +840,12 @@ class _ConversationOffersState extends State<ConversationOffers> {
     Future<String?> Function() send,
   ) async {
     final key = offer.key;
+    if (_sendOf(key) != null) return;
+    if (widget.heldFor case final row?) {
+      if (_deciding.contains(key)) return;
+      _hold(row, key, send);
+      return;
+    }
     if (!_deciding.add(key)) return;
     _adopt();
     setState(() => _refused.remove(key));
@@ -740,6 +855,41 @@ class _ConversationOffersState extends State<ConversationOffers> {
       _deciding.remove(key);
       if (refused != null) _refused[key] = refused;
     });
+  }
+
+  /// The decision on [key] held a few seconds before it goes ([heldSends]):
+  /// the presses of its tab quiet, «Esc — вернуть» where a refusal would
+  /// stand, the tab and the keys where they are. Gone, a refusal stands in
+  /// red under its tab, in this block or in the one built since; taken
+  /// back, [_takenBack].
+  void _hold(String row, SessionOfferKey key, Future<String?> Function() send) {
+    _adopt();
+    final entry = _offerSends[(row, key)] = _OfferSend(_lit);
+    setState(() => _refused.remove(key));
+    heldSends.hold(
+      row,
+      HeldSend(
+        kind: HeldKind.offer,
+        offer: key,
+        go: () {
+          entry.held = false;
+          _offerSendsTold.tell();
+          unawaited(
+            send().then((refused) {
+              entry
+                ..answered = true
+                ..refused = refused;
+              _offerSendsTold.tell();
+            }),
+          );
+        },
+        back: () {
+          _offerSends.remove((row, key));
+          _offerSendsTold.tell();
+          _offerBacks[row]?.call(key, entry.lit);
+        },
+      ),
+    );
   }
 
   /// Open, they fold as a press on their line folds them: «пусть Esc
@@ -895,6 +1045,14 @@ class _ConversationOffersState extends State<ConversationOffers> {
     final room = box.maxHeight.isFinite
         ? (box.maxHeight / cell.height).floor() - 2
         : 1 << 20;
+    // Under a tab, its refusal, or, its decision held, «Esc — вернуть» in
+    // its place: as high as the tab with it.
+    final said = {
+      ..._refused,
+      for (final each in offers)
+        if (_sendOf(each.key)?.held ?? false)
+          each.key: words.conversationHeldSend,
+    };
     final lines = math.max(
       0,
       math.min(
@@ -904,15 +1062,17 @@ class _ConversationOffersState extends State<ConversationOffers> {
           columns: columns,
           textColumns: textColumns,
           words: words,
-          refused: _refused,
+          refused: said,
         ),
       ),
     );
     final at = _shownIn(offers);
     final offer = offers[at];
     final aside = offerAside(words, offer);
-    final deciding = _deciding.contains(offer.key);
-    final refused = _refused[offer.key];
+    final sending = _sendOf(offer.key);
+    final deciding = _deciding.contains(offer.key) || sending != null;
+    final held = sending?.held ?? false;
+    final refused = said[offer.key];
     final lead = grid.across(PromptFrame.lead);
     Widget plain(List<String> said, TextStyle style, {Key? key}) => Padding(
       key: key,
@@ -1054,8 +1214,10 @@ class _ConversationOffersState extends State<ConversationOffers> {
       if (refused != null)
         plain(
           consoleWrap(refused, wide),
-          ink.type.copyWith(color: ink.red),
-          key: const ValueKey('conversation-offer-refused'),
+          held ? ink.quiet : ink.type.copyWith(color: ink.red),
+          key: ValueKey(
+            held ? 'conversation-offer-held' : 'conversation-offer-refused',
+          ),
         ),
     ];
     final body = text.isEmpty

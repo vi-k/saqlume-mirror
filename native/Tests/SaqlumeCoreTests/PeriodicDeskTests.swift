@@ -1,0 +1,447 @@
+import Darwin
+import Foundation
+import XCTest
+@testable import SaqlumeCore
+
+/// The helper's schedule of periodic tasks (task 84, step 8 of the plan):
+/// a tick through `PeriodicDesk` with a stand-in clock, commands and window,
+/// written through a real `TrackerDesk`.
+final class PeriodicDeskTests: XCTestCase {
+    private var project = ""
+    private var tracker: String { project + "/.tracker" }
+    private let fm = FileManager.default
+    private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
+    private let start = ISO8601DateFormatter().date(from: "2026-12-13T10:00:00Z")!
+    private var clock: Clock!
+    private var commands: Commands!
+    private var window: Window!
+    private var prints: PeriodicPrints!
+    private var trackerDesk: TrackerDesk!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
+        project = "/private/tmp/pd-" + String(UUID().uuidString.prefix(8).lowercased())
+        try fm.createDirectory(atPath: project, withIntermediateDirectories: true)
+        clock = Clock(wall: start, monotonic: 1000)
+        commands = Commands()
+        window = Window()
+        prints = PeriodicPrints(url: nil)
+    }
+
+    override func tearDown() {
+        try? fm.removeItem(atPath: project)
+        super.tearDown()
+    }
+
+    // MARK: - Stand-ins
+
+    final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var wallNow: Date
+        private var monotonicNow: TimeInterval
+        init(wall: Date, monotonic: TimeInterval) {
+            wallNow = wall
+            monotonicNow = monotonic
+        }
+        var wall: Date { lock.withLock { wallNow } }
+        var monotonic: TimeInterval { lock.withLock { monotonicNow } }
+        /// The Mac awake for [seconds].
+        func pass(_ seconds: TimeInterval) {
+            lock.withLock {
+                wallNow += seconds
+                monotonicNow += seconds
+            }
+        }
+        /// The Mac asleep for [seconds]: the monotonic clock stands.
+        func sleep(_ seconds: TimeInterval) { lock.withLock { wallNow += seconds } }
+    }
+
+    final class Commands: PeriodicCommandPort, @unchecked Sendable {
+        private let lock = NSLock()
+        private(set) var orders: [PeriodicCommandOrder] = []
+        private(set) var killed: [pid_t] = []
+        private var ends: [String: @Sendable (PeriodicCommandResult) -> Void] = [:]
+        var alive: Set<pid_t> = []
+        var refuse = false
+
+        func start(
+            _ order: PeriodicCommandOrder, ended: @escaping @Sendable (PeriodicCommandResult) -> Void
+        ) -> PeriodicCommandStart? {
+            lock.withLock {
+                guard !refuse else { return nil }
+                orders.append(order)
+                ends[order.id] = ended
+                let pid = pid_t(5000 + orders.count)
+                return PeriodicCommandStart(
+                    pid: pid, identity: ProcessIdentity(pid: pid, startTime: 1, uid: 501), log: "/dev/null")
+            }
+        }
+
+        func kill(_ pid: pid_t) { lock.withLock { killed.append(pid) } }
+        func running(_ identity: ProcessIdentity) -> Bool { lock.withLock { alive.contains(identity.pid) } }
+
+        /// Ends run [id] as its runner's thread would.
+        func end(_ id: String, _ result: PeriodicCommandResult) {
+            let ended = lock.withLock { ends.removeValue(forKey: id) }
+            ended?(result)
+        }
+    }
+
+    final class Window: @unchecked Sendable {
+        private let lock = NSLock()
+        var open = false
+        /// What the window answers a launch with.
+        var refusal: PeriodicWhy?
+        private(set) var launches: [PeriodicLaunch] = []
+        private(set) var ends: [PeriodicSessionEnd] = []
+        var port: PeriodicWindowPort {
+            PeriodicWindowPort(
+                isOpen: { self.lock.withLock { self.open } },
+                launch: { order in
+                    self.lock.withLock {
+                        self.launches.append(order)
+                        return self.refusal
+                    }
+                },
+                end: { order in self.lock.withLock { self.ends.append(order) } })
+        }
+    }
+
+    // MARK: - The world
+
+    private func stamp(_ date: Date) -> String { PeriodicFormat.stamp(date, zone: zone) }
+
+    /// Periodic task 1 in a tracker, its header lines [lines] after the
+    /// title; its print saved unless [printed] is false.
+    private func makeTask(_ lines: [String], printed: Bool = true) async throws -> PeriodicDesk {
+        let clock = self.clock!
+        let made = TrackerDesk(project: project, clock: { clock.wall }, zone: zone)
+        _ = try await made.apply(.create)
+        let header = (["---", "title: Почта", "order: 4096"] + lines + ["---", "Проверить почту.", ""])
+            .joined(separator: "\n")
+        try fm.createDirectory(atPath: tracker + "/1-mail", withIntermediateDirectories: true)
+        try header.write(toFile: tracker + "/1-mail/periodic.md", atomically: false, encoding: .utf8)
+        try "".write(toFile: tracker + "/1-mail/runs.jsonl", atomically: false, encoding: .utf8)
+        try "1\n".write(toFile: tracker + "/.last-number", atomically: false, encoding: .utf8)
+        await made.rescan()
+        await made.ready()
+        trackerDesk = made
+        if printed {
+            prints.set(project: project, number: 1, print: PeriodicSettings.print(runner: .command, command: "tool/mail.sh"))
+        }
+        let desk = PeriodicDesk(
+            trackers: { _ in made }, commands: commands, window: window.port, prints: prints,
+            clock: { clock.wall }, monotonic: { clock.monotonic }, zone: { [zone] in zone })
+        await desk.refresh(project: project)
+        return desk
+    }
+
+    private func commandTask(next: Date, extra: [String] = []) -> [String] {
+        ["status: open", "rule: every 30m", "runner: command", "command: tool/mail.sh",
+         "next: \(stamp(next))", "limit: 10m", "runs: 0"] + extra
+    }
+
+    private func header() -> TrackerDocument {
+        TrackerFormat.parse((try? String(contentsOfFile: tracker + "/1-mail/periodic.md", encoding: .utf8)) ?? "")
+    }
+
+    private func runs() -> [PeriodicRunLine] {
+        PeriodicFormat.runs(in: (try? String(contentsOfFile: tracker + "/1-mail/runs.jsonl", encoding: .utf8)) ?? "")
+    }
+
+    private func commits() -> Int {
+        let output = TrackerHistory.run(["rev-list", "--count", "HEAD"], root: tracker).output
+        return Int(String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }
+
+    /// Waits for [condition], which a command's end on another thread makes
+    /// true.
+    private func eventually(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    // MARK: - Cases
+
+    func testADueCommandRunsAndEndsInOneCommit() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
+        let ticked = await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(ticked)
+        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
+        XCTAssertEqual(commands.orders.first?.command, "tool/mail.sh")
+        XCTAssertEqual(commands.orders.first?.project, project)
+        var doc = header()
+        XCTAssertEqual(doc.periodicRun?.id, "1-1")
+        XCTAssertEqual(doc.periodicRun?.by, .schedule)
+        XCTAssertEqual(doc.periodicRunProcess?.pid, 5001)
+        XCTAssertEqual(doc.periodicRuns, 1)
+
+        // Not its minute yet: nothing more.
+        clock.pass(30)
+        let again = await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertFalse(again)
+
+        let before = commits()
+        commands.end("1-1", PeriodicCommandResult(outcome: .found, report: "2 письма", state: Data(#"{"n":2}"#.utf8), log: "1-1"))
+        await eventually { self.commits() > before }
+        doc = header()
+        XCTAssertNil(doc.periodicRun)
+        XCTAssertNil(doc.periodicRunProcess)
+        XCTAssertEqual(doc.periodicNext, start.addingTimeInterval(30 + 1800))
+        XCTAssertEqual(runs().map(\.outcome), [.found])
+        XCTAssertEqual(runs().first?.report, "2 письма")
+        XCTAssertEqual(runs().first?.log, "1-1")
+        XCTAssertEqual(doc.entries.last?.text, "run 1-1 found: 2 письма\n")
+        XCTAssertEqual(try? String(contentsOfFile: tracker + "/1-mail/state.json", encoding: .utf8), #"{"n":2}"#)
+        XCTAssertEqual(commits(), before + 1, "the end is one commit of the tracker")
+    }
+
+    func testATaskWithNoNextIsArmedByItsRule() async throws {
+        var lines = commandTask(next: start)
+        lines.removeAll { $0.hasPrefix("next:") }
+        let desk = try await makeTask(lines)
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(header().periodicNext, start.addingTimeInterval(1800))
+        XCTAssertTrue(commands.orders.isEmpty)
+    }
+
+    func testASleepSeenByTheTickIsAMissedRunAsleep() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(600)))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(commands.orders.isEmpty)
+        clock.pass(60)
+        clock.sleep(3 * 3600)
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(runs().map(\.outcome), [.missed])
+        XCTAssertEqual(runs().first?.why, "asleep")
+        XCTAssertEqual(runs().first?.id, "1-1")
+        XCTAssertEqual(header().periodicRun?.by, .catchUp)
+        XCTAssertEqual(header().periodicRun?.id, "1-2")
+        XCTAssertEqual(commands.orders.map(\.id), ["1-2"])
+    }
+
+    func testAHelperStartedAfterTheDueIsAMissedRunHelperDown() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-3600)))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(runs().first?.why, "helper down")
+        XCTAssertEqual(header().periodicRun?.by, .catchUp)
+    }
+
+    func testARestartStopsTheCommandAHelperBeforeStarted() async throws {
+        let begun = start.addingTimeInterval(-120)
+        commands.alive = [4242]
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(1800), extra: [
+            "run: 1-4 schedule \(stamp(begun)) \(stamp(begun)) command \(stamp(begun))",
+            "run_process: 4242 7 501", "runs: 4",
+        ]))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(commands.killed, [4242])
+        XCTAssertEqual(runs().map(\.why), ["helper restarted"])
+        XCTAssertNil(header().periodicRun)
+        XCTAssertTrue(commands.orders.isEmpty)
+    }
+
+    func testACommandPastItsLimitIsKilledAsTimeout() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        clock.pass(11 * 60)
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(commands.killed, [5001])
+        XCTAssertEqual(runs().map(\.why), ["timeout"])
+        XCTAssertEqual(runs().first?.log, "1-1")
+        // The killed command's end, heard after, changes nothing.
+        commands.end("1-1", PeriodicCommandResult(outcome: .failed, report: "", why: "signal 9", log: "1-1"))
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(runs().count, 1)
+    }
+
+    func testACommandTheOwnerDidNotSaveDoesNotRun() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)), printed: false)
+        let before = commits()
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(commands.orders.isEmpty)
+        XCTAssertEqual(runs().map(\.why), ["command changed"])
+        XCTAssertEqual(header().periodicRuns, 1)
+        XCTAssertNil(header().periodicRun)
+        XCTAssertEqual(commits(), before + 1)
+        // The window shows it changed past it, until the owner allows it.
+        let changed = await desk.summary
+        XCTAssertEqual(changed.first?.commandChanged, true)
+        await desk.saved(project: project, number: 1, print: PeriodicSettings.print(runner: .command, command: "tool/mail.sh"))
+        let allowed = await desk.summary
+        XCTAssertEqual(allowed.first?.commandChanged, false)
+    }
+
+    func testAShellThatDoesNotStartFailsTheRun() async throws {
+        commands.refuse = true
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(runs().map(\.why), ["exit 127"])
+        XCTAssertNil(header().periodicRun)
+    }
+
+    func testAnAgentRunAsksTheOpenWindowOrWaitsForIt() async throws {
+        let desk = try await makeTask([
+            "status: open", "rule: every 1h", "runner: agent", "agent: claude", "model: opus",
+            "next: \(stamp(start.addingTimeInterval(-30)))", "runs: 0",
+        ])
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(header().periodicRun?.phase, .waiting)
+        XCTAssertTrue(window.launches.isEmpty)
+
+        clock.pass(60)
+        await desk.tick(PeriodicTickFacts(windowOpen: true))
+        XCTAssertEqual(header().periodicRun?.phase, .launching)
+        XCTAssertEqual(window.launches.map(\.run), ["1-1"])
+        XCTAssertEqual(window.launches.first?.agent, "claude")
+        XCTAssertEqual(window.launches.first?.model, "opus")
+        XCTAssertEqual(window.launches.first?.prompt, PeriodicDesk.prompt(run: "1-1", number: 1))
+
+        // No session took it in two minutes.
+        clock.pass(180)
+        await desk.tick(PeriodicTickFacts(windowOpen: true))
+        XCTAssertEqual(runs().map(\.why), ["session not started"])
+    }
+
+    func testAFolderClaudeDoesNotTrustFailsTheRunAtOnce() async throws {
+        let desk = try await makeTask([
+            "status: open", "rule: every 1h", "runner: agent", "agent: claude",
+            "next: \(stamp(start.addingTimeInterval(-30)))", "runs: 0",
+        ])
+        window.open = true
+        window.refusal = .folderNotTrusted
+        await desk.tick(PeriodicTickFacts(windowOpen: true))
+        XCTAssertEqual(window.launches.map(\.run), ["1-1"])
+        XCTAssertEqual(runs().map(\.why), ["folder not trusted"])
+        XCTAssertNil(header().periodicRun)
+        XCTAssertNotNil(header().value("next"), "the next run is armed")
+    }
+
+    func testTheWindowsRefusalOfALaunchIsReadAsItsWhy() {
+        XCTAssertNil(LiveHelperDaemon.launchRefusal(nil))
+        XCTAssertNil(LiveHelperDaemon.launchRefusal(["started": .bool(true)]))
+        XCTAssertEqual(LiveHelperDaemon.launchRefusal(["refused": .string("folder_not_trusted")]), .folderNotTrusted)
+        XCTAssertEqual(LiveHelperDaemon.launchRefusal(["refused": .string("no_agent")]), .sessionNotStarted)
+    }
+
+    func testASessionsBusyTimeIsItsLimit() async throws {
+        let begun = start.addingTimeInterval(-60)
+        let desk = try await makeTask([
+            "status: open", "rule: every 1h", "runner: agent", "agent: claude", "limit: 2m",
+            "next: \(stamp(start.addingTimeInterval(3600)))", "runs: 1",
+            "run: 1-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
+            "session: claude abc",
+        ])
+        let facts = PeriodicTickFacts(windowOpen: true) { _ in (true, true, nil) }
+        let idle = PeriodicTickFacts(windowOpen: true) { _ in (true, false, nil) }
+        let held = await desk.summary
+        XCTAssertEqual(held.first?.session, "claude abc", "the window marks the row by its session")
+        XCTAssertEqual(held.first?.commandChanged, false, "an agent has no command")
+        await desk.tick(facts)
+        clock.pass(60)
+        await desk.tick(idle)
+        clock.pass(60)
+        await desk.tick(facts)
+        XCTAssertTrue(runs().isEmpty, "two busy minutes are within the limit")
+        clock.pass(60)
+        await desk.tick(facts)
+        XCTAssertEqual(runs().map(\.why), ["timeout"])
+        XCTAssertEqual(runs().first?.session, "claude abc")
+        XCTAssertEqual(window.ends.map(\.holder), ["claude abc"])
+        XCTAssertEqual(window.ends.map(\.idle), [false], "a timeout cuts the turn off")
+    }
+
+    func testASessionThatEndsItsRunWritesItsLine() async throws {
+        let begun = start.addingTimeInterval(-60)
+        let desk = try await makeTask([
+            "status: open", "rule: every 1h", "runner: agent", "agent: claude",
+            "runs: 1", "run: 1-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
+            "session: claude abc",
+        ])
+        let end = PeriodicEnd(outcome: .nothing, report: "тихо", session: "claude abc", at: start)
+        let done = try await desk.sessionFinished(project: project, number: 1, run: "1-1", end: end, state: nil)
+        XCTAssertTrue(done)
+        XCTAssertEqual(runs().map(\.outcome), [.nothing])
+        // «Nothing»: the window ends the session once its turn is over.
+        XCTAssertEqual(window.ends.map(\.holder), ["claude abc"])
+        XCTAssertEqual(window.ends.map(\.idle), [true])
+        XCTAssertNil(header().periodicRun)
+        XCTAssertNil(header().session)
+        do {
+            _ = try await desk.sessionFinished(project: project, number: 1, run: "1-1", end: end, state: nil)
+            XCTFail("a run ended twice")
+        } catch let refusal as TrackerRefusal {
+            XCTAssertEqual(refusal, .periodicNotRunning(1))
+        }
+    }
+
+    func testAFindingLeavesTheSessionForTheOwner() async throws {
+        let begun = start.addingTimeInterval(-60)
+        let desk = try await makeTask([
+            "status: open", "rule: every 1h", "runner: agent", "agent: claude",
+            "runs: 1", "run: 1-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
+            "session: claude abc",
+        ])
+        let end = PeriodicEnd(outcome: .found, report: "письмо", session: "claude abc", at: start)
+        _ = try await desk.sessionFinished(project: project, number: 1, run: "1-1", end: end, state: nil)
+        XCTAssertEqual(runs().map(\.outcome), [.found])
+        XCTAssertTrue(window.ends.isEmpty)
+    }
+
+    func testTheSummaryDoesNotGrowWithTheFailures() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
+        var history = ""
+        for index in 1...40 {
+            let line = PeriodicRunLine(
+                id: "1-\(index)", started: "s", ended: "e", by: .schedule,
+                outcome: index == 7 ? .found : .failed, report: "r\(index)", why: "exit 1")
+            history = PeriodicFormat.appending(line, to: history)
+        }
+        try history.write(toFile: tracker + "/1-mail/runs.jsonl", atomically: false, encoding: .utf8)
+        await desk.refresh(project: project)
+        let summary = await desk.summary
+        XCTAssertEqual(summary.count, 1)
+        XCTAssertEqual(summary.first?.unannounced?.id, "1-7", "a found outranks every failure")
+        XCTAssertEqual(summary.first?.unannouncedOthers, 39)
+        XCTAssertEqual(summary.first?.last?.id, "1-40")
+        let encoded = try JSONEncoder().encode(summary)
+        XCTAssertLessThan(encoded.count, 1000)
+        let changed = await desk.changedSummary()
+        XCTAssertNotNil(changed)
+        let same = await desk.changedSummary()
+        XCTAssertNil(same)
+    }
+
+    func testAClosedTaskStopsItsCommandAndGoesIntoTheArchive() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        _ = try await trackerDesk.apply(.periodic(number: 1, change: .close(.done)))
+        await desk.refresh(project: project)
+        clock.pass(60)
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(commands.killed, [5001])
+        let index = await trackerDesk.index()
+        XCTAssertNil(index.item(1))
+        XCTAssertEqual(index.archive?.row(1)?.status, .done)
+        let summary = await desk.summary
+        XCTAssertTrue(summary.isEmpty)
+    }
+}
+
+/// The summary the window reads (task 84): the window's case reads the same
+/// file, so a key renamed on either side fails one of them.
+final class PeriodicSummaryFixtureTests: XCTestCase {
+    func testTheSummaryIsWrittenAsTheFixtureSays() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("protocol/fixtures/periodic-summaries.json")
+        let data = try Data(contentsOf: url)
+        let read = try JSONDecoder().decode([PeriodicSummary].self, from: data)
+        XCTAssertEqual(read.count, 2)
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let written = try JSONSerialization.jsonObject(with: try encoder.encode(read)) as? NSArray
+        let fixture = try JSONSerialization.jsonObject(with: data) as? NSArray
+        XCTAssertEqual(written, fixture)
+    }
+}

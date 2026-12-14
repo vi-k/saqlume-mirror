@@ -3197,6 +3197,36 @@ void main() {
       expect(dropped, isFalse);
     }, variant: _macOS);
 
+    // «окно держит отправленный промпт ... около 3 секунд» (the owner's
+    // task 258): a prompt held goes to the console of its session after
+    // its view went with a change of session.
+    testWidgets("a prompt bound to History's console goes to it after its "
+        'view is gone', (tester) async {
+      final rig = _Rig()
+        ..history = true
+        ..session = AgentSession.fromJson(
+          agentSessionJson(vendor: 'claude', name: 'panel', jobId: 'aaaaaaaa'),
+        );
+      await rig.pump(tester, size: centre);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say('\x1b[?2004h> ');
+      await tester.pump();
+      pty.written.clear();
+      final send = chosenWays.bindPrompt(rig.session!.id)!;
+
+      await tester.pumpWidget(const SizedBox());
+      expect(chosenWays.takesPrompt(rig.session!.id), isFalse);
+      var dropped = false;
+      expect(
+        send('почини', images: const [], onDropped: () => dropped = true),
+        isTrue,
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 1));
+      expect(pty.written, ['\x1b[200~почини\x1b[201~', '\r']);
+      expect(dropped, isFalse);
+    }, variant: _macOS);
+
     // «Отклик на нажатие» in docs/conventions.md: a prompt from History's
     // field takes no other's place, and one never pasted says so.
     testWidgets("a prompt from History's field is refused while another "

@@ -1,0 +1,370 @@
+import Foundation
+
+/// The decisions of a periodic task's schedule (task 84, «Расписание
+/// в helper» of `docs/records/2026-12-13-periodic-tasks-design.md`): what
+/// a tick does with a task, how a run ends, what the owner's buttons do.
+/// No clock, no disk: `PeriodicDesk` brings the facts and writes what it
+/// is told.
+enum PeriodicBook {
+    /// A due moment further back than this is missed, not late: a tick
+    /// comes every minute.
+    static let missedAfter: TimeInterval = 120
+    /// The longest a session may take to take its run.
+    static let launchPatience: TimeInterval = 120
+
+    /// What a tick does with [task] in [world].
+    static func tick(_ task: PeriodicTask, _ world: PeriodicWorld) -> PeriodicStep {
+        if let run = task.run { return going(run, task, world) }
+        guard task.status == .open, let rule = task.rule else { return .none }
+        guard let next = task.next else { return .arm(rule.next(after: world.now)) }
+        guard next <= world.now else { return .none }
+        var runs = task.runs
+        var missed: PeriodicRunLine? = nil
+        var by = PeriodicTrigger.schedule
+        if world.now.timeIntervalSince(next) > missedAfter {
+            runs += 1
+            missed = missedLine(
+                task, counter: runs, from: next, world,
+                why: world.asleep ? .asleep : .helperDown)
+            by = .catchUp
+        }
+        return begin(task, by: by, due: next, runs: runs, missed: missed, world)
+    }
+
+    /// What the owner's Run now, or an outer trigger, does: nil when a run
+    /// is going (`periodic_running`) or the task is closed
+    /// (`periodic_not_open`). A paused or stopped task runs once and stays
+    /// as it was.
+    static func startNow(_ task: PeriodicTask, by: PeriodicTrigger, _ world: PeriodicWorld) -> PeriodicStep? {
+        guard task.run == nil, !task.status.isClosed else { return nil }
+        return begin(task, by: by, due: world.now, runs: task.runs, missed: nil, world)
+    }
+
+    /// How [task]'s run ends as [end] says; nil when no run is going.
+    static func finish(_ task: PeriodicTask, _ end: PeriodicEnd, zone: TimeZone) -> PeriodicFinish? {
+        guard let run = task.run else { return nil }
+        var status = task.status
+        var next: Date? = nil
+        var reason: String? = nil
+        var lapsed = false
+        if end.outcome == .stopped, status == .open || status == .paused {
+            status = .stopped
+        } else if status == .open {
+            if let shift = end.next, PeriodicRule.shiftAllowed(shift, now: end.at) {
+                next = shift
+                reason = end.nextReason
+            } else if let report = task.runReport, let text = report.next,
+                let shift = PeriodicFormat.moment(text)
+            {
+                if PeriodicRule.shiftAllowed(shift, now: end.at) {
+                    next = shift
+                    reason = report.reason
+                } else {
+                    // The session ran past the command's shift: the rule
+                    // counts from the end, a note says so.
+                    lapsed = true
+                }
+            }
+            if next == nil { next = task.rule?.next(after: end.at) }
+        }
+        let line = PeriodicRunLine(
+            id: run.id, started: PeriodicFormat.stamp(run.started, zone: zone),
+            ended: PeriodicFormat.stamp(end.at, zone: zone), by: run.by,
+            outcome: end.outcome, report: end.report, why: end.why, log: end.log,
+            session: end.session, next: next.map { PeriodicFormat.stamp($0, zone: zone) },
+            nextReason: reason)
+        return PeriodicFinish(
+            line: line, status: status, next: next, nextReason: reason, lapsedShift: lapsed,
+            noted: [.found, .failed, .stopped].contains(end.outcome))
+    }
+
+    /// What a command's end does: a run of `command` ends; a found of
+    /// `command_then_agent` hands the run to a session, its report waiting
+    /// in `run_report`.
+    static func commandEnded(
+        _ task: PeriodicTask, _ end: PeriodicEnd, _ world: PeriodicWorld
+    ) -> PeriodicCommandStep? {
+        guard let run = task.run, run.phase == .command else { return nil }
+        if task.runner == .commandThenAgent, end.outcome == .found {
+            let report = PeriodicCommandReport(
+                report: end.report,
+                next: end.next.map { PeriodicFormat.stamp($0, zone: world.zone) },
+                reason: end.nextReason)
+            let phase: PeriodicPhase = world.windowOpen ? .launching : .waiting
+            return .handOver(
+                PeriodicBegin(run: run.entering(phase, at: world.now), runs: task.runs, missed: nil),
+                report)
+        }
+        return finish(task, end, zone: world.zone).map(PeriodicCommandStep.finish)
+    }
+
+    /// The next run once the owner lets a paused or stopped task go on:
+    /// by the rule from now, so that the pause is no missed run.
+    static func resume(_ task: PeriodicTask, now: Date) -> Date? {
+        task.rule?.next(after: now)
+    }
+
+    // MARK: - A run going on
+
+    private static func going(_ run: PeriodicRunState, _ task: PeriodicTask, _ world: PeriodicWorld) -> PeriodicStep {
+        let inSession = run.phase == .agent || run.phase == .launching
+        func fail(_ why: PeriodicWhy, kill: Bool = false, end: Bool = false) -> PeriodicStep {
+            .fail(PeriodicFailure(
+                begin: PeriodicBegin(run: run, runs: task.runs, missed: nil), why: why.rawValue,
+                killCommand: kill, endSession: end))
+        }
+        if task.status.isClosed {
+            return fail(.closedByOwner, kill: run.phase == .command, end: inSession)
+        }
+        let inPhase = world.now.timeIntervalSince(run.phaseStarted)
+        switch run.phase {
+        case .command:
+            if !world.ownsCommand { return fail(.helperRestarted, kill: true) }
+            if inPhase > TimeInterval(task.limit) { return fail(.timeout, kill: true) }
+            return .none
+        case .waiting:
+            guard world.windowOpen else { return .none }
+            var entered = run.entering(.launching, at: world.now)
+            var runs = task.runs
+            var missed: PeriodicRunLine? = nil
+            if task.runner == .agent, run.by != .catchUp,
+                world.now.timeIntervalSince(run.due) > missedAfter
+            {
+                runs += 1
+                missed = missedLine(task, counter: runs, from: run.due, world, why: .windowClosed)
+                entered = PeriodicRunState(
+                    id: run.id, by: .catchUp, due: run.due, started: run.started,
+                    phase: .launching, phaseStarted: world.now)
+            }
+            return .begin(PeriodicBegin(run: entered, runs: runs, missed: missed))
+        case .launching:
+            if inPhase > launchPatience { return fail(.sessionNotStarted, end: true) }
+            return .none
+        case .agent:
+            guard let session = world.session, session.alive else { return fail(.sessionGone) }
+            switch session.turnFailure {
+            case .limit?: return fail(.agentLimit, end: true)
+            case .failed?: return fail(.turnFailed, end: true)
+            case nil: break
+            }
+            if session.busySeconds > task.limit { return fail(.timeout, end: true) }
+            return .none
+        }
+    }
+
+    private static func begin(
+        _ task: PeriodicTask, by: PeriodicTrigger, due: Date, runs before: Int,
+        missed: PeriodicRunLine?, _ world: PeriodicWorld
+    ) -> PeriodicStep {
+        let runs = before + 1
+        let id = "\(task.number)-\(runs)"
+        let phase: PeriodicPhase
+        switch task.runner {
+        case .command, .commandThenAgent: phase = .command
+        case .agent: phase = world.windowOpen ? .launching : .waiting
+        }
+        let run = PeriodicRunState(
+            id: id, by: by, due: due, started: world.now, phase: phase, phaseStarted: world.now)
+        let begin = PeriodicBegin(run: run, runs: runs, missed: missed)
+        if phase == .command, !world.printMatches {
+            return .fail(PeriodicFailure(
+                begin: begin, why: PeriodicWhy.commandChanged.rawValue,
+                killCommand: false, endSession: false))
+        }
+        return .begin(begin)
+    }
+
+    private static func missedLine(
+        _ task: PeriodicTask, counter: Int, from: Date, _ world: PeriodicWorld, why: PeriodicWhy
+    ) -> PeriodicRunLine {
+        PeriodicRunLine(
+            id: "\(task.number)-\(counter)", started: PeriodicFormat.stamp(from, zone: world.zone),
+            ended: PeriodicFormat.stamp(world.now, zone: world.zone), by: .schedule,
+            outcome: .missed, report: "", why: why.rawValue)
+    }
+}
+
+/// What the book reads of a periodic task: its header.
+struct PeriodicTask: Equatable, Sendable {
+    var number: Int
+    var status: PeriodicStatus
+    var rule: PeriodicRule?
+    var next: Date?
+    var runner: PeriodicRunner
+    var limit: Int = PeriodicFormat.defaultLimit
+    var run: PeriodicRunState? = nil
+    var runReport: PeriodicCommandReport? = nil
+    var runs: Int = 0
+
+    init(
+        number: Int, status: PeriodicStatus, rule: PeriodicRule?, next: Date?,
+        runner: PeriodicRunner, limit: Int = PeriodicFormat.defaultLimit,
+        run: PeriodicRunState? = nil, runReport: PeriodicCommandReport? = nil, runs: Int = 0
+    ) {
+        self.number = number
+        self.status = status
+        self.rule = rule
+        self.next = next
+        self.runner = runner
+        self.limit = limit
+        self.run = run
+        self.runReport = runReport
+        self.runs = runs
+    }
+
+    /// [doc]'s header as task [number]; nil without a status or a runner
+    /// it can read.
+    init?(_ doc: TrackerDocument, number: Int) {
+        guard let status = doc.periodicStatus, let runner = doc.periodicRunner else { return nil }
+        self.init(
+            number: number, status: status, rule: doc.periodicRule, next: doc.periodicNext,
+            runner: runner, limit: doc.periodicLimit, run: doc.periodicRun,
+            runReport: doc.periodicRunReport, runs: doc.periodicRuns)
+    }
+}
+
+/// What a tick knows of the world beyond the task.
+struct PeriodicWorld: Equatable, Sendable {
+    var now: Date
+    /// The zone moments are written in.
+    var zone: TimeZone
+    /// The app runs and takes snapshots: a session can be started.
+    var windowOpen: Bool
+    /// The tick saw the Mac sleep since its last tick.
+    var asleep: Bool = false
+    /// The command and runner in the header are the ones the owner saved.
+    var printMatches: Bool = true
+    /// This helper started the command going on and watches it.
+    var ownsCommand: Bool = false
+    /// The session of a run in phase `agent`; nil when none is known.
+    var session: PeriodicSessionFacts? = nil
+
+    init(
+        now: Date, zone: TimeZone, windowOpen: Bool, asleep: Bool = false,
+        printMatches: Bool = true, ownsCommand: Bool = false,
+        session: PeriodicSessionFacts? = nil
+    ) {
+        self.now = now
+        self.zone = zone
+        self.windowOpen = windowOpen
+        self.asleep = asleep
+        self.printMatches = printMatches
+        self.ownsCommand = ownsCommand
+        self.session = session
+    }
+}
+
+/// The session of a run, as the helper sees it.
+struct PeriodicSessionFacts: Equatable, Sendable {
+    var alive: Bool
+    /// How long it has been busy in this run, by the helper's busy clock.
+    var busySeconds: Int
+    /// Its last turn ended with an error (Claude's `StopFailure`); Codex
+    /// sends none.
+    var turnFailure: PeriodicTurnFailure? = nil
+}
+
+enum PeriodicTurnFailure: Equatable, Sendable {
+    /// The agent's usage limit.
+    case limit
+    /// Any other error of the turn.
+    case failed
+}
+
+/// What a tick tells the desk to do.
+enum PeriodicStep: Equatable, Sendable {
+    case none
+    /// Write the first `next`: a task with none, open.
+    case arm(Date)
+    /// Write `run` as [PeriodicBegin.run] says, the counter, and the missed
+    /// line before it; clear `next_reason`. A run in phase `command` starts
+    /// the command, `launching` asks the window for a session, `waiting`
+    /// waits.
+    case begin(PeriodicBegin)
+    /// End the run as failed: stop what runs, then `PeriodicBook.finish`.
+    case fail(PeriodicFailure)
+}
+
+struct PeriodicBegin: Equatable, Sendable {
+    var run: PeriodicRunState
+    var runs: Int
+    var missed: PeriodicRunLine?
+}
+
+struct PeriodicFailure: Equatable, Sendable {
+    /// The run that fails, begun for the failure when none was going.
+    var begin: PeriodicBegin
+    var why: String
+    /// Kill the command's process group.
+    var killCommand: Bool
+    /// End the run's session.
+    var endSession: Bool
+}
+
+/// How a run ended, as its runner says.
+struct PeriodicEnd: Equatable, Sendable {
+    var outcome: PeriodicOutcome
+    var report: String
+    var why: String? = nil
+    var session: String? = nil
+    var log: String? = nil
+    /// The next run the run asked for, and why.
+    var next: Date? = nil
+    var nextReason: String? = nil
+    var at: Date
+
+    init(
+        outcome: PeriodicOutcome, report: String, why: String? = nil, session: String? = nil,
+        log: String? = nil, next: Date? = nil, nextReason: String? = nil, at: Date
+    ) {
+        self.outcome = outcome
+        self.report = report
+        self.why = why
+        self.session = session
+        self.log = log
+        self.next = next
+        self.nextReason = nextReason
+        self.at = at
+    }
+}
+
+/// What the end of a run writes, in one commit.
+struct PeriodicFinish: Equatable, Sendable {
+    var line: PeriodicRunLine
+    var status: PeriodicStatus
+    var next: Date?
+    var nextReason: String?
+    /// The command's shift had passed by the end: a note in the feed.
+    var lapsedShift: Bool
+    /// The outcome goes into the feed: found, failed or stopped.
+    var noted: Bool
+}
+
+enum PeriodicCommandStep: Equatable, Sendable {
+    case finish(PeriodicFinish)
+    /// The command found something: the session takes the run on.
+    case handOver(PeriodicBegin, PeriodicCommandReport)
+}
+
+/// Why a run failed or was missed, as its line writes it; a command's
+/// exit is `exit N`.
+enum PeriodicWhy: String, Sendable, CaseIterable {
+    case timeout
+    case sessionGone = "session gone"
+    case sessionNotStarted = "session not started"
+    /// Claude does not trust the project's folder yet: `claude --bg` would
+    /// start there, and its unloaded session would never wake.
+    case folderNotTrusted = "folder not trusted"
+    case asleep
+    case windowClosed = "window closed"
+    case helperDown = "helper down"
+    case helperRestarted = "helper restarted"
+    case commandChanged = "command changed"
+    case closedByOwner = "closed by owner"
+    case agentLimit = "agent limit"
+    case turnFailed = "turn failed"
+    case badResult = "bad result"
+
+    static func exit(_ code: Int32) -> String { "exit \(code)" }
+    static func signal(_ number: Int32) -> String { "signal \(number)" }
+}

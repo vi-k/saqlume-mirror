@@ -578,6 +578,7 @@ final class LaunchRequest {
     required this.storage,
     this.name,
     this.prompt,
+    this.model,
   });
 
   final String folder;
@@ -585,27 +586,32 @@ final class LaunchRequest {
   final String? name;
   final String? prompt;
 
+  /// `--model`; null for Claude Code's own (a periodic run's, task 84).
+  final String? model;
+
   @override
   bool operator ==(Object other) =>
       other is LaunchRequest &&
       other.folder == folder &&
       other.storage == storage &&
       other.name == name &&
-      other.prompt == prompt;
+      other.prompt == prompt &&
+      other.model == model;
 
   @override
-  int get hashCode => Object.hash(folder, storage, name, prompt);
+  int get hashCode => Object.hash(folder, storage, name, prompt, model);
 
   @override
   String toString() =>
       'LaunchRequest($folder, ${storage.isEmpty ? 'shared' : storage}'
       '${name == null ? '' : ', $name'}'
+      '${model == null ? '' : ', $model'}'
       '${prompt == null ? '' : ', with a prompt'})';
 }
 
 /// `claude --bg` in [request]'s folder, `--name=<name>` after it when the
-/// request has a name and `--settings {"theme":<theme>}` when there is a
-/// [theme]: [environment] plus the login's variable, empty for the shared
+/// request has a name, `--settings {"theme":<theme>}` when there is a
+/// [theme] and `--model <model>` when the request names one: [environment] plus the login's variable, empty for the shared
 /// login. Throws ArgumentError for a folder or storage that is
 /// not an absolute path (storage may be empty) and for a name
 /// [isSessionName] refuses.
@@ -644,6 +650,7 @@ ConsoleSpawn launchSpawn({
         '--settings',
         jsonEncode({'theme': theme}),
       ],
+      if (request.model case final model?) ...['--model', model],
       if (request.prompt case final prompt?) ...['--', prompt],
     ]),
     workingDirectory: request.folder,

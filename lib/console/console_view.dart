@@ -297,7 +297,7 @@ final class _ConsoleViewState extends State<ConsoleView> {
   @override
   void dispose() {
     if (_offeredFor case final was?) {
-      chosenWays.withdrawPrompt(was, _prompt);
+      chosenWays.withdrawPrompt(was, _bind);
     }
     widget.console.removeListener(_showProject);
     widget.console.controller.removeListener(_ownChosen);
@@ -365,10 +365,10 @@ final class _ConsoleViewState extends State<ConsoleView> {
     final id = widget.session?.id;
     if (id == _offeredFor) return;
     if (_offeredFor case final was?) {
-      chosenWays.withdrawPrompt(was, _prompt);
+      chosenWays.withdrawPrompt(was, _bind);
     }
     _offeredFor = id;
-    if (id != null) chosenWays.offerPrompt(id, _prompt);
+    if (id != null) chosenWays.offerPrompt(id, _bind);
   }
 
   /// A prompt written in History's own field over the whole console, sent
@@ -376,15 +376,16 @@ final class _ConsoleViewState extends State<ConsoleView> {
   /// is ([ConsoleSession.type]), [onDropped] told if it never is. Not while
   /// another text waits, whose place it would take. The keys stay in the
   /// field.
-  bool _prompt(
-    String text, {
-    required List<String> images,
-    required void Function() onDropped,
-  }) {
+  ///
+  /// Bound to the console shown as it is asked ([BindPrompt]): a prompt
+  /// held a few seconds goes to it after this view went (task 258).
+  TakePrompt _bind() {
     final console = widget.console;
-    if (console.typingWaits) return false;
-    console.type(text, send: true, images: images, onDropped: onDropped);
-    return true;
+    return (text, {required images, required onDropped}) {
+      if (console.typingWaits) return false;
+      console.type(text, send: true, images: images, onDropped: onDropped);
+      return true;
+    };
   }
 
   /// One of the session's suggestions on the strip, sent as a task from To

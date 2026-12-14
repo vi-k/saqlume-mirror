@@ -1,0 +1,49 @@
+[
+  {
+    "project": "/Users/owner/dev/app",
+    "number": 84,
+    "title": "Watch the issues",
+    "status": "open",
+    "rule": "every 30m",
+    "next": "2026-12-14T09:30:00+05:00",
+    "next_reason": "after the release",
+    "phase": "agent",
+    "runner": "command_then_agent",
+    "last": {
+      "id": "84-11",
+      "started": "2026-12-14T08:30:00+05:00",
+      "ended": "2026-12-14T08:31:12+05:00",
+      "by": "schedule",
+      "outcome": "failed",
+      "report": "exit 3",
+      "why": "exit 3",
+      "log": "84-11",
+      "announced": true
+    },
+    "unannounced": {
+      "id": "84-7",
+      "started": "2026-12-14T06:30:00+05:00",
+      "ended": "2026-12-14T06:32:00+05:00",
+      "by": "catch_up",
+      "outcome": "found",
+      "report": "2 new issues",
+      "session": "claude 019a1b2c",
+      "next": "2026-12-14T07:00:00+05:00",
+      "next_reason": "a release at seven",
+      "announced": false
+    },
+    "unannounced_others": 2,
+    "unannounced_through": "84-10",
+    "session": "claude 019a1b2c",
+    "command_changed": false
+  },
+  {
+    "project": "/Users/owner/dev/site",
+    "number": 3,
+    "title": "Check the links",
+    "status": "paused",
+    "runner": "command",
+    "unannounced_others": 0,
+    "command_changed": true
+  }
+]

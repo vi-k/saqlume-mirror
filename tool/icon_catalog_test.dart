@@ -179,6 +179,7 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.more ||
     AgentSign.sliders ||
     AgentSign.funnel ||
+    AgentSign.sort ||
     AgentSign.tickRing ||
     AgentSign.pauseRing ||
     AgentSign.info ||
@@ -193,6 +194,7 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.finderSolid ||
     AgentSign.undo ||
     AgentSign.redo => [('', grey, null)],
+    AgentSign.repeat => [('', grey, null)],
     AgentSign.bin => [('', grey, null), ('на ряду', red, null)],
     // The kinds of task (task 101); the wrench is a row's button too.
     AgentSign.sparkles => [
@@ -510,7 +512,7 @@ void main() {
   });
 
   testWidgets('the catalog of the app\'s icons', (tester) async {
-    tester.view.physicalSize = const Size(2200, 6400);
+    tester.view.physicalSize = const Size(2200, 6600);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final key = GlobalKey();

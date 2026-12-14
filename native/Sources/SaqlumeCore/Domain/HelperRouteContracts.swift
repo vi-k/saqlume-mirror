@@ -81,6 +81,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerAnalytics = "tracker_analytics"
     case trackerEventsSeen = "tracker_events_seen"
     case trackerEventsMissed = "tracker_events_missed"
+    case periodicRun = "periodic_run"
+    case periodicAnnounced = "periodic_announced"
     case trackerNotesTake = "tracker_notes_take"
     case trackerNotesDone = "tracker_notes_done"
     case trackerNotesReturn = "tracker_notes_return"
@@ -108,6 +110,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case loadPlaceMissed = "load_place_missed"
     case setLoadHold = "set_load_hold"
     case stopLoadRun = "stop_load_run"
+    case finishRun = "finish_run"
+    case runPeriodic = "run_periodic"
 
     /// Whether the answer waits on a daemon that is not Saqlume's — the adb
     /// server or `usbmuxd` — and so is given outside the connection's line.
@@ -160,7 +164,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion, .setOffer, .postReview,
+             .askOwner, .setQuestion, .setOffer, .postReview, .finishRun, .runPeriodic,
              // The owner's stop reads the process table for the run's tree
              // and waits for the wrapper's line to be written before the
              // signals (`LiveHelperDaemon+LoadDesk.swift`).
@@ -642,6 +646,16 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// once, not at the end of its patience (tasks 178 and 180). Refused to
     /// any caller but the window.
     case trackerEventsMissed(project: String, ids: [String])
+    /// The owner's Run now of periodic task `number` (task 84): a run
+    /// begins at once, the task's state as it was. Refused while one goes on
+    /// (`tracker_periodic_running`) or the task is closed. From a caller
+    /// other than the window — `saqlume-run-periodic` — a trigger, refused
+    /// unless the task is open (`tracker_periodic_not_open`).
+    case periodicRun(project: String, number: Int)
+    /// The window announced the ends `ids` of periodic task `number`
+    /// (task 84): their lines say so, and the summary no longer brings them.
+    /// Refused to any caller but the window.
+    case periodicAnnounced(project: String, number: Int, ids: [String], through: String? = nil)
     /// The window borrows every note waiting in the tracker's box of
     /// [holder], a session asleep it woke, to type them into its console:
     /// each by an id of the helper's, set aside where the hook bridge does
@@ -670,7 +684,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// open list, one epic, one task or one release, live or archived, or
     /// the rows of the archive that `archive` finds, or of the deferred tasks
     /// that `deferred` finds; at most one of the five.
-    case describeTracker(epic: Int?, task: Int?, archive: String?, release: Int? = nil, deferred: String? = nil)
+    /// `feed` asks a periodic task's whole feed; without it, its last
+    /// entries (task 84).
+    case describeTracker(
+        epic: Int?, task: Int?, archive: String?, release: Int? = nil, deferred: String? = nil, feed: Bool = false)
     /// A session's entry in the feed of a task, an epic or a release of its project's
     /// tracker, signed with its name. `text` is trimmed, 1 to 20 000
     /// characters.
@@ -702,7 +719,15 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// 167).
     case addTask(
         epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
-        tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil)
+        tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil,
+        periodic: Int? = nil)
+    /// A session of a periodic task's run ends it (task 84): `finish_run`.
+    case finishRun(
+        task: Int, outcome: PeriodicOutcome, report: String, details: String?, state: Data?, next: Date?,
+        nextReason: String?)
+    /// A session starts a run of periodic task `task` now, as the owner's
+    /// Run now does, by `trigger` (task 84): `run_periodic`.
+    case runPeriodic(task: Int)
     /// A session puts a file into the folder of a task or an epic: a copy of
     /// a file of the project, or a text. The feed always says so. With
     /// `project`, into a task the session added to that project (task 93).
@@ -846,6 +871,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .trackerAnalytics: .trackerAnalytics
         case .trackerEventsSeen: .trackerEventsSeen
         case .trackerEventsMissed: .trackerEventsMissed
+        case .periodicRun: .periodicRun
+        case .periodicAnnounced: .periodicAnnounced
         case .trackerNotesTake: .trackerNotesTake
         case .trackerNotesDone: .trackerNotesDone
         case .trackerNotesReturn: .trackerNotesReturn
@@ -867,6 +894,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .setQuestion: .setQuestion
         case .setOffer: .setOffer
         case .postReview: .postReview
+        case .finishRun: .finishRun
+        case .runPeriodic: .runPeriodic
         case .setRequest: .setRequest
         case .takeLoadPlace: .takeLoadPlace
         case .loadPlaceLocked: .loadPlaceLocked

@@ -416,8 +416,30 @@ String trackerRefusalSaid(
   HelperProtocolException(code: 'tracker_offer_decided')
       when words != null && answering =>
     words.trackerQuestionEndedRefused,
+  // What a periodic task does not take (task 84).
+  HelperProtocolException(:final code)
+      when words != null && trackerPeriodicRefusals.contains(code) =>
+    words.trackerPeriodicRefused(code),
   HelperProtocolException(:final message) => message,
   _ => '$error',
+};
+
+/// The codes of the helper's refusals of a periodic task's changes that
+/// the window says in its words (`trackerPeriodicRefused`).
+const trackerPeriodicRefusals = {
+  'periodic_rule_too_often',
+  'periodic_rule_unreadable',
+  'periodic_rule_unknown_day',
+  'periodic_rule_no_zone',
+  'periodic_rule_unknown_zone',
+  'periodic_limit_out_of_range',
+  'periodic_no_command',
+  'periodic_no_agent',
+  'periodic_bad_value',
+  'periodic_shift_out_of_range',
+  'tracker_periodic_running',
+  'tracker_periodic_not_open',
+  'tracker_periodic_closed',
 };
 
 /// One open offer the dialog asks of: the item's number, the offer's, its

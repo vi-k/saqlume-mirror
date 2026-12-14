@@ -16,6 +16,16 @@ let socketURL = applicationSupport
     .appendingPathComponent("Saqlume", isDirectory: true)
     .appendingPathComponent("run", isDirectory: true)
     .appendingPathComponent("helper.sock")
+
+// The same binary under the link `saqlume-run-periodic`: a run of a periodic
+// task asked for, one line said, and the exit code.
+if let command = PeriodicRunCommand(arguments: CommandLine.arguments) {
+    exit(command.run(directory: FileManager.default.currentDirectoryPath, socketURL: socketURL) { line, failed in
+        let text = Data((line + "\n").utf8)
+        (failed ? FileHandle.standardError : FileHandle.standardOutput).write(text)
+    })
+}
+
 let server = MCPServer(socketURL: socketURL)
 
 /// Every frame is one line, and lines from answers handled side by side must

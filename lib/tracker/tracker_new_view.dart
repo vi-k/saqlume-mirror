@@ -15,11 +15,14 @@ import '../core/ipc/helper_client.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdFrame;
 import '../markdown/md_glyphs.dart' show timeColour;
+import '../panel/blocks/agent_marks.dart';
 import 'tracker_book.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_grid.dart';
 import 'tracker_item_block.dart' show trackerItemPaint;
 import 'tracker_model.dart';
+import 'tracker_offers.dart' show trackerRefusalSaid;
+import 'tracker_periodic_tab.dart';
 import 'tracker_pill.dart' show TrackerPill;
 import 'tracker_release_parts.dart';
 import 'tracker_row_parts.dart'
@@ -164,6 +167,10 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   /// Why the last «Create» was refused, until the next.
   String? _refused;
 
+  /// A periodic task's settings while «Periodic» is chosen over «Task»
+  /// (task 84); none for a task.
+  PeriodicSettingsForm? _periodic;
+
   /// The app's words, kept for the item made after the tab was let go: a
   /// session hears of a task added to its epic in them
   /// ([TrackerBook.change]).
@@ -183,6 +190,10 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       _release = draft.release;
       _foundIn = draft.foundIn;
     }
+    if (draft?.periodic case final periodic? when !_made.isEpic) {
+      _periodic = PeriodicSettingsForm.ofText(periodic)
+        ..changes.addListener(_typed);
+    }
     _follows = draft?.folder == null;
     _folder.text = draft?.folder ?? trackerSlug(_title.text);
     _title.addListener(_titleChanged);
@@ -201,6 +212,9 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   @override
   void dispose() {
     widget.book.removeListener(_bookChanged);
+    _periodic
+      ?..changes.removeListener(_typed)
+      ..dispose();
     _title.dispose();
     _folder.dispose();
     _body.dispose();
@@ -258,8 +272,24 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       epic: _epic,
       release: _release,
       foundIn: _foundIn,
+      periodic: _periodic?.text,
     );
     setState(() {});
+  }
+
+  /// «Task» or «Periodic» chosen: a periodic task's settings come with
+  /// the second, and go with the first.
+  void _setPeriodic(bool periodic) {
+    if (_sending || periodic == (_periodic != null)) return;
+    if (periodic) {
+      _periodic = PeriodicSettingsForm()..changes.addListener(_typed);
+    } else {
+      _periodic
+        ?..changes.removeListener(_typed)
+        ..dispose();
+      _periodic = null;
+    }
+    _typed();
   }
 
   void _openTags() {
@@ -346,7 +376,19 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     final own = _follows ? '' : trackerSlug(_folder.text);
     final slug = own.isEmpty ? null : own;
     final tags = trackerTagsOf(_tagging ? _tags.text : _tagsText);
-    final TrackerChange change = made.isEpic
+    final periodic = made.isEpic ? null : _periodic;
+    if (periodic != null && periodic.limitBad) {
+      setState(() => _refused = words?.trackerPeriodicLimitBad);
+      return;
+    }
+    final TrackerChange change = periodic != null
+        ? TrackerAddPeriodic(
+            title: title,
+            body: body,
+            settings: periodic.draft(),
+            slug: slug,
+          )
+        : made.isEpic
         ? TrackerAddEpic(title: title, body: body, slug: slug)
         : TrackerAddTask(
             epic: _epic,
@@ -357,8 +399,8 @@ class _TrackerNewViewState extends State<TrackerNewView> {
             type: _type,
             deferred: _deferred,
           );
-    final release = made.isEpic ? null : _release;
-    final foundIn = made.isEpic ? null : _foundIn;
+    final release = made.isEpic || periodic != null ? null : _release;
+    final foundIn = made.isEpic || periodic != null ? null : _foundIn;
     book.sendingDraft(path, sending: true);
     setState(() => _refused = null);
     final int number;
@@ -369,7 +411,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       // meanwhile hears of both at once.
       book.sendingDraft(path, sending: false);
       if (mounted) {
-        setState(() => _refused = _said(error));
+        setState(() => _refused = trackerRefusalSaid(words, error));
       } else {
         book.noteRefusal(made.project, error);
       }
@@ -462,115 +504,152 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     );
     // As a task's heading stands over its feed: on the side panels'
     // ground, the tab's line under it, what needs doing on the feed's.
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ColoredBox(
-          key: const ValueKey('tracker-new-heading'),
-          color: ground,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
+    final heading = ColoredBox(
+      key: const ValueKey('tracker-new-heading'),
+      color: ground,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // A task's mark is the sign of its kind, as its tab
-                  // has it, turning as «Type ▾» is chosen; an epic has
-                  // none, as an epic's tab: «Вместо ромбика — значок
-                  // типа задачи» (task 160).
-                  SizedBox(
-                    width: lead,
-                    child: _made.isEpic
-                        ? null
-                        : Align(
-                            alignment: Alignment.topLeft,
-                            child: TrackerTypeSign(
-                              type: _type,
-                              keyPrefix: 'tracker-new-sign',
+              // A task's mark is the sign of its kind, as its tab
+              // has it, turning as «Type ▾» is chosen; an epic has
+              // none, as an epic's tab: «Вместо ромбика — значок
+              // типа задачи» (task 160).
+              SizedBox(
+                width: lead,
+                child: _made.isEpic
+                    ? null
+                    : _periodic != null
+                    ? Align(
+                        alignment: Alignment.topLeft,
+                        child: SizedBox(
+                          width: grid.cell.width,
+                          height: grid.cell.height,
+                          child: Center(
+                            child: AgentMark(
+                              AgentSign.repeat,
+                              key: const ValueKey('tracker-new-periodic-sign'),
                               size: grid.headingSign,
-                              cell: Size(grid.cell.width, grid.cell.height),
+                              color: ink,
                             ),
                           ),
-                  ),
-                  Expanded(
-                    child: trackerHeadingField(
-                      key: const ValueKey('tracker-new-title'),
-                      controller: _title,
-                      focusNode: _titleFocus,
-                      grid: grid,
-                      readOnly: sending,
-                      // A tab of a new item is opened to write in it.
-                      autofocus: _title.text.isEmpty,
-                      style: title,
-                      hint: words.todoTrackerTitleHint,
-                      hintStyle: hint,
-                      ground: ground,
-                      onSubmitted: (_) => _submit(),
-                    ),
-                  ),
-                  // «ОТКРЫТА» or «ОТЛОЖЕНА» where a task's page has its
-                  // pill; a press turns it (task 125). An epic is not
-                  // put off.
-                  if (!_made.isEpic) ...[
-                    SizedBox(width: grid.across(2)),
-                    SizedBox(
-                      // On the title's line: the pill in the middle of
-                      // its row.
-                      height: grid.down(1),
-                      child: Center(
-                        child: Tooltip(
-                          message: words.trackerNewStatusTip(
-                            _deferred ? 'deferred' : 'open',
-                          ),
-                          child: MouseRegion(
-                            cursor: sending
-                                ? MouseCursor.defer
-                                : SystemMouseCursors.click,
-                            child: GestureDetector(
-                              key: const ValueKey('tracker-new-status'),
-                              onTap: sending
-                                  ? null
-                                  : () {
-                                      _deferred = !_deferred;
-                                      _typed();
-                                    },
-                              child: TrackerPill.status(
-                                theme,
-                                words,
-                                _deferred
-                                    ? TrackerStatus.deferred
-                                    : TrackerStatus.open,
-                              ),
-                            ),
+                        ),
+                      )
+                    : Align(
+                        alignment: Alignment.topLeft,
+                        child: TrackerTypeSign(
+                          type: _type,
+                          keyPrefix: 'tracker-new-sign',
+                          size: grid.headingSign,
+                          cell: Size(grid.cell.width, grid.cell.height),
+                        ),
+                      ),
+              ),
+              Expanded(
+                child: trackerHeadingField(
+                  key: const ValueKey('tracker-new-title'),
+                  controller: _title,
+                  focusNode: _titleFocus,
+                  grid: grid,
+                  readOnly: sending,
+                  // A tab of a new item is opened to write in it.
+                  autofocus: _title.text.isEmpty,
+                  style: title,
+                  hint: words.todoTrackerTitleHint,
+                  hintStyle: hint,
+                  ground: ground,
+                  onSubmitted: (_) => _submit(),
+                ),
+              ),
+              // «ОТКРЫТА» or «ОТЛОЖЕНА» where a task's page has its
+              // pill; a press turns it (task 125). An epic is not
+              // put off.
+              if (!_made.isEpic && _periodic == null) ...[
+                SizedBox(width: grid.across(2)),
+                SizedBox(
+                  // On the title's line: the pill in the middle of
+                  // its row.
+                  height: grid.down(1),
+                  child: Center(
+                    child: Tooltip(
+                      message: words.trackerNewStatusTip(
+                        _deferred ? 'deferred' : 'open',
+                      ),
+                      child: MouseRegion(
+                        cursor: sending
+                            ? MouseCursor.defer
+                            : SystemMouseCursors.click,
+                        child: GestureDetector(
+                          key: const ValueKey('tracker-new-status'),
+                          onTap: sending
+                              ? null
+                              : () {
+                                  _deferred = !_deferred;
+                                  _typed();
+                                },
+                          child: TrackerPill.status(
+                            theme,
+                            words,
+                            _deferred
+                                ? TrackerStatus.deferred
+                                : TrackerStatus.open,
                           ),
                         ),
                       ),
                     ),
-                  ],
-                ],
-              ),
-              Padding(
-                padding: EdgeInsets.only(left: lead),
-                child: _made.isEpic
-                    ? folder
-                    : Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Flexible(child: IntrinsicWidth(child: folder)),
-                          SizedBox(width: grid.across(2)),
-                          Expanded(child: _tagLine(words, grid, quiet, hint)),
-                        ],
-                      ),
-              ),
-              if (!_made.isEpic) ...[
-                _typeLine(lead),
-                ?_epicLine(grid, lead),
-                ?_releaseLine(grid, lead),
+                  ),
+                ),
               ],
             ],
           ),
-        ),
+          Padding(
+            padding: EdgeInsets.only(left: lead),
+            child: _made.isEpic || _periodic != null
+                ? folder
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Flexible(child: IntrinsicWidth(child: folder)),
+                      SizedBox(width: grid.across(2)),
+                      Expanded(child: _tagLine(words, grid, quiet, hint)),
+                    ],
+                  ),
+          ),
+          if (!_made.isEpic) _kindLine(words, lead),
+          if (_periodic case final periodic?)
+            Padding(
+              padding: EdgeInsets.fromLTRB(lead, 0, lead, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: PeriodicSettingsFields(
+                    form: periodic,
+                    enabled: !sending,
+                  ),
+                ),
+              ),
+            )
+          else if (!_made.isEpic) ...[
+            _typeLine(lead),
+            ?_epicLine(grid, lead),
+            ?_releaseLine(grid, lead),
+          ],
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // A periodic task's settings take a scroll of their own past half
+        // the tab: what needs doing and «Create» stay in sight.
+        if (_periodic != null)
+          Flexible(child: SingleChildScrollView(child: heading))
+        else
+          heading,
         SizedBox(
           key: const ValueKey('tracker-new-rule'),
           height: DrawerLine.thickness,
@@ -663,6 +742,30 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       ],
     );
   }
+
+  /// «Task | Periodic» over the kind of a task: a periodic task is made
+  /// with its settings, and has no kind, epic, release or tags (task 84).
+  Widget _kindLine(AppLocalizations words, double lead) => Padding(
+    key: const ValueKey('tracker-new-kind'),
+    padding: EdgeInsets.only(left: lead),
+    child: Row(
+      children: [
+        TrackerActionWord(
+          key: const ValueKey('tracker-new-kind-task'),
+          word: words.trackerNewKind('task'),
+          lit: _periodic == null,
+          onPressed: _sending ? null : () => _setPeriodic(false),
+        ),
+        const SizedBox(width: 12),
+        TrackerActionWord(
+          key: const ValueKey('tracker-new-kind-periodic'),
+          word: words.trackerNewKind('periodic'),
+          lit: _periodic != null,
+          onPressed: _sending ? null : () => _setPeriodic(true),
+        ),
+      ],
+    ),
+  );
 
   /// «Type: … ▾» of the task, on its own line over its epic's, as a task's
   /// tab has it: «тип отдельной строкой над эпиком» (task 160).

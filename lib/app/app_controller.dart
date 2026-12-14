@@ -11,6 +11,7 @@ import '../console/claude_theme.dart';
 import '../console/console_launch.dart';
 import '../console/terminal_row.dart';
 import '../core/ipc/helper_client.dart';
+import '../core/ipc/periodic_calls.dart';
 import '../core/ipc/protocol_codec.dart';
 import '../core/made_up_history.dart';
 import '../core/mcp/claude_mcp_registration.dart';
@@ -41,6 +42,7 @@ import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launching_row.dart';
 import '../tracker/tracker_model.dart';
+import '../tracker/tracker_periodic_words.dart' show periodicOutcomeWords;
 import 'conversation_reader.dart';
 import 'dashboard_section.dart';
 import 'fallback_agents.dart';
@@ -194,6 +196,10 @@ final class AppController extends ChangeNotifier {
   /// plaque, ahead of what agents ask; nothing where the window hears of
   /// none. See [PrivacyPromptBook].
   final PrivacyPromptBook? privacyPrompts;
+
+  /// What starts and ends a periodic run's session when the helper asks
+  /// (task 84): the window sets it while it is up.
+  PeriodicCalls? periodicCalls;
 
   /// Saqlume's MCP server in Claude Code's own list, which only Claude Code
   /// writes; nothing where the window runs no `claude` (the app's tests).
@@ -1534,6 +1540,34 @@ final class AppController extends ChangeNotifier {
         type: 'tracker_list',
         payload: {'project': project},
       );
+
+  /// Starts a run of [project]'s periodic task [number] now, as the
+  /// owner's Run now (task 84). Refusals reach the caller as
+  /// [HelperProtocolException]: `tracker_periodic_running`,
+  /// `tracker_periodic_not_open`.
+  Future<void> periodicRun(String project, int number) =>
+      _client.request<Map<String, Object?>>(
+        type: 'periodic_run',
+        payload: {'project': project, 'number': number},
+      );
+
+  /// Marks the ends [ids] of [project]'s periodic task [number] announced,
+  /// and every one up to [through]: the window showed their banner (task
+  /// 84).
+  Future<void> periodicAnnounced(
+    String project,
+    int number,
+    List<String> ids, {
+    String? through,
+  }) => _client.request<Map<String, Object?>>(
+    type: 'periodic_announced',
+    payload: {
+      'project': project,
+      'number': number,
+      'ids': ids,
+      'through': ?through,
+    },
+  );
 
   /// One task or epic of [project]'s tracker as its folder holds it now.
   Future<Map<String, Object?>> trackerTask(String project, int number) =>
@@ -4420,6 +4454,7 @@ final class AppController extends ChangeNotifier {
     unawaited(runs?.followPolicy(snapshot.settings.agentRunPolicy));
     captures?.followPolicy(snapshot.settings.agentCapturePolicy);
     _announceWaiting(snapshot);
+    _announcePeriodic(snapshot);
     _liveSamples.add(snapshot.host);
     if (_liveSamples.length > _liveSampleCapacity) {
       _liveSamples.removeRange(0, _liveSamples.length - _liveSampleCapacity);
@@ -4662,6 +4697,10 @@ final class AppController extends ChangeNotifier {
         _announcedStops.add(id);
         continue;
       }
+      if (id.startsWith(_periodicPrefix)) {
+        _announcedPeriodic.add(id);
+        continue;
+      }
       (id.contains('@') ? _announcedEpisodes : _announcedHooks).add(id);
     }
   }
@@ -4752,6 +4791,80 @@ final class AppController extends ChangeNotifier {
               _announcedStops.remove(id);
             }),
       );
+    }
+  }
+
+  /// The periodic tasks said out loud (task 84): an end by
+  /// `periodic:<tab>@<run>`, an overdue one by `periodic:<tab>@late <next>`,
+  /// `<tab>` the task's tab ([trackerTabPath]). One banner each.
+  final Set<String> _announcedPeriodic = {};
+
+  static const _periodicPrefix = 'periodic:';
+
+  /// Says out loud what [snapshot]'s periodic tasks have not said (task
+  /// 84): per task one banner, its most important end not announced —
+  /// found, then stopped, then failed, as the helper chose it — with how
+  /// many others there are, and then marks them all announced
+  /// ([periodicAnnounced]); and a task overdue half an hour. A press opens
+  /// the task's tab, its project in the window or not. An overdue banner is
+  /// taken back once the task is overdue no more. «Nothing» and missed
+  /// times say nothing. See «Окно» of
+  /// `docs/records/2026-12-13-periodic-tasks-design.md`.
+  void _announcePeriodic(Snapshot snapshot) {
+    if (!speaksToHost || _disposed || !isConnected) return;
+    final words = lookupAppLocalizations(resolvedLocale);
+    final now = _clock();
+    final late = <String>{};
+    for (final task in snapshot.periodicTasks) {
+      final tab = trackerTabPath(task.project, task.number);
+      final title = '#${task.number} ${task.title}';
+      void post(String id, String body, {void Function()? then}) => unawaited(
+        _native
+            .postNotification(id: id, title: title, body: body, item: tab)
+            .then((_) => then?.call())
+            .catchError((Object _) {
+              // The next snapshot tries again.
+              _announcedPeriodic.remove(id);
+            }),
+      );
+      if (task.unannounced case final end?) {
+        final id = '$_periodicPrefix$tab@${end.id}';
+        if (_announcedPeriodic.add(id)) {
+          final others = task.unannouncedOthers;
+          post(
+            id,
+            [
+              periodicOutcomeWords(words, end),
+              if (others > 0) words.trackerPeriodicAndOthers(others),
+            ].join(' '),
+            then: () => unawaited(
+              periodicAnnounced(task.project, task.number, [
+                end.id,
+              ], through: task.unannouncedThrough).catchError((Object _) {}),
+            ),
+          );
+        }
+      }
+      final since = task.overdueSince(now);
+      if (since == null ||
+          now.difference(since) < PeriodicTaskSummary.overdueAnnounced) {
+        continue;
+      }
+      final id = '$_periodicPrefix$tab@late ${since.toIso8601String()}';
+      late.add(id);
+      if (_announcedPeriodic.add(id)) {
+        post(
+          id,
+          words.trackerPeriodicOverdueSince(
+            formatTimeNear(words, since, now: now),
+          ),
+        );
+      }
+    }
+    for (final id in _announcedPeriodic.toList()) {
+      if (!id.contains('@late ') || late.contains(id)) continue;
+      _announcedPeriodic.remove(id);
+      unawaited(_native.withdrawNotification(id).catchError((Object _) {}));
     }
   }
 

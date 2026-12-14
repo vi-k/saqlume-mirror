@@ -8,6 +8,7 @@ import '../window/window_controller.dart';
 import 'tracker_book.dart';
 import 'tracker_filter.dart';
 import 'tracker_model.dart';
+import 'tracker_row_entries.dart' show TrackerArchiveOrder;
 
 /// The funnel of the heading of [shelf]'s block of the tracker (tasks 82
 /// and 125): a menu of two groups of ticks, the kinds and the tags, the
@@ -142,4 +143,42 @@ class TrackerFilterMenu extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The order of the Archive block's rows of [project] (task 136, «надо
+/// сделать отдельную кнопку для сортировки», the owner's word of
+/// 2026-12-14): its own button in the heading, before the funnel. Its
+/// tooltip names the order in use, by the time closed or by number, and a
+/// press turns it to the other, the window's to keep
+/// ([WindowLayout.trackerArchiveByNumber]). Lit while by number, the order
+/// not the usual one, as the funnel is while its choice is not.
+class TrackerArchiveOrderButton extends StatelessWidget {
+  const TrackerArchiveOrderButton({
+    super.key,
+    required this.project,
+    required this.window,
+  });
+
+  final String project;
+  final WindowController window;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: window.watch(
+      (layout) => layout.trackerArchiveByNumber.contains(project),
+    ),
+    builder: (context, byNumber, _) => BlockAction.sign(
+      key: ValueKey(TrackerShelf.archive.keyOf('tracker-archive-order')),
+      sign: AgentMark(
+        AgentSign.sort,
+        size: 12,
+        color: byNumber ? Theme.of(context).colorScheme.primary : null,
+      ),
+      tooltip: AppLocalizations.of(context)!.trackerArchiveOrder(
+        (byNumber ? TrackerArchiveOrder.number : TrackerArchiveOrder.closed)
+            .name,
+      ),
+      onPressed: () => window.setTrackerArchiveByNumber(project, !byNumber),
+    ),
+  );
 }

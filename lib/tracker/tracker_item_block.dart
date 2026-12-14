@@ -33,6 +33,7 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
   final list = book.list(tab.project);
   if (trackerTabItem(book, path) case final item? when list != null) {
     if (item.isRelease) return CompactBlockKind.trackerReleases;
+    if (item.isPeriodic) return CompactBlockKind.trackerPeriodic;
     if (item.isEpic) return _blockOf(trackerEpicShelf(item));
     final placing = TrackerPlacing.of(list);
     if (placing.atWork(item)) return CompactBlockKind.trackerWorking;

@@ -214,6 +214,7 @@ final class WindowLayout {
     bool todoDoneOpen = false,
     bool trackerWaitingOnly = false,
     Set<String> trackerAllReleases = const {},
+    Set<String> trackerArchiveByNumber = const {},
     Map<String, List<String>> todoFolded = const {},
     Map<String, Set<int>> trackerFolded = const {},
     Map<String, Set<int>> trackerClosedShown = const {},
@@ -263,6 +264,7 @@ final class WindowLayout {
       todoDoneOpen: todoDoneOpen,
       trackerWaitingOnly: trackerWaitingOnly,
       trackerAllReleases: trackerAllReleases,
+      trackerArchiveByNumber: trackerArchiveByNumber,
       todoFolded: todoFolded,
       trackerFolded: trackerFolded,
       trackerClosedShown: trackerClosedShown,
@@ -307,6 +309,7 @@ final class WindowLayout {
     required this.todoDoneOpen,
     required this.trackerWaitingOnly,
     required this.trackerAllReleases,
+    required this.trackerArchiveByNumber,
     required this.todoFolded,
     required this.trackerFolded,
     required this.trackerClosedShown,
@@ -516,6 +519,13 @@ final class WindowLayout {
   /// The projects whose Releases block shows the closed releases too, under
   /// the open ones: «все» rather than «открытые» (task 82).
   final Set<String> trackerAllReleases;
+
+  /// The projects, by their main checkout, whose Archive block stands its
+  /// rows by number, each epic and task at its own (task 136, the owner's
+  /// word of 2026-12-14 01:50): «по номеру: эпик отдельно, его задачи
+  /// отдельно, ровно по своим номерам». The others stand them by the time
+  /// they closed, the latest first, as the owner chose for the default.
+  final Set<String> trackerArchiveByNumber;
 
   /// The words of the folded sections of each task file, by its path: the
   /// owner's word of 2026-10-31, «сделать разделы». A section renamed is
@@ -861,6 +871,7 @@ final class WindowLayout {
     todoDoneOpen: todoDoneOpen,
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
+    trackerArchiveByNumber: trackerArchiveByNumber,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -912,6 +923,7 @@ final class WindowLayout {
     todoDoneOpen: todoDoneOpen,
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
+    trackerArchiveByNumber: trackerArchiveByNumber,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1082,6 +1094,7 @@ final class WindowLayout {
     todoDoneOpen: todoDoneOpen,
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
+    trackerArchiveByNumber: trackerArchiveByNumber,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1126,6 +1139,7 @@ final class WindowLayout {
     todoDoneOpen: todoDoneOpen,
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
+    trackerArchiveByNumber: trackerArchiveByNumber,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1171,6 +1185,7 @@ final class WindowLayout {
     todoDoneOpen: todoDoneOpen,
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
+    trackerArchiveByNumber: trackerArchiveByNumber,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1215,6 +1230,7 @@ final class WindowLayout {
     todoDoneOpen: todoDoneOpen,
     trackerWaitingOnly: trackerWaitingOnly,
     trackerAllReleases: trackerAllReleases,
+    trackerArchiveByNumber: trackerArchiveByNumber,
     todoFolded: todoFolded,
     trackerFolded: trackerFolded,
     trackerClosedShown: trackerClosedShown,
@@ -1257,6 +1273,17 @@ final class WindowLayout {
 
   WindowLayout withTrackerWaitingOnly(bool only) =>
       copyWith(trackerWaitingOnly: only);
+
+  /// [project]'s Archive block standing its rows by number, or by the time
+  /// they closed ([trackerArchiveByNumber]).
+  WindowLayout withTrackerArchiveByNumber(String project, bool byNumber) =>
+      copyWith(
+        trackerArchiveByNumber: Set.unmodifiable({
+          for (final kept in trackerArchiveByNumber)
+            if (kept != project) kept,
+          if (byNumber) project,
+        }),
+      );
 
   /// [project]'s Releases block showing the closed releases too, or not.
   WindowLayout withTrackerAllReleases(String project, bool all) => copyWith(
@@ -1920,6 +1947,7 @@ final class WindowLayout {
     final overTracker = {
       CompactBlockKind.trackerWorking.name,
       CompactBlockKind.trackerReleases.name,
+      CompactBlockKind.trackerPeriodic.name,
       CompactBlockKind.trackerDeferred.name,
       CompactBlockKind.trackerArchive.name,
     };
@@ -1961,6 +1989,7 @@ final class WindowLayout {
     bool? todoDoneOpen,
     bool? trackerWaitingOnly,
     Set<String>? trackerAllReleases,
+    Set<String>? trackerArchiveByNumber,
     Map<String, List<String>>? todoFolded,
     Map<String, Set<int>>? trackerFolded,
     Map<String, Set<int>>? trackerClosedShown,
@@ -2006,6 +2035,8 @@ final class WindowLayout {
       todoDoneOpen: todoDoneOpen ?? this.todoDoneOpen,
       trackerWaitingOnly: trackerWaitingOnly ?? this.trackerWaitingOnly,
       trackerAllReleases: trackerAllReleases ?? this.trackerAllReleases,
+      trackerArchiveByNumber:
+          trackerArchiveByNumber ?? this.trackerArchiveByNumber,
       todoFolded: todoFolded ?? this.todoFolded,
       trackerFolded: trackerFolded ?? this.trackerFolded,
       trackerClosedShown: trackerClosedShown ?? this.trackerClosedShown,
@@ -2057,6 +2088,8 @@ final class WindowLayout {
     if (trackerWaitingOnly) 'tracker_waiting_only': true,
     if (trackerAllReleases.isNotEmpty)
       'tracker_all_releases': [...trackerAllReleases]..sort(),
+    if (trackerArchiveByNumber.isNotEmpty)
+      'tracker_archive_by_number': [...trackerArchiveByNumber]..sort(),
     if (todoFolded.isNotEmpty) 'todo_folded': todoFolded,
     if (trackerFolded.isNotEmpty)
       'tracker_folded': {
@@ -2368,6 +2401,10 @@ final class WindowLayout {
       trackerWaitingOnly: value['tracker_waiting_only'] == true,
       trackerAllReleases: Set.unmodifiable({
         if (value['tracker_all_releases'] case final List stored)
+          ...stored.whereType<String>(),
+      }),
+      trackerArchiveByNumber: Set.unmodifiable({
+        if (value['tracker_archive_by_number'] case final List stored)
           ...stored.whereType<String>(),
       }),
       todoFolded: Map.unmodifiable({

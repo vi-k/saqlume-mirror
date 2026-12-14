@@ -44,6 +44,13 @@ typedef TakePrompt = bool Function(
   required void Function() onDropped,
 });
 
+/// How a console gives History's own field a way to send it a prompt
+/// later: a [TakePrompt] bound to the console itself, not to its view, as
+/// it is when asked. A prompt held a few seconds (task 258) goes to the
+/// console of its session after the view went with a change of session:
+/// the console lives on in the conductor.
+typedef BindPrompt = TakePrompt Function();
+
 /// The key [ChosenWays] keeps the ways chosen of [list] by when it is
 /// spent, its ways chosen no longer shown: a list of a turn before, or the
 /// window's under an error before. Kept apart from the lists shown, a few
@@ -62,7 +69,7 @@ final class ChosenWays extends ChangeNotifier {
   final _of = <String, Map<Object?, Set<String>>>{};
   final _ofSpent = <String, Map<Object?, Set<String>>>{};
   final _takes = <String, TakeWay>{};
-  final _prompts = <String, TakePrompt>{};
+  final _prompts = <String, BindPrompt>{};
 
   /// Says History's prompt of [session] takes its ways by [take].
   void offer(String session, TakeWay take) => _takes[session] = take;
@@ -86,13 +93,18 @@ final class ChosenWays extends ChangeNotifier {
   }
 
   /// Says the console of [session] sends the prompts written in History's
-  /// own field by [take].
-  void offerPrompt(String session, TakePrompt take) => _prompts[session] = take;
+  /// own field by what [bind] gives.
+  void offerPrompt(String session, BindPrompt bind) => _prompts[session] = bind;
 
-  /// Lets go of [take] for [session], unless another console offered since.
-  void withdrawPrompt(String session, TakePrompt take) {
-    if (_prompts[session] == take) _prompts.remove(session);
+  /// Lets go of [bind] for [session], unless another console offered since.
+  void withdrawPrompt(String session, BindPrompt bind) {
+    if (_prompts[session] == bind) _prompts.remove(session);
   }
+
+  /// How the console of [session] shown now takes a prompt, bound to that
+  /// console: it takes it there later too, its view gone. None with no
+  /// console to take it.
+  TakePrompt? bindPrompt(String session) => _prompts[session]?.call();
 
   /// Whether a console sends [session]'s prompts.
   bool takesPrompt(String session) => _prompts.containsKey(session);
@@ -107,7 +119,7 @@ final class ChosenWays extends ChangeNotifier {
     List<String> images = const [],
     required void Function() onDropped,
   }) =>
-      _prompts[session]?.call(text, images: images, onDropped: onDropped) ??
+      bindPrompt(session)?.call(text, images: images, onDropped: onDropped) ??
       false;
 
   /// The ways chosen of [session]'s list given at [list]

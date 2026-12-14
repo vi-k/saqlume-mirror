@@ -391,7 +391,7 @@ extension TrackerDesk {
     func closedSets() -> [[TrackerItem]] {
         guard current.archiveWritable, let archive = current.archive else { return [] }
         func closed(_ task: TrackerItem) -> Bool {
-            !task.duplicate && !task.headerBroken && (task.status == .done || task.status == .dropped)
+            !task.duplicate && !task.headerBroken && task.isClosedTaskOrPeriodic
         }
         func free(_ item: TrackerItem) -> Bool { archive.row(item.number) == nil }
         var sets: [[TrackerItem]] = []
@@ -484,8 +484,7 @@ extension TrackerDesk {
                     guard let fresh = current.item(item.number) else { throw TrackerRefusal.noSuchItem(item.number) }
                     // Reopened by an edit outside meanwhile: it stays live.
                     let closed =
-                        fresh.isEpic || fresh.isRelease
-                        ? fresh.closed != nil : fresh.status == .done || fresh.status == .dropped
+                        fresh.isEpic || fresh.isRelease ? fresh.closed != nil : fresh.isClosedTaskOrPeriodic
                     guard closed, !fresh.headerBroken else {
                         throw TrackerRefusal.writeFailed("\(fresh.folder) was reopened meanwhile")
                     }
@@ -1524,9 +1523,17 @@ extension TrackerDesk {
     /// the workflow is not known: the fill completes the row (task 82).
     static func row(for item: TrackerItem, commit: String, cycle: [TrackerArchiveStage]?) -> TrackerArchiveRow {
         let ownCycle = item.isEpic || item.isRelease
+        let dropped = item.isPeriodic ? item.periodic?.status == .dropped : item.status == .dropped
+        let kind: TrackerArchiveKind =
+            switch item.kind {
+            case .task: .task
+            case .epic: .epic
+            case .release: .release
+            case .periodic: .periodic
+            }
         var row = TrackerArchiveRow(
-            number: item.number, kind: item.isRelease ? .release : item.isEpic ? .epic : .task,
-            status: ownCycle ? .closed : item.status == .dropped ? .dropped : .done,
+            number: item.number, kind: kind,
+            status: ownCycle ? .closed : dropped ? .dropped : .done,
             title: item.title, epic: ownCycle ? nil : item.epic,
             release: ownCycle ? nil : item.release, path: item.folder,
             created: item.created, closed: item.closed, commit: commit)
@@ -1539,13 +1546,16 @@ extension TrackerDesk {
         row.heldBy = item.heldBy
         row.heldBefore = item.heldBefore
         row.closeOrder = item.closeOrder
+        row.periodic = item.periodicOrigin
         return row
     }
 
     /// The stages of the cycle [item] goes by in [workflow], as its row keeps
     /// them; none for a kind the workflow gives no cycle.
     static func archiveStages(of item: TrackerItem, in workflow: TrackerWorkflowChoice) -> [TrackerArchiveStage] {
-        archiveStages(of: kind(of: item), type: item.type, in: workflow)
+        // A periodic task goes by no stages (task 84).
+        if item.isPeriodic { return [] }
+        return archiveStages(of: kind(of: item), type: item.type, in: workflow)
     }
 
     /// A task's by its type: the stages it went by (task 104).
@@ -1595,12 +1605,15 @@ extension TrackerDesk {
             row.cycle = []
             return row
         }
-        let kind: TrackerCycleKind =
-            switch row.kind {
-            case .task: .task
-            case .epic: .epic
-            case .release: .release
-            }
+        let kind: TrackerCycleKind
+        switch row.kind {
+        case .task: kind = .task
+        case .epic: kind = .epic
+        case .release: kind = .release
+        case .periodic:
+            row.cycle = []
+            return row
+        }
         if row.kind == .task {
             row.type = doc.taskType
             row.tags = doc.tags
@@ -1620,6 +1633,7 @@ extension TrackerDesk {
             case .task: "task.md"
             case .epic: "epic.md"
             case .release: TrackerScan.releaseFile
+            case .periodic: PeriodicFormat.file
             }
         guard let data = TrackerHistory.show(root, revision: row.commit, path: row.path + "/" + file) else {
             return nil
@@ -1765,11 +1779,19 @@ extension TrackerDesk {
     /// and the snapshot does not know: it goes when it is open (answered,
     /// the release it left), and a closed one stays.
     private func reopenHeader(of row: TrackerArchiveRow, in folder: String, order: Int) throws -> Int? {
-        let file = folder + "/" + (row.kind == .epic ? "epic.md" : "task.md")
+        let file = folder + "/" + (row.kind == .epic ? "epic.md" : row.kind == .periodic ? PeriodicFormat.file : "task.md")
         let text = try read(file)
         var doc = TrackerFormat.parse(text)
         guard !doc.headerBroken else { throw TrackerRefusal.headerBroken(row.number) }
         if row.kind == .task { doc.set("status", TrackerStatus.open.rawValue) }
+        if row.kind == .periodic {
+            // Open again with no run going and no due moment: the next
+            // tick sets one by its rule from then (task 84).
+            doc.set("status", PeriodicStatus.open.rawValue)
+            for key in ["run", "run_process", "run_report", "next", "next_reason", "session", "session_process"] {
+                doc.set(key, nil)
+            }
+        }
         // The stage stays; an acceptance and a gate do not outlive the close,
         // nor the counts of the stages' limits (task 72): going on with a
         // closed task is the owner's decision, as their Return is. Who held
@@ -1972,7 +1994,7 @@ extension TrackerDesk {
         let after = archiveBytes().flatMap(TrackerArchive.parse)
 
         func isItemFolder(_ path: String) -> Bool {
-            tree[path + "/task.md"] != nil || tree[path + "/epic.md"] != nil
+            TrackerItemKind.files.contains { tree[path + "/" + $0] != nil }
         }
         /// The deepest item folder of `HEAD` a path lies in.
         func itemFolder(of path: String) -> String? {

@@ -140,6 +140,7 @@ AgentSign? blockSign(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.openFiles => AgentSign.copy,
   CompactBlockKind.trackerWorking => AgentSign.play,
   CompactBlockKind.trackerReleases => AgentSign.tag,
+  CompactBlockKind.trackerPeriodic => AgentSign.repeat,
   CompactBlockKind.trackerDeferred => AgentSign.pauseRing,
   CompactBlockKind.trackerArchive => AgentSign.tickRing,
   CompactBlockKind.mainFiles => AgentSign.folder,
@@ -213,6 +214,11 @@ enum CompactBlockKind {
   /// See `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`.
   trackerWorking(),
 
+  /// The periodic tasks of the console's project, under In progress in the
+  /// To Do tab (task 84). See
+  /// `docs/records/2026-12-13-periodic-tasks-design.md`.
+  trackerPeriodic(),
+
   /// The releases of the console's project, open and, chosen, closed, first
   /// in the To Do tab, over In progress (tasks 82 and 125).
   trackerReleases(),
@@ -257,6 +263,7 @@ enum CompactBlockKind {
     CompactBlockKind.openFiles => words.blockOpenFiles,
     CompactBlockKind.trackerWorking => words.blockTrackerWorking,
     CompactBlockKind.trackerReleases => words.blockTrackerReleases,
+    CompactBlockKind.trackerPeriodic => words.blockTrackerPeriodic,
     CompactBlockKind.trackerDeferred => words.trackerShelfBlock('deferred'),
     CompactBlockKind.trackerArchive => words.trackerShelfBlock('archive'),
     CompactBlockKind.mainFiles => words.blockMainFiles,

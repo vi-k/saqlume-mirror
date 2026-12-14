@@ -2404,14 +2404,26 @@ class _AgentsBlockState extends State<AgentsBlock>
       // word of 2026-10-13, and a bell with a line through it before that. The line a step louder than the cup, at the
       // loudness of the row's name, by his word of 2026-10-14: «сделай
       // неотслеживаемой черту ярче».
-      mark: sessionMark(
+      //
+      // A session under another goes without the robot at work, and its
+      // mark column stays, empty, so the name stands where it would: the
+      // owner's word of 2026-12-14, task 305, «убрать у дочерних сессий
+      // в Агентах значок cup», «но отступ оставить». He named that one sign
+      // alone; a child that calls, waits or hangs keeps its own.
+      mark: switch (sessionMark(
         session,
         theme,
         isMuted: isMuted,
         unseen: unseen,
         still: still,
         mutedAccent: quietIn(theme, theme.textTheme.bodySmall, tint)?.color,
-      ),
+      )) {
+        final AgentMark mark
+            when mark.sign == AgentSign.cup &&
+                session.parentSessionId != null =>
+          null,
+        final mark => mark,
+      },
       // Level with the letters and the spark beside them: in the middle of
       // the row, the robot stood above both, its antenna giving it height the
       // letters do not have — the owner's word of 2026-11-09, «сейчас они

@@ -197,7 +197,8 @@ extension LiveHelperDaemon {
         let read = await Task.detached { () -> (items: [TrackerAnalyticsItem], unread: [TrackerArchiveRow]) in
             let epic = epicWords()
             var items: [TrackerAnalyticsItem] = []
-            for item in index.items where !item.isRelease && !item.duplicate {
+            // A periodic task goes by no stages (task 84): no figures.
+            for item in index.items where !item.isRelease && !item.isPeriodic && !item.duplicate {
                 guard let feed = Self.liveFeed(of: item, in: index) else { continue }
                 if item.isEpic {
                     items.append(
@@ -407,7 +408,7 @@ extension LiveHelperDaemon {
                 seen.insert(TrackerWorkflowNotes.Key(task: number, at: at, nth: nth))
             }
         }
-        for item in index.items where !item.isEpic && !item.isRelease && !item.duplicate {
+        for item in index.items where item.kind == .task && !item.duplicate {
             guard let feed = liveFeed(of: item, in: index) else { continue }
             look(
                 item.number,
@@ -440,7 +441,7 @@ extension LiveHelperDaemon {
     /// The file of live [item] in [index], parsed; nil when it cannot be read.
     static func liveFeed(of item: TrackerItem, in index: TrackerIndex) -> TrackerDocument? {
         let file = index.project + "/" + TrackerScan.folderName + "/" + item.folder + "/"
-            + (item.isEpic ? "epic.md" : "task.md")
+            + item.file
         guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return nil }
         return TrackerFormat.parse(text)
     }

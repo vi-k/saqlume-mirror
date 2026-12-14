@@ -72,8 +72,7 @@ enum TrackerEpicGroup {
 }
 
 /// The group of [task] in its epic's section ([TrackerEpicGroup]).
-TrackerEpicGroup trackerEpicGroupOf(TrackerItem task) =>
-    trackerTaskClosed(task)
+TrackerEpicGroup trackerEpicGroupOf(TrackerItem task) => trackerTaskClosed(task)
     ? TrackerEpicGroup.closed
     : task.status == TrackerStatus.deferred
     ? TrackerEpicGroup.deferred
@@ -87,7 +86,9 @@ TrackerEpicGroup trackerEpicGroupOf(TrackerItem task) =>
 /// its epic and, apart from it, in In progress too ([apart]): «задача
 /// работает вне эпика, она отделяется от эпика и уходит в блок "В работе"
 /// отдельно без эпика» (the owner). An archived task of a live epic stands
-/// with it, an archived one of any other in the Archive.
+/// with it, an archived one of any other in the Archive. A closed task of a
+/// live epic not closed stands in the Archive too, apart from its epic, and
+/// stays in its section ([apartInArchive], task 136).
 final class TrackerPlacing {
   TrackerPlacing.of(TrackerList list) : _epics = _epicsOf(list);
 
@@ -106,7 +107,7 @@ final class TrackerPlacing {
   /// one whose folder holds it; none for a task in no epic, in one the list
   /// lacks, or outside each folder of its number.
   TrackerItem? epicOf(TrackerItem task) {
-    if (task.isEpic || task.isRelease) return null;
+    if (!task.isTask) return null;
     final epics = _epics[task.epic];
     if (epics == null) return null;
     if (epics.length == 1 && !epics.single.duplicate) return epics.single;
@@ -130,9 +131,9 @@ final class TrackerPlacing {
 
   /// The block [item] stands in: an epic by its state, a task with its
   /// live epic, else by its status; none is In progress. A release stands
-  /// in none of these blocks: none too.
+  /// in none of these blocks, nor does a periodic task: none too.
   TrackerShelf? shelfOf(TrackerItem item) {
-    if (item.isRelease) return null;
+    if (item.isRelease || item.isPeriodic) return null;
     if (item.isEpic) return trackerEpicShelf(item);
     final epic = epicOf(item);
     return epic == null ? _shelfByStatus(item) : trackerEpicShelf(epic);
@@ -153,18 +154,42 @@ final class TrackerPlacing {
     return epic != null && trackerEpicShelf(epic) == TrackerShelf.backlog;
   }
 
+  /// Whether the Archive holds the closed live [task] apart from its live
+  /// epic, which is not closed and keeps it in its section too (task 136,
+  /// the owner's words: «если эпик ещё не закрыт, задачи самостоятельно без
+  /// эпика»; «в разделе эпика остаются под „Закрыто“»).
+  bool apartInArchive(TrackerItem task) {
+    if (!trackerTaskClosed(task)) return false;
+    final epic = epicOf(task);
+    return epic != null && trackerEpicShelf(epic) != TrackerShelf.archive;
+  }
+
+  /// Whether the Archive holds the archived task [row] apart from its live
+  /// epic not closed, as [apartInArchive] a live one.
+  bool apartInArchiveRow(TrackerArchiveRow row) {
+    final epic = epicOfArchived(row);
+    return epic != null && trackerEpicShelf(epic) != TrackerShelf.archive;
+  }
+
   /// Whether In progress holds the live task [item]: with its epic there,
   /// apart from its epic, or by its status in no epic.
   bool atWork(TrackerItem item) =>
-      !item.isEpic && !item.isRelease && (shelfOf(item) == null || apart(item));
+      item.isTask && (shelfOf(item) == null || apart(item));
 
-  /// Whether [shelf]'s block holds the live task [item].
+  /// Whether [shelf]'s block holds the live task [item]: the Archive
+  /// holds a closed one of a live epic not closed too ([apartInArchive]).
   bool holds(TrackerShelf shelf, TrackerItem item) =>
-      !item.isEpic && !item.isRelease && shelfOf(item) == shelf;
+      item.isTask &&
+      (shelfOf(item) == shelf ||
+          shelf == TrackerShelf.archive && apartInArchive(item));
 
-  /// Whether [shelf]'s block holds the archived task [row].
+  /// Whether [shelf]'s block holds the archived task [row]: the Archive
+  /// holds one of a live epic not closed too ([apartInArchiveRow]).
   bool holdsArchived(TrackerShelf shelf, TrackerArchiveRow row) =>
-      !row.isEpic && !row.isRelease && shelfOfArchived(row) == shelf;
+      !row.isEpic &&
+      !row.isRelease &&
+      (shelfOfArchived(row) == shelf ||
+          shelf == TrackerShelf.archive && apartInArchiveRow(row));
 }
 
 /// What a block of the tracker shows of its tasks (tasks 82 and 125): every
@@ -267,9 +292,9 @@ Iterable<({TrackerTaskType? type, List<String> tags, bool shown})> _held(
 
 /// How many tasks [shelf]'s block of [list] holds, whatever its filter
 /// hides: the heading's count. The live ones ([TrackerPlacing]); the
-/// Archive counts its archived ones of [archive] too, each number once: an
-/// archived task of an epic not closed stands under it, among its closed
-/// ones, and is not counted.
+/// Archive counts its archived ones of [archive] too, each number once, and
+/// the closed ones of a live epic not closed, which stand in it apart from
+/// their epic (task 136).
 int trackerShelfCount(
   TrackerList list,
   List<TrackerArchiveRow> archive,

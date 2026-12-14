@@ -1,0 +1,597 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+/// Runs the periodic tasks of every project the helper knows (task 84,
+/// «Расписание в helper» of `docs/records/2026-12-13-periodic-tasks-design.md`):
+/// a pointer of their headers, a tick that asks `PeriodicBook` what to do
+/// and writes it through the project's `TrackerDesk`, the commands it
+/// started, the sessions' busy time and the prints of the commands the
+/// owner saved. One for the helper.
+actor PeriodicDesk {
+    /// How often the tick decides, on the monotonic clock.
+    static let step: TimeInterval = 60
+    /// A gap of the wall clock past the monotonic one longer than this, between
+    /// two ticks, is the Mac asleep.
+    static let sleepNoticed: TimeInterval = 60
+
+    private let trackers: @Sendable (String) async throws -> TrackerDesk
+    private let commands: any PeriodicCommandPort
+    private let window: PeriodicWindowPort
+    private let prints: PeriodicPrints
+    private let clock: @Sendable () -> Date
+    private let monotonic: @Sendable () -> TimeInterval
+    private let zone: @Sendable () -> TimeZone
+
+    /// The periodic tasks of each project, as its tracker had them when
+    /// last read.
+    private(set) var pointer: [String: [Int: PeriodicEntry]] = [:]
+    /// The commands this helper started and watches, by project and run.
+    private var running: [RunKey: RunningCommand] = [:]
+    /// How long each session run has been busy, in seconds, since this
+    /// helper began counting.
+    private var busy: [RunKey: Int] = [:]
+    private var lastTick: (wall: Date, monotonic: TimeInterval)?
+    /// What the window last heard of the summary.
+    private var told: [PeriodicSummary] = []
+
+    init(
+        trackers: @escaping @Sendable (String) async throws -> TrackerDesk,
+        commands: any PeriodicCommandPort, window: PeriodicWindowPort, prints: PeriodicPrints,
+        clock: @escaping @Sendable () -> Date, monotonic: @escaping @Sendable () -> TimeInterval,
+        zone: @escaping @Sendable () -> TimeZone
+    ) {
+        self.trackers = trackers
+        self.commands = commands
+        self.window = window
+        self.prints = prints
+        self.clock = clock
+        self.monotonic = monotonic
+        self.zone = zone
+    }
+
+    // MARK: - The pointer
+
+    /// Reads [project]'s periodic tasks anew, without a write: the helper's
+    /// start reads every project it knows this way, and a change of a
+    /// tracker reads its project again. A command whose task is gone is
+    /// stopped.
+    func refresh(project: String) {
+        let index = TrackerScan.scan(project: project)
+        var entries: [Int: PeriodicEntry] = [:]
+        for item in index.items where item.isPeriodic {
+            guard let periodic = item.periodic else { continue }
+            let history = Self.history(project: project, folder: item.folder)
+            entries[item.number] = PeriodicEntry(
+                number: item.number, title: item.title, folder: item.folder, periodic: periodic,
+                runs: history, session: item.session)
+        }
+        pointer[project] = entries.isEmpty ? nil : entries
+        for (key, command) in running where key.project == project && entries[command.number] == nil {
+            commands.kill(command.pid)
+            running[key] = nil
+        }
+    }
+
+    /// Every project with a periodic task, read anew.
+    func refresh(projects: Set<String>) {
+        for project in projects.sorted() { refresh(project: project) }
+    }
+
+    private static func history(project: String, folder: String) -> [PeriodicRunLine] {
+        let path = project + "/" + TrackerScan.folderName + "/" + folder + "/" + PeriodicFormat.runsFile
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+        return PeriodicFormat.runs(in: text)
+    }
+
+    private func header(_ project: String, _ entry: PeriodicEntry) -> TrackerDocument? {
+        let path = project + "/" + TrackerScan.folderName + "/" + entry.folder + "/" + PeriodicFormat.file
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        let doc = TrackerFormat.parse(text)
+        return doc.headerBroken ? nil : doc
+    }
+
+    // MARK: - The tick
+
+    /// Decides every periodic task once a minute: [facts] are the window
+    /// and the sessions as the cycle sees them. False when it was not its
+    /// minute yet.
+    @discardableResult
+    func tick(_ facts: PeriodicTickFacts) async -> Bool {
+        let wall = clock()
+        let now = monotonic()
+        var asleep = false
+        if let last = lastTick {
+            guard now - last.monotonic >= Self.step else { return false }
+            asleep = wall.timeIntervalSince(last.wall) - (now - last.monotonic) > Self.sleepNoticed
+        }
+        lastTick = (wall, now)
+        for project in pointer.keys.sorted() {
+            for number in (pointer[project] ?? [:]).keys.sorted() {
+                await decide(project: project, number: number, facts: facts, asleep: asleep)
+            }
+        }
+        return true
+    }
+
+    private func decide(project: String, number: Int, facts: PeriodicTickFacts, asleep: Bool) async {
+        guard let entry = pointer[project]?[number], let doc = header(project, entry),
+            let task = PeriodicTask(doc, number: number)
+        else { return }
+        let world = world(project: project, number: number, doc: doc, task: task, facts: facts, asleep: asleep)
+        let step = PeriodicBook.tick(task, world)
+        await carry(step, project: project, number: number, doc: doc, world: world)
+    }
+
+    private func world(
+        project: String, number: Int, doc: TrackerDocument, task: PeriodicTask, facts: PeriodicTickFacts,
+        asleep: Bool
+    ) -> PeriodicWorld {
+        var world = PeriodicWorld(
+            now: clock(), zone: zone(), windowOpen: facts.windowOpen, asleep: asleep,
+            printMatches: prints.matches(project: project, number: number, print: doc.periodicPrint))
+        if let run = task.run {
+            let key = RunKey(project: project, run: run.id)
+            world.ownsCommand = running[key] != nil
+            if run.phase == .agent, let holder = doc.session {
+                let seen = facts.session(holder)
+                if seen.busy { busy[key, default: 0] += Int(Self.step) }
+                world.session = PeriodicSessionFacts(
+                    alive: seen.alive, busySeconds: busy[key] ?? 0,
+                    turnFailure: seen.turnFailure.map(Self.turnFailure))
+            }
+        }
+        return world
+    }
+
+    /// A Claude turn's `StopFailure` kind as the book reads it: the account's
+    /// limit, or any other error.
+    static func turnFailure(_ kind: String) -> PeriodicTurnFailure {
+        ["rate_limit", "billing_error"].contains(kind) ? .limit : .failed
+    }
+
+    private func carry(
+        _ step: PeriodicStep, project: String, number: Int, doc: TrackerDocument, world: PeriodicWorld
+    ) async {
+        switch step {
+        case .none:
+            return
+        case let .arm(next):
+            await write(project, number, .arm(next))
+        case let .begin(begin):
+            await start(begin, project: project, number: number, doc: doc)
+        case let .fail(failure):
+            await fail(failure, project: project, number: number, doc: doc, world: world)
+        }
+    }
+
+    // MARK: - Beginning a run
+
+    private func start(_ begin: PeriodicBegin, project: String, number: Int, doc: TrackerDocument) async {
+        switch begin.run.phase {
+        case .command:
+            guard let command = doc.periodicCommand else { return }
+            let key = RunKey(project: project, run: begin.run.id)
+            let order = PeriodicCommandOrder(
+                project: project, number: number, id: begin.run.id, command: command,
+                state: stateData(project: project, number: number))
+            guard let started = commands.start(order, ended: { [weak self] result in
+                Task { await self?.commandEnded(key: key, number: number, result: result) }
+            }) else {
+                // The shell did not start, as a shell that finds no command
+                // ends: `exit 127`.
+                await failAtOnce(begin, why: PeriodicWhy.exit(127), project: project, number: number, doc: doc)
+                return
+            }
+            running[key] = RunningCommand(pid: started.pid, number: number)
+            if await !write(project, number, .begin(begin, process: started.identity)) {
+                commands.kill(started.pid)
+                running[key] = nil
+            }
+        case .launching:
+            guard await write(project, number, .begin(begin, process: nil)) else { return }
+            await launch(begin.run, project: project, number: number, doc: doc)
+        case .waiting, .agent:
+            await write(project, number, .begin(begin, process: nil))
+        }
+    }
+
+    private func launch(_ run: PeriodicRunState, project: String, number: Int, doc: TrackerDocument) async {
+        guard let agent = doc.periodicAgent else { return }
+        let refused = await window.launch(PeriodicLaunch(
+            project: project, number: number, run: run.id, agent: agent, login: doc.periodicLogin,
+            model: doc.periodicModel, prompt: Self.prompt(run: run.id, number: number)))
+        guard let why = refused else { return }
+        // The window would not start it: the run fails now, and not at the
+        // end of its patience.
+        refresh(project: project)
+        guard let entry = pointer[project]?[number], let now = header(project, entry),
+            let task = PeriodicTask(now, number: number), task.run?.id == run.id, task.run?.phase == .launching
+        else { return }
+        let end = PeriodicEnd(outcome: .failed, report: "", why: why.rawValue, at: clock())
+        guard let finish = PeriodicBook.finish(task, end, zone: zone()) else { return }
+        await write(project, number, .finish(run: run.id, finish, state: nil, note: Self.note(finish, denied: false)))
+    }
+
+    /// The first words of a run's session (`trackerPeriodicRunPrompt`).
+    static func prompt(run: String, number: Int) -> String {
+        "Run \(run) of periodic task \(number): read it with describe_tracker, take it with take_task, "
+            + "do what it says, end with finish_run."
+    }
+
+    private func stateData(project: String, number: Int) -> Data? {
+        guard let entry = pointer[project]?[number] else { return nil }
+        let path = project + "/" + TrackerScan.folderName + "/" + entry.folder + "/" + PeriodicFormat.stateFile
+        return FileManager.default.contents(atPath: path)
+    }
+
+    // MARK: - Ending a run
+
+    /// A command this helper started ended.
+    func commandEnded(key: RunKey, number: Int, result: PeriodicCommandResult) async {
+        running[key] = nil
+        refresh(project: key.project)
+        guard let entry = pointer[key.project]?[number], let doc = header(key.project, entry),
+            let task = PeriodicTask(doc, number: number), task.run?.id == key.run
+        else { return }
+        let world = PeriodicWorld(now: clock(), zone: zone(), windowOpen: await window.isOpen())
+        let end = PeriodicEnd(
+            outcome: result.outcome, report: result.report, why: result.why, log: result.log,
+            next: result.next, nextReason: result.reason, at: world.now)
+        switch PeriodicBook.commandEnded(task, end, world) {
+        case nil:
+            return
+        case let .finish(finish)?:
+            await write(key.project, number, .finish(
+                run: key.run, finish, state: result.state, note: Self.note(finish, denied: result.denied)))
+        case let .handOver(begin, report)?:
+            guard await write(key.project, number, .handOver(begin, report)) else { return }
+            if begin.run.phase == .launching { await launch(begin.run, project: key.project, number: number, doc: doc) }
+        }
+    }
+
+    /// The run of a session ended by its `finish_run`: nil when no run of
+    /// [run] is going in phase `agent`.
+    func sessionFinished(
+        project: String, number: Int, run: String, end: PeriodicEnd, state: Data?
+    ) async throws -> Bool {
+        refresh(project: project)
+        guard let entry = pointer[project]?[number], let doc = header(project, entry),
+            let task = PeriodicTask(doc, number: number), let going = task.run, going.id == run,
+            going.phase == .agent,
+            let finish = PeriodicBook.finish(task, end, zone: zone())
+        else { throw TrackerRefusal.periodicNotRunning(number) }
+        busy[RunKey(project: project, run: run)] = nil
+        let desk = try await trackers(project)
+        _ = try await desk.apply(.periodic(
+            number: number, change: .finish(run: run, finish, state: state, note: Self.note(finish, denied: false))))
+        refresh(project: project)
+        // «Nothing»: the session is ended once its turn is over; a finding
+        // or a stop leaves it for the owner.
+        if end.outcome == .nothing, let holder = end.session ?? doc.session {
+            await window.end(PeriodicSessionEnd(
+                project: project, number: number, run: run, holder: holder, process: doc.sessionProcess, idle: true))
+        }
+        return true
+    }
+
+    private func fail(
+        _ failure: PeriodicFailure, project: String, number: Int, doc: TrackerDocument, world: PeriodicWorld
+    ) async {
+        guard let task = PeriodicTask(doc, number: number) else { return }
+        let key = RunKey(project: project, run: failure.begin.run.id)
+        if failure.killCommand {
+            if let command = running[key] {
+                commands.kill(command.pid)
+            } else if let process = doc.periodicRunProcess, commands.running(process) {
+                // A command a helper before this one started.
+                commands.kill(process.pid)
+            }
+            running[key] = nil
+        }
+        if failure.endSession, let holder = doc.session {
+            await window.end(PeriodicSessionEnd(
+                project: project, number: number, run: key.run, holder: holder, process: doc.sessionProcess,
+                idle: false))
+        }
+        busy[key] = nil
+        guard task.run != nil else {
+            await failAtOnce(failure.begin, why: failure.why, project: project, number: number, doc: doc)
+            return
+        }
+        let end = PeriodicEnd(
+            outcome: .failed, report: "", why: failure.why, session: doc.session,
+            log: task.run?.phase == .command ? key.run : nil, at: world.now)
+        guard let finish = PeriodicBook.finish(task, end, zone: world.zone) else { return }
+        await write(project, number, .finish(run: key.run, finish, state: nil, note: Self.note(finish, denied: false)))
+    }
+
+    /// A run that fails as it begins: its counter, missed line and failed
+    /// line in one commit.
+    private func failAtOnce(
+        _ begin: PeriodicBegin, why: String, project: String, number: Int, doc: TrackerDocument
+    ) async {
+        guard var task = PeriodicTask(doc, number: number) else { return }
+        task.run = begin.run
+        task.runs = begin.runs
+        let end = PeriodicEnd(outcome: .failed, report: "", why: why, at: clock())
+        guard let finish = PeriodicBook.finish(task, end, zone: zone()) else { return }
+        await write(project, number, .finish(
+            run: begin.run.id, finish, state: nil, note: Self.note(finish, denied: false), begun: begin))
+    }
+
+    /// What the feed says of a run's end, or nil when nothing.
+    static func note(_ finish: PeriodicFinish, denied: Bool) -> String? {
+        var lines: [String] = []
+        if finish.noted {
+            let line = finish.line
+            let said = line.report.isEmpty ? (line.why ?? "") : line.report
+            let because = line.outcome == .failed && !line.report.isEmpty ? line.why.map { " (\($0))" } ?? "" : ""
+            lines.append("run \(line.id) \(line.outcome.rawValue): \(said)\(because)")
+        }
+        if denied {
+            lines.append("macOS refused the command something: a command of the helper has no local network and no protected folders")
+        }
+        if finish.lapsedShift { lines.append("the next run the command asked for had passed; the rule counts from the end") }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    /// Writes [change] of task [number] in [project]; false when the
+    /// tracker refused it. The pointer reads the project again after.
+    @discardableResult
+    private func write(_ project: String, _ number: Int, _ change: PeriodicChange) async -> Bool {
+        defer { refresh(project: project) }
+        do {
+            let desk = try await trackers(project)
+            _ = try await desk.apply(.periodic(number: number, change: change))
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: - The owner's
+
+    /// Whether [print] is the one the owner saved for task [number].
+    func printMatches(project: String, number: Int, print: String) -> Bool {
+        prints.matches(project: project, number: number, print: print)
+    }
+
+    /// The owner saved [print] as task [number]'s runner and command.
+    func saved(project: String, number: Int, print: String) {
+        prints.set(project: project, number: number, print: print)
+    }
+
+    /// The owner's Run now, or a trigger from outside: false when a run
+    /// is going or the task is closed.
+    func startNow(project: String, number: Int, by: PeriodicTrigger, windowOpen: Bool) async -> Bool {
+        refresh(project: project)
+        guard let entry = pointer[project]?[number], let doc = header(project, entry),
+            let task = PeriodicTask(doc, number: number)
+        else { return false }
+        var world = PeriodicWorld(now: clock(), zone: zone(), windowOpen: windowOpen)
+        world.printMatches = prints.matches(project: project, number: number, print: doc.periodicPrint)
+        guard let step = PeriodicBook.startNow(task, by: by, world) else { return false }
+        await carry(step, project: project, number: number, doc: doc, world: world)
+        return true
+    }
+
+    /// Decides task [number] now, outside the minute: the owner closed it,
+    /// and its run stops at once.
+    func decideNow(project: String, number: Int, facts: PeriodicTickFacts) async {
+        refresh(project: project)
+        await decide(project: project, number: number, facts: facts, asleep: false)
+    }
+
+    // MARK: - The snapshot
+
+    /// Every periodic task of every project for the window's snapshot: its
+    /// state and last end, and the most important end the window has not
+    /// announced with how many others; not the lines.
+    var summary: [PeriodicSummary] {
+        pointer.keys.sorted().flatMap { project in
+            (pointer[project] ?? [:]).values.sorted { $0.number < $1.number }.map {
+                var row = PeriodicSummary(project: project, entry: $0)
+                // A command edited past the window waits for the owner's
+                // Allow; it runs no more until then.
+                row.commandChanged = $0.periodic.runner != .agent
+                    && !prints.matches(
+                        project: project, number: $0.number,
+                        print: PeriodicSettings.print(runner: $0.periodic.runner, command: $0.periodic.command))
+                return row
+            }
+        }
+    }
+
+    /// The summary when it changed since the last call, nil when not.
+    func changedSummary() -> [PeriodicSummary]? {
+        let now = summary
+        guard now != told else { return nil }
+        told = now
+        return now
+    }
+}
+
+/// A run of a project: the key of what the desk keeps per run.
+struct RunKey: Hashable, Sendable {
+    let project: String
+    let run: String
+}
+
+private struct RunningCommand: Sendable {
+    let pid: pid_t
+    let number: Int
+}
+
+/// A periodic task in the pointer: its header and its history, as last
+/// read.
+struct PeriodicEntry: Equatable, Sendable {
+    let number: Int
+    let title: String
+    let folder: String
+    let periodic: TrackerItemPeriodic
+    let runs: [PeriodicRunLine]
+    /// The session holding its run, as the tracker writes it.
+    var session: String? = nil
+}
+
+/// What the cycle tells the tick of the world.
+struct PeriodicTickFacts: Sendable {
+    /// The app runs and takes snapshots.
+    var windowOpen: Bool
+    /// A session by its holder as the tracker writes it: whether it lives,
+    /// whether it is busy now, and the kind of the error its last turn
+    /// ended with.
+    var session: @Sendable (String) -> (alive: Bool, busy: Bool, turnFailure: String?)
+
+    init(
+        windowOpen: Bool,
+        session: @escaping @Sendable (String) -> (alive: Bool, busy: Bool, turnFailure: String?) = { _ in
+            (false, false, nil)
+        }
+    ) {
+        self.windowOpen = windowOpen
+        self.session = session
+    }
+}
+
+/// What starts and stops a command: `PeriodicCommandRunner`, or a case's
+/// stand-in.
+protocol PeriodicCommandPort: Sendable {
+    func start(
+        _ order: PeriodicCommandOrder, ended: @escaping @Sendable (PeriodicCommandResult) -> Void
+    ) -> PeriodicCommandStart?
+    func kill(_ pid: pid_t)
+    func running(_ identity: ProcessIdentity) -> Bool
+}
+
+extension PeriodicCommandRunner: PeriodicCommandPort {
+    func kill(_ pid: pid_t) { Self.kill(pid) }
+    func running(_ identity: ProcessIdentity) -> Bool { Self.running(identity) }
+}
+
+/// What the desk asks of the window.
+struct PeriodicWindowPort: Sendable {
+    /// Whether the app runs and takes snapshots.
+    var isOpen: @Sendable () async -> Bool
+    /// `app_call periodic_launch`: start a run's session without a dialog;
+    /// why the window would not, or nil when it started it or did not
+    /// answer (the run waits for its session then).
+    var launch: @Sendable (PeriodicLaunch) async -> PeriodicWhy?
+    /// End a run's session: `app_call periodic_end` with the window, the
+    /// session's process by SIGTERM without.
+    var end: @Sendable (PeriodicSessionEnd) async -> Void
+}
+
+struct PeriodicLaunch: Equatable, Sendable {
+    let project: String
+    let number: Int
+    let run: String
+    let agent: String
+    let login: String?
+    let model: String?
+    let prompt: String
+}
+
+struct PeriodicSessionEnd: Equatable, Sendable {
+    let project: String
+    let number: Int
+    let run: String
+    let holder: String
+    let process: ProcessIdentity?
+    /// Ended once its turn is over, after its run ended «nothing»; else at
+    /// once, a turn going cut off: a run that failed.
+    let idle: Bool
+}
+
+/// A periodic task as the snapshot carries it to the window.
+struct PeriodicSummary: Equatable, Sendable, Codable {
+    var project: String
+    var number: Int
+    var title: String
+    var status: PeriodicStatus
+    var rule: String?
+    var next: String?
+    var nextReason: String?
+    /// The phase of the run going on, nil when none.
+    var phase: PeriodicPhase?
+    var runner: PeriodicRunner
+    /// The last end: its outcome, report and moment.
+    var last: PeriodicRunLine?
+    /// The most important end the window has not announced (found, then
+    /// stopped, then failed), and how many others it has not.
+    var unannounced: PeriodicRunLine?
+    var unannouncedOthers: Int
+    /// The latest of the ends not announced: `periodic_announced` marks
+    /// every one up to it, the one banner said them all.
+    var unannouncedThrough: String?
+    /// The session holding the run going on, as the tracker writes it: the
+    /// window shows the row waiting for the owner while that session does.
+    var session: String?
+    /// Its runner and command are not those the owner saved.
+    var commandChanged = false
+
+    enum CodingKeys: String, CodingKey {
+        case project, number, title, status, rule, next, phase, runner, last, unannounced, session
+        case nextReason = "next_reason"
+        case unannouncedOthers = "unannounced_others"
+        case unannouncedThrough = "unannounced_through"
+        case commandChanged = "command_changed"
+    }
+
+    init(project: String, entry: PeriodicEntry) {
+        self.project = project
+        number = entry.number
+        title = entry.title
+        status = entry.periodic.status
+        rule = entry.periodic.rule
+        next = entry.periodic.next
+        nextReason = entry.periodic.nextReason
+        phase = entry.periodic.phase
+        runner = entry.periodic.runner
+        last = entry.runs.last { $0.outcome != .missed }
+        let waiting = entry.runs.filter { !$0.announced && [.found, .stopped, .failed].contains($0.outcome) }
+        let rank: [PeriodicOutcome: Int] = [.found: 0, .stopped: 1, .failed: 2]
+        unannounced = waiting.min { (rank[$0.outcome] ?? 3, $1.id) < (rank[$1.outcome] ?? 3, $0.id) }
+        unannouncedOthers = max(0, waiting.count - 1)
+        unannouncedThrough = waiting.max { (PeriodicFormat.runCount($0.id) ?? 0) < (PeriodicFormat.runCount($1.id) ?? 0) }?.id
+        session = entry.periodic.run == nil ? nil : entry.session
+    }
+}
+
+/// The prints of the commands the owner saved, by project and task: kept
+/// beside the settings in `periodic-prints.json`, not in the tracker,
+/// whose files are edited past the window too.
+final class PeriodicPrints: @unchecked Sendable {
+    private let url: URL?
+    private let lock = NSLock()
+    private var prints: [String: String]
+
+    /// [url] nil keeps them in memory alone.
+    init(url: URL?) {
+        self.url = url
+        prints = url.flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+    }
+
+    private static func key(_ project: String, _ number: Int) -> String { "\(project)#\(number)" }
+
+    static func digest(_ print: String) -> String {
+        SHA256.hash(data: Data(print.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func matches(project: String, number: Int, print: String?) -> Bool {
+        guard let print else { return false }
+        return lock.withLock { prints[Self.key(project, number)] } == Self.digest(print)
+    }
+
+    func set(project: String, number: Int, print: String) {
+        let snapshot: [String: String] = lock.withLock {
+            prints[Self.key(project, number)] = Self.digest(print)
+            return prints
+        }
+        guard let url, let data = try? JSONEncoder().encode(snapshot) else { return }
+        try? data.write(to: url, options: [.atomic])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+}

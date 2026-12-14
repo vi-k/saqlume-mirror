@@ -9,6 +9,14 @@ import Foundation
 /// The project trackers the helper reads, by the main checkout's path.
 struct TrackerState {
     var desks: [String: TrackerDesk] = [:]
+    /// The periodic tasks of every project (task 84), made once one is
+    /// known.
+    var periodic: PeriodicDesk?
+    /// What the snapshot says of the periodic tasks, as the desk last
+    /// summed them up.
+    var periodicSummary: [PeriodicSummary] = []
+    /// The terminal's `PATH` for the periodic commands, asked once.
+    let terminalPath = TerminalPath()
     /// Every project the helper has had a desk for, this run's and those
     /// the database names from runs before (`024_tracker_projects.sql`):
     /// `/clear` hands the old id on in each, one whose desk this run has
@@ -288,6 +296,32 @@ extension LiveHelperDaemon {
         let index = await desk.index()
         var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
         payload.merge(Self.windowStageFields(of: view, by: workflow)) { $1 }
+        // A periodic task's rule, memory, runs and the tasks its runs added
+        // (task 84): its tab shows them over the feed.
+        if view.item.isPeriodic {
+            payload.merge(
+                Self.periodicFields(of: view.item, in: index, project: index.project, runs: Self.periodicRunsInTab)
+            ) { $1 }
+            // A command edited past the window waits for the owner's Allow
+            // (`command_changed`), as the snapshot's summary says it.
+            if let periodic = view.item.periodic, periodic.runner != .agent, let desk = periodicDesk() {
+                let print = PeriodicSettings.print(runner: periodic.runner, command: periodic.command)
+                let matches = await desk.printMatches(project: index.project, number: number, print: print)
+                payload["command_changed"] = .bool(!matches)
+            }
+            // Where each run's log is, for the tab to open it as a file;
+            // none for a log gone.
+            let logs = PeriodicCommandRunner(
+                root: Self.periodicLogs(baseDirectory: baseDirectory), path: trackerState.terminalPath)
+            if case let .array(runs)? = payload["runs"] {
+                payload["runs"] = .array(runs.map { run in
+                    guard case var .object(line) = run, case let .string(id)? = line["log"] else { return run }
+                    let path = logs.log(project: index.project, number: number, id: id)
+                    if FileManager.default.fileExists(atPath: path) { line["log_path"] = .string(path) }
+                    return .object(line)
+                })
+            }
+        }
         // The owner's entries that meant to accept a gate, and did not: the
         // window offers «Accept» under each, for the item it names, a task's
         // in its epic's feed (task 256).
@@ -510,6 +544,8 @@ extension LiveHelperDaemon {
         if let held = row.heldBy { object["held_by"] = .string(held) }
         if !row.heldBefore.isEmpty { object["held_before"] = .array(row.heldBefore.map(JSONValue.string)) }
         if let order = row.closeOrder { object["close_order"] = .number(Double(order)) }
+        // The periodic task whose run added it (task 84).
+        if let origin = row.periodic { object["periodic"] = .number(Double(origin)) }
         return .object(object)
     }
 
@@ -526,7 +562,7 @@ extension LiveHelperDaemon {
     /// answer lists its own with the rest (task 76).
     func describeTracker(
         epic: Int?, task: Int?, archive: String?, release: Int? = nil, deferred: String? = nil,
-        context: RequestContext
+        feed: Bool = false, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let place = try await callerFolderPlace(context)
         if place?.ofThreadServer == true { throw TrackerAgentRefusal.threadFolderUnknown }
@@ -597,6 +633,15 @@ extension LiveHelperDaemon {
             // `tracker_task` reads an epic too; here that is the other
             // parameter's.
             guard !view.item.isEpic else { throw TrackerRefusal.isAnEpic(number) }
+            if view.item.isPeriodic {
+                payload.merge(Self.periodicFields(of: view.item, in: index, project: project)) { $1 }
+                // Its feed grows by a note a found: the last ones unless
+                // the whole is asked.
+                if !feed, case let .array(entries)? = payload["entries"], entries.count > Self.periodicFeedShown {
+                    payload["entries"] = .array(Array(entries.suffix(Self.periodicFeedShown)))
+                    payload["entries_left_out"] = .number(Double(entries.count - Self.periodicFeedShown))
+                }
+            }
             return HelperRouteResponse(type: "tracker_task", payload: payload)
         }
         // The caller's own open work is marked, by whatever id it goes by:
@@ -1104,7 +1149,7 @@ extension LiveHelperDaemon {
 
     /// One line of the list an agent reads, with the mode the item works in
     /// by [index]: a task of an epic, the epic's.
-    private static func compact(_ item: TrackerItem, in index: TrackerIndex) -> JSONValue {
+    static func compact(_ item: TrackerItem, in index: TrackerIndex) -> JSONValue {
         var fields: [String: JSONValue] = [
             "number": .number(Double(item.number)),
             "title": .string(item.title),
@@ -1121,6 +1166,12 @@ extension LiveHelperDaemon {
         if let type = item.type { fields["type"] = .string(type.rawValue) }
         // What a waiting task waits on (task 135).
         if !item.waits.isEmpty { fields["waits"] = .array(item.waits.map { .number(Double($0)) }) }
+        // A periodic task's own status, where a task's is null (task 84).
+        if let periodic = item.periodic {
+            fields["is_periodic"] = .bool(true)
+            fields["periodic_status"] = .string(periodic.status.rawValue)
+        }
+        if let origin = item.periodicOrigin { fields["periodic"] = .number(Double(origin)) }
         return .object(fields)
     }
 
@@ -1158,6 +1209,9 @@ extension LiveHelperDaemon {
         of item: TrackerItem, by choice: TrackerWorkflowChoice, texts: Bool = true,
         went: [TrackerArchiveStage]? = nil
     ) -> [String: JSONValue] {
+        // A periodic task goes by no stages (task 84): nothing calls its
+        // run to set_stage.
+        if item.isPeriodic { return [:] }
         // A task's by its type: the stages and the texts it goes by (task 104).
         let cycle = went.map(Self.cycle(of:)) ?? TrackerDesk.cycle(of: item, in: choice)
         let current = item.stage.flatMap { TrackerStageRules.isKey($0) ? $0 : nil }
@@ -1416,6 +1470,7 @@ extension LiveHelperDaemon {
         // At once, not when the feed hears it: the window that made the change
         // reads the snapshot next.
         await noteTrackerRevision(project: index.project, revision: revision)
+        await notePeriodicOwnersChange(change, desk: desk, project: index.project)
         // The events of the stages, each for the live holder it names: the
         // answer gives them to the window to print into the holder's
         // console, and the helper tells the ones the window does not say it
@@ -1535,10 +1590,11 @@ extension LiveHelperDaemon {
         if decision, case let .session(vendor, sessionID)? = refused {
             payload["note_for"] = .string("\(vendor.rawValue) \(sessionID)")
         }
-        // The number the new task, epic or release got, as `.last-number`
-        // has it now: «New release…» moves the task into it next.
+        // The number the new task, epic, release or periodic task got, as
+        // `.last-number` has it now: «New release…» moves the task into it
+        // next, and a new one's tab becomes its tab.
         switch change {
-        case .addTask, .addEpic, .newRelease:
+        case .addTask, .addEpic, .newRelease, .addPeriodic:
             if let made = index.lastNumber { payload["made"] = .number(Double(made)) }
         // The task the owner's "a task for later" made, and its project when
         // it is another one: the window opens its tab (task 167).
@@ -2399,9 +2455,14 @@ extension LiveHelperDaemon {
     func noteTrackerRevision(project: String, revision: Int) async {
         guard let kept = trackerState.revisions[project], revision > kept else { return }
         trackerState.revisions[project] = revision
-        guard let current = shared.snapshot() else { return }
-        let snapshot = current.replacingTrackers(trackerEntries, workflowMark: trackerState.workflowMark)
-        await publish(snapshot)
+        if let current = shared.snapshot() {
+            let snapshot = current.replacingTrackers(trackerEntries, workflowMark: trackerState.workflowMark)
+            await publish(snapshot)
+        }
+        // After the snapshot is out: a second call for the same revision,
+        // heard while this one waits, returns at once, and a reader after it
+        // must find the revision published.
+        await notePeriodicChange(project: project)
     }
 
     /// Stops every watch, which nothing else frees, and every feed.
@@ -2420,6 +2481,7 @@ extension LiveHelperDaemon {
         trackerState.watches = [:]
         trackerState.feeds = [:]
         trackerState.desks = [:]
+        trackerState.periodic = nil
         trackerState.revisions = [:]
         trackerState.projectWorkflowStamps = [:]
         trackerState.sweep = nil
@@ -2566,8 +2628,7 @@ struct TrackerTaskView: Sendable {
         guard index.exists else { throw TrackerRefusal.noTracker }
         guard let item = index.item(number) else { throw TrackerRefusal.noSuchItem(number) }
         let folder = index.project + "/" + TrackerScan.folderName + "/" + item.folder
-        let (doc, files) = try contents(
-            of: folder, file: itemFile(isEpic: item.isEpic, isRelease: item.isRelease), number: number)
+        let (doc, files) = try contents(of: folder, file: item.file, number: number)
         return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
     }
 
@@ -2576,11 +2637,14 @@ struct TrackerTaskView: Sendable {
     /// mode and a task's tags and kind; nobody holds it. A release has no
     /// status, and its tasks are not in its folder.
     static func read(archived row: TrackerArchiveRow, folder: String) throws -> TrackerTaskView {
-        let isEpic = row.kind == .epic, isRelease = row.kind == .release
-        let (doc, files) = try contents(
-            of: folder, file: itemFile(isEpic: isEpic, isRelease: isRelease), number: row.number)
-        let item = TrackerItem(
-            number: row.number, folder: row.path, isEpic: isEpic, isRelease: isRelease, epic: row.epic,
+        let isEpic = row.kind == .epic, isRelease = row.kind == .release, isPeriodic = row.kind == .periodic
+        let kind: TrackerItemKind = isEpic ? .epic : isRelease ? .release : isPeriodic ? .periodic : .task
+        let (doc, files) = try contents(of: folder, file: kind.file, number: row.number)
+        var periodic = isPeriodic ? TrackerItemPeriodic(doc) : nil
+        if isPeriodic, let closed = PeriodicStatus(rawValue: row.status.rawValue) { periodic?.status = closed }
+        var item = TrackerItem(
+            number: row.number, folder: row.path, isEpic: isEpic, isRelease: isRelease,
+            isPeriodic: isPeriodic, periodic: periodic, epic: row.epic,
             title: row.title,
             status: row.kind == .task ? TrackerStatus(rawValue: row.status.rawValue) : nil,
             order: doc.order ?? row.number * 1024, created: row.created, closed: row.closed,
@@ -2590,12 +2654,8 @@ struct TrackerTaskView: Sendable {
             stage: doc.stage, entered: doc.entered,
             skipped: doc.skipped, accepted: doc.accepted, atGate: doc.atGate,
             marked: doc.workflowMark, waitSince: doc.waitSince)
+        item.periodicOrigin = row.periodic
         return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
-    }
-
-    /// The name of the file of a task, an epic or a release in its folder.
-    private static func itemFile(isEpic: Bool, isRelease: Bool) -> String {
-        isEpic ? "epic.md" : isRelease ? TrackerScan.releaseFile : "task.md"
     }
 
     /// The item's file `name` in `folder`, parsed, and the other files
@@ -2618,7 +2678,9 @@ struct TrackerTaskView: Sendable {
         }
         let files = names
             .filter { file in
-                guard file != "task.md", file != "epic.md", file != TrackerScan.releaseFile,
+                // A periodic task's history and memory are the desk's: the
+                // window draws the runs from the history (task 84).
+                guard !TrackerDesk.ownFiles.contains(file), file != TrackerScan.releaseFile,
                       TrackerScan.isTaskFileName(file)
                 else { return false }
                 var info = stat()

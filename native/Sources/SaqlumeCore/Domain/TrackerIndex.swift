@@ -1,7 +1,23 @@
 import Foundation
 
-/// What a tracker folder holds: a task, an epic or a release.
-enum TrackerItemKind: Sendable { case task, epic, release }
+/// What a tracker folder holds: a task, an epic, a release or a periodic
+/// task (task 84).
+enum TrackerItemKind: Sendable {
+    case task, epic, release, periodic
+
+    /// The item's own file in its folder.
+    var file: String {
+        switch self {
+        case .task: "task.md"
+        case .epic: "epic.md"
+        case .release: TrackerScan.releaseFile
+        case .periodic: PeriodicFormat.file
+        }
+    }
+
+    /// Every item's file: a folder with one of them holds an item.
+    static let files = ["task.md", "epic.md", TrackerScan.releaseFile, PeriodicFormat.file]
+}
 
 /// One task, epic or release of a project's tracker, as the scan sees it.
 struct TrackerItem: Equatable, Sendable, Codable {
@@ -12,6 +28,16 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// A release: a folder with `release.md`, no tasks inside it. It has no
     /// `status`; its tasks name it by their own `release`.
     var isRelease = false
+    /// A periodic task (task 84): a folder with `periodic.md`. It has no
+    /// `status` of a task, no stages, epic or release; its own keys are in
+    /// [periodic].
+    var isPeriodic = false
+    /// What a periodic task's header says; nil for any other item, which
+    /// the wire leaves out.
+    var periodic: TrackerItemPeriodic? = nil
+    /// The periodic task whose run added this task (`periodic` of its
+    /// header); nil for any other. On the wire too, left out while nil.
+    var periodicOrigin: Int? = nil
     /// The number of the epic this task belongs to.
     let epic: Int?
     let title: String
@@ -118,10 +144,71 @@ struct TrackerItem: Equatable, Sendable, Codable {
         case stage, entered, skipped, accepted, heard, atGate, marked, waitSince, resumedWait
         case isRelease, release, next, foundIn, waits, woke, offers, stamp, limits
         case heldBy, heldBefore, closeOrder, sessionProcess, heardProcess, advice, adviceReason
+        case isPeriodic, periodic, periodicOrigin
+    }
+
+    var kind: TrackerItemKind {
+        isEpic ? .epic : isRelease ? .release : isPeriodic ? .periodic : .task
+    }
+
+    /// The item's own file in its folder.
+    var file: String { kind.file }
+
+    /// A task done or dropped, or a periodic task closed: what goes into the
+    /// archive alone.
+    var isClosedTaskOrPeriodic: Bool {
+        // Not while a run goes on: it ends `closed by owner` first, and
+        // its line goes into the history the archive keeps.
+        if isPeriodic { return periodic.map { $0.status.isClosed && $0.run == nil } ?? false }
+        return kind == .task && (status == .done || status == .dropped)
     }
 
     /// The numbers of the offers that wait for the owner's decision.
     var openOffers: [Int] { (offers ?? []).filter { $0.state == .open }.map(\.number) }
+}
+
+/// A periodic task's header as the list carries it (task 84): the window
+/// draws its row and its tab from it.
+struct TrackerItemPeriodic: Equatable, Sendable, Codable {
+    var status: PeriodicStatus
+    var rule: String?
+    var zone: String?
+    var next: String?
+    var nextReason: String?
+    var runner: PeriodicRunner
+    var command: String?
+    var agent: String?
+    var login: String?
+    var model: String?
+    /// The limit of a run, seconds.
+    var limit: Int
+    /// The run going on: its id, phase, start and the start of its phase.
+    var run: String?
+    var phase: PeriodicPhase?
+    var runStarted: String?
+    var phaseStarted: String?
+    var runs: Int
+
+    init?(_ doc: TrackerDocument, zone writing: TimeZone = .current) {
+        guard let status = doc.periodicStatus, let runner = doc.periodicRunner else { return nil }
+        self.status = status
+        rule = doc.nonEmpty("rule")
+        zone = doc.nonEmpty("zone")
+        next = doc.nonEmpty("next")
+        nextReason = doc.periodicNextReason
+        self.runner = runner
+        command = doc.periodicCommand
+        agent = doc.periodicAgent
+        login = doc.periodicLogin
+        model = doc.periodicModel
+        limit = doc.periodicLimit
+        let going = doc.periodicRun
+        run = going?.id
+        phase = going?.phase
+        runStarted = going.map { PeriodicFormat.stamp($0.started, zone: writing) }
+        phaseStarted = going.map { PeriodicFormat.stamp($0.phaseStarted, zone: writing) }
+        runs = doc.periodicRuns
+    }
 }
 
 /// A task's counts on one stage (task 72), as the list carries them: the
@@ -224,7 +311,7 @@ struct TrackerIndex: Equatable, Sendable {
     /// number first, at most [limit] (task 76).
     func deferredTasks(matching query: String, limit: Int) -> [TrackerItem] {
         let text = query.trimmingCharacters(in: .whitespaces)
-        let deferred = items.filter { !$0.isEpic && !$0.isRelease && $0.status == .deferred }
+        let deferred = items.filter { $0.kind == .task && $0.status == .deferred }
             .sorted { $0.number > $1.number }
         let found: [TrackerItem]
         if text.isEmpty {

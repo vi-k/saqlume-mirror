@@ -65,6 +65,9 @@ extension HelperRouteKind {
              // The window's word on events it printed or did not: a field
              // this build cannot name is an event told twice or never.
              .trackerEventsSeen, .trackerEventsMissed,
+             // The owner's presses on a periodic task: a field this build
+             // cannot name is a run started or an end announced misread.
+             .periodicRun, .periodicAnnounced,
              // The window's taking of a session's notes and giving them back:
              // a field this build cannot name is a note lost or typed twice.
              .trackerNotesTake, .trackerNotesDone, .trackerNotesReturn,
@@ -77,7 +80,7 @@ extension HelperRouteKind {
              // cannot name is a change it would make misread.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion, .setOffer, .postReview,
+             .askOwner, .setQuestion, .setOffer, .postReview, .finishRun, .runPeriodic,
              // Numbers the owner reads off the status bar: a field this build
              // cannot name is a bridge built apart from the helper.
              .rateLimits,
@@ -133,6 +136,8 @@ extension HelperRouteKind {
         case .setOffer: true
         // And hands the results of its rounds of review (task 269).
         case .postReview: true
+        // And ends its run of a periodic task, or starts one (task 84).
+        case .finishRun, .runPeriodic: true
         // A heavy run of a Codex thread under the shared server is that
         // thread's: `saqlume-run` names it from `CODEX_THREAD_ID` (task 148).
         case .takeLoadPlace: true
@@ -742,6 +747,20 @@ extension HelperRouteRequest {
             try requireKeys(payload, kind: kind, required: ["project", "ids"])
             return .trackerEventsMissed(
                 project: try projectPath(payload["project"]), ids: try eventIDs(payload["ids"]))
+        case .periodicRun:
+            try requireKeys(payload, kind: kind, required: ["project", "number"])
+            return .periodicRun(project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]))
+        case .periodicAnnounced:
+            try requireKeys(payload, kind: kind, required: ["project", "number", "ids"], optional: ["through"])
+            let through: String?
+            switch payload["through"] {
+            case nil, .null?: through = nil
+            case let .string(id)? where PeriodicFormat.runCount(id) != nil: through = id
+            default: throw HelperRouteValidationError.invalidPayload
+            }
+            return .periodicAnnounced(
+                project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]),
+                ids: try eventIDs(payload["ids"]), through: through)
         case .trackerNotesTake:
             try requireKeys(payload, kind: kind, required: ["holder"])
             return .trackerNotesTake(holder: try sessionHolder(payload["holder"]))
@@ -759,7 +778,7 @@ extension HelperRouteRequest {
             return try trackerWorkflow(payload)
         case .describeTracker:
             try requireKeys(
-                payload, kind: kind, required: [], optional: ["epic", "task", "archive", "release", "deferred"])
+                payload, kind: kind, required: [], optional: ["epic", "task", "archive", "release", "deferred", "feed"])
             let epic = try payload["epic"].map(itemNumber)
             let task = try payload["task"].map(itemNumber)
             let archive = try payload["archive"].map(archiveQuery)
@@ -769,7 +788,10 @@ extension HelperRouteRequest {
             // archive or one of the deferred tasks.
             let given = [epic != nil, task != nil, archive != nil, release != nil, deferred != nil]
             guard given.filter({ $0 }).count <= 1 else { throw HelperRouteValidationError.invalidPayload }
-            return .describeTracker(epic: epic, task: task, archive: archive, release: release, deferred: deferred)
+            let feed = try nullable(payload["feed"], flag) ?? false
+            if feed, task == nil { throw HelperRouteValidationError.invalidPayload }
+            return .describeTracker(
+                epic: epic, task: task, archive: archive, release: release, deferred: deferred, feed: feed)
         case .postTask:
             try requireKeys(payload, kind: kind, required: ["text"], optional: ["task", "epic", "release"])
             return .postTask(try trackerTarget(payload), text: try postText(payload["text"]))
@@ -975,7 +997,7 @@ extension HelperRouteRequest {
         case .addTask:
             try requireKeys(
                 payload, kind: kind, required: ["title"],
-                optional: ["epic", "text", "slug", "type", "tags", "deferred", "project", "quote"])
+                optional: ["epic", "text", "slug", "type", "tags", "deferred", "project", "quote", "periodic"])
             return .addTask(
                 epic: try payload["epic"].map(itemNumber),
                 title: try trackerTitle(payload["title"]),
@@ -985,8 +1007,39 @@ extension HelperRouteRequest {
                 tags: try nullable(payload["tags"], tagList) ?? [],
                 deferred: try nullable(payload["deferred"], flag) ?? false,
                 project: try nullable(payload["project"], anotherProject),
-                quote: try nullable(payload["quote"], skipReason)
+                quote: try nullable(payload["quote"], skipReason),
+                periodic: try nullable(payload["periodic"], itemNumber)
             )
+        case .finishRun:
+            try requireKeys(
+                payload, kind: kind, required: ["task", "outcome", "report"],
+                optional: ["details", "state", "next", "next_reason"])
+            // `failed` is the helper's: a session's end says what it found.
+            guard let outcome = PeriodicOutcome(rawValue: try string(payload["outcome"], maximum: 16)),
+                [.nothing, .found, .stopped].contains(outcome)
+            else { throw HelperRouteValidationError.invalidPayload }
+            let state = try nullable(payload["state"]) { value -> Data in
+                guard let value, case .object = value, let data = try? JSONEncoder().encode(value),
+                    PeriodicFormat.isState(data)
+                else { throw HelperRouteValidationError.invalidPayload }
+                return data
+            }
+            let next = try nullable(payload["next"]) { value -> Date in
+                guard let moment = PeriodicFormat.moment(try string(value, maximum: 64)) else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+                return moment
+            }
+            return .finishRun(
+                task: try itemNumber(payload["task"]),
+                outcome: outcome,
+                report: try string(payload["report"], maximum: 4_096),
+                details: try nullable(payload["details"], trackerText),
+                state: state, next: next,
+                nextReason: try nullable(payload["next_reason"]) { try string($0, maximum: 1_024) })
+        case .runPeriodic:
+            try requireKeys(payload, kind: kind, required: ["task"])
+            return .runPeriodic(task: try itemNumber(payload["task"]))
         case .putFile:
             // `note` was the flag that said the file in the feed; the feed
             // always says it now, and a session that still sends the flag is
@@ -1520,6 +1573,26 @@ extension HelperRouteRequest {
         return text
     }
 
+    /// A periodic task's settings as the window sends them; what they do
+    /// not take (`PeriodicSettings.refusal`) the desk refuses with its code.
+    private static func periodicSettings(_ value: JSONValue?) throws -> PeriodicSettings {
+        guard case let .object(fields)? = value else { throw HelperRouteValidationError.invalidPayload }
+        try requireKeys(
+            fields, kind: .trackerChange, required: ["rule", "runner"],
+            optional: ["zone", "command", "agent", "login", "model", "limit"])
+        guard let runner = PeriodicRunner(rawValue: try string(fields["runner"], maximum: 32)) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        func text(_ key: String, _ maximum: Int) throws -> String? {
+            try nullable(fields[key]) { try string($0, maximum: maximum) }
+        }
+        return PeriodicSettings(
+            rule: try string(fields["rule"], maximum: 256), zone: try text("zone", 64), runner: runner,
+            command: try text("command", 16 * 1_024), agent: try text("agent", 32),
+            login: try text("login", 4_096), model: try text("model", 128),
+            limit: try nullable(fields["limit"], integer) ?? PeriodicFormat.defaultLimit)
+    }
+
     private static func trackerChange(_ change: [String: JSONValue]) throws -> TrackerChange {
         let kind = HelperRouteKind.trackerChange
         guard case let .string(name)? = change["kind"] else {
@@ -1582,6 +1655,46 @@ extension HelperRouteRequest {
             return .decideOffer(
                 number: try itemNumber(change["number"]), offer: try itemNumber(change["offer"]),
                 decision: decision)
+        case "add_periodic":
+            // The owner's new periodic task (task 84).
+            try requireKeys(
+                change, kind: kind, required: ["kind", "title", "settings"],
+                optional: ["body", "after", "slug", "delivered"])
+            return .addPeriodic(
+                title: try trackerTitle(change["title"]), body: try nullable(change["body"], trackerText),
+                settings: try periodicSettings(change["settings"]),
+                after: try nullable(change["after"], itemNumber),
+                slug: try nullable(change["slug"], trackerSlug))
+        case "periodic":
+            // The owner's change of a periodic task (task 84): only the
+            // owner's; the schedule's are the helper's own.
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number", "action"],
+                optional: ["settings", "next", "reason", "status", "delivered"])
+            let number = try itemNumber(change["number"])
+            let action = try string(change["action"], maximum: 16)
+            let periodic: PeriodicChange
+            switch action {
+            case "settings":
+                periodic = .settings(try periodicSettings(change["settings"]))
+            case "next_once":
+                guard let next = PeriodicFormat.moment(try string(change["next"], maximum: 64)) else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+                periodic = .nextOnce(next, reason: try nullable(change["reason"]) { try string($0, maximum: 1_024) })
+            case "pause":
+                periodic = .pause
+            case "resume":
+                periodic = .resume(next: nil)
+            case "close":
+                guard let status = PeriodicStatus(rawValue: try string(change["status"], maximum: 16)),
+                    status.isClosed
+                else { throw HelperRouteValidationError.invalidPayload }
+                periodic = .close(status)
+            default:
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .periodic(number: number, change: periodic)
         case "answer_question":
             // The owner's answer to a session's question (task 267): the
             // option pressed, counted from 1, or their own words.

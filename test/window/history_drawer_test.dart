@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_dialog.dart';
 import 'package:saqlume/app/localization_delegates.dart';
-import 'package:saqlume/console/chosen_ways.dart' show chosenWays;
+import 'package:saqlume/console/chosen_ways.dart' show TakePrompt, chosenWays;
 import 'package:saqlume/console/console_keys.dart' show FindInHistoryIntent;
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/console_palette.dart';
@@ -20,6 +20,7 @@ import 'package:saqlume/console/conversation_view.dart'
     show ConversationShow, WindowWays, conversationPage;
 import 'package:saqlume/console/drawer_colour.dart' show historyPaint;
 import 'package:saqlume/console/drawer_line.dart';
+import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/history_slot.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/picker_card.dart';
@@ -319,15 +320,19 @@ void main() {
       return true;
     }
 
+    TakePrompt bindSend() => send;
+    final bound = bindSend;
+
     setUp(() {
       keys = FocusNode(debugLabel: 'the-console');
       sent = [];
       sentImages = [];
       drops = [];
-      chosenWays.offerPrompt(session.id, send);
+      chosenWays.offerPrompt(session.id, bound);
     });
     tearDown(() {
-      chosenWays.withdrawPrompt(session.id, send);
+      heldSends.forget();
+      chosenWays.withdrawPrompt(session.id, bound);
       conversationPromptDrafts.clear();
       keys.dispose();
     });
@@ -442,12 +447,14 @@ void main() {
       await tester.enterText(field, 'почини\nтесты  ');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
-      expect(sent, ['почини\nтесты']);
       expect(written(tester), isEmpty);
+      expect(sent, isEmpty, reason: 'held a few seconds (task 258)');
+      await tester.pump(heldSendDelay);
+      expect(sent, ['почини\nтесты']);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       expect(sent, hasLength(1), reason: 'nothing written, nothing sent');
-      chosenWays.withdrawPrompt(session.id, send);
+      chosenWays.withdrawPrompt(session.id, bound);
       await tester.enterText(field, 'влей');
       await tester.pump();
       expect(refused, findsNothing);
@@ -458,6 +465,131 @@ void main() {
       await tester.enterText(field, 'влей ветку');
       await tester.pump();
       expect(refused, findsNothing, reason: 'written again');
+    });
+
+    // «окно держит отправленный промпт ... около 3 секунд, esc в это время
+    // возвращает назад: промпт в поле» (the owner's task 258).
+    group('held a few seconds', () {
+      final mark = find.byKey(const ValueKey('prompt-rule-label'));
+
+      testWidgets('taken back, it is in the field as it was, unsaid, and '
+          'never goes', (tester) async {
+        await show(tester, place: over, consoleKeys: keys);
+        await tester.pump();
+        await tester.enterText(field, 'почини тесты');
+        final text = tester.widget<TextField>(field).controller!;
+        text.selection = const TextSelection.collapsed(offset: 6);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(written(tester), isEmpty);
+        expect(mark, findsOneWidget, reason: 'the rule says it is held');
+        expect(tester.widget<Text>(mark).data, 'Esc — вернуть');
+
+        expect(heldSends.undoLast(session.id), isTrue);
+        await tester.pump();
+        expect(written(tester), 'почини тесты');
+        expect(text.selection, const TextSelection.collapsed(offset: 6));
+        expect(refused, findsNothing);
+        expect(keyed(tester), isTrue);
+        expect(mark, findsNothing);
+        await tester.pump(const Duration(seconds: 10));
+        expect(sent, isEmpty);
+      });
+
+      testWidgets('two sent, two taken back, the last first, in the order '
+          'sent before what is written', (tester) async {
+        await show(tester, place: over, consoleKeys: keys);
+        await tester.pump();
+        await tester.enterText(field, 'первый');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.enterText(field, 'второй');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await tester.enterText(field, 'третий');
+        heldSends.undoLast(session.id);
+        await tester.pump();
+        expect(written(tester), 'второй\nтретий');
+        heldSends.undoLast(session.id);
+        await tester.pump();
+        expect(written(tester), 'первый\nвторой\nтретий');
+        await tester.pump(const Duration(seconds: 10));
+        expect(sent, isEmpty);
+      });
+
+      testWidgets('each goes at its own time, the mark till the last', (
+        tester,
+      ) async {
+        await show(tester, place: over, consoleKeys: keys);
+        await tester.pump();
+        await tester.enterText(field, 'первый');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.enterText(field, 'второй');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(seconds: 1));
+        expect(sent, ['первый']);
+        expect(mark, findsOneWidget);
+        await tester.pump(const Duration(seconds: 2));
+        expect(sent, ['первый', 'второй']);
+        expect(mark, findsNothing);
+      });
+
+      testWidgets('Esc in the field takes it back; on the console\'s tab '
+          'Esc takes nothing, and it goes at its time', (tester) async {
+        await show(tester, place: over, consoleKeys: keys);
+        await tester.pump();
+        await tester.enterText(field, 'почини');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(written(tester), 'почини');
+        expect(keyed(tester), isTrue);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await show(tester, place: under, consoleKeys: keys);
+        await tester.pump();
+        keys.requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(heldSendDelay);
+        expect(sent, ['почини'], reason: 'its own console took it');
+      });
+
+      testWidgets('refused at its time, it comes back and says so, its '
+          'field gone too', (tester) async {
+        var take = false;
+        bool refuse(
+          String text, {
+          required List<String> images,
+          required void Function() onDropped,
+        }) => take;
+        TakePrompt bindRefuse() => refuse;
+        final refusing = bindRefuse;
+        chosenWays.offerPrompt(session.id, refusing);
+        addTearDown(() => chosenWays.withdrawPrompt(session.id, refusing));
+
+        await show(tester, place: over, consoleKeys: keys);
+        await tester.pump();
+        await tester.enterText(field, 'почини');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(heldSendDelay);
+        expect(written(tester), 'почини');
+        expect(refused, findsOneWidget);
+
+        await tester.enterText(field, 'влей');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await show(tester, place: under, consoleKeys: keys);
+        await tester.pump(heldSendDelay);
+        await show(tester, place: over, consoleKeys: keys);
+        await tester.pump();
+        expect(written(tester), 'влей');
+        expect(refused, findsOneWidget, reason: 'said by the field anew');
+        take = true;
+      });
     });
 
     // «большой промпт в Беседе не скроллится на новых строках: курсор
@@ -525,6 +657,7 @@ void main() {
         await tester.pump();
         await tester.enterText(field, '$eight\nи ещё\nи ещё');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(heldSendDelay);
         await tester.pumpAndSettle();
         expect(written(tester), isEmpty);
         drops.single();
@@ -654,6 +787,7 @@ void main() {
       await tester.pump();
       expect(written(tester), isEmpty);
       expect(refused, findsNothing);
+      await tester.pump(heldSendDelay);
       await tester.enterText(field, 'и тесты');
       drops.single();
       await tester.pump();
@@ -710,7 +844,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
       await show(tester, place: under, consoleKeys: keys);
-      await tester.pump();
+      await tester.pump(heldSendDelay);
       drops.single();
       await show(tester, place: over, consoleKeys: keys);
       await tester.pump();
@@ -739,7 +873,7 @@ void main() {
       expect(sent, isEmpty, reason: 'not sent: the owner finishes it');
       // A plain click: sent at once, with what is written before it.
       chosenWays.press(session.id, 'влей', send: true);
-      await tester.pump();
+      await tester.pump(heldSendDelay);
       expect(sent, ['собери\nи покажи\nвлей']);
       expect(written(tester), isEmpty);
       expect(keyed(tester), isTrue);
@@ -749,7 +883,7 @@ void main() {
       );
       // Alone, it goes alone.
       chosenWays.press(session.id, 'проверь', send: true);
-      await tester.pump();
+      await tester.pump(heldSendDelay);
       expect(sent, ['собери\nи покажи\nвлей', 'проверь']);
 
       // The console's tab shown, no page to press one on, and nothing takes
@@ -918,7 +1052,7 @@ void main() {
       testWidgets('on the line of a refusal leaves it the keys', (
         tester,
       ) async {
-        chosenWays.withdrawPrompt(session.id, send);
+        chosenWays.withdrawPrompt(session.id, bound);
         await show(tester, place: over, consoleKeys: keys);
         await tester.pump();
         await tester.enterText(field, 'run the tests');
@@ -929,7 +1063,7 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(keyed(tester), isTrue);
-        chosenWays.offerPrompt(session.id, send);
+        chosenWays.offerPrompt(session.id, bound);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
     });
 
@@ -1300,7 +1434,7 @@ void main() {
         expect(chosenWays.takes(session.id), isFalse, reason: 'no way taken');
 
         await tester.tap(find.text('Красный'));
-        await tester.pump();
+        await tester.pump(heldSendDelay);
         await tester.pump();
         expect(card, findsNothing);
         expect(prompt, findsOneWidget);
@@ -1347,6 +1481,47 @@ void main() {
           expect(card, findsNothing);
           expect(prompt, findsOneWidget);
           expect(keyed(tester), isTrue);
+        });
+
+        // The owner's task 258: an answer held, the first Esc takes it
+        // back, the card live again with the keys; the next takes the
+        // picker back.
+        testWidgets('from the card with its answer held gives the card back '
+            'first, nothing sent; the next takes the picker back', (
+          tester,
+        ) async {
+          final declined = <String>[];
+          final sent = <List<String?>>[];
+          await show(
+            tester,
+            place: over,
+            consoleKeys: keys,
+            onAnswerPicker: (picker, answers) async {
+              sent.add(answers);
+              return true;
+            },
+            onDeclinePicker: (picker) async {
+              declined.add(picker.id);
+              return true;
+            },
+            row: picking(),
+          );
+          await tester.pump();
+          await tester.tap(find.text('Красный'));
+          await tester.pump();
+          expect(find.byKey(const ValueKey('picker-held')), findsOneWidget);
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pump();
+          expect(find.byKey(const ValueKey('picker-held')), findsNothing);
+          expect(declined, isEmpty);
+          expect(PickerCard.holdsKeys(), isTrue);
+          await tester.pump(heldSendDelay);
+          expect(sent, isEmpty);
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pump();
+          expect(declined, ['p1']);
         });
 
         testWidgets('from the card\'s own answer field takes it back too', (
@@ -1776,7 +1951,7 @@ void main() {
         expect(written(tester), 'что тут не так?');
 
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await tester.pump();
+        await tester.pump(heldSendDelay);
         expect(sent, ['что тут не так?']);
         expect(sentImages, [
           [shot],
@@ -1788,7 +1963,7 @@ void main() {
         final alone = clipboard(tester, name: 'paste-2.png');
         await commandV(tester);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await tester.pump();
+        await tester.pump(heldSendDelay);
         expect(sent.last, isEmpty);
         expect(sentImages.last, [alone]);
       });
@@ -1809,7 +1984,7 @@ void main() {
         expect(second, findsOneWidget);
         await tester.enterText(field, 'сравни');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await tester.pump();
+        await tester.pump(heldSendDelay);
         expect(thumb, findsNothing);
 
         drops.single();
@@ -1949,7 +2124,7 @@ void main() {
         expect(written(tester), 'почини\nвторое');
 
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await tester.pump();
+        await tester.pump(heldSendDelay);
         expect(sent, ['почини\nвторое']);
         await restart(tester);
         expect(written(tester), isEmpty);
@@ -2158,7 +2333,7 @@ void main() {
           consoleKeys: keys,
           promptDrafts: drafts,
         );
-        await tester.pump();
+        await tester.pump(heldSendDelay);
         drops.single();
         conversationPromptDrafts.saveTo(drafts);
         expect(drafts.of(session.id)?.text, 'почини');

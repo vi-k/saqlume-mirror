@@ -1,0 +1,374 @@
+import Foundation
+
+/// What a periodic task's folder holds besides its text (task 84, «Формат»
+/// of `docs/records/2026-12-13-periodic-tasks-design.md`): the keys of its
+/// header in `periodic.md`, a line of its history in `runs.jsonl`, its
+/// memory `state.json` and the result file a command leaves.
+enum PeriodicFormat {
+    /// The task's file, as `task.md` is a task's.
+    static let file = "periodic.md"
+    /// Its history, a line a run or a miss.
+    static let runsFile = "runs.jsonl"
+    /// Its memory, written by its runs alone.
+    static let stateFile = "state.json"
+
+    /// How many lines of history the file keeps; the oldest go.
+    static let keptRuns = 500
+    /// The most memory a task keeps.
+    static let stateLimit = 64 * 1024
+    /// The most of a report one line of history keeps.
+    static let reportLimit = 200
+    /// The most of a reason for a shifted run.
+    static let reasonLimit = 300
+
+    /// The limit of a run when the header says none.
+    static let defaultLimit = 2 * 3600
+    /// The shortest and the longest limit the owner may set.
+    static let limitRange = 60...(24 * 3600)
+
+    /// The count of run [id], `<number>-<count>`; nil for anything else.
+    static func runCount(_ id: String) -> Int? {
+        guard let dash = id.lastIndex(of: "-"), let count = Int(id[id.index(after: dash)...]), count > 0
+        else { return nil }
+        return count
+    }
+
+    /// [history] with [line] after it, the oldest lines gone past
+    /// [keptRuns]; each line ends with a newline.
+    static func appending(_ line: PeriodicRunLine, to history: String) -> String {
+        var lines = history.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        lines.append(line.written)
+        if lines.count > keptRuns { lines.removeFirst(lines.count - keptRuns) }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// The lines of [history] it can read, oldest first; a line it cannot
+    /// is passed over, not the whole file.
+    static func runs(in history: String) -> [PeriodicRunLine] {
+        history.split(separator: "\n").compactMap { PeriodicRunLine(written: String($0)) }
+    }
+
+    /// Whether [data] may be a task's memory: JSON, at most [stateLimit].
+    static func isState(_ data: Data) -> Bool {
+        data.count <= stateLimit && (try? JSONSerialization.jsonObject(
+            with: data, options: [.fragmentsAllowed])) != nil
+    }
+
+    /// [text] cut to [limit] characters on one line: what a report or a
+    /// reason keeps.
+    static func line(_ text: String, limit: Int) -> String {
+        let one = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return one.count <= limit ? one : String(one.prefix(limit - 1)) + "…"
+    }
+
+    /// A moment as the tracker writes it, ISO 8601 with [zone]'s offset,
+    /// as `TrackerDesk.stamp` writes `created`.
+    static func stamp(_ date: Date, zone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = zone
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssxxx"
+        return formatter.string(from: date)
+    }
+
+    static func moment(_ text: String) -> Date? {
+        ISO8601DateFormatter().date(from: text)
+    }
+
+    /// A limit as the header writes it: `90m`, `2h`; nil for one it cannot
+    /// read or outside [limitRange].
+    static func limit(_ text: String) -> Int? {
+        guard let unit = text.last, let count = Int(text.dropLast()), count > 0 else { return nil }
+        let seconds: Int
+        switch unit {
+        case "m": seconds = count * 60
+        case "h": seconds = count * 3600
+        default: return nil
+        }
+        return limitRange.contains(seconds) ? seconds : nil
+    }
+
+    static func limitText(_ seconds: Int) -> String {
+        seconds % 3600 == 0 ? "\(seconds / 3600)h" : "\(seconds / 60)m"
+    }
+}
+
+/// Where a periodic task stands: open and running by its rule, paused by
+/// the owner, stopped by a run that found its condition met, or closed.
+enum PeriodicStatus: String, Sendable, Codable, CaseIterable {
+    case open, paused, stopped, done, dropped
+
+    var isClosed: Bool { self == .done || self == .dropped }
+}
+
+/// Who does a run.
+enum PeriodicRunner: String, Sendable, Codable, CaseIterable {
+    /// The owner's command, which the helper starts itself.
+    case command
+    /// A session of an agent, which the window starts.
+    case agent
+    /// The command; a session only when it found something.
+    case commandThenAgent = "command_then_agent"
+}
+
+/// The phase of the run going on.
+enum PeriodicPhase: String, Sendable, Codable, CaseIterable {
+    /// The command runs.
+    case command
+    /// A session waits for the window, there being none to start it.
+    case waiting
+    /// The helper asked the window for a session, none took the run yet.
+    case launching
+    /// The session took the run.
+    case agent
+}
+
+/// The run going on, as the header's `run` writes it:
+/// `<id> <by> <due> <started> <phase> <phase began>`.
+struct PeriodicRunState: Equatable, Sendable {
+    let id: String
+    /// What started it.
+    let by: PeriodicTrigger
+    /// The moment the run was due.
+    let due: Date
+    /// When it started: its line of history says so, whatever phase it
+    /// ends in.
+    let started: Date
+    let phase: PeriodicPhase
+    /// When [phase] began: a limit counts from the start of `command` or
+    /// `launching`, never from [due].
+    let phaseStarted: Date
+
+    init(
+        id: String, by: PeriodicTrigger, due: Date, started: Date, phase: PeriodicPhase,
+        phaseStarted: Date
+    ) {
+        self.id = id
+        self.by = by
+        self.due = due
+        self.started = started
+        self.phase = phase
+        self.phaseStarted = phaseStarted
+    }
+
+    /// The same run in [phase], begun at [at].
+    func entering(_ phase: PeriodicPhase, at: Date) -> PeriodicRunState {
+        PeriodicRunState(id: id, by: by, due: due, started: started, phase: phase, phaseStarted: at)
+    }
+
+    func written(zone: TimeZone) -> String {
+        [id, by.rawValue, PeriodicFormat.stamp(due, zone: zone),
+         PeriodicFormat.stamp(started, zone: zone), phase.rawValue,
+         PeriodicFormat.stamp(phaseStarted, zone: zone)].joined(separator: " ")
+    }
+
+    init?(written: String) {
+        let parts = written.split(separator: " ").map(String.init)
+        guard parts.count == 6, !parts[0].isEmpty,
+            let by = PeriodicTrigger(rawValue: parts[1]),
+            let due = PeriodicFormat.moment(parts[2]),
+            let started = PeriodicFormat.moment(parts[3]),
+            let phase = PeriodicPhase(rawValue: parts[4]),
+            let phaseStarted = PeriodicFormat.moment(parts[5])
+        else { return nil }
+        self.init(
+            id: parts[0], by: by, due: due, started: started, phase: phase,
+            phaseStarted: phaseStarted)
+    }
+}
+
+/// What a command of `command_then_agent` said before the session: its
+/// report, and the next run it asked for, kept in the header's
+/// `run_report` while the session runs (one line of JSON).
+struct PeriodicCommandReport: Equatable, Sendable, Codable {
+    var report: String
+    var next: String? = nil
+    var reason: String? = nil
+
+    var written: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+
+    init(report: String, next: String? = nil, reason: String? = nil) {
+        self.report = report
+        self.next = next
+        self.reason = reason
+    }
+
+    init?(written: String) {
+        guard let value = try? JSONDecoder().decode(Self.self, from: Data(written.utf8)) else {
+            return nil
+        }
+        self = value
+    }
+}
+
+/// How a run ended.
+enum PeriodicOutcome: String, Sendable, Codable, CaseIterable {
+    /// Nothing found: the quiet end.
+    case nothing
+    /// Something found: the owner is called.
+    case found
+    /// The task's condition is met: its runs stop.
+    case stopped
+    /// The run could not be done.
+    case failed
+    /// Runs were due and none went: a line for all of them.
+    case missed
+}
+
+/// What started a run.
+enum PeriodicTrigger: String, Sendable, Codable, CaseIterable {
+    case schedule, owner, trigger
+    /// The one run after runs were missed.
+    case catchUp = "catch_up"
+}
+
+/// A line of `runs.jsonl`: a run, or the runs missed together.
+struct PeriodicRunLine: Equatable, Sendable, Codable {
+    var id: String
+    var started: String
+    var ended: String
+    var by: PeriodicTrigger
+    var outcome: PeriodicOutcome
+    var report: String
+    /// Why it failed or was missed: `exit 3`, `timeout`, `asleep`….
+    var why: String? = nil
+    /// The run's log, by id, outside the tracker.
+    var log: String? = nil
+    /// The session that ran it.
+    var session: String? = nil
+    /// The next run it set, and why when it shifted it.
+    var next: String? = nil
+    var nextReason: String? = nil
+    /// Whether the window has shown the owner a banner of it.
+    var announced: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case id, started, ended, by, outcome, report, why, log, session, next
+        case nextReason = "next_reason"
+        case announced
+    }
+
+    var written: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+
+    init(
+        id: String, started: String, ended: String, by: PeriodicTrigger,
+        outcome: PeriodicOutcome, report: String, why: String? = nil, log: String? = nil,
+        session: String? = nil, next: String? = nil, nextReason: String? = nil,
+        announced: Bool = false
+    ) {
+        self.id = id
+        self.started = started
+        self.ended = ended
+        self.by = by
+        self.outcome = outcome
+        self.report = report
+        self.why = why
+        self.log = log
+        self.session = session
+        self.next = next
+        self.nextReason = nextReason
+        self.announced = announced
+    }
+
+    init?(written: String) {
+        guard let value = try? JSONDecoder().decode(Self.self, from: Data(written.utf8)) else {
+            return nil
+        }
+        self = value
+    }
+}
+
+/// What a command said in its result file (`SAQLUME_PERIODIC_RESULT`),
+/// lines of `key: value`: `outcome`, `report`, `next`, `reason`.
+struct PeriodicResult: Equatable, Sendable {
+    var outcome: PeriodicOutcome = .nothing
+    var report: String? = nil
+    var next: Date? = nil
+    var reason: String? = nil
+
+    /// [text] read, or nil when a key is unknown or a value wrong (the
+    /// run fails `bad result`, so that a slip does not pass unseen). An
+    /// empty file says nothing found.
+    static func parse(_ text: String) -> PeriodicResult? {
+        var result = PeriodicResult()
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            guard let colon = line.firstIndex(of: ":") else { return nil }
+            let key = line[..<colon].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            switch key {
+            case "outcome":
+                guard let outcome = PeriodicOutcome(rawValue: value),
+                    [.nothing, .found, .stopped].contains(outcome)
+                else { return nil }
+                result.outcome = outcome
+            case "report":
+                result.report = PeriodicFormat.line(value, limit: PeriodicFormat.reportLimit)
+            case "next":
+                guard let next = PeriodicFormat.moment(value) else { return nil }
+                result.next = next
+            case "reason":
+                result.reason = PeriodicFormat.line(value, limit: PeriodicFormat.reasonLimit)
+            default:
+                return nil
+            }
+        }
+        return result
+    }
+}
+
+/// The keys of a periodic task's header, read from its document.
+extension TrackerDocument {
+    var periodicStatus: PeriodicStatus? {
+        nonEmpty("status").flatMap(PeriodicStatus.init(rawValue:))
+    }
+
+    /// The rule with its zone; nil when the header has none it can read.
+    var periodicRule: PeriodicRule? {
+        guard let text = nonEmpty("rule") else { return nil }
+        return try? PeriodicRule.parse(text, zone: nonEmpty("zone")).get()
+    }
+
+    /// The next run; `next` here is a moment, not a release's flag.
+    var periodicNext: Date? { nonEmpty("next").flatMap(PeriodicFormat.moment) }
+    var periodicNextReason: String? { nonEmpty("next_reason") }
+    var periodicRunner: PeriodicRunner? {
+        nonEmpty("runner").flatMap(PeriodicRunner.init(rawValue:))
+    }
+    var periodicCommand: String? { nonEmpty("command") }
+    /// What the helper's print of the command is taken over: the runner and
+    /// the command (`PeriodicSettings.print`); nil without a runner.
+    var periodicPrint: String? {
+        periodicRunner.map { PeriodicSettings.print(runner: $0, command: periodicCommand) }
+    }
+    var periodicAgent: String? { nonEmpty("agent") }
+    var periodicLogin: String? { nonEmpty("login") }
+    var periodicModel: String? { nonEmpty("model") }
+    var periodicLimit: Int {
+        nonEmpty("limit").flatMap(PeriodicFormat.limit) ?? PeriodicFormat.defaultLimit
+    }
+    var periodicRun: PeriodicRunState? { nonEmpty("run").flatMap(PeriodicRunState.init(written:)) }
+    var periodicRunProcess: ProcessIdentity? {
+        nonEmpty("run_process").flatMap(ProcessIdentity.init(written:))
+    }
+    var periodicRunReport: PeriodicCommandReport? {
+        nonEmpty("run_report").flatMap(PeriodicCommandReport.init(written:))
+    }
+    /// How many runs the task has had: the counter of their ids.
+    var periodicRuns: Int { nonEmpty("runs").flatMap { Int($0) }.map { max(0, $0) } ?? 0 }
+    /// A task added by a periodic task's run: that task's number.
+    var periodicOrigin: Int? {
+        nonEmpty("periodic").flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
+    }
+}

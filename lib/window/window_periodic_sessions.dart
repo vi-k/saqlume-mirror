@@ -1,0 +1,115 @@
+import '../core/ipc/periodic_calls.dart';
+import '../core/model/agent_session.dart';
+import '../launch/launch_controller.dart';
+import '../launch/launch_login.dart';
+import '../launch/launch_memory.dart';
+import '../launch/new_session_flow.dart';
+import '../launch/new_session_rules.dart';
+import '../tracker/tracker_book.dart';
+import '../tracker/tracker_model.dart';
+
+/// The window's answers to the helper's calls of a periodic run (task 84):
+/// its session started as ▶ starts one, past the dialog and out of sight
+/// ([launch] is `launchUnasked` of the window), and ended by the session
+/// alone ([TrackerBook.endRunSession]). See «Запуск сессией агента» of
+/// `docs/records/2026-12-13-periodic-tasks-design.md`.
+final class WindowPeriodicSessions implements PeriodicCalls {
+  WindowPeriodicSessions({
+    required this._launches,
+    required this._tracker,
+    required this._rows,
+    required this._launch,
+  });
+
+  final LaunchController _launches;
+  final TrackerBook _tracker;
+
+  /// The rows the panel shows now: the sessions of the project's folder,
+  /// whose login a run's session starts under when it names none.
+  final List<AgentSession> Function() _rows;
+  final void Function(NewSessionLaunch launch) _launch;
+
+  @override
+  Future<String?> launch(PeriodicLaunchOrder order) async {
+    final folder = order.project;
+    if (!folder.startsWith('/') || !_launches.folderExists(folder)) {
+      return 'no_folder';
+    }
+    if (!(await _launches.agents()).contains(order.agent)) return 'no_agent';
+    LaunchLogin? login;
+    if (order.agent == AgentVendor.claude) {
+      // `claude --bg` starts in a folder it does not trust, and its
+      // unloaded session never wakes; the home it does not start in.
+      if (await _launches.isHome(folder) ||
+          await _launches.claudeTrusts(folder) == false) {
+        return 'folder_not_trusted';
+      }
+      login = periodicLogin(
+        _launches.memory,
+        folder,
+        order.login,
+        sessionsOfFolder(_rows(), folder, home: _launches.home),
+        home: _launches.home,
+      );
+    }
+    _launch(
+      NewSessionLaunch(
+        folder: folder,
+        login: login,
+        name: order.name,
+        agent: order.agent,
+        prompt: order.prompt,
+        model: order.model,
+      ),
+    );
+    return null;
+  }
+
+  @override
+  bool end(PeriodicEndOrder order) =>
+      _tracker.endRunSession(order.holder, switch (order.process) {
+        (:final pid, :final startTime) => TrackerProcess(
+          pid: pid,
+          startTime: startTime,
+        ),
+        null => null,
+      }, idle: order.idle);
+}
+
+/// The login a periodic run's Claude Code session in [folder] starts
+/// under: the one whose folder [typed] names, `~` for the home, as the
+/// owner keeps it, or that folder itself when the list has it not; with
+/// none typed, the one a new session there is offered first
+/// ([preselectedLogin]), else the shared one while it is shown, else the
+/// first shown.
+LaunchLogin periodicLogin(
+  LaunchMemory memory,
+  String folder,
+  String? typed,
+  List<AgentSession> sessions, {
+  required String home,
+}) {
+  if (typed != null && typed.trim().isNotEmpty) {
+    var path = typed.trim();
+    if (path == '~') {
+      path = home;
+    } else if (path.startsWith('~/')) {
+      path = '$home${path.substring(1)}';
+    }
+    while (path.length > 1 && path.endsWith('/')) {
+      path = path.substring(0, path.length - 1);
+    }
+    for (final login in memory.logins) {
+      if (login.directory == path) return login;
+    }
+    return LaunchLogin(directory: path);
+  }
+  final shown = [
+    for (final login in memory.logins)
+      if (!login.hidden) login,
+  ];
+  return preselectedLogin(memory, folder, sessions) ??
+      shown.where((login) => login.isShared).firstOrNull ??
+      shown.firstOrNull ??
+      LaunchLogin.shared;
+}

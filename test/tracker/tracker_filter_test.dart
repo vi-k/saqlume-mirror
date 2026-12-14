@@ -191,8 +191,10 @@ void main() {
       expect(trackerShelfCount(list, archive, TrackerShelf.deferred), 1);
       expect(
         trackerShelfCount(list, archive, TrackerShelf.archive),
-        1,
-        reason: 'the archived task of an epic not closed stands under it',
+        2,
+        reason:
+            'the archived task of an epic not closed stands in the archive '
+            'too (task 136)',
       );
       expect(trackerTagCounts(list, archive, TrackerShelf.backlog), [
         ('db', 1),
@@ -219,8 +221,8 @@ void main() {
           ...archive,
           _row(24, epic: 20, type: null),
         ], TrackerShelf.archive),
-        isFalse,
-        reason: 'not the Archive\'s',
+        isTrue,
+        reason: 'the Archive\'s too, where it stands alone (task 136)',
       );
       expect(
         trackerHiddenCount(

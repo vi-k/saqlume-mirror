@@ -1,0 +1,130 @@
+import '../app/formatting.dart';
+import '../core/model/periodic_task.dart';
+import '../l10n/app_localizations.dart';
+
+// How the window says a periodic task's parts (task 84): its rule, its
+// next time and its last run, as its row and its tab show them.
+
+/// [rule] as its header writes it (`every 30m`, `at 09:00 daily`,
+/// `at 10:00 mon,wed`) in the owner's words; a rule this build cannot read
+/// as it is written, and none as «on request».
+String periodicRuleWords(AppLocalizations words, String? rule) {
+  if (rule == null || rule.isEmpty) return words.trackerPeriodicOnRequest;
+  final parts = rule.trim().split(RegExp(r'\s+'));
+  switch (parts) {
+    case ['every', final interval]:
+      final match = RegExp(r'^(\d+)([mhd])$').firstMatch(interval);
+      final count = int.tryParse(match?.group(1) ?? '');
+      if (match == null || count == null) return rule;
+      // «каждый 1 час» is not how anyone says it (the trial of task 84).
+      if (count == 1) return words.trackerPeriodicEveryOne(match.group(2)!);
+      return switch (match.group(2)) {
+        'm' => words.trackerPeriodicEveryMinutes(count),
+        'h' => words.trackerPeriodicEveryHours(count),
+        _ => words.trackerPeriodicEveryDays(count),
+      };
+    case ['at', final time, final days]:
+      if (!RegExp(r'^\d{1,2}:\d{2}$').hasMatch(time)) return rule;
+      if (days == 'daily') return words.trackerPeriodicAtDaily(time);
+      const known = {'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'};
+      final named = days.split(',');
+      if (!named.every(known.contains)) return rule;
+      return words.trackerPeriodicAtDays(
+        named.map(words.trackerPeriodicWeekday).join(', '),
+        time,
+      );
+    default:
+      return rule;
+  }
+}
+
+/// The quiet line under a periodic task's title: its rule and, while it is
+/// open, has one and no run goes, its next time.
+String periodicRuleLine(
+  AppLocalizations words,
+  PeriodicTaskSummary task, {
+  required DateTime now,
+}) {
+  final rule = periodicRuleWords(words, task.rule);
+  final next = task.next;
+  if (next == null || task.status != PeriodicStatus.open) return rule;
+  // A run going: its time has passed and its pill says it goes.
+  if (task.phase != null) return rule;
+  return '$rule · ${periodicNextWords(words, next, now: now)}';
+}
+
+/// [next] beside a periodic task's rule: «след.» while it is ahead, «срок
+/// был» once it has passed and no run went (the trial of task 84).
+String periodicNextWords(
+  AppLocalizations words,
+  DateTime next, {
+  required DateTime now,
+}) {
+  final when = formatTimeNear(words, next, now: now);
+  return next.isBefore(now)
+      ? words.trackerPeriodicDue(when)
+      : words.trackerPeriodicNext(when);
+}
+
+/// [why] of a run's line in the owner's words: the helper's codes
+/// (`PeriodicWhy`) by their words, an exit or a signal as it is, and a code
+/// this build does not know as it came.
+String periodicWhyWords(AppLocalizations words, String why) {
+  final code = switch (why) {
+    'timeout' => 'timeout',
+    'session gone' => 'sessionGone',
+    'session not started' => 'sessionNotStarted',
+    'asleep' => 'asleep',
+    'window closed' => 'windowClosed',
+    'helper down' => 'helperDown',
+    'helper restarted' => 'helperRestarted',
+    'command changed' => 'commandChanged',
+    'closed by owner' => 'closedByOwner',
+    'agent limit' => 'agentLimit',
+    'turn failed' => 'turnFailed',
+    'bad result' => 'badResult',
+    _ => null,
+  };
+  return code == null ? why : words.trackerPeriodicWhy(code);
+}
+
+/// The line of [run]: when it ended and what it found, or why it failed.
+String periodicRunWords(
+  AppLocalizations words,
+  PeriodicRunLine run, {
+  required DateTime now,
+}) {
+  final when = formatTimeNear(words, run.ended, now: now);
+  return '$when · ${periodicOutcomeWords(words, run)}';
+}
+
+/// What came of [run]: its report, or why it failed, or its outcome's
+/// word when it said nothing.
+String periodicOutcomeWords(AppLocalizations words, PeriodicRunLine run) =>
+    switch (run.outcome) {
+      // `folder not trusted`: what to do about it (task 84).
+      PeriodicOutcome.failed when run.why == 'folder not trusted' =>
+        words.trackerPeriodicNotTrusted,
+      PeriodicOutcome.failed => words.trackerPeriodicFailed(switch (run.why) {
+        final String why => periodicWhyWords(words, why),
+        null => run.report.isEmpty ? '?' : run.report,
+      }),
+      PeriodicOutcome.missed when run.why != null =>
+        words.trackerPeriodicMissed(periodicWhyWords(words, run.why!)),
+      _ when run.report.isNotEmpty => run.report,
+      final outcome => words.trackerPeriodicOutcome(outcome.name),
+    };
+
+/// What came of [run] on its line of the runs: how it ended and its report,
+/// so that a run that found something stands apart from one that found
+/// nothing (the trial of task 84).
+String periodicRunOutcomeWords(AppLocalizations words, PeriodicRunLine run) =>
+    switch (run.outcome) {
+      PeriodicOutcome.failed ||
+      PeriodicOutcome.missed => periodicOutcomeWords(words, run),
+      final outcome when run.report.isNotEmpty => words.trackerPeriodicSaid(
+        words.trackerPeriodicOutcome(outcome.name),
+        run.report,
+      ),
+      final outcome => words.trackerPeriodicOutcome(outcome.name),
+    };

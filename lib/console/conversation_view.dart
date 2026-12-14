@@ -47,6 +47,7 @@ import 'console_link.dart';
 import 'console_palette.dart';
 import 'drawer_colour.dart' show questionPaint, tasksPaint;
 import 'drawer_line.dart' show DrawerLine, DrawerLineColours, drawerLineColours;
+import 'held_sends.dart';
 import 'permission_presses.dart';
 import 'picker_card.dart';
 import 'picker_drafts.dart';
@@ -282,6 +283,14 @@ class _ConversationViewState extends State<ConversationView> {
   /// Where [sentPrompts] keeps the prompts sent to the session.
   String get _sentKey => sentKeyOf(widget.session);
 
+  /// The prompts of the session the window holds a few seconds before they
+  /// go ([heldSends]), as the page's entries, each the same entry as long
+  /// as it is held.
+  List<ConversationEntry> get _held => [
+    for (final send in heldSends.of(widget.session.id))
+      if (send.kind == HeldKind.prompt) ?_heldEntryOf(send),
+  ];
+
   SentPrompts get _book => widget.sent ?? sentPrompts;
 
   /// [_entries] with the window's ways to go on after an error that ended a
@@ -290,29 +299,38 @@ class _ConversationViewState extends State<ConversationView> {
   /// потом уже проверяй» (the owner's task 99), and last the question of
   /// permission it waits on ([_permission]). [_given]'s entries themselves with
   /// none sent and no question.
+  ///
+  /// The prompts held a few seconds ([_held]) stand after the ones sent:
+  /// sent at their time, each is where it stood.
   List<ConversationEntry> get _all {
     final given = _given.entries;
     final sent = _book.of(_sentKey);
+    final held = _held;
     final asked = _permission;
     final answers = asked == null ? null : _permissionAnswers?.entry;
-    if (sent.isEmpty && asked == null) return given;
+    if (sent.isEmpty && held.isEmpty && asked == null) return given;
     if (!identical(_allOf, given) ||
         !identical(_allSent, sent) ||
+        !listEquals(_allHeld, held) ||
         !identical(_allAsked, asked) ||
         !identical(_allAnswers, answers)) {
       _allOf = given;
       _allSent = sent;
+      _allHeld = held;
       _allAsked = asked;
       _allAnswers = answers;
       _allEntries = List.unmodifiable([
         ...given,
         for (final each in sent) each.entry,
+        ...held,
         ?asked,
         ?answers,
       ]);
     }
     return _allEntries;
   }
+
+  List<ConversationEntry> _allHeld = const [];
 
   /// The words of the answers to a question of permission, in the page's
   /// language, set as it is built; none before the first build.
@@ -1438,6 +1456,7 @@ class _ConversationViewState extends State<ConversationView> {
     chosenWays.removeListener(_chose);
     permissionPresses.removeListener(_pressesChanged);
     _book.removeListener(_sentChanged);
+    heldSends.removeListener(_sentChanged);
     _lostTimer?.cancel();
     HardwareKeyboard.instance.removeHandler(_metaChanged);
     widget.trackerTasks?.removeListener(_tasksChanged);
@@ -1504,6 +1523,7 @@ class _ConversationViewState extends State<ConversationView> {
     chosenWays.addListener(_chose);
     permissionPresses.addListener(_pressesChanged);
     _book.addListener(_sentChanged);
+    heldSends.addListener(_sentChanged);
     // A row's prompts sent before it had a thread or a conversation, while
     // no page of it was open, go to their place now.
     if (widget.session.jobId == null &&
@@ -1817,6 +1837,8 @@ class _ConversationViewState extends State<ConversationView> {
             time: time,
             answered: _answeredIn(_all),
             sent: Set.identity()..addAll(sent.map((each) => each.entry)),
+            held: Set.identity()..addAll(_allHeld),
+            heldAside: words.conversationHeldSend,
             lost: Set.identity()..addAll(lost),
             lostAside: words.conversationPromptLost,
             unanswered: words.conversationPickerUnanswered,
@@ -1967,6 +1989,7 @@ class _ConversationViewState extends State<ConversationView> {
                 picker: picker,
                 drafts: widget.pickerDrafts,
                 keys: widget.pickerKeys,
+                heldFor: widget.session.id,
                 onAnswer: (answers) => answer(picker, answers),
                 onDecline: switch (widget.onDeclinePicker) {
                   final decline? => () => decline(picker),
@@ -3155,6 +3178,8 @@ class ConversationToEnd extends StatelessWidget {
   required String Function(DateTime at) time,
   Set<ConversationEntry> answered = const {},
   Set<ConversationEntry> sent = const {},
+  Set<ConversationEntry> held = const {},
+  String heldAside = '',
   Set<ConversationEntry> lost = const {},
   String lostAside = '',
   String unanswered = '—',
@@ -3230,16 +3255,23 @@ class ConversationToEnd extends StatelessWidget {
         // to go on spent; one that did not get there, it seems, with its
         // mark red and that said where its time stands (the owner's task
         // 99: «приглушённым, с пометкой "не дошло"»).
+        // One held a few seconds before it goes quiet too, Esc to take it
+        // back said where its time will stand (the owner's task 258).
         final missed = lost.contains(entry);
+        final holds = held.contains(entry);
         frames.add(
           MdFrame(
             start: start,
             mark: command ? '!' : '❯',
-            ink: sent.contains(entry) ? MdInk.said | MdInk.quiet : MdInk.said,
+            ink: sent.contains(entry) || holds
+                ? MdInk.said | MdInk.quiet
+                : MdInk.said,
             markInk: missed ? _lostInk : 0,
             ground: MdGround.said,
             aside: answer
                 ? null
+                : holds
+                ? heldAside
                 : missed
                 ? lostAside
                 : aside,
@@ -4504,3 +4536,19 @@ final class HistoryMapFrame {
   /// The place down the page that stands at [y] on the map.
   double inPage(double y) => (y - _base + _slid) / scale;
 }
+
+/// The page's entry of a prompt held ([HeldSend]), made once a send: its
+/// words as the sent one's will be ([sentText]), its pictures marked; none
+/// for nothing to show.
+ConversationEntry? _heldEntryOf(HeldSend send) {
+  if (_heldEntries[send] case final entry?) return entry;
+  final said = sentText(withImageLabels(send.text, send.images.length));
+  if (said == null) return null;
+  return _heldEntries[send] = ConversationEntry(
+    kind: ConversationEntryKind.prompt,
+    text: said,
+    at: send.at,
+  );
+}
+
+final _heldEntries = Expando<ConversationEntry>('held prompt');

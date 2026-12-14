@@ -4,6 +4,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../../core/ipc/app_call.dart';
 import '../../core/ipc/helper_client.dart';
+import '../../core/ipc/periodic_calls.dart';
 import '../../core/model/settings.dart';
 import 'capture_book.dart';
 import 'privacy_prompt.dart';
@@ -71,8 +72,16 @@ final class AgentDesk {
     required this._capturePolicy,
     required this._note,
     this._privacyPrompts,
+    PeriodicCalls? Function()? periodic,
     Future<void> Function()? settled,
-  }) : _settled = settled ?? _framesDrawn;
+  }) : _periodic = periodic ?? _noPeriodic,
+       _settled = settled ?? _framesDrawn;
+
+  static PeriodicCalls? _noPeriodic() => null;
+
+  /// What starts and ends a periodic run's session (task 84): the window,
+  /// while it is up; none, and the helper hears `no_window`.
+  final PeriodicCalls? Function() _periodic;
 
   final HelperClient _client;
   final ScreenCapture _capture;
@@ -141,6 +150,10 @@ final class AgentDesk {
         answer = _toldOfPrompt(call.arguments);
       case 'privacy_prompt_done':
         answer = _toldOfAnswer(call.arguments);
+      case 'periodic_launch':
+        answer = await _periodicLaunch(call.arguments);
+      case 'periodic_end':
+        answer = _periodicEnd(call.arguments);
       default:
         answer = (result: null, error: 'unknown_call');
     }
@@ -160,6 +173,46 @@ final class AgentDesk {
       // it to catch it.
       _note('agent desk: ${call.name} answer lost: $error');
     }
+  }
+
+  /// `periodic_launch`: `{}` once the session is under way, `{refused}`
+  /// with the word of why not, which fails the run at once.
+  Future<({Map<String, Object?>? result, String? error})> _periodicLaunch(
+    Map<String, Object?> arguments,
+  ) async {
+    final PeriodicLaunchOrder order;
+    try {
+      order = PeriodicLaunchOrder.fromCall(arguments);
+    } on FormatException catch (error) {
+      _note('agent desk: periodic launch unread: ${error.message}');
+      return (result: null, error: 'request_failed');
+    }
+    final window = _periodic();
+    if (window == null) return (result: null, error: 'no_window');
+    final refused = await window.launch(order);
+    _note(
+      'agent desk: periodic run ${order.run} of ${order.project}: '
+      '${refused ?? 'launched'}',
+    );
+    return (result: {'refused': ?refused}, error: null);
+  }
+
+  /// `periodic_end`: `{}` when the window ends the session; refused, the
+  /// helper ends its process itself.
+  ({Map<String, Object?>? result, String? error}) _periodicEnd(
+    Map<String, Object?> arguments,
+  ) {
+    final PeriodicEndOrder order;
+    try {
+      order = PeriodicEndOrder.fromCall(arguments);
+    } on FormatException catch (error) {
+      _note('agent desk: periodic end unread: ${error.message}');
+      return (result: null, error: 'request_failed');
+    }
+    final window = _periodic();
+    if (window == null) return (result: null, error: 'no_window');
+    if (!window.end(order)) return (result: null, error: 'request_failed');
+    return (result: const {}, error: null);
   }
 
   ({Map<String, Object?>? result, String? error}) _toldOfPrompt(

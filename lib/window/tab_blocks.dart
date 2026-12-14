@@ -42,6 +42,8 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
   PanelTab.todo: [
     CompactBlockKind.trackerReleases,
     CompactBlockKind.trackerWorking,
+    // Task 84: under In progress.
+    CompactBlockKind.trackerPeriodic,
     CompactBlockKind.todo,
     CompactBlockKind.trackerDeferred,
     CompactBlockKind.trackerArchive,
@@ -110,6 +112,9 @@ TabBlocks arrangedBlocks(
           CompactBlockKind.trackerDeferred,
           CompactBlockKind.todo,
         ],
+        // Under In progress wherever it stands, new to every layout
+        // written before task 84.
+        CompactBlockKind.trackerPeriodic => [CompactBlockKind.trackerWorking],
         _ => const <CompactBlockKind>[],
       };
       final atop = [
@@ -126,7 +131,8 @@ TabBlocks arrangedBlocks(
       final over = switch (kind) {
         CompactBlockKind.mainFiles => CompactBlockKind.files,
         CompactBlockKind.trackerWorking ||
-        CompactBlockKind.trackerReleases => CompactBlockKind.todo,
+        CompactBlockKind.trackerReleases ||
+        CompactBlockKind.trackerPeriodic => CompactBlockKind.todo,
         _ => null,
       };
       if (over != null) {

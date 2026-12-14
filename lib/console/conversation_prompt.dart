@@ -21,6 +21,7 @@ import 'console_palette.dart';
 import 'dragged_files.dart';
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
+import 'held_sends.dart';
 import 'pasted_paths.dart';
 import 'prompt_drafts.dart';
 import 'prompt_pictures.dart';
@@ -32,6 +33,12 @@ import 'prompt_rule.dart';
 /// given [ConversationPrompt.drafts], once the window starts again
 /// ([PromptDraftBook]).
 final conversationPromptDrafts = PromptDraftBook();
+
+/// The words a prompt held came back to with a refusal (task 258), by its
+/// draft's key ([promptDraftKey]), while no field showed that
+/// conversation: the field built again for it says the refusal, as long as
+/// it holds the same words.
+final _refusedAway = <String, String>{};
 
 /// What [session]'s draft goes by: its conversation, as its agent names it,
 /// where the helper says — the window's restart ends the process of an agent
@@ -248,7 +255,29 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     conversationPromptDrafts.listen(_draftKey, _heard);
     if (!widget.holds) chosenWays.offer(widget.session.id, _take);
     widget.chosen?.addListener(_pageChose);
+    heldSends.addListener(_heldChanged);
+    _refused = _refusalAway();
   }
+
+  /// A refusal of the conversation shown that came while no field showed
+  /// it, said while the field holds its words; taken out of [_refusedAway]
+  /// once said.
+  String? _refusalAway() {
+    final words = _refusedAway[_draftKey];
+    if (words == null || words != _text.text) return null;
+    _refusedAway.remove(_draftKey);
+    return words;
+  }
+
+  /// What the window holds of the session shown changed: the upper rule
+  /// says «Esc — вернуть» while anything is held.
+  void _heldChanged() {
+    final holds = heldSends.holds(widget.session.id);
+    if (holds != _holds && mounted) setState(() => _holds = holds);
+  }
+
+  /// Whether anything of the session shown is held ([heldSends]).
+  late var _holds = heldSends.holds(widget.session.id);
 
   /// The draft of the key shown changed, put by another: a prompt come
   /// back to a field gone, or written in a second row of the conversation.
@@ -258,6 +287,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final draft = conversationPromptDrafts[_draftKey];
     setState(() => _images = draft?.images ?? const []);
     _put(_valueOf(draft));
+    if (_refusalAway() case final words?) setState(() => _refused = words);
   }
 
   /// Whether the field has words chosen, as it last told.
@@ -299,6 +329,8 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     _refused = null;
     _forgetRefusals();
     _put(_took(_draftFor(widget.session)));
+    _refused = _refusalAway();
+    _holds = heldSends.holds(id);
   }
 
   /// What is said of pictures not taken goes.
@@ -315,6 +347,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     conversationPromptDrafts.unlisten(_draftKey, _heard);
     widget.chosen?.removeListener(_pageChose);
     chosenWays.withdraw(widget.session.id, _take);
+    heldSends.removeListener(_heldChanged);
     _text.dispose();
     super.dispose();
   }
@@ -554,64 +587,101 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   }
 
   /// What is written, and the pictures before it, to the session's
-  /// console; left in the field where no console takes it, and back in it
-  /// where the console never types it.
+  /// console, held [heldSendDelay] first: the field empties at once, Esc
+  /// in the Conversation meanwhile puts it back ([HeldSends.undoLast]),
+  /// and it goes at its time to the console shown now, bound to it
+  /// ([ChosenWays.bindPrompt]) — after a change of session too (task 258).
+  /// Left in the field where no console takes it, and back in it where the
+  /// console refuses it at its time or never types it.
   void _send() {
     final text = _text.text.trim();
     final images = _images;
     if (text.isEmpty && images.isEmpty) return;
     final id = widget.session.id;
-    final key = _draftKey;
-    if (chosenWays.sendPrompt(
-      id,
-      text,
-      images: images,
-      onDropped: () => _back(key, text, images),
-    )) {
-      // Kept a day from now: codex reads the file as it sends its turn.
-      PromptPictures.sent(images);
-      setState(() {
-        _images = const [];
-        _forgetRefusals();
-      });
-      _text.clear();
-      _keep();
-    } else {
+    final deliver = chosenWays.bindPrompt(id);
+    if (deliver == null) {
       setState(() => _refused = _text.text);
+      return;
     }
+    final key = _draftKey;
+    final was = _held;
+    setState(() {
+      _images = const [];
+      _forgetRefusals();
+    });
+    _text.clear();
+    _keep();
+    heldSends.hold(
+      id,
+      HeldSend(
+        kind: HeldKind.prompt,
+        text: text,
+        images: images,
+        go: () {
+          void refused() => _back(key, was, refused: true);
+          if (deliver(text, images: images, onDropped: refused)) {
+            // Kept a day from now: codex reads the file as it sends its
+            // turn.
+            PromptPictures.sent(images);
+          } else {
+            refused();
+          }
+        },
+        back: () => _back(key, was),
+      ),
+    );
   }
 
-  /// [text] and [images], sent to a console and never typed there, back
-  /// before what is written since: in the field while it shows the
-  /// conversation of [key], in its draft else (the review of task 119,
-  /// finding 3: two rows of one conversation share its draft), where a
-  /// field showing it hears it ([PromptDraftBook.listen]).
-  void _back(String key, String text, List<String> images) {
+  /// [sent], the field as its prompt was sent, back before what is written
+  /// since: in the field while it shows the conversation of [key], in its
+  /// draft else (the review of task 119, finding 3: two rows of one
+  /// conversation share its draft), where a field showing it hears it
+  /// ([PromptDraftBook.listen]). Into a field that is empty it comes as it
+  /// was, its cursor where it stood, and the keys go to it.
+  ///
+  /// [refused]: the console refused it or never typed it, said over the
+  /// field until it is written again — by a field built again for [key]
+  /// too ([_refusedAway]). Taken back by Esc, it says nothing.
+  void _back(String key, PromptDraft sent, {bool refused = false}) {
+    final text = sent.text.trim();
     String before(String? written) => switch (written?.trim()) {
       null || '' => text,
       final written => text.isEmpty ? written : '$text\n$written',
     };
     List<String> with_(List<String>? waiting) =>
-        List.unmodifiable({...images, ...?waiting});
+        List.unmodifiable({...sent.images, ...?waiting});
     if (!mounted || _draftKey != key) {
       final book = conversationPromptDrafts;
       final draft = book[key];
-      book.put(
-        key,
-        PromptDraft.atEnd(before(draft?.text), images: with_(draft?.images)),
-      );
+      final back = draft == null || draft.text.trim().isEmpty
+          ? PromptDraft(
+              sent.text,
+              base: sent.base,
+              extent: sent.extent,
+              images: with_(draft?.images),
+            )
+          : PromptDraft.atEnd(before(draft.text), images: with_(draft.images));
+      if (refused) _refusedAway[key] = back.text;
+      book.put(key, back);
       return;
     }
-    final back = before(_text.text);
+    final empty = _text.text.trim().isEmpty;
+    final back = empty ? sent.text : before(_text.text);
     setState(() => _images = with_(_images));
     _put(
-      TextEditingValue(
-        text: back,
-        selection: TextSelection.collapsed(offset: back.length),
-      ),
+      empty
+          ? _valueOf(sent)
+          : TextEditingValue(
+              text: back,
+              selection: TextSelection.collapsed(offset: back.length),
+            ),
     );
     _keep();
-    setState(() => _refused = back);
+    if (refused) {
+      setState(() => _refused = back);
+    } else {
+      widget.focusNode.requestFocus();
+    }
   }
 
   @override
@@ -639,6 +709,8 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final prompt = PromptFrame(
       key: const ValueKey('conversation-prompt'),
       grid: grid,
+      label: _holds ? words.conversationHeldSend : null,
+      labelStyle: quiet,
       rule: line,
       // In the colour of the ways to go on the page offers.
       sign: '❯',

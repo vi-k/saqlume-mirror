@@ -15,6 +15,7 @@ import 'console_palette.dart';
 import 'console_tabs.dart';
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
+import 'held_sends.dart';
 import 'picker_drafts.dart';
 import 'prompt_rule.dart';
 
@@ -79,9 +80,16 @@ class PickerCard extends StatefulWidget {
     this.onDecline,
     this.drafts,
     this.keys,
+    this.heldFor,
   });
 
   final PendingPicker picker;
+
+  /// The row (`AgentSession.id`) whose Conversation the card stands in: its
+  /// answers are held a few seconds there before they go ([heldSends]),
+  /// Esc in the Conversation meanwhile giving the card back as it was
+  /// (the owner's task 258). None, they go at once.
+  final String? heldFor;
 
   /// Asks it to take the keys ([PickerKeys.take]).
   final PickerKeys? keys;
@@ -115,6 +123,32 @@ class PickerCard extends StatefulWidget {
   @override
   State<PickerCard> createState() => _PickerCardState();
 }
+
+/// The answers to a picker held a few seconds ([heldSends]) and, once they
+/// go, the helper's word on them, by the picker's id: a card built again
+/// meanwhile — its session shown again — stands as the one that sent
+/// them, and hears what becomes of them (task 258).
+final class _PickerSend extends ChangeNotifier {
+  _PickerSend(this.answers);
+
+  final List<String?> answers;
+
+  /// Held still: Esc takes them back.
+  var held = true;
+
+  /// Taken back: the card is as it was.
+  var back = false;
+
+  /// The helper's word once they went ([PickerCard.onAnswer]); [answered]
+  /// once it came.
+  bool? taken;
+  var answered = false;
+
+  void _tell() => notifyListeners();
+}
+
+/// See [_PickerSend].
+final _pickerSends = <String, _PickerSend>{};
 
 /// Gives the keys to the card shown ([PickerCard.keys]): History's own
 /// prompt stands hidden under it, and the keys it would have go there.
@@ -178,6 +212,39 @@ class _PickerCardState extends State<PickerCard> {
   /// Whether the card waits on the helper's word, its answers sent or its
   /// Esc: it stands quiet and takes no keys.
   bool get _busy => _sent != null || _declining;
+
+  /// The answers sent and held or on their way ([_pickerSends]), heard.
+  _PickerSend? _sending;
+
+  /// Hears [send], the card's answers held or on their way.
+  void _hear(_PickerSend send) {
+    _sending?.removeListener(_sendChanged);
+    _sending = send..addListener(_sendChanged);
+  }
+
+  /// What became of the answers held changed: taken back, the card is as
+  /// it was, the keys on it; gone, it waits for the helper's word, as
+  /// [_send] says.
+  void _sendChanged() {
+    final send = _sending;
+    if (send == null || !mounted) return;
+    if (send.back) {
+      _sending = null;
+      send.removeListener(_sendChanged);
+      setState(() => _sent = null);
+      _keep();
+      // Taken back by Esc in the Conversation: the keys to the card.
+      if (widget.keys?._take == _take) _take();
+      return;
+    }
+    if (!send.answered) {
+      setState(() {});
+      return;
+    }
+    _sending = null;
+    send.removeListener(_sendChanged);
+    _answered(send.taken);
+  }
 
   List<PickerQuestion> get _questions => widget.picker.questions;
 
@@ -258,6 +325,19 @@ class _PickerCardState extends State<PickerCard> {
       since: widget.picker.since,
     );
     if (draft != null) _restore(draft);
+    // Its answers held or on their way, sent from a card before it: it
+    // stands quiet as that one did. Held still only while the book holds
+    // them: one it forgot is no more.
+    final id = widget.picker.id;
+    if (_pickerSends[id] case final send?) {
+      final row = widget.heldFor;
+      if (row != null && (!send.held || heldSends.pickerOf(row, id) != null)) {
+        _sent = send.answers;
+        _hear(send);
+      } else if (send.held) {
+        _pickerSends.remove(id);
+      }
+    }
     // One question has no tabs, «Submit» none: a draft of the build before
     // them, or one kept on «Submit», would lock the keys out of its options
     // (review of task 209, finding 2).
@@ -339,6 +419,7 @@ class _PickerCardState extends State<PickerCard> {
 
   @override
   void dispose() {
+    _sending?.removeListener(_sendChanged);
     if (widget.keys?._take == _take) widget.keys?._take = null;
     if (widget.keys?._decline == _decline) widget.keys?._decline = null;
     for (final own in _own) {
@@ -467,8 +548,63 @@ class _PickerCardState extends State<PickerCard> {
     for (var index = 0; index < _questions.length; index++) _answer(index),
   ];
 
-  Future<void> _send(List<String?> answers) async {
+  /// The answers sent: held a few seconds first where the card stands in
+  /// a Conversation ([PickerCard.heldFor]), the card quiet with «Esc —
+  /// вернуть» on it, what is marked kept as it stands — a click on an
+  /// option of a picker of one question marks it as it sends. Held, they
+  /// go at their time from wherever the owner is ([heldSends]); taken
+  /// back, the card is as it was.
+  void _send(List<String?> answers) {
     if (_busy) return;
+    final row = widget.heldFor;
+    if (row == null) {
+      unawaited(_deliver(answers));
+      return;
+    }
+    _keep();
+    final picker = widget.picker;
+    final drafts = widget.drafts;
+    final onAnswer = widget.onAnswer;
+    final send = _pickerSends[picker.id] = _PickerSend(answers);
+    setState(() {
+      _sent = answers;
+      _undelivered = false;
+    });
+    _hear(send);
+    heldSends.hold(
+      row,
+      HeldSend(
+        kind: HeldKind.picker,
+        picker: picker.id,
+        go: () {
+          send
+            ..held = false
+            .._tell();
+          // Dropped as the answers go, as [_deliver] does.
+          drafts?.drop(picker.sessionId);
+          unawaited(
+            onAnswer(answers).then((taken) {
+              _pickerSends.remove(picker.id);
+              send
+                ..taken = taken
+                ..answered = true
+                .._tell();
+            }),
+          );
+        },
+        back: () {
+          _pickerSends.remove(picker.id);
+          send
+            ..held = false
+            ..back = true
+            .._tell();
+        },
+      ),
+    );
+  }
+
+  /// The answers to the helper at once.
+  Future<void> _deliver(List<String?> answers) async {
     setState(() {
       _sent = answers;
       _undelivered = false;
@@ -478,6 +614,12 @@ class _PickerCardState extends State<PickerCard> {
     // (codex's review of 2026-12-03, finding 5).
     widget.drafts?.drop(widget.picker.sessionId);
     final taken = await widget.onAnswer(answers);
+    if (!mounted) return;
+    _answered(taken);
+  }
+
+  /// The helper's word on the answers sent.
+  void _answered(bool? taken) {
     if (!mounted || taken == true) return;
     if (taken == false) {
       // The terminal was first: the card goes. Told while the card has the
@@ -770,96 +912,120 @@ class _PickerCardState extends State<PickerCard> {
     final brightness = Theme.of(context).brightness;
     final ink = _Ink.of(brightness, TrackerGrid.of(ConsoleFont.of(context)));
     final onSend = !_tabbed || _tab == _questions.length;
-    return Opacity(
-      opacity: _busy ? 0.5 : 1,
-      child: IgnorePointer(
-        ignoring: _busy,
-        child: Column(
-          key: const ValueKey('picker-card'),
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PromptRule(grid: ink.grid, colour: ink.question),
-            if (_tabbed) ...[
-              ConsoleTabs(
-                grid: ink.grid,
-                name: 'picker-tab',
-                fill: ink.question,
-                labels: [
-                  for (final (index, question) in _questions.indexed)
-                    '${_answer(index) == null ? '☐' : '☒'} '
-                        '${question.header ?? words.pickerQuestionTab(index + 1)}',
-                  '✔ ${words.pickerSendTab}',
-                ],
-                keys: [
-                  for (var index = 0; index < _questions.length; index++)
-                    '$index',
-                  'send',
-                ],
-                shown: _tab,
-                onTap: _go,
-              ),
-              SizedBox(height: ink.grid.cell.height),
-            ],
-            if (!_tabbed || _tab < _questions.length)
-              Focus(
-                focusNode: _listKeys,
-                onKeyEvent: _listKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: _question(_tabbed ? _tab : 0, ink, words),
-                ),
-              )
-            else
-              ..._together(ink, words),
-            if (!_atOnce && onSend)
-              Padding(
-                padding: EdgeInsets.only(
-                  left: ink.grid.across(PromptFrame.lead),
-                ),
-                child: Focus(
-                  focusNode: _sendKeys,
-                  onKeyEvent: _sendKey,
-                  child: Row(
-                    children: [
-                      // The Conversation's own button: a word on the grid,
-                      // lit under the pointer, as the owner asked on
-                      // 2026-12-02, «кнопку "Ответить" надо сделать
-                      // в консольном виде»; «Submit», as its tab, and lit
-                      // with the keys on it (task 209).
-                      TrackerActionWord(
-                        key: const ValueKey('picker-answer'),
-                        word: words.pickerSendTab,
-                        lit: _sendKeys.hasFocus,
-                        onPressed: () => _send(_answers),
-                      ),
-                      if (_sendKeys.hasFocus) ...[
-                        SizedBox(width: ink.grid.across(PromptFrame.lead)),
-                        Text('↩', style: ink.quiet, strutStyle: ink.strut),
-                      ],
+    // Held, «Esc — вернуть» inside the rules, where the red line of an Esc
+    // not delivered stands, not quiet with the card: it is to be read (the
+    // owner's task 258).
+    final held = _sending?.held ?? false;
+    final quiet = _busy ? 0.5 : 1.0;
+    return Column(
+      key: const ValueKey('picker-card'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Opacity(
+          opacity: quiet,
+          child: IgnorePointer(
+            ignoring: _busy,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PromptRule(grid: ink.grid, colour: ink.question),
+                if (_tabbed) ...[
+                  ConsoleTabs(
+                    grid: ink.grid,
+                    name: 'picker-tab',
+                    fill: ink.question,
+                    labels: [
+                      for (final (index, question) in _questions.indexed)
+                        '${_answer(index) == null ? '☐' : '☒'} '
+                            '${question.header ?? words.pickerQuestionTab(index + 1)}',
+                      '✔ ${words.pickerSendTab}',
                     ],
+                    keys: [
+                      for (var index = 0; index < _questions.length; index++)
+                        '$index',
+                      'send',
+                    ],
+                    shown: _tab,
+                    onTap: _go,
                   ),
-                ),
-              ),
-            // Esc that did not reach the helper, inside the rules as the
-            // prompt's refusal is (the design of task 209, scene 12).
-            if (_undelivered)
-              Padding(
-                padding: EdgeInsets.only(
-                  left: ink.grid.across(PromptFrame.lead),
-                ),
-                child: Text(
-                  words.pickerDeclineNotSent,
-                  key: const ValueKey('picker-decline-not-sent'),
-                  style: ink.refused,
-                  strutStyle: ink.strut,
-                ),
-              ),
-            PromptRule(grid: ink.grid, colour: ink.question),
-          ],
+                  SizedBox(height: ink.grid.cell.height),
+                ],
+                if (!_tabbed || _tab < _questions.length)
+                  Focus(
+                    focusNode: _listKeys,
+                    onKeyEvent: _listKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: _question(_tabbed ? _tab : 0, ink, words),
+                    ),
+                  )
+                else
+                  ..._together(ink, words),
+                if (!_atOnce && onSend)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      left: ink.grid.across(PromptFrame.lead),
+                    ),
+                    child: Focus(
+                      focusNode: _sendKeys,
+                      onKeyEvent: _sendKey,
+                      child: Row(
+                        children: [
+                          // The Conversation's own button: a word on the grid,
+                          // lit under the pointer, as the owner asked on
+                          // 2026-12-02, «кнопку "Ответить" надо сделать
+                          // в консольном виде»; «Submit», as its tab, and lit
+                          // with the keys on it (task 209).
+                          TrackerActionWord(
+                            key: const ValueKey('picker-answer'),
+                            word: words.pickerSendTab,
+                            lit: _sendKeys.hasFocus,
+                            onPressed: () => _send(_answers),
+                          ),
+                          if (_sendKeys.hasFocus) ...[
+                            SizedBox(width: ink.grid.across(PromptFrame.lead)),
+                            Text('↩', style: ink.quiet, strutStyle: ink.strut),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                // Esc that did not reach the helper, inside the rules as the
+                // prompt's refusal is (the design of task 209, scene 12).
+                if (_undelivered)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      left: ink.grid.across(PromptFrame.lead),
+                    ),
+                    child: Text(
+                      words.pickerDeclineNotSent,
+                      key: const ValueKey('picker-decline-not-sent'),
+                      style: ink.refused,
+                      strutStyle: ink.strut,
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
-      ),
+        if (held)
+          Padding(
+            padding: EdgeInsets.only(left: ink.grid.across(PromptFrame.lead)),
+            child: Text(
+              words.conversationHeldSend,
+              key: const ValueKey('picker-held'),
+              style: ink.quiet,
+              strutStyle: ink.strut,
+            ),
+          ),
+        Opacity(
+          opacity: quiet,
+          child: PromptRule(grid: ink.grid, colour: ink.question),
+        ),
+      ],
     );
   }
 

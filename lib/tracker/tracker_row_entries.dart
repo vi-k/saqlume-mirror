@@ -1,5 +1,6 @@
 import 'tracker_filter.dart';
 import 'tracker_model.dart';
+import 'tracker_search.dart' show trackerArchiveMoment;
 import 'tracker_stage_actions.dart' show trackerAcceptedLast;
 
 /// One row of a block of the tracker (tasks 82 and 125): what [trackerRowEntries] lists,
@@ -17,10 +18,15 @@ final class TrackerLooseTaskEntry extends TrackerRowEntry {
 
 /// A live epic's heading; [folded], its tasks are not listed.
 final class TrackerEpicEntry extends TrackerRowEntry {
-  const TrackerEpicEntry(this.epic, {required this.folded});
+  const TrackerEpicEntry(this.epic, {required this.folded, this.alone = false});
 
   final TrackerItem epic;
   final bool folded;
+
+  /// Whether the heading stands alone, a row of no section that folds
+  /// nothing: in the Archive by number, where its tasks stand apart from
+  /// it (task 136).
+  final bool alone;
 }
 
 /// A live task of the live [epic].
@@ -33,9 +39,13 @@ final class TrackerEpicTaskEntry extends TrackerRowEntry {
 
 /// An archived epic's heading, its archived tasks after it.
 final class TrackerArchivedEpicEntry extends TrackerRowEntry {
-  const TrackerArchivedEpicEntry(this.row);
+  const TrackerArchivedEpicEntry(this.row, {this.alone = false});
 
   final TrackerArchiveRow row;
+
+  /// Whether the heading stands alone, a row of no section, its tasks
+  /// apart from it: in the Archive by number (task 136).
+  final bool alone;
 }
 
 /// An archived task, in the section of its epic ([TrackerArchiveRow.epic]),
@@ -158,6 +168,11 @@ int _byNumber(_Placed a, _Placed b) {
   return byNumber != 0 ? byNumber : a.key.compareTo(b.key);
 }
 
+/// The order the Archive block stands its rows in (task 136): by the time
+/// they closed, the latest first, the default the owner chose; or by
+/// number, the greater first, each epic and task at its own.
+enum TrackerArchiveOrder { closed, number }
+
 /// The rows of [shelf]'s block of [list] (tasks 82, 125 and 168): the tasks
 /// the block holds ([TrackerPlacing]) and [filter] shows, those in no epic
 /// and the epics' sections standing each in the place of its number,
@@ -166,14 +181,12 @@ int _byNumber(_Placed a, _Placed b) {
 /// stands in the block of its own state ([trackerEpicShelf]) with all its
 /// tasks, the archived ones of [archive] too; in the Backlog its tasks
 /// stand by group, each folding under a row of its own
-/// ([trackerEpicInside], [folds]). The Deferred has no epic. The archive
-/// goes the greater number first, its live tasks closed but not yet
-/// archived among the archived rows, an archived epic with its archived
-/// tasks, no group in a section. An epic stands with no task shown, unless
-/// [filter] narrows ([TrackerFilter.narrows]). A folded live epic is its
-/// heading and the tasks of [here] alone, those whose tab is on screen; an
-/// archived one does not fold. Releases are not among the rows: their
-/// block has them.
+/// ([trackerEpicInside], [folds]). The Deferred has no epic. The Archive
+/// stands its rows as [order] says ([_archiveEntries]). An epic stands with
+/// no task shown, unless [filter] narrows ([TrackerFilter.narrows]). A
+/// folded live epic is its heading and the tasks of [here] alone, those
+/// whose tab is on screen. Releases are not among the rows: their block has
+/// them.
 List<TrackerRowEntry> trackerRowEntries({
   required TrackerList list,
   required List<TrackerArchiveRow> archive,
@@ -181,8 +194,18 @@ List<TrackerRowEntry> trackerRowEntries({
   required TrackerFilter filter,
   TrackerEpicFolds folds = const TrackerEpicFolds(),
   Set<int> here = const {},
+  TrackerArchiveOrder order = TrackerArchiveOrder.closed,
 }) {
-  final inArchive = shelf == TrackerShelf.archive;
+  if (shelf == TrackerShelf.archive) {
+    return _archiveEntries(
+      list: list,
+      archive: archive,
+      filter: filter,
+      folds: folds,
+      here: here,
+      order: order,
+    );
+  }
   final placing = TrackerPlacing.of(list);
   // The tasks shown, by the folder of their live epic; null in none.
   final tasks = <String?, List<TrackerItem>>{};
@@ -199,17 +222,9 @@ List<TrackerRowEntry> trackerRowEntries({
       (tasks[placing.epicOf(item)?.folder] ??= []).add(item);
     }
   }
-  final live = {for (final epic in epics) epic.number};
-  final archivedEpics = [
-    if (inArchive)
-      for (final row in archive)
-        if (row.isEpic && !row.isRelease && !live.contains(row.number)) row,
-  ];
-  final inArchivedEpics = {for (final row in archivedEpics) row.number};
   // The archived tasks shown: by the folder of their live epic, null in
-  // none, or by the number of their archived epic.
+  // none.
   final archived = <String?, List<TrackerArchiveRow>>{};
-  final ofArchivedEpic = <int, List<TrackerArchiveRow>>{};
   for (final row in archive) {
     // A task the list still has stands as the list has it.
     if (row.isEpic || row.isRelease || liveTasks.contains(row.number)) {
@@ -218,76 +233,27 @@ List<TrackerRowEntry> trackerRowEntries({
     if (!placing.holdsArchived(shelf, row) || !filter.showsArchived(row)) {
       continue;
     }
-    if (placing.epicOfArchived(row) case final epic?) {
-      (archived[epic.folder] ??= []).add(row);
-    } else if (inArchivedEpics.contains(row.epic)) {
-      (ofArchivedEpic[row.epic!] ??= []).add(row);
-    } else {
-      (archived[null] ??= []).add(row);
-    }
+    (archived[placing.epicOfArchived(row)?.folder] ??= []).add(row);
   }
 
-  // By number, the greater first in the archive; one number two folders
-  // carry, by folder.
-  int byNumber(_Placed a, _Placed b) {
-    final byNumber = inArchive
-        ? b.number.compareTo(a.number)
-        : a.number.compareTo(b.number);
-    return byNumber != 0 ? byNumber : a.key.compareTo(b.key);
-  }
-
-  // The tasks of a section, or the loose ones, by number.
-  List<_Placed> members(
-    Iterable<TrackerItem> items,
-    List<TrackerArchiveRow> rows,
-    TrackerRowEntry Function(TrackerItem item) entry, {
-    bool inEpic = true,
-  }) => [
-    for (final item in items)
-      (number: item.number, key: item.folder, rows: [entry(item)]),
-    for (final row in rows)
+  // The tasks in no epic, by number.
+  final loose = <_Placed>[
+    for (final item in tasks[null] ?? const <TrackerItem>[])
+      (
+        number: item.number,
+        key: item.folder,
+        rows: [TrackerLooseTaskEntry(item)],
+      ),
+    for (final row in archived[null] ?? const <TrackerArchiveRow>[])
       (
         number: row.number,
         key: row.path,
-        rows: [TrackerArchivedTaskEntry(row, inEpic: inEpic)],
+        rows: [TrackerArchivedTaskEntry(row)],
       ),
-  ]..sort(byNumber);
-
-  // A live epic's rows under its heading: all by number in the archive,
-  // those of [here] alone while it is folded; elsewhere by group.
-  List<TrackerRowEntry> inside(
-    TrackerItem epic,
-    List<TrackerItem> items,
-    List<TrackerArchiveRow> rows,
-  ) {
-    if (!inArchive) {
-      return trackerEpicInside(
-        epic: epic,
-        items: items,
-        archived: rows,
-        folds: folds,
-        here: here,
-      );
-    }
-    final folded = folds.epics.contains(epic.number);
-    return [
-      for (final placed in members(
-        items,
-        rows,
-        (item) => TrackerEpicTaskEntry(item, epic),
-      ))
-        if (!folded || here.contains(placed.number)) ...placed.rows,
-    ];
-  }
-
+  ];
   final narrows = filter.narrows;
   final places = <_Placed>[
-    ...members(
-      tasks[null] ?? const [],
-      archived[null] ?? const [],
-      TrackerLooseTaskEntry.new,
-      inEpic: false,
-    ),
+    ...loose,
     for (final epic in epics)
       if (trackerEpicShelf(epic) == shelf)
         if ((
@@ -301,29 +267,223 @@ List<TrackerRowEntry> trackerRowEntries({
             key: epic.folder,
             rows: [
               TrackerEpicEntry(epic, folded: folds.epics.contains(epic.number)),
-              ...inside(epic, items, rows),
+              ...trackerEpicInside(
+                epic: epic,
+                items: items,
+                archived: rows,
+                folds: folds,
+                here: here,
+              ),
             ],
           ),
-    for (final epic in archivedEpics)
-      if (members(const [], ofArchivedEpic[epic.number] ?? const [], (item) {
-            throw StateError('an archived epic has no live task');
-          })
-          case final rows when rows.isNotEmpty || !narrows)
-        (
-          number: epic.number,
-          key: epic.path,
-          rows: [
-            TrackerArchivedEpicEntry(epic),
-            for (final row in rows) ...row.rows,
-          ],
-        ),
-  ]..sort(byNumber);
+  ]..sort(_byNumber);
   return [for (final place in places) ...place.rows];
 }
 
 /// A task in no epic or an epic's section in its place: its number, the
 /// folder that tells two of one number apart, and its rows.
 typedef _Placed = ({int number, String key, List<TrackerRowEntry> rows});
+
+/// A row of the Archive, or an epic's section there, with what its place
+/// is by: its number, the folder that tells two of one number apart, the
+/// moment it closed and its place among the closes of that moment
+/// ([TrackerItem.closeOrder]).
+typedef _Dated = ({
+  int number,
+  String key,
+  DateTime? closed,
+  int? closeOrder,
+  List<TrackerRowEntry> rows,
+});
+
+/// The greater number first; one number two folders carry, by folder.
+int _byNumberDown(_Dated a, _Dated b) {
+  final byNumber = b.number.compareTo(a.number);
+  return byNumber != 0 ? byNumber : a.key.compareTo(b.key);
+}
+
+/// The later closed first (task 136); of one moment, the later close first
+/// where both know their place among its closes, else the greater number
+/// first; those that never said when they closed last, the greater number
+/// first.
+int _byClosedDown(_Dated a, _Dated b) {
+  final (x, y) = (a.closed, b.closed);
+  if (x != null && y != null) {
+    if (!x.isAtSameMomentAs(y)) return y.compareTo(x);
+    if ((a.closeOrder, b.closeOrder) case (final p?, final q?) when p != q) {
+      return q.compareTo(p);
+    }
+  } else if (x != null) {
+    return -1;
+  } else if (y != null) {
+    return 1;
+  }
+  return _byNumberDown(a, b);
+}
+
+/// The rows of the Archive block (tasks 125, 168 and 136): the closed tasks
+/// it holds ([TrackerPlacing]) and [filter] shows, live or archived, the
+/// closed epics, live or archived, and the closed tasks of a live epic not
+/// closed, which stand here apart from it ([TrackerPlacing.apartInArchive])
+/// as tasks in no epic. A task the list still has stands as the list has
+/// it.
+///
+/// By [TrackerArchiveOrder.closed], each task in no epic and each closed
+/// epic's section stands by the moment it closed, the latest first, a
+/// section's tasks under its heading so too ([_byClosedDown]); a folded
+/// live epic keeps the tasks of [here] alone. By [TrackerArchiveOrder.number]
+/// there are no sections: «по номеру: эпик отдельно, его задачи отдельно,
+/// ровно по своим номерам» (the owner, 2026-12-14 01:50), each epic's
+/// heading, which does not fold, and each task at its own number, the
+/// greater first. An epic stands with no task shown, unless [filter]
+/// narrows.
+List<TrackerRowEntry> _archiveEntries({
+  required TrackerList list,
+  required List<TrackerArchiveRow> archive,
+  required TrackerFilter filter,
+  required TrackerEpicFolds folds,
+  required Set<int> here,
+  required TrackerArchiveOrder order,
+}) {
+  const shelf = TrackerShelf.archive;
+  final byTime = order == TrackerArchiveOrder.closed;
+  final placing = TrackerPlacing.of(list);
+  final liveEpics = <int>{};
+  final closedEpics = <TrackerItem>[];
+  final liveTasks = <int>{};
+  for (final item in list.items) {
+    if (item.isRelease) continue;
+    if (item.isEpic) {
+      liveEpics.add(item.number);
+      if (trackerEpicShelf(item) == shelf) closedEpics.add(item);
+    } else {
+      liveTasks.add(item.number);
+    }
+  }
+  final archivedEpics = [
+    for (final row in archive)
+      if (row.isEpic && !row.isRelease && !liveEpics.contains(row.number)) row,
+  ];
+  final ofArchivedEpics = {for (final row in archivedEpics) row.number};
+
+  _Dated dated(
+    int number,
+    String key,
+    String? closed,
+    int? closeOrder,
+    TrackerRowEntry entry,
+  ) => (
+    number: number,
+    key: key,
+    closed: trackerArchiveMoment(closed),
+    closeOrder: closeOrder,
+    rows: [entry],
+  );
+
+  // The tasks shown: those in no section, and those of a closed epic's
+  // section by the live epic's folder or the archived epic's number.
+  final loose = <_Dated>[];
+  final ofLive = <String, List<_Dated>>{};
+  final ofArchived = <int, List<_Dated>>{};
+  for (final item in list.items) {
+    if (item.isEpic || item.isRelease) continue;
+    if (!placing.holds(shelf, item) || !filter.shows(item)) continue;
+    final epic = switch (placing.epicOf(item)) {
+      final epic? when trackerEpicShelf(epic) == shelf => epic,
+      _ => null,
+    };
+    final place = dated(
+      item.number,
+      item.folder,
+      item.closed,
+      item.closeOrder,
+      epic != null && byTime
+          ? TrackerEpicTaskEntry(item, epic)
+          : TrackerLooseTaskEntry(item),
+    );
+    if (epic != null) {
+      (ofLive[epic.folder] ??= []).add(place);
+    } else {
+      loose.add(place);
+    }
+  }
+  for (final row in archive) {
+    if (row.isEpic || row.isRelease || liveTasks.contains(row.number)) {
+      continue;
+    }
+    if (!placing.holdsArchived(shelf, row) || !filter.showsArchived(row)) {
+      continue;
+    }
+    final live = placing.epicOfArchived(row);
+    final epic = live != null && trackerEpicShelf(live) == shelf ? live : null;
+    final ofLiveEpic = epic != null;
+    final ofArchivedEpic = live == null && ofArchivedEpics.contains(row.epic);
+    final place = dated(
+      row.number,
+      row.path,
+      row.closed,
+      row.closeOrder,
+      TrackerArchivedTaskEntry(
+        row,
+        inEpic: byTime && (ofLiveEpic || ofArchivedEpic),
+      ),
+    );
+    if (epic != null) {
+      (ofLive[epic.folder] ??= []).add(place);
+    } else if (ofArchivedEpic) {
+      (ofArchived[row.epic!] ??= []).add(place);
+    } else {
+      loose.add(place);
+    }
+  }
+
+  final narrows = filter.narrows;
+  final places = <_Dated>[...loose];
+  for (final epic in closedEpics) {
+    final members = ofLive[epic.folder] ?? const <_Dated>[];
+    if (members.isEmpty && narrows) continue;
+    final folded = byTime && folds.epics.contains(epic.number);
+    places.add(
+      dated(
+        epic.number,
+        epic.folder,
+        epic.closed,
+        epic.closeOrder,
+        TrackerEpicEntry(epic, folded: folded, alone: !byTime),
+      ),
+    );
+    if (byTime) {
+      places.last.rows.addAll([
+        for (final member in [...members]..sort(_byClosedDown))
+          if (!folded || here.contains(member.number)) ...member.rows,
+      ]);
+    } else {
+      places.addAll(members);
+    }
+  }
+  for (final epic in archivedEpics) {
+    final members = ofArchived[epic.number] ?? const <_Dated>[];
+    if (members.isEmpty && narrows) continue;
+    places.add(
+      dated(
+        epic.number,
+        epic.path,
+        epic.closed,
+        epic.closeOrder,
+        TrackerArchivedEpicEntry(epic, alone: !byTime),
+      ),
+    );
+    if (byTime) {
+      places.last.rows.addAll([
+        for (final member in [...members]..sort(_byClosedDown)) ...member.rows,
+      ]);
+    } else {
+      places.addAll(members);
+    }
+  }
+  places.sort(byTime ? _byClosedDown : _byNumberDown);
+  return [for (final place in places) ...place.rows];
+}
 
 /// Whether [item] waits for the owner (task 82): a task on review they have
 /// not accepted on its last stage while the session that heard it lives —

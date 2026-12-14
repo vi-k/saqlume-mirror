@@ -26,6 +26,8 @@ import '../console/console_metrics.dart';
 import '../console/console_palette.dart';
 import '../console/console_session.dart';
 import '../console/conversation_prompt.dart' show conversationPromptDrafts;
+import '../console/held_sends.dart' show heldSends;
+import '../console/other_copy.dart' show shellWord;
 import '../console/picker_card.dart' show PickerCard;
 import '../console/project_history.dart';
 import '../console/prompt_pictures.dart';
@@ -40,6 +42,7 @@ import '../core/model/snapshot.dart';
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launch_controller.dart';
+import '../launch/launch_login.dart';
 import '../launch/launching_row.dart';
 import '../launch/new_session_dialog.dart';
 import '../launch/new_session_flow.dart';
@@ -96,6 +99,7 @@ import 'tab_rail.dart';
 import 'tracker_held_tabs.dart';
 import 'window_controller.dart';
 import 'window_layout.dart';
+import 'window_periodic_sessions.dart';
 import 'window_tracker_sessions.dart';
 
 /// The app's one window: the agents and the blocks moved beside them on the
@@ -225,6 +229,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   late final TrackerBook _tracker = TrackerBook(
     widget.controller,
     drafts: widget.consoles.trackerDrafts,
+  );
+
+  /// What starts and ends a periodic run's session for the helper (task
+  /// 84), set on the controller while the window is up.
+  late final WindowPeriodicSessions _periodicSessions = WindowPeriodicSessions(
+    launches: widget.launches,
+    tracker: _tracker,
+    rows: _rows,
+    launch: launchUnasked,
   );
 
   /// The file tabs under a tracker folder the helper renamed, moved after it.
@@ -497,6 +510,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.controller.beforeLocalDataGoes(_letGoBeforeDataGoes);
     widget.controller.captures?.addListener(_tellConsentPlaque);
     widget.controller.privacyPrompts?.addListener(_tellConsentPlaque);
+    widget.controller.periodicCalls = _periodicSessions;
     _fromHost.setMethodCallHandler(_answerTheHost);
     // After the handler, so a change told meanwhile is heard: the answer is
     // as new as any word the host sent before it.
@@ -570,6 +584,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.controller.runs?.removeListener(_tellConsentPlaque);
     widget.controller.captures?.removeListener(_tellConsentPlaque);
     widget.controller.privacyPrompts?.removeListener(_tellConsentPlaque);
+    if (identical(widget.controller.periodicCalls, _periodicSessions)) {
+      widget.controller.periodicCalls = null;
+    }
     super.dispose();
   }
 
@@ -1485,6 +1502,40 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // out of sight.
     widget.controller.showLaunching();
     widget.consoles.launch(request);
+  }
+
+  /// [launch] started past the dialog and out of sight, the centre left as
+  /// it is: a periodic run's session the helper asked for (task 84), its
+  /// row in the panel the way back to it. Nothing is remembered of it: the
+  /// owner chose none of it. Claude Code's console launches unseen; codex
+  /// runs in a terminal whose shell starts unseen, as a thread woken for
+  /// its notes, and is named and told its prompt as at [_launchCodex].
+  void launchUnasked(NewSessionLaunch launch) {
+    if (launch.agent == AgentVendor.codex) {
+      final command = [
+        'codex',
+        if (launch.model case final model?) ...['-m', shellWord(model)],
+      ].join(' ');
+      widget.consoles.openUnseen(launch.folder, command)
+        ..launching = CodexLaunch(
+          name: launch.name,
+          at: clock.now(),
+          prompt: launch.prompt,
+        )
+        ..forCodex = true;
+      _watchCodex();
+      return;
+    }
+    widget.consoles.launch(
+      LaunchRequest(
+        folder: launch.folder,
+        storage: (launch.login ?? LaunchLogin.shared).storage,
+        name: launch.name,
+        prompt: launch.prompt,
+        model: launch.model,
+      ),
+      shown: false,
+    );
   }
 
   /// A press on the row [id] of a launch with no job yet: its console in the
@@ -2780,6 +2831,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   Future<Object?> _answerTheHost(MethodCall call) async {
+    // Cmd-Q, or the window going by a script: what the Conversation holds a
+    // few seconds is back where it was sent from, sent no more — the
+    // prompts in their fields or drafts, the picker's card live, the offer
+    // in its block. First, before the question of quitting: none goes while
+    // it stands, and a quit called off finds them waiting for the next Enter
+    // (the design of task 258).
+    if (call.method == 'quitQuestion' || call.method == 'beforeQuit') {
+      heldSends.returnAll();
+    }
     // Cmd-Q, with nothing to say: the host waits for the answer, at most
     // three seconds, before the app goes. The world is otherwise written
     // every thirty seconds; one that cannot be written now is lost, and the

@@ -230,6 +230,196 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  group('a periodic task (task 84)', () {
+    /// The tab of a new task with «Periodic» chosen and [title] typed.
+    Future<({TrackerBook book, String path, List<int> made})> periodicTab(
+      WidgetTester tester, {
+      String title = 'Mail',
+    }) async {
+      final book = await bookOf(tester);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      helper.reply('tracker_change', _list(revision: 2)..['made'] = 15);
+      final made = <int>[];
+      await tester.pumpWidget(app(book, path, made: made));
+      await tester.pumpAndSettle();
+      await tester.enterText(_key('tracker-new-title'), title);
+      await tester.tap(_key('tracker-new-kind-periodic'));
+      await tester.pumpAndSettle();
+      return (book: book, path: path, made: made);
+    }
+
+    testWidgets('one run by a command is made with its settings', (
+      tester,
+    ) async {
+      final (:book, :path, :made) = await periodicTab(tester);
+      expect(_key('tracker-new-periodic-sign'), findsOneWidget);
+      // A periodic task has no kind, epic, release, tags or status.
+      expect(_key('tracker-new-type-line'), findsNothing);
+      expect(_key('tracker-new-status'), findsNothing);
+      expect(_key('tracker-new-tag-line'), findsNothing);
+
+      await tester.enterText(_key('periodic-settings-rule'), 'every 30m');
+      await tester.enterText(_key('periodic-settings-command'), 'tool/mail.sh');
+      await tester.enterText(_key('periodic-settings-limit'), '10');
+      await tester.enterText(_key('tracker-new-body'), 'Check the mail.');
+      await tester.pump();
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+
+      expect(lastChange(), {
+        'kind': 'add_periodic',
+        'title': 'Mail',
+        'body': 'Check the mail.',
+        'settings': {
+          'rule': 'every 30m',
+          'runner': 'command',
+          'command': 'tool/mail.sh',
+          'limit': 600,
+        },
+      });
+      expect(changes(), 1, reason: 'no release to move it into');
+      expect(made, [15]);
+      expect(book.newDraft(path), isNull);
+    });
+
+    testWidgets('one run by codex says its model and no login; a '
+        'time of day goes with no zone, the helper\'s Mac zone', (
+      tester,
+    ) async {
+      await periodicTab(tester);
+      await tester.enterText(_key('periodic-settings-rule'), 'at 09:00 daily');
+      await tester.tap(_key('periodic-settings-runner-agent'));
+      await tester.pumpAndSettle();
+      expect(_key('periodic-settings-command'), findsNothing);
+      await tester.enterText(_key('periodic-settings-login'), '~/.claude-w');
+      await tester.tap(_key('periodic-settings-agent-codex'));
+      await tester.pumpAndSettle();
+      // Codex has no logins of the window's.
+      expect(_key('periodic-settings-login'), findsNothing);
+      await tester.enterText(_key('periodic-settings-model'), 'gpt-6-luna');
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+
+      expect(lastChange()['settings'], {
+        'rule': 'at 09:00 daily',
+        'runner': 'agent',
+        'agent': 'codex',
+        'model': 'gpt-6-luna',
+      });
+    });
+
+    testWidgets('one run by a command, then an agent, has both', (
+      tester,
+    ) async {
+      await periodicTab(tester);
+      await tester.tap(_key('periodic-settings-runner-command_then_agent'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
+      await tester.enterText(_key('periodic-settings-login'), '~/.claude-w');
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+
+      expect(lastChange()['settings'], {
+        'runner': 'command_then_agent',
+        'command': 'tool/x.sh',
+        'agent': 'claude',
+        'login': '~/.claude-w',
+      });
+    });
+
+    testWidgets('a rule too often is refused in the owner\'s words, and '
+        'the draft keeps the settings', (tester) async {
+      final (:book, :path, :made) = await periodicTab(tester);
+      helper.refuse(
+        'tracker_change',
+        code: 'periodic_rule_too_often',
+        message:
+            'The periodic task does not take that (periodic_rule_too_often).',
+      );
+      await tester.enterText(_key('periodic-settings-rule'), 'every 1m');
+      await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+
+      expect(made, isEmpty);
+      expect(
+        tester.widget<Text>(_key('tracker-new-problem')).data,
+        words.trackerPeriodicRefused('periodic_rule_too_often'),
+      );
+      expect(book.newDraft(path)?.periodic?.rule, 'every 1m');
+      expect(book.newDraft(path)?.periodic?.command, 'tool/x.sh');
+    });
+
+    testWidgets('a limit out of range is said, and nothing goes', (
+      tester,
+    ) async {
+      await periodicTab(tester);
+      await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
+      await tester.enterText(_key('periodic-settings-limit'), '2000');
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+      expect(changes(), 0);
+      expect(
+        tester.widget<Text>(_key('tracker-new-problem')).data,
+        words.trackerPeriodicLimitBad,
+      );
+    });
+
+    testWidgets('a release chosen for a task does not go with a periodic '
+        'one', (tester) async {
+      final list = _list(
+        items: [
+          _row(20, 'release', isRelease: true, next: true),
+          _row(21, '0.7', isRelease: true),
+        ],
+        workflow: _workflow(),
+      );
+      final book = await bookOf(tester, list: list);
+      final path = trackerNewTabPath(_project, book.newDraftId());
+      helper.reply('tracker_change', {...list, 'revision': 2, 'made': 22});
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      await tester.enterText(_key('tracker-new-title'), 'Mail');
+      await pick(tester, 'tracker-new-release', 'tracker-new-release-to-21');
+      await tester.tap(_key('tracker-new-kind-periodic'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+      expect(changeList().map((change) => change['kind']), ['add_periodic']);
+    });
+
+    testWidgets('its settings survive switching tabs, and Task again lets '
+        'them go', (tester) async {
+      final (:book, :path, made: _) = await periodicTab(tester);
+      await tester.enterText(_key('periodic-settings-rule'), 'every 2h');
+      await tester.tap(_key('periodic-settings-runner-agent'));
+      await tester.pumpAndSettle();
+      expect(book.hasNewDraftText(path), isTrue);
+
+      await tester.pumpWidget(
+        app(book, path, instead: const SizedBox.shrink()),
+      );
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      expect(_key('tracker-new-periodic-sign'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(_key('periodic-settings-rule'))
+            .controller
+            ?.text,
+        'every 2h',
+      );
+      expect(_key('periodic-settings-agent'), findsOneWidget);
+
+      await tester.tap(_key('tracker-new-kind-task'));
+      await tester.pumpAndSettle();
+      expect(_key('periodic-settings-rule'), findsNothing);
+      expect(_key('tracker-new-type-line'), findsOneWidget);
+      expect(book.newDraft(path)?.periodic, isNull);
+    });
+  });
+
   testWidgets('creates with title and body and becomes the task\'s tab', (
     tester,
   ) async {
@@ -462,6 +652,7 @@ void main() {
       epic: 8,
       release: null,
       foundIn: null,
+      periodic: null,
     ));
     expect(create(tester).onPressed, isNotNull, reason: 'it may go again');
     expect(find.text('Pay by card'), findsOneWidget);
@@ -646,15 +837,17 @@ void main() {
       at('tracker-new-tag-line').top,
       closeTo(at('tracker-new-folder').top, 0.01),
     );
-    // Its kind on a line of its own under the folder's, its epic on the
-    // next, as a task's tab has them (task 160): «тип отдельной строкой
-    // над эпиком»; the heading ends there.
+    // «Task | Periodic» under the folder's (task 84); its kind on a line
+    // of its own under it, its epic on the next, as a task's tab has them
+    // (task 160): «тип отдельной строкой над эпиком»; the heading ends
+    // there.
+    expect(at('tracker-new-kind').top, closeTo(heading.top + 2 * line, 0.01));
     expect(
       at('tracker-new-type-line').top,
-      closeTo(heading.top + 2 * line, 0.01),
+      closeTo(heading.top + 3 * line, 0.01),
     );
-    expect(at('tracker-new-epic').top, closeTo(heading.top + 3 * line, 0.01));
-    expect(heading.bottom, closeTo(heading.top + 4 * line, 0.01));
+    expect(at('tracker-new-epic').top, closeTo(heading.top + 4 * line, 0.01));
+    expect(heading.bottom, closeTo(heading.top + 5 * line, 0.01));
     final rule = at('tracker-new-rule');
     expect(rule.top, closeTo(heading.bottom, 0.01));
     final body = at('tracker-new-body');
@@ -937,6 +1130,7 @@ void main() {
       epic: null,
       release: null,
       foundIn: null,
+      periodic: null,
     ));
 
     await tester.tap(_key('close'));
@@ -1163,6 +1357,7 @@ void main() {
       epic: null,
       release: null,
       foundIn: null,
+      periodic: null,
     ));
     expect(book.newDraftsWithText, [a, b]);
 
@@ -1469,7 +1664,10 @@ void main() {
       final type = tester.getRect(_key('tracker-new-type'));
       final folder = tester.getRect(_key('tracker-new-folder'));
       final epic = tester.getRect(_key('tracker-new-epic'));
-      expect(type.top, closeTo(folder.bottom, 0.01));
+      // «Task | Periodic» between them (task 84).
+      final kind = tester.getRect(_key('tracker-new-kind'));
+      expect(kind.top, closeTo(folder.bottom, 0.01));
+      expect(type.top, closeTo(kind.bottom, 0.01));
       expect(type.bottom, closeTo(epic.top, 0.01));
       expect(type.left, closeTo(epic.left, 0.01));
       expect(type.left, closeTo(folder.left, 0.01));

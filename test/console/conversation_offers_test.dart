@@ -9,6 +9,7 @@ import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/conversation_offers.dart';
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
+import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/console/session_words.dart' show recommendedSign;
@@ -267,6 +268,7 @@ void main() {
     Locale locale = const Locale('ru'),
     bool known = true,
     Object? session,
+    String? heldFor,
   }) async {
     offers = _Offers(list, session: session)..known = known;
     place = start;
@@ -288,6 +290,7 @@ void main() {
                       constraints: BoxConstraints(maxHeight: room),
                       child: ConversationOffers(
                         offers: offers,
+                        heldFor: heldFor,
                         links: _links,
                         place: place,
                         folded: folded,
@@ -575,6 +578,148 @@ void main() {
       expect(offers.decided, [
         ((project: _project, item: 5, offer: 1), TrackerOfferDecision.fix),
       ]);
+    });
+  });
+
+  // «окно держит ... ответ на предложения около 3 секунд, esc в это время
+  // возвращает назад: ... предложение возвращает назад» (the owner's task
+  // 258).
+  group('held a few seconds', () {
+    final held = _key('conversation-offer-held');
+    bool enabled(WidgetTester tester, TrackerOfferDecision decision) => tester
+        .widget<TrackerActionWord>(_key('conversation-offer-${decision.name}'))
+        .enabled;
+    bool lit(WidgetTester tester, TrackerOfferDecision decision) => tester
+        .widget<TrackerActionWord>(_key('conversation-offer-${decision.name}'))
+        .lit;
+    tearDown(heldSends.forget);
+
+    testWidgets('a press decides at its time, the presses quiet with Esc to '
+        'take it back where a refusal stands', (tester) async {
+      await show(
+        tester,
+        _three,
+        start: const OffersPlace(open: true),
+        heldFor: 'row',
+      );
+      await tester.tap(_key('conversation-offer-drop'));
+      await tester.pump();
+      expect(offers.decided, isEmpty);
+      expect(enabled(tester, TrackerOfferDecision.fix), isFalse);
+      expect(
+        tester.widget<Text>(find.text('Esc — вернуть')).style!.color,
+        isNot(consoleTheme(Brightness.light).red),
+      );
+      expect(
+        tester.getRect(find.text('Esc — вернуть')).top,
+        tester.getRect(_key('conversation-offer-presses')).bottom,
+      );
+      await tester.tap(_key('conversation-offer-fix'));
+      await tester.pump(heldSendDelay);
+      expect(offers.decided, [(_three[0].key, TrackerOfferDecision.drop)]);
+      expect(held, findsNothing);
+      await tester.pump();
+      expect(enabled(tester, TrackerOfferDecision.fix), isTrue);
+    });
+
+    testWidgets('a refusal at its time stays in red', (tester) async {
+      await show(
+        tester,
+        _three,
+        start: const OffersPlace(open: true),
+        heldFor: 'row',
+      );
+      offers.going = Completer<String?>()..complete('Already decided.');
+      await tester.tap(_key('conversation-offer-task'));
+      await tester.pump(heldSendDelay);
+      await tester.pump();
+      final refusal = tester.widget<Text>(find.text('Already decided.'));
+      expect(refusal.style!.color, consoleTheme(Brightness.light).red);
+    });
+
+    testWidgets('Escape in the block folds it, the decision held still; '
+        'taken back, the block opens on its tab, the keys in it, the press '
+        'lit that went', (tester) async {
+      await show(
+        tester,
+        _three,
+        start: const OffersPlace(open: true),
+        heldFor: 'row',
+      );
+      await tester.tap(find.text('Offer 209/1'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(lit(tester, TrackerOfferDecision.fix), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(keysBack, 1);
+      expect(place.open, isFalse);
+      expect(heldSends.holds('row'), isTrue);
+
+      await tester.tap(_key('prompt'));
+      await tester.pump();
+      expect(heldSends.undoLast('row'), isTrue);
+      await tester.pump();
+      await tester.pump();
+      expect(place, OffersPlace(open: true, shown: _three[1].key));
+      expect(find.text('Offer 213/2'), findsOneWidget);
+      expect(enabled(tester, TrackerOfferDecision.fix), isTrue);
+      expect(lit(tester, TrackerOfferDecision.fix), isTrue);
+      await tester.pump(const Duration(seconds: 10));
+      expect(offers.decided, isEmpty);
+      // The keys in the block: Enter presses it again.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(heldSendDelay);
+      expect(offers.decided, [(_three[1].key, TrackerOfferDecision.fix)]);
+    });
+
+    testWidgets('a block built again while it is held stands quiet, Esc to '
+        'take it back under the tab', (tester) async {
+      await show(
+        tester,
+        _three,
+        start: const OffersPlace(open: true),
+        heldFor: 'row',
+      );
+      await tester.tap(_key('conversation-offer-drop'));
+      await tester.pump();
+      final pressed = offers;
+      await tester.pumpWidget(const SizedBox());
+      await show(
+        tester,
+        _three,
+        start: const OffersPlace(open: true),
+        heldFor: 'row',
+      );
+      expect(held, findsOneWidget);
+      expect(enabled(tester, TrackerOfferDecision.fix), isFalse);
+      await tester.pump(heldSendDelay);
+      // The window's offers are one book under every block built.
+      expect(pressed.decided, [(_three[0].key, TrackerOfferDecision.drop)]);
+      await tester.pump();
+      expect(held, findsNothing);
+      expect(enabled(tester, TrackerOfferDecision.fix), isTrue);
+    });
+
+    testWidgets('an answer is held as a decision is', (tester) async {
+      await show(
+        tester,
+        [_asked(267, 2)],
+        start: const OffersPlace(open: true),
+        heldFor: 'row',
+      );
+      await tester.tap(_key('tracker-question-2-2'));
+      await tester.pump();
+      expect(offers.answered, isEmpty);
+      expect(held, findsOneWidget);
+      await tester.pump(heldSendDelay);
+      expect(offers.answered, hasLength(1));
     });
   });
 

@@ -198,8 +198,13 @@ struct StableHookManager: @unchecked Sendable {
     /// the path and never the file, and a server that is running keeps the
     /// file it started from when a new one is renamed over it. A build that
     /// ships none — the helper alone, as the cases build it — publishes none.
+    ///
+    /// `saqlume-run-periodic` goes with it (task 84): a link to it, by name,
+    /// in the same folder.
     func publishMCP() throws -> Bool {
-        try publishCompanion(at: mcpURL)
+        let published = try publishCompanion(at: mcpURL)
+        let linked = try linkRunCommand()
+        return published || linked
     }
 
     /// Where scripts find `saqlume-run`, the load desk's wrapper (task 148):
@@ -231,6 +236,29 @@ struct StableHookManager: @unchecked Sendable {
         let stagedURL = try stage(shipped, as: publishedURL, sourceIdentity: sourceIdentity)
         defer { _ = unlink(stagedURL.path) }
         guard Darwin.rename(stagedURL.path, publishedURL.path) == 0 else { throw StableHookError.copyFailed }
+        return true
+    }
+
+    /// `saqlume-run-periodic`, for scripts and git hooks: the MCP server's
+    /// binary started by that name.
+    var runCommandURL: URL {
+        bridgeURL.deletingLastPathComponent().appendingPathComponent(PeriodicRunCommand.name)
+    }
+
+    /// Puts the link `runCommandURL` → `saqlume-mcp` where the server stands,
+    /// relative, so the server's next copy is the command's too; whatever
+    /// else stands at that name gives way. True when it was made.
+    private func linkRunCommand() throws -> Bool {
+        guard try optionalIdentity(at: mcpURL) != nil else { return false }
+        let target = mcpURL.lastPathComponent
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: runCommandURL.path)) == target {
+            return false
+        }
+        let staged = runCommandURL.deletingLastPathComponent()
+            .appendingPathComponent(".\(runCommandURL.lastPathComponent).stage-\(UUID().uuidString)")
+        guard symlink(target, staged.path) == 0 else { throw StableHookError.copyFailed }
+        defer { _ = unlink(staged.path) }
+        guard Darwin.rename(staged.path, runCommandURL.path) == 0 else { throw StableHookError.copyFailed }
         return true
     }
 

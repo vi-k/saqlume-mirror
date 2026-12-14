@@ -1,0 +1,309 @@
+import Foundation
+
+/// A periodic task's settings, as the owner sets them in the window (task
+/// 84): only the owner writes them, and the helper keeps a print of the
+/// runner and the command they saved.
+struct PeriodicSettings: Equatable, Sendable {
+    var rule: String
+    var zone: String?
+    var runner: PeriodicRunner
+    var command: String?
+    var agent: String?
+    var login: String?
+    var model: String?
+    var limit: Int = PeriodicFormat.defaultLimit
+
+    init(
+        rule: String, zone: String? = nil, runner: PeriodicRunner, command: String? = nil,
+        agent: String? = nil, login: String? = nil, model: String? = nil,
+        limit: Int = PeriodicFormat.defaultLimit
+    ) {
+        self.rule = rule
+        // A time of day with no zone said is the Mac's: the window has no
+        // name for its zone, the system has.
+        let trimmed = rule.trimmingCharacters(in: .whitespaces)
+        self.zone = zone ?? (trimmed.hasPrefix("at ") ? TimeZone.current.identifier : nil)
+        self.runner = runner
+        self.command = command
+        self.agent = agent
+        self.login = login
+        self.model = model
+        self.limit = limit
+    }
+
+    /// The agents a run may be: Claude Code and Codex.
+    static let agents: Set<String> = ["claude", "codex"]
+
+    /// What is wrong with these settings, nil when nothing is.
+    var refusal: String? {
+        if case let .failure(error) = PeriodicRule.parse(rule, zone: zone) { return error.rawValue }
+        if !PeriodicFormat.limitRange.contains(limit) { return "periodic_limit_out_of_range" }
+        if runner != .agent, (command ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+            return "periodic_no_command"
+        }
+        if runner != .command, !Self.agents.contains(agent ?? "") { return "periodic_no_agent" }
+        for value in [command, login, model] {
+            if let value, value.contains(where: \.isNewline) { return "periodic_bad_value" }
+        }
+        return nil
+    }
+
+    /// The print of what a run executes: the runner and the command.
+    var print: String { PeriodicSettings.print(runner: runner, command: command) }
+
+    static func print(runner: PeriodicRunner, command: String?) -> String {
+        runner.rawValue + "\n" + (command ?? "")
+    }
+}
+
+/// A change of a periodic task (task 84, «Кто что пишет»): the owner's
+/// from the window, the helper's from its schedule. Each is one commit.
+enum PeriodicChange: Equatable, Sendable {
+    // The owner's.
+    case settings(PeriodicSettings)
+    /// The next run once, and why.
+    case nextOnce(Date, reason: String?)
+    case pause
+    /// Goes on from a pause or a stop, its next run [next].
+    case resume(next: Date?)
+    /// `done` or `dropped`: a run going on is stopped by the helper and
+    /// ends `closed by owner`; the task goes into the archive after it.
+    case close(PeriodicStatus)
+
+    // The helper's.
+    case arm(Date)
+    /// A run begins, or enters another phase of its own.
+    case begin(PeriodicBegin, process: ProcessIdentity?)
+    /// A command of `command_then_agent` found something.
+    case handOver(PeriodicBegin, PeriodicCommandReport)
+    /// The session [holder] took run [run] (`take_task` in `launching`).
+    case took(run: String, holder: String, process: ProcessIdentity?)
+    /// Run [run] ended: its line, the header, the memory and a feed entry.
+    /// [begun] is a run that fails as it begins (`command changed`): its
+    /// counter and missed line come in the same commit, and no `run` is
+    /// looked for.
+    case finish(run: String, PeriodicFinish, state: Data?, note: String?, begun: PeriodicBegin? = nil)
+    /// The window showed the banners of these lines, and of every line up
+    /// to [through] (`<number>-<count>`): one banner says them all.
+    case announced([String], through: String? = nil)
+}
+
+extension PeriodicChange {
+    /// What the change did, for the tracker's commit.
+    var summary: String {
+        switch self {
+        case .settings: "periodic settings saved"
+        case let .nextOnce(next, _): "next run once at \(PeriodicFormat.stamp(next, zone: .current))"
+        case .pause: "paused"
+        case .resume: "resumed"
+        case let .close(status): "is \(status.rawValue)"
+        case .arm: "next run set"
+        case let .begin(begin, _): "run \(begin.run.id) \(begin.run.phase.rawValue)"
+        case let .handOver(begin, _): "run \(begin.run.id) handed to a session"
+        case let .took(run, _, _): "run \(run) taken"
+        case let .finish(run, finish, _, _, _): "run \(run) \(finish.line.outcome.rawValue)"
+        case .announced: "runs announced"
+        }
+    }
+}
+
+extension TrackerDesk {
+    /// A periodic task's file and header, refused for any other item.
+    private func periodicDocument(_ number: Int) throws -> (item: TrackerItem, file: String, text: String, doc: TrackerDocument) {
+        let item = try item(number)
+        guard item.isPeriodic else { throw TrackerRefusal.notPeriodic(number) }
+        let file = fileOf(item)
+        let text = try read(file)
+        let doc = TrackerFormat.parse(text)
+        guard !doc.headerBroken else { throw TrackerRefusal.headerBroken(number) }
+        return (item, file, text, doc)
+    }
+
+    /// The owner's new periodic task, after [after] among the items outside
+    /// epics or last; its history begins empty. No stage mark: it goes by
+    /// no stages.
+    func addPeriodic(title: String, body: String?, settings: PeriodicSettings, after: Int?, slug: String?) throws {
+        if let refusal = settings.refusal { throw TrackerRefusal.badPeriodic(refusal) }
+        let number = try freshNumber()
+        let place = try placement(in: siblings(epic: nil), after: after, atEnd: true)
+        try renumber(place.renumber)
+        var fields: [(String, String?)] = [("status", PeriodicStatus.open.rawValue)]
+        // A new file names only what its runner uses.
+        fields += Self.settingFields(settings).filter { $0.1 != nil }
+        fields.append(("runs", "0"))
+        let folder = try makeItem(
+            number: number, title: title, body: body, parent: "", order: place.order, kind: .periodic,
+            slug: slug, fields: fields)
+        try commit("", file: folder + "/" + PeriodicFormat.runsFile, folder: folder)
+    }
+
+    private static func settingFields(_ settings: PeriodicSettings) -> [(String, String?)] {
+        let rule = (try? PeriodicRule.parse(settings.rule, zone: settings.zone).get())
+        return [
+            ("rule", rule?.text ?? settings.rule), ("zone", rule?.zone),
+            ("runner", settings.runner.rawValue),
+            ("command", settings.runner == .agent ? nil : settings.command),
+            ("agent", settings.runner == .command ? nil : settings.agent),
+            ("login", settings.runner == .command ? nil : settings.login),
+            ("model", settings.runner == .command ? nil : settings.model),
+            ("limit", PeriodicFormat.limitText(settings.limit)),
+        ]
+    }
+
+    /// Makes [change] of periodic task [number]; false when nothing was to
+    /// be written.
+    func performPeriodic(_ number: Int, _ change: PeriodicChange) throws -> Bool {
+        var (item, file, text, doc) = try periodicDocument(number)
+        guard let status = doc.periodicStatus else { throw TrackerRefusal.headerBroken(number) }
+        let zone = writingZone
+        var entries: [TrackerEntry] = []
+        var archive = false
+
+        switch change {
+        case let .settings(settings):
+            guard !status.isClosed else { throw TrackerRefusal.periodicClosed(number) }
+            if let refusal = settings.refusal { throw TrackerRefusal.badPeriodic(refusal) }
+            for (key, value) in Self.settingFields(settings) { doc.set(key, value) }
+            // A new rule counts the next run from now, unless the owner set
+            // one once.
+            if status == .open, doc.periodicRun == nil, doc.periodicNextReason == nil {
+                doc.set("next", nil)
+            }
+        case let .nextOnce(next, reason):
+            guard status == .open else { throw TrackerRefusal.periodicNotOpen(number) }
+            guard PeriodicRule.shiftAllowed(next, now: now) else { throw TrackerRefusal.badPeriodic("periodic_shift_out_of_range") }
+            let said = reason.map { PeriodicFormat.line($0, limit: PeriodicFormat.reasonLimit) }
+            doc.set("next", PeriodicFormat.stamp(next, zone: zone))
+            doc.set("next_reason", said?.isEmpty == false ? said : nil)
+            entries.append(entry(
+                author: "owner",
+                text: "Next run \(PeriodicFormat.stamp(next, zone: zone))" + (said.map { ": \($0)" } ?? ".")))
+        case .pause:
+            guard status == .open else { throw TrackerRefusal.periodicNotOpen(number) }
+            doc.set("status", PeriodicStatus.paused.rawValue)
+            doc.set("next", nil)
+            doc.set("next_reason", nil)
+        case let .resume(next):
+            guard status == .paused || status == .stopped else { throw TrackerRefusal.periodicNotOpen(number) }
+            doc.set("status", PeriodicStatus.open.rawValue)
+            // By the rule from now: the pause is no missed run.
+            let resumed = next ?? PeriodicTask(doc, number: number).flatMap { PeriodicBook.resume($0, now: now) }
+            doc.set("next", resumed.map { PeriodicFormat.stamp($0, zone: zone) })
+            doc.set("next_reason", nil)
+        case let .close(closed):
+            guard closed.isClosed else { throw TrackerRefusal.badPeriodic("periodic_bad_status") }
+            guard !status.isClosed else { return false }
+            doc.set("status", closed.rawValue)
+            doc.set("closed", TrackerDesk.stamp(now, zone: zone))
+            doc.set("next", nil)
+            doc.set("next_reason", nil)
+            archive = doc.periodicRun == nil
+        case let .arm(next):
+            guard status == .open, doc.periodicRun == nil, doc.periodicNext == nil else { return false }
+            doc.set("next", PeriodicFormat.stamp(next, zone: zone))
+        case let .begin(begin, process):
+            if let going = doc.periodicRun, going.id != begin.run.id {
+                throw TrackerRefusal.periodicRunning(number)
+            }
+            guard !status.isClosed else { throw TrackerRefusal.periodicClosed(number) }
+            doc.set("run", begin.run.written(zone: zone))
+            doc.set("runs", String(begin.runs))
+            doc.set("next_reason", nil)
+            if begin.run.phase == .command { doc.set("run_process", process?.written) }
+            if let missed = begin.missed { try appendRun(missed, item: item) }
+        case let .handOver(begin, report):
+            guard let going = doc.periodicRun, going.id == begin.run.id, going.phase == .command else {
+                throw TrackerRefusal.periodicNotRunning(number)
+            }
+            doc.set("run", begin.run.written(zone: zone))
+            doc.set("run_process", nil)
+            doc.set("run_report", report.written)
+        case let .took(run, holder, process):
+            guard let going = doc.periodicRun, going.id == run, going.phase == .launching else {
+                throw TrackerRefusal.periodicNotRunning(number)
+            }
+            doc.set("run", going.entering(.agent, at: now).written(zone: zone))
+            doc.set("session", holder)
+            doc.set("session_process", process?.written)
+        case let .finish(run, finish, state, note, begun):
+            if let begun {
+                guard doc.periodicRun == nil else { throw TrackerRefusal.periodicRunning(number) }
+                doc.set("runs", String(begun.runs))
+                if let missed = begun.missed { try appendRun(missed, item: item) }
+            } else {
+                guard let going = doc.periodicRun, going.id == run else {
+                    throw TrackerRefusal.periodicNotRunning(number)
+                }
+            }
+            try appendRun(finish.line, item: item)
+            let closedMeanwhile = status.isClosed
+            if !closedMeanwhile { doc.set("status", finish.status.rawValue) }
+            doc.set("next", finish.next.map { PeriodicFormat.stamp($0, zone: zone) })
+            doc.set("next_reason", finish.nextReason)
+            for key in ["run", "run_process", "run_report", "session", "session_process"] { doc.set(key, nil) }
+            if let state, PeriodicFormat.isState(state) {
+                try commit(String(decoding: state, as: UTF8.self), file: item.folder + "/" + PeriodicFormat.stateFile, folder: item.folder)
+            }
+            if let note { entries.append(entry(author: "note", text: note)) }
+            archive = closedMeanwhile
+        case let .announced(ids, through):
+            let wanted = Set(ids)
+            let last = through.flatMap(PeriodicFormat.runCount)
+            let path = item.folder + "/" + PeriodicFormat.runsFile
+            let history = (try? read(path)) ?? ""
+            var changed = false
+            let lines = history.split(separator: "\n").map { raw -> String in
+                guard var line = PeriodicRunLine(written: String(raw)), !line.announced,
+                    wanted.contains(line.id)
+                        || last.map { last in PeriodicFormat.runCount(line.id).map { $0 <= last } ?? false } == true
+                else { return String(raw) }
+                line.announced = true
+                changed = true
+                return line.written
+            }
+            guard changed else { return false }
+            try commit(lines.joined(separator: "\n") + "\n", file: path, folder: item.folder)
+            return true
+        }
+
+        var out = TrackerFormat.replacingHeader(in: text, with: doc)
+        for one in entries { out = TrackerFormat.appending(one, to: out) }
+        guard out != text else { return false }
+        try commit(out, file: file, folder: item.folder)
+        if archive {
+            current = scanned()
+            item = try self.item(number)
+            lastArchived = try archiveClosed([item], workflow: nil)
+        }
+        return true
+    }
+
+    /// Writes [line] after the history of [item], the oldest lines gone past
+    /// the history's length.
+    private func appendRun(_ line: PeriodicRunLine, item: TrackerItem) throws {
+        let path = item.folder + "/" + PeriodicFormat.runsFile
+        let history = (try? read(path)) ?? ""
+        try commit(PeriodicFormat.appending(line, to: history), file: path, folder: item.folder)
+    }
+
+    /// The history of periodic task [number], oldest first.
+    func periodicRuns(_ number: Int) -> [PeriodicRunLine] {
+        guard let item = current.item(number), item.isPeriodic,
+            let history = try? read(item.folder + "/" + PeriodicFormat.runsFile)
+        else { return [] }
+        return PeriodicFormat.runs(in: history)
+    }
+
+    /// The memory of periodic task [number], nil for none.
+    func periodicState(_ number: Int) -> Data? {
+        guard let item = current.item(number), item.isPeriodic else { return nil }
+        return FileManager.default.contents(atPath: absolute(item.folder + "/" + PeriodicFormat.stateFile))
+    }
+
+    /// The header of periodic task [number] as its file has it now.
+    func periodicHeader(_ number: Int) -> TrackerDocument? {
+        guard let item = current.item(number), item.isPeriodic, let text = try? read(fileOf(item)) else { return nil }
+        let doc = TrackerFormat.parse(text)
+        return doc.headerBroken ? nil : doc
+    }
+}

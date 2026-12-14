@@ -358,42 +358,15 @@ enum TrackerHistory {
         // end until that child exits.
         for descriptor in output + errors { _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC) }
 
-        var actions: posix_spawn_file_actions_t?
-        guard posix_spawn_file_actions_init(&actions) == 0 else { return failed }
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        var attributes: posix_spawnattr_t?
-        guard posix_spawnattr_init(&attributes) == 0 else { return failed }
-        defer { posix_spawnattr_destroy(&attributes) }
-        var noSignals = sigset_t()
-        var allSignals = sigset_t()
-        sigemptyset(&noSignals)
-        sigfillset(&allSignals)
-        let flags =
-            POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP
-        let configured = [
-            posix_spawn_file_actions_addchdir_np(&actions, folder),
-            posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, input, O_RDONLY, 0),
-            posix_spawn_file_actions_adddup2(&actions, output[1], STDOUT_FILENO),
-            posix_spawn_file_actions_adddup2(&actions, errors[1], STDERR_FILENO),
-            posix_spawnattr_setflags(&attributes, Int16(flags)),
-            posix_spawnattr_setsigmask(&attributes, &noSignals),
-            posix_spawnattr_setsigdefault(&attributes, &allSignals),
-            posix_spawnattr_setpgroup(&attributes, 0),
-        ]
-        guard configured.allSatisfy({ $0 == 0 }) else { return failed }
-
-        var pid: pid_t = 0
-        let spawned = withCStrings([tool] + arguments) { argv in
-            withCStrings(environment.map { "\($0.key)=\($0.value)" }) { envp in
-                posix_spawn(&pid, tool, &actions, &attributes, argv, envp)
-            }
-        }
+        let pid = SpawnedProcess.spawn(
+            tool, arguments, folder: folder, environment: environment, input: input,
+            output: output[1], errors: errors[1])
         // Only the child writes now: its end is how the reading ends.
         close(output[1])
         close(errors[1])
         output[1] = -1
         errors[1] = -1
-        guard spawned == 0 else { return failed }
+        guard let pid else { return failed }
 
         // Both pipes at once: a git filling one while the other is read to
         // its end would wait forever.
@@ -420,28 +393,11 @@ enum TrackerHistory {
         close(errors[0])
         output[0] = -1
         errors[0] = -1
-        var status: Int32 = 0
-        while waitpid(pid, &status, 0) == -1 {
-            guard errno == EINTR else { return failed }
-        }
         // Killed by a signal is 128 and its number, as a shell says it:
         // never 0, nor the 1 that some runs read as an answer.
-        let signal = status & 0x7f
-        let code = signal == 0 ? (status >> 8) & 0xff : 128 + signal
+        guard let code = SpawnedProcess.wait(pid) else { return failed }
         let error = String(decoding: said[1], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return TrackerGitRun(status: code, output: said[0], error: error)
-    }
-
-    /// Calls `body` with `strings` as a C array ending in a null pointer;
-    /// -1 when one cannot be copied.
-    private static func withCStrings(
-        _ strings: [String], _ body: (UnsafePointer<UnsafeMutablePointer<CChar>?>) -> Int32
-    ) -> Int32 {
-        var copies = strings.map { strdup($0) }
-        defer { copies.forEach { free($0) } }
-        guard copies.allSatisfy({ $0 != nil }) else { return -1 }
-        copies.append(nil)
-        return copies.withUnsafeBufferPointer { body($0.baseAddress!) }
     }
 
     private static func text(_ run: TrackerGitRun) -> String {

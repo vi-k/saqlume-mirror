@@ -74,6 +74,7 @@ extension LiveHelperDaemon {
         // editor outside, and nothing watches it but this.
         await noticeTrackerWorkflowChange()
         await tickTrackerStageClocks()
+        await tickPeriodicTasks()
         await reviewWokenTrackerHolders()
         await sampleOnce()
         // Monitoring on or off: the first cycle starts the load desk's grace,
@@ -2303,7 +2304,8 @@ extension LiveHelperDaemon {
         let snapshot = snapshot.naming(
             live: Self.liveHolders(sessions: sessions, shape: shape, rows: snapshot.agents),
             sleeping: Self.sleepingHolders(snapshot.unloadedSessions),
-            owed: trackerOwed(snapshot.unloadedSessions)
+            owed: trackerOwed(snapshot.unloadedSessions),
+            periodic: trackerState.periodicSummary
         )
         .showing(loadDesk: loadDeskShown)
         .showing(codexRateLimits: codexRateLimitBook.entry)

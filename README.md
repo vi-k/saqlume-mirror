@@ -121,7 +121,7 @@ quit, and comes back with the tab. Where a project has no tracker, the To Do
 block offers **Start a tracker**, and where it has a to-do file, **Move to a
 tracker** makes the tracker from the file's open tasks, its sections becoming
 epics. A project with a `.tracker/` folder shows the tracker in blocks of their
-own instead of the file; a task opens on its page (**Five blocks**, below). A
+own instead of the file; a task opens on its page (**Six blocks**, below). A
 click on a task's status mark, or **Mark as done** in its ⋯, marks it done,
 asking first while a session works on it or it waits to be shown, and **Drop
 the task** closes it as not done. A closed task or epic goes into the tracker's
@@ -135,18 +135,21 @@ own history inside `.tracker/`, where a deleted or archived item stays. The
 folder is yours to keep out of a public git repository: the window offers to
 add it to `.gitignore`, and **Untrack** where the project's git has it. Agents
 read the tracker with the `describe_tracker` tool and write to it through
-saqlume with fifteen more: `post_task` answers in a task's conversation,
+saqlume with nineteen more: `post_task` answers in a task's conversation,
 `take_task` and `set_task` take a task up and say it is ready for you to look
 at, `set_stage` moves it from stage to stage, `offer_task` offers you a task
-for a finding beyond the task the agent holds, `ask_owner` asks you a question
+for a finding beyond the task the agent holds, `set_offer` makes such an offer
+a task for later when you ask for it in words, `ask_owner` asks you a question
 and `set_question` closes it on your words or takes it back, `add_task` adds a
 task (one put off for later, or one in another project, only on your words,
 which the agent quotes), `add_epic` adds an epic, `move_task` moves a task into
 an epic or out of one, `set_type` sets a task's kind, `set_request` corrects
 the request of a task or an epic, with a note in its conversation of who
 changed it, why and which words went and came, `put_file` puts a design, plan
-or report into a task's folder, and `take_release` and `set_release` lead a
-release (**Releases**, below). A task's tab reads like a session's
+or report into a task's folder, `post_review` hands in the findings of a round
+of review, `take_release` and `set_release` lead a release (**Releases**,
+below), and `finish_run` and `run_periodic` end a run of a periodic task and
+ask for one (**Periodic tasks**, below). A task's tab reads like a session's
 Conversation: its heading stays on top and draws the task as the header over a
 session's Conversation does, a plate of its block's colour with its kind's
 sign, its number and title, its stages as pills, and on the right the pill of
@@ -167,17 +170,18 @@ the tracker's own notes with ◇, read as Markdown with links to files, and the
 pointer over an entry shows reply, edit and delete in the blank line under it.
 A task's number, such as #12, begins its title in the panel, a second line of
 the title starting under it; here and in a session's Conversation it is a link
-to the task, the number alone, and ⌘-click opens it at its place. A task that another live session works on is not
-taken a second time, and `dropped` stays yours. So does `done`, except that a
-task on review you have approved, in its conversation or in its session's
-console, is closed by the session holding it or by the lead of its epic. What
-you wrote in a conversation that no session has answered yet, such as a comment
-made while a session was starting, reaches the session that takes the task. A
-session of saqlume's that holds a task and was unloaded still holds it: what you
-or another session write in its feed wakes it unseen, in the background, and
-its notes are typed in once its prompt is up; its ▶ opens it. While the window
-is closed nothing wakes it, and on opening the window wakes every such session
-at once. One woken is not woken again until it reads the task it was woken for.
+to the task, the number alone, and ⌘-click opens it at its place. A task that
+another live session works on is not taken a second time, and `dropped` stays
+yours. So does `done`, except that a task on review you have approved, in its
+conversation or in its session's console, is closed by the session holding it
+or by the lead of its epic. What you wrote in a conversation that no session
+has answered yet, such as a comment made while a session was starting, reaches
+the session that takes the task. A session of saqlume's that holds a task and
+was unloaded still holds it: what you or another session write in its feed
+wakes it unseen, in the background, and its notes are typed in once its prompt
+is up; its ▶ opens it. While the window is closed nothing wakes it, and on
+opening the window wakes every such session at once. One woken is not woken
+again until it reads the task it was woken for.
 
 **Kinds and deferred tasks.** Every task is a feature, a bug or tech debt, and
 the block shows its kind as a sign before its number: sky sparkles, a red
@@ -260,49 +264,48 @@ no lead to hear it the task stands in In Progress as **MAY GO ON** until a
 session takes it or you open its tab. **Lift the wait** in its card opens it
 sooner, and **Waits on…** there changes what it waits on.
 
-**Five blocks.** The To Do tab of a project with a tracker holds five blocks,
-in this order and each moved and folded as any other. **Releases** lists the
-open releases, the next one first, and the ring in its heading adds the closed
-ones under them; its + makes a new release. **In Progress** lists the tasks at
-work, waiting for you or returned, the tasks you may go on with after a
-wait, and the epics and releases waiting at a gate, those waiting for you
-first; its heading counts them and how many wait,
-and the person in it keeps only those waiting. **Backlog** lists the open and
-the waiting tasks, **Deferred** the deferred ones and **Archive** the closed ones, each
-with the epics among the tasks by number, a task of an epic under its epic.
-In the Backlog and In Progress an epic's section stands its tasks in groups,
-**Open** (open, waiting and under way), **Deferred** and **Closed** (done and
-dropped, archived too), each under a row with its count that folds it; open
-and deferred ones are shown at first, the closed ones folded, and the window
-remembers each fold in each block. The Archive has no groups. While a
-task's tab or page is shown, a fold over it, its group's or its epic's, keeps
-that task in sight in its frame; the fold stays as it was. A row under the
-title shows the stages as small cells, as **Compact** does, the current one's
-name after them, and **on its own** after that; a release shows its count of
-tasks after its cells. The session holding a task or leading an epic is named
-in its card, not on its row.
-The + of the Backlog makes an open task, the + of the Deferred a deferred one;
-the Archive has none. The funnel in each heading ticks which tasks it shows: by
-tag, each with its count, and by kind. The magnifier opens a line that finds a
-task by its number or the words of its title. While the filter hides tasks the
-heading says how many, and an × in the heading shows them all again. A tag
-pressed on a row, in a card or in a tab keeps only that tag's tasks. The tasks
-are not dragged: the **Epic** line in a task's card and tab moves it into
-another epic or out of any. A task you create scrolls into view; if the filter
-hides it, a line under the heading says so and **Show** brings the usual filter
-back. Every block wears the band and the ground of a section of the Agents
-panel in the same colour. An epic stands in its block as a section inside
-another there: in the block's colour a step on, its ground a step stronger, no
-line round it; its tasks are rows on that ground, one right under another, as
-sessions in a section. A release stands in the **Releases** block the same
-way. A line round anything in the tracker's blocks is the blue frame of where
-you are. The words of a row lean toward the
-colour of what it stands on, as a row's in a section of the Agents panel: its
-block's colour, its epic's, or, in a release's section, that of the
-**Releases** block. Nothing quiet on a coloured plate keeps the grey: the pills
-**OPEN**, **WAITS**, **DEFERRED** and **CANCELLED**, the cards and their
-buttons lean to the plate's colour too, here, in a task's tab and at the top of
-the Conversation.
+**Six blocks.** The To Do tab of a project with a tracker holds six blocks, in
+this order and each moved and folded as any other. **Releases** lists the open
+releases, the next one first, and the ring in its heading adds the closed ones
+under them; its + makes a new release. **In Progress** lists the tasks at work,
+waiting for you or returned, the tasks you may go on with after a wait, and the
+epics and releases waiting at a gate, those waiting for you first; its heading
+counts them and how many wait, and the person in it keeps only those waiting.
+**Periodic** lists the project's periodic tasks (**Periodic tasks**, below).
+**Backlog** lists the open and the waiting tasks, **Deferred** the deferred
+ones and **Archive** the closed ones, each with the epics among the tasks by
+number, a task of an epic under its epic. In the Backlog and In Progress an
+epic's section stands its tasks in groups, **Open** (open, waiting and under
+way), **Deferred** and **Closed** (done and dropped, archived too), each under
+a row with its count that folds it; open and deferred ones are shown at first,
+the closed ones folded, and the window remembers each fold in each block. The
+Archive has no groups. While a task's tab or page is shown, a fold over it, its
+group's or its epic's, keeps that task in sight in its frame; the fold stays as
+it was. A row under the title shows the stages as small cells, as **Compact**
+does, the current one's name after them, and **on its own** after that; a
+release shows its count of tasks after its cells. The session holding a task or
+leading an epic is named in its card, not on its row. The + of the Backlog
+makes an open task, the + of the Deferred a deferred one; the Archive has none.
+The funnel in each heading ticks which tasks it shows: by tag, each with its
+count, and by kind. The magnifier opens a line that finds a task by its number
+or the words of its title. While the filter hides tasks the heading says how
+many, and an × in the heading shows them all again. A tag pressed on a row, in
+a card or in a tab keeps only that tag's tasks. The tasks are not dragged: the
+**Epic** line in a task's card and tab moves it into another epic or out of
+any. A task you create scrolls into view; if the filter hides it, a line under
+the heading says so and **Show** brings the usual filter back. Every block
+wears the band and the ground of a section of the Agents panel in the same
+colour. An epic stands in its block as a section inside another there: in the
+block's colour a step on, its ground a step stronger, no line round it; its
+tasks are rows on that ground, one right under another, as sessions in a
+section. A release stands in the **Releases** block the same way. A line round
+anything in the tracker's blocks is the blue frame of where you are. The words
+of a row lean toward the colour of what it stands on, as a row's in a section
+of the Agents panel: its block's colour, its epic's, or, in a release's
+section, that of the **Releases** block. Nothing quiet on a coloured plate
+keeps the grey: the pills **OPEN**, **WAITS**, **DEFERRED** and **CANCELLED**,
+the cards and their buttons lean to the plate's colour too, here, in a task's
+tab and at the top of the Conversation.
 
 **A task's page.** A click on a task, an epic or a release in any block, or on
 its banner, opens it at its one place in the centre. One a session in
@@ -546,6 +549,68 @@ own** on its row, after its stages. A session started on a task or an epic is na
 project's folder and the number, as `saqlume#12`. What you write in a task's or an epic's conversation reaches
 the session that works on it: typed into its console when the window shows it,
 otherwise as a note the session gets before its next command.
+
+**Periodic tasks.** A periodic task is a task the tracker runs on a schedule
+and never closes by itself: a look at the mail for new issues every half hour,
+the models run at night. **Periodic** in the switch of a new task makes one,
+with its rule, what it runs and its limit; a press on them in its tab changes
+them later. The rule is `every 30m`, `every 2h` or `every 1d`, the next run
+counted from the end of the last and at least 5 minutes after it, or
+`at 09:00 daily` and `at 10:00 mon,wed` in the time zone it was made in; with
+no rule it runs only when asked. It runs a command, an agent's session with the
+agent, login folder and model you choose, or a command and then a session with
+what the command found. A run longer than its limit, 2 hours unless you set one
+from 1 minute to 24 hours, is stopped and fails; a session's time waiting for
+you does not count. The **Periodic** block lists each task with its rule, its
+next run, its last run and a pill: **RUNNING**, **WAITING FOR YOU**,
+**PAUSED**, **CONDITION MET**, **COMMAND CHANGED** or **OVERDUE**. Its tab
+holds the rule, what it runs, the limit and the next run, which a press moves
+once, with a reason; **Run now**, **Pause** and **Resume**, and **Close** as
+done or dropped. **Runs** above the conversation lists the latest runs, each
+with when, how long, its end and its report; a press opens the run's log, or
+the console of its session while it lives. saqlume's helper keeps the schedule,
+so commands run while the window is closed, and a session waits until the
+window is open. Runs missed while the Mac slept or saqlume did not run make one
+line, **missed**, and one run that catches up. The task's folder holds
+`periodic.md`, `runs.jsonl` with the last 500 runs and `state.json`, the task's
+memory that its runs read and write; the logs, the last 30 a task, lie in
+`~/Library/Application Support/Saqlume/periodic/`.
+
+A command runs in the project's folder through your shell, with the PATH your
+terminal has. The helper runs it, so macOS gives it neither the local network
+nor your Documents, Desktop and Downloads folders: for those, let the task run
+an agent's session. A command changed in the file rather than in the window
+runs no more until **Allow** in its tab. The command gets
+`SAQLUME_PERIODIC_TASK`, the task's number, `SAQLUME_PERIODIC_RUN`, the run's
+id, `SAQLUME_PERIODIC_STATE`, a copy of `state.json` it may rewrite with JSON
+of up to 64 KiB, and `SAQLUME_PERIODIC_RESULT`, the path of its result file. A
+nonzero exit or a signal is a failure, and zero without a result file is
+nothing new. The result file holds lines of `key: value`: `outcome: nothing`,
+`found` or `stopped`, the last when the condition is met and the runs stop;
+`report:` one line; `next:` a time and `reason:` why, to move the next run
+once. Any other key or value fails the run as `bad result`. The report is the
+file's, or else the last line the command printed.
+
+A session gets the run in its prompt, takes it with `take_task` and ends it
+with `finish_run`: nothing, found or the condition met, a one-line report, its
+full report for the log, the task's memory and, if it says so, the next run.
+Tasks it finds it adds with `add_task`, marked with the periodic task's number,
+after looking among those its runs added before. A session that found nothing
+is ended; one that found something or met the condition stays for you. Claude
+Code runs in the background and only in a folder it already trusts: start a
+session there once from the window. A Codex session whose turn broke off looks
+like one whose turn ended, and the run waits for you.
+
+A run that found something, met its condition or failed says so in a banner,
+and so does a task overdue for half an hour; a press opens the task's tab,
+whether its project is open in the window or not. What ended while the window
+was closed comes as one banner a task: the most important end, with how many
+more. A session asks for a run with `run_periodic`, and a script or a git hook
+with `saqlume-run-periodic <number>` in
+`~/Library/Application Support/Saqlume/bin/`, run in the project's folder. It
+says one line and exits with 0 when the run began, 1 when it was refused (no
+such periodic task, or it is paused, stopped or closed), 2 for anything but a
+number, 3 when saqlume did not answer and 4 when a run goes on already.
 
 A status bar runs along the bottom of the window. On its left stand the name
 and state of the session the centre shows, and last how full its context is
@@ -1187,18 +1252,16 @@ runs in a terminal where no saqlume console runs, and it stands last.
 Only saqlume's sessions get the requests below and the five tools of the MCP
 server that act on the window. Every Claude Code session starts the server. A
 session that is not saqlume's gets from it only the phone lease (see **Phone
-lease** below), the tracker's tools (`describe_tracker`, which reads the
-project's task tracker, and `post_task`, `take_task`, `set_task`, `set_stage`,
-`add_task`, `add_epic`, `move_task`, `set_type`, `set_request`, `put_file`,
-`take_release` and `set_release`, which write to it), `set_summary`, the
-summary under its console, and `ready_to_end`, its word that it has wrapped up,
-and the agent's `/mcp` there shows eighteen tools. To one of saqlume's own it
-gives a few lines of instructions and twenty-three tools: `capture_screen`,
-`describe_app`, `run_in_app`, `describe_run` and `stop_run`, the three of the
-lease, the thirteen of the tracker, `set_summary` and `ready_to_end`. A session
-you make saqlume's while it runs is told that its list of tools changed; an
-agent that does not follow such a change sees the tools once its session
-restarts.
+lease** below), the tracker's twenty tools (`describe_tracker`, which reads the
+project's task tracker, and the nineteen that write to it, see **Task tracker**
+above), `set_summary`, the summary under its console, and `ready_to_end`, its
+word that it has wrapped up, and the agent's `/mcp` there shows twenty-five
+tools. To one of saqlume's own it gives a few lines of instructions and thirty
+tools: `capture_screen`, `describe_app`, `run_in_app`, `describe_run` and
+`stop_run`, the three of the lease, the twenty of the tracker, `set_summary`
+and `ready_to_end`. A session you make saqlume's while it runs is told that its
+list of tools changed; an agent that does not follow such a change sees the
+tools once its session restarts.
 
 Codex starts the server for each conversation it loads and does not say which
 one until a tool is called. So in Codex every conversation gets the

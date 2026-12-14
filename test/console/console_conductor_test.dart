@@ -762,6 +762,65 @@ void main() {
     });
   });
 
+  group("a periodic run's session (task 84)", () {
+    test('of Claude Code launches out of sight, with its model', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        addTearDown(world.cleanUp);
+        final conductor = _conductor(async, world);
+        final shown = _open(async, conductor, 'aaaaaaaa');
+
+        final console = conductor.launch(
+          const LaunchRequest(
+            folder: '/Users/owner/work/panel',
+            storage: '',
+            name: 'panel#7·3',
+            prompt: 'Run 7-3',
+            model: 'opus',
+          ),
+          shown: false,
+        );
+        async.flushMicrotasks();
+
+        expect(conductor.shown, same(shown), reason: 'the centre as it was');
+        expect(conductor.consoles, contains(console));
+        expect(world.spawns.last.arguments, [
+          '--bg',
+          '--name=panel#7·3',
+          '--model',
+          'opus',
+          '--',
+          'Run 7-3',
+        ]);
+        unawaited(conductor.releaseAll());
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
+
+    test('of codex runs in a terminal whose shell starts unseen', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        addTearDown(world.cleanUp);
+        final conductor = _conductor(async, world);
+        conductor.reportCentre(const Size(797, 457));
+        final folder = Directory.systemTemp.resolveSymbolicLinksSync();
+
+        final terminal = conductor.openUnseen(folder, "codex -m 'gpt-6'");
+        async.flushMicrotasks();
+
+        expect(conductor.shellTerminals, [terminal]);
+        expect(conductor.shown, isNull);
+        expect(terminal.shell.state, isA<BottomLive>());
+        expect(world.spawns.single.workingDirectory, folder);
+        world.ptys.single.say('\x1b]133;A\x07% \x1b]133;B\x07');
+        async.flushMicrotasks();
+        expect(world.ptys.single.written.last, "\x05\x15codex -m 'gpt-6'\r");
+        unawaited(conductor.releaseAll());
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
+  });
+
   test('a failed viewer goes once the centre shows another', () {
     fakeAsync((async) {
       final world = FakeConsoleWorld();

@@ -37,6 +37,7 @@ import '../panel/block_colour.dart' show blockPaint;
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
+import '../panel/blocks/tracker_periodic_block.dart' show periodicPillColour;
 import '../panel/compact_block.dart'
     show headingBand, rowActionHeight, tintedOutline;
 import '../shared/app_buttons.dart' show PlainPress;
@@ -67,6 +68,7 @@ import 'tracker_page.dart'
         trackerRequestQuote,
         trackerSignOf,
         trackerSplitQuote;
+import 'tracker_periodic_tab.dart';
 import 'tracker_pill.dart'
     show
         TrackerEpicState,
@@ -2179,6 +2181,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   ) {
     if (!_writable) return null;
     final item = task.item;
+    // A periodic task has no stages: its buttons stand on its bar.
+    if (item.isPeriodic) return null;
     final list = widget.book.list(widget.project);
     final composition = item.isRelease && list != null
         ? trackerReleaseComposition(
@@ -2920,6 +2924,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               _banner(context, words, grid, archived, lost: false),
             ?unsent,
             _heading(context, words, task, inks, tab),
+            ?_periodicRuns(context, task),
             ?_offersAsked(),
             Expanded(
               key: const ValueKey('tracker-feed'),
@@ -2999,7 +3004,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 onDelete: (name) => unawaited(_deleteEntry(name)),
                 onRemovePicture: (name, picture, pictures) =>
                     unawaited(_removePicture(name, picture, pictures)),
-                stages: _workflow?.cycleOf(task.item, type: _pressedType),
+                stages: task.item.isPeriodic
+                    ? null
+                    : _workflow?.cycleOf(task.item, type: _pressedType),
               ),
             ),
             ?_stageLine(context, words, task, grid, inks),
@@ -3448,6 +3455,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final Widget content;
     if (item.isEpic || item.isRelease) {
       content = _sectionPage(context, words, task, paint, tab);
+    } else if (item.isPeriodic) {
+      // A periodic task has no epic, no stages and no status of a task
+      // (task 84).
+      content = _periodicPlate(context, words, task);
     } else if (_epicOf(item) case final epic?) {
       // Under its epic's band, as the Conversation stands a task under its
       // epic's section: with no button of the views, no tasks listed here
@@ -3624,6 +3635,281 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         );
       },
     );
+  }
+
+  /// A periodic task's plate (task 84): its sign of repetition, number and
+  /// title, which the owner edits in place, its pill at the right; under
+  /// them its folder and its bar ([TrackerPeriodicBar]): the rule, who runs
+  /// it, its limit and next time, and the owner's buttons.
+  Widget _periodicPlate(
+    BuildContext context,
+    AppLocalizations words,
+    TrackerTask task,
+  ) {
+    final theme = Theme.of(context);
+    final item = task.item;
+    final paint = trackerItemPaint(
+      context,
+      widget.book,
+      trackerTabPath(widget.project, item.number),
+    );
+    final look = TrackerBarLook.of(theme, paint);
+    final ground = heldPlateGround(theme, look.colour, 0);
+    final title = trackerPlateType(
+      theme,
+      15,
+    ).copyWith(color: look.loud, fontWeight: FontWeight.w600, height: 1.25);
+    final periodic = item.periodic;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < _narrowPlate;
+        return Container(
+          key: const ValueKey('tracker-heading-plate'),
+          padding: const EdgeInsets.fromLTRB(5, 5, 5, 4),
+          decoration: BoxDecoration(
+            color: ground,
+            borderRadius: BorderRadius.circular(heldSectionRadius),
+          ),
+          foregroundDecoration: heldPlateLine(look.colour, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 19,
+                    child: Center(
+                      child: AgentMark(
+                        AgentSign.repeat,
+                        key: const ValueKey('tracker-periodic-sign'),
+                        size: 11,
+                        color: look.words,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Row(
+                      key: const ValueKey('tracker-heading-name'),
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Text(
+                          '#${item.number}',
+                          style: trackerPlateType(theme, 13).copyWith(
+                            color: look.words,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: _titleField(
+                            words,
+                            item,
+                            look,
+                            title,
+                            wraps: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ?_periodicPill(theme, words, task),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: Wrap(
+                  key: const ValueKey('tracker-task-bar'),
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _folderButton(words, item, look, narrow: narrow),
+                    if (periodic != null) ...[
+                      trackerBarSeparator(look.quiet),
+                      _periodicBar(task, periodic, look),
+                    ],
+                  ],
+                ),
+              ),
+              for (final row in _underBar(context, words, item, look))
+                Padding(
+                  padding: const EdgeInsets.only(left: 20, top: 4),
+                  child: row,
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// A periodic task's pill: its state as its row in the panel has it, a
+  /// closed one's status; none for one that only waits for its time.
+  Widget? _periodicPill(
+    ThemeData theme,
+    AppLocalizations words,
+    TrackerTask task,
+  ) {
+    final periodic = task.item.periodic;
+    if (periodic == null) return null;
+    final Widget pill;
+    switch (periodic.status) {
+      case PeriodicStatus.done || PeriodicStatus.dropped:
+        pill = TrackerPill.status(
+          theme,
+          words,
+          periodic.status == PeriodicStatus.done
+              ? TrackerStatus.done
+              : TrackerStatus.dropped,
+        );
+      case _:
+        final summary = task.periodicSummary(widget.project);
+        if (summary == null) return null;
+        final state = PeriodicRowState.of(
+          summary,
+          clock.now(),
+          waitsForOwner: (holder) =>
+              widget.book.sessions?.console(holder)?.askingOwner ?? false,
+        );
+        if (state == PeriodicRowState.idle) return null;
+        pill = TrackerPill(
+          words: words.trackerPeriodicPill(state.name),
+          colour: periodicPillColour(theme, state),
+          outlined: state == PeriodicRowState.paused,
+        );
+    }
+    return Padding(
+      key: const ValueKey('tracker-heading-state'),
+      padding: const EdgeInsets.only(left: 8, top: 2),
+      child: pill,
+    );
+  }
+
+  /// The bar of periodic task [task]: its buttons while the tab takes
+  /// changes and the task is not closed; Run now and Pause while it is
+  /// open and no run goes, Resume while it is paused or its condition
+  /// came, Allow while its command was changed past the window.
+  Widget _periodicBar(
+    TrackerTask task,
+    TrackerPeriodic periodic,
+    TrackerBarLook look,
+  ) {
+    final number = task.item.number;
+    final status = periodic.status;
+    final changes = _writable && !status.isClosed;
+    final open = changes && status == PeriodicStatus.open;
+    final idle = open && periodic.run == null;
+    return TrackerPeriodicBar(
+      periodic: periodic,
+      look: look,
+      commandChanged: task.commandChanged,
+      onSettings: changes ? () => unawaited(_periodicSettings(task)) : null,
+      onNextOnce: open ? () => unawaited(_periodicNext(task)) : null,
+      onRunNow: idle && !task.commandChanged
+          ? () => unawaited(_runPeriodicNow(number))
+          : null,
+      onPause: open
+          ? () => unawaited(_change(TrackerPeriodicPause(number: number)))
+          : null,
+      onResume:
+          changes &&
+              (status == PeriodicStatus.paused ||
+                  status == PeriodicStatus.stopped)
+          ? () => unawaited(_change(TrackerPeriodicResume(number: number)))
+          : null,
+      onAllow: changes
+          ? () => unawaited(
+              _change(
+                TrackerPeriodicSettings(
+                  number: number,
+                  settings: PeriodicSettingsDraft.of(periodic),
+                ),
+              ),
+            )
+          : null,
+      onClose: changes
+          ? (closed) => unawaited(
+              _change(TrackerPeriodicClose(number: number, status: closed)),
+            )
+          : null,
+    );
+  }
+
+  /// The runs of a periodic task over its feed ([TrackerPeriodicRuns]), on
+  /// the heading's ground; none for any other item.
+  Widget? _periodicRuns(BuildContext context, TrackerTask task) {
+    final periodic = task.item.periodic;
+    if (periodic == null) return null;
+    final theme = Theme.of(context);
+    final paint = trackerItemPaint(
+      context,
+      widget.book,
+      trackerTabPath(widget.project, task.item.number),
+    );
+    final look = TrackerBarLook.of(theme, paint);
+    final sessions = widget.book.sessions;
+    return Container(
+      color: panelGround(theme.brightness),
+      padding: HeldHeader.inset.copyWith(top: 4, bottom: 6),
+      child: TrackerPeriodicRuns(
+        runs: task.runs,
+        count: periodic.runs,
+        style: trackerPlateType(theme, 12).copyWith(color: look.loud),
+        quiet: look.quiet,
+        onOpenLog: widget.onOpenFile,
+        consoleOf: sessions == null
+            ? null
+            : (session) {
+                if (!sessions.live(session)) return null;
+                final row = sessions.rowId(session);
+                return row == null ? null : () => sessions.open(row);
+              },
+      ),
+    );
+  }
+
+  /// The settings' dialog of periodic task [task]; what the owner saved
+  /// goes as its change.
+  Future<void> _periodicSettings(TrackerTask task) async {
+    final periodic = task.item.periodic;
+    if (periodic == null) return;
+    final settings = await trackerAskPeriodicSettings(context, periodic);
+    if (settings == null || !mounted) return;
+    await _change(
+      TrackerPeriodicSettings(number: task.item.number, settings: settings),
+    );
+  }
+
+  /// The dialog of periodic task [task]'s next run once.
+  Future<void> _periodicNext(TrackerTask task) async {
+    final periodic = task.item.periodic;
+    if (periodic == null) return;
+    final next = await trackerAskPeriodicNext(context, next: periodic.next);
+    if (next == null || !mounted) return;
+    await _change(
+      TrackerPeriodicNextOnce(
+        number: task.item.number,
+        next: next.next,
+        reason: next.reason,
+      ),
+    );
+  }
+
+  /// The owner's Run now of periodic task [number]: a refusal is said in
+  /// the tab as a change's is.
+  Future<void> _runPeriodicNow(int number) async {
+    try {
+      await widget.book.runPeriodic(widget.project, number);
+    } on Object catch (error) {
+      if (mounted) setState(() => _refused = trackerRefusalSaid(_words, error));
+      return;
+    }
+    if (mounted && _refused != null) setState(() => _refused = null);
   }
 
   /// The first line of a task's plate: its kind's sign, its number bold in

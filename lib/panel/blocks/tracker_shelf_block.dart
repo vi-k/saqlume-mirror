@@ -89,6 +89,13 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
   ValueListenable<Map<String, Set<TrackerTaskType?>>> _watchHiddenTypes() =>
       widget.window.watch((layout) => layout.trackerHiddenTypes);
 
+  /// The projects whose Archive stands by number (task 136), which the
+  /// order's button follows.
+  late ValueListenable<Set<String>> _archiveByNumber = _watchArchiveByNumber();
+
+  ValueListenable<Set<String>> _watchArchiveByNumber() =>
+      widget.window.watch((layout) => layout.trackerArchiveByNumber);
+
   /// The tracker, by its main copy, whose search line the magnifier opened:
   /// the line takes the keys as it opens. The line stands too while the
   /// block's search keeps words, which outlive the block
@@ -110,12 +117,17 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.window, widget.window)) {
       _hiddenTypes = _watchHiddenTypes();
+      _archiveByNumber = _watchArchiveByNumber();
     }
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.tracker, _hiddenTypes]),
+    listenable: Listenable.merge([
+      widget.tracker,
+      _hiddenTypes,
+      _archiveByNumber,
+    ]),
     builder: (context, _) => _block(context),
   );
 
@@ -260,6 +272,8 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
 
     final actions = [
       if (rowsShown) ...[
+        if (_shelf == TrackerShelf.archive)
+          TrackerArchiveOrderButton(project: main, window: widget.window),
         TrackerFilterMenu(
           list: list,
           archive: archive,

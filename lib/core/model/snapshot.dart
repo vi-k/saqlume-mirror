@@ -3,6 +3,7 @@ import 'agent_session.dart';
 import 'device_lease.dart';
 import 'host_sample.dart';
 import 'incident.dart';
+import 'periodic_task.dart';
 import 'protocol_values.dart';
 import 'rate_limits.dart';
 import 'settings.dart';
@@ -282,6 +283,7 @@ class Snapshot {
     this.liveSessions,
     this.sleepingSessions = const {},
     this.trackerOwed = const [],
+    this.periodicTasks = const [],
 
     this.rateLimits = const [],
     this.codexRateLimits,
@@ -389,6 +391,12 @@ class Snapshot {
   /// 277). Empty from a helper that predates them; an entry this build
   /// cannot read is left out. See [TrackerOwed].
   final List<TrackerOwed> trackerOwed;
+
+  /// The periodic tasks of every project the helper knows (task 84): the
+  /// window's block, banners and overdue mark read them, for a task may live
+  /// in a folder the window does not watch. Empty from a helper that
+  /// predates them; an entry this build cannot read is left out.
+  final List<PeriodicTaskSummary> periodicTasks;
 
   /// The Claude Code limits each login last reported, the shared login first.
   /// Empty from a helper that predates them; an entry this build cannot read
@@ -504,6 +512,13 @@ class Snapshot {
         _ => const <Object?>[],
       })
         ?TrackerOwed.tryFromJson(item),
+    ]),
+    periodicTasks: List.unmodifiable([
+      for (final item in switch (json['periodic_tasks']) {
+        final List<Object?> list => list,
+        _ => const <Object?>[],
+      })
+        ?PeriodicTaskSummary.tryFromJson(item),
     ]),
 
     rateLimits: List.unmodifiable([

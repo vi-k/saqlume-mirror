@@ -12,6 +12,7 @@ import 'package:saqlume/agents/desk/run_book.dart';
 import 'package:saqlume/agents/desk/run_journal.dart';
 import 'package:saqlume/agents/desk/screen_capture.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/ipc/periodic_calls.dart';
 import 'package:saqlume/core/model/settings.dart';
 
 import '../../support/fake_helper.dart';
@@ -65,6 +66,7 @@ void main() {
     DateTime? buildAt,
     bool mayRecord = true,
     PrivacyPromptBook? privacyPrompts,
+    PeriodicCalls? periodic,
   }) {
     final desk = AgentDesk(
       client: client,
@@ -87,6 +89,7 @@ void main() {
       settled: () async => steps.add('settled'),
       note: notes.add,
       privacyPrompts: privacyPrompts,
+      periodic: () => periodic,
     );
     desk.start();
     addTearDown(desk.dispose);
@@ -112,6 +115,73 @@ void main() {
     final answer = await helper.callTheWindow('describe_app', {});
 
     expect(answer, containsPair('build_at', null));
+  });
+
+  group('a periodic run (task 84)', () {
+    const launch = {
+      'project': '/Users/me/mail',
+      'number': 7,
+      'run': '7-3',
+      'agent': 'codex',
+      'prompt': 'Run 7-3 of periodic task 7',
+      'login': null,
+      'model': 'gpt-6-luna',
+    };
+
+    test('its session is the window\'s to start, and a refusal goes back '
+        'as its word', () async {
+      final window = _Periodic();
+      deskWith(periodic: window);
+      expect(await helper.callTheWindow('periodic_launch', launch), {});
+      final order = window.launches.single;
+      expect(order.run, '7-3');
+      expect(order.agent.name, 'codex');
+      expect(order.model, 'gpt-6-luna');
+      expect(order.login, isNull);
+      expect(order.name, 'mail#7·3');
+
+      window.refusal = 'folder_not_trusted';
+      expect(await helper.callTheWindow('periodic_launch', launch), {
+        'refused': 'folder_not_trusted',
+      });
+    });
+
+    test(
+      'its end the window takes on, or the helper ends the process',
+      () async {
+        final window = _Periodic();
+        deskWith(periodic: window);
+        final end = {
+          'project': '/Users/me/mail',
+          'number': 7,
+          'run': '7-3',
+          'holder': 'claude abc',
+          'idle': true,
+          'process': {'pid': 42, 'start_time': 1000},
+        };
+        expect(await helper.callTheWindow('periodic_end', end), {});
+        expect(window.ends.single.idle, isTrue);
+        expect(window.ends.single.process, (pid: 42, startTime: 1000));
+        window.ending = false;
+        expect(await helper.callTheWindow('periodic_end', end), {
+          'error': 'request_failed',
+        });
+      },
+    );
+
+    test('with no window up both are no_window', () async {
+      deskWith();
+      expect(await helper.callTheWindow('periodic_launch', launch), {
+        'error': 'no_window',
+      });
+      expect(
+        await helper.callTheWindow('periodic_launch', {
+          ...launch,
+          'agent': 'x',
+        }),
+        {'error': 'request_failed'},
+      );
+    });
   });
 
   test('a call this window does not know is unknown_call', () async {
@@ -666,4 +736,24 @@ Uint8List _pngHeader(int width, int height) {
   data.setUint32(16, width);
   data.setUint32(20, height);
   return data.buffer.asUint8List();
+}
+
+/// The window's side of a periodic run: what it was asked.
+final class _Periodic implements PeriodicCalls {
+  final launches = <PeriodicLaunchOrder>[];
+  final ends = <PeriodicEndOrder>[];
+  String? refusal;
+  var ending = true;
+
+  @override
+  Future<String?> launch(PeriodicLaunchOrder order) async {
+    launches.add(order);
+    return refusal;
+  }
+
+  @override
+  bool end(PeriodicEndOrder order) {
+    ends.add(order);
+    return ending;
+  }
 }

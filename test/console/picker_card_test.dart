@@ -11,6 +11,7 @@ import 'package:saqlume/console/console_caret.dart';
 import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
+import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/picker_card.dart';
 import 'package:saqlume/console/picker_drafts.dart';
 import 'package:saqlume/console/prompt_rule.dart';
@@ -54,6 +55,7 @@ void main() {
     PickerKeys? keys,
     Future<bool?> Function()? onDecline,
     DateTime? asked,
+    String? heldFor,
   }) async {
     final sent = <List<String?>>[];
     // Keyed by the picker, as the Conversation keys it.
@@ -68,6 +70,7 @@ void main() {
       drafts: drafts,
       keys: keys,
       onDecline: onDecline,
+      heldFor: heldFor,
       onAnswer: (answers) async {
         sent.add(answers);
         if (answered != null) return answered;
@@ -1540,7 +1543,7 @@ void main() {
     double opacity(WidgetTester tester) => tester
         .widget<Opacity>(
           find
-              .ancestor(
+              .descendant(
                 of: find.byKey(const ValueKey('picker-card')),
                 matching: find.byType(Opacity),
               )
@@ -1736,6 +1739,127 @@ void main() {
       none.take();
       await tester.pump();
       expect(none.decline(), isFalse, reason: 'no Esc to send');
+    });
+  });
+
+  // «окно держит отправленный промпт, пикер ... около 3 секунд, esc в это
+  // время возвращает назад: ... пикер показывает снова» (the owner's task
+  // 258).
+  group('held a few seconds', () {
+    final held = find.byKey(const ValueKey('picker-held'));
+    double opacity(WidgetTester tester) => tester
+        .widget<Opacity>(
+          find.ancestor(of: option(0, 0), matching: find.byType(Opacity)).first,
+        )
+        .opacity;
+    tearDown(heldSends.forget);
+
+    testWidgets('a click answers it at its time, the card quiet with Esc to '
+        'take it back meanwhile', (tester) async {
+      final sent = await show(tester, [colour], heldFor: 'row');
+      await tester.tap(option(0, 2));
+      await tester.pump();
+      expect(sent, isEmpty);
+      expect(held, findsOneWidget);
+      expect(tester.widget<Text>(held).data, 'Esc — вернуть');
+      expect(opacity(tester), 0.5);
+      await tester.pump(heldSendDelay);
+      expect(sent, [
+        ['Blue'],
+      ]);
+      expect(held, findsNothing);
+      expect(opacity(tester), 0.5, reason: 'quiet till the helper says');
+    });
+
+    testWidgets('taken back, the card is as it was, its mark and the keys '
+        'on it, and nothing goes', (tester) async {
+      final keys = PickerKeys();
+      final directory = Directory.systemTemp.createTempSync('picker-drafts');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final drafts = PickerDrafts(directory.path);
+      final sent = await show(
+        tester,
+        [colour],
+        heldFor: 'row',
+        keys: keys,
+        drafts: drafts,
+      );
+      await tester.tap(option(0, 1));
+      await tester.pump();
+      expect(drafts.of('s1', ['Which colour?'])?.picked, [
+        {'Green'},
+      ], reason: 'what was marked as it went');
+      expect(heldSends.undoLast('row'), isTrue);
+      await tester.pump();
+      expect(held, findsNothing);
+      expect(opacity(tester), 1);
+      expect(PickerCard.holdsKeys(), isTrue);
+      await tester.pump(const Duration(seconds: 10));
+      expect(sent, isEmpty);
+      // Live again: a click answers it again.
+      await tester.tap(option(0, 2));
+      await tester.pump(heldSendDelay);
+      expect(sent, [
+        ['Blue'],
+      ]);
+    });
+
+    testWidgets('a card built again while they are held stands quiet, and '
+        'hears them taken back', (tester) async {
+      final sent = await show(tester, [colour], heldFor: 'row');
+      await tester.tap(option(0, 0));
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox());
+      await show(tester, [colour], heldFor: 'row');
+      await tester.pump();
+      expect(held, findsOneWidget);
+      expect(opacity(tester), 0.5);
+      heldSends.undoLast('row');
+      await tester.pump();
+      expect(opacity(tester), 1);
+      expect(held, findsNothing);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('a card built again after they went waits quiet for the '
+        "helper's word, and goes at its refusal", (tester) async {
+      final word = Completer<bool?>();
+      await show(tester, [colour], heldFor: 'row', answered: word.future);
+      await tester.tap(option(0, 0));
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(heldSendDelay);
+      await show(tester, [colour], heldFor: 'row');
+      await tester.pump();
+      expect(held, findsNothing, reason: 'gone, no more to take back');
+      expect(opacity(tester), 0.5);
+      word.complete(false);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('picker-card')), findsNothing);
+    });
+
+    testWidgets('after Esc gave it back, the next Esc takes the question '
+        'back from the session', (tester) async {
+      final keys = PickerKeys();
+      var declined = 0;
+      await show(
+        tester,
+        [colour],
+        heldFor: 'row',
+        keys: keys,
+        onDecline: () async {
+          declined++;
+          return true;
+        },
+      );
+      await tester.tap(option(0, 0));
+      await tester.pump();
+      expect(keys.decline(), isFalse, reason: 'quiet, it takes no Esc');
+      heldSends.undoLast('row');
+      await tester.pump();
+      expect(keys.decline(), isTrue);
+      expect(declined, 1);
     });
   });
 

@@ -534,6 +534,11 @@ extension LiveHelperDaemon {
             return try await trackerEventsSeen(project: project, ids: ids, context: context)
         case let .trackerEventsMissed(project, ids):
             return try await trackerEventsMissed(project: project, ids: ids, context: context)
+        case let .periodicRun(project, number):
+            return try await periodicRun(project: project, number: number, context: context)
+        case let .periodicAnnounced(project, number, ids, through):
+            return try await periodicAnnounced(
+                project: project, number: number, ids: ids, through: through, context: context)
         case let .trackerNotesTake(holder):
             return try await trackerNotesTake(holder: holder, context: context)
         case let .trackerNotesDone(holder, ids):
@@ -542,9 +547,10 @@ extension LiveHelperDaemon {
             return try await trackerNotesReturn(holder: holder, ids: ids, context: context)
         case let .trackerWorkflow(project, action):
             return try await trackerWorkflowFiles(project: project, action: action, context: context)
-        case let .describeTracker(epic, task, archive, release, deferred):
+        case let .describeTracker(epic, task, archive, release, deferred, feed):
             return try await describeTracker(
-                epic: epic, task: task, archive: archive, release: release, deferred: deferred, context: context)
+                epic: epic, task: task, archive: archive, release: release, deferred: deferred, feed: feed,
+                context: context)
         case let .takeRelease(release):
             return try await takeRelease(release, context: context)
         case let .setRelease(release, edit):
@@ -560,6 +566,9 @@ extension LiveHelperDaemon {
         case let .postTask(target, text):
             return try await postTask(target, text: text, context: context)
         case let .takeTask(target, slug):
+            if case let .task(number) = target, try await isPeriodicTask(number, context: context) {
+                return try await takePeriodic(number, context: context)
+            }
             return try await setTaskStatus(target, status: .working, slug: slug, context: context)
         case let .setTask(target, status, quote, waits, reason, advice):
             return try await setTaskStatus(
@@ -573,10 +582,16 @@ extension LiveHelperDaemon {
             // `handle` sends these past this actor; a call made here goes the
             // same way.
             return try await loadRoute(request, context: context)
-        case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote):
+        case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote, periodic):
             return try await addTask(
                 epic: epic, title: title, text: text, slug: slug, type: type, tags: tags, deferred: deferred,
-                project: project, quote: quote, context: context)
+                project: project, quote: quote, periodic: periodic, context: context)
+        case let .finishRun(task, outcome, report, details, state, next, nextReason):
+            return try await finishRun(
+                task, outcome: outcome, report: report, details: details, state: state, next: next,
+                nextReason: nextReason, context: context)
+        case let .runPeriodic(task):
+            return try await runPeriodic(task, context: context)
         case let .offerTask(target, title, text, project, advice, verdict, unfit):
             return try await offerTask(
                 target, title: title, text: text, project: project, advice: advice, verdict: verdict,

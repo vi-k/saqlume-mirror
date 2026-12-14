@@ -1,0 +1,327 @@
+import 'dart:io';
+
+import 'package:clock/clock.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/console_link.dart';
+import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/periodic_task.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/blocks/tracker_periodic_block.dart';
+import 'package:saqlume/panel/compact_block.dart';
+import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_model.dart' show trackerTabPath;
+import 'package:saqlume/tracker/tracker_pill.dart';
+import 'package:saqlume/window/window_controller.dart';
+
+import '../support/fake_helper.dart';
+import '../support/hand_ticker.dart';
+import '../support/list_memory.dart';
+import '../support/snapshot_fixtures.dart';
+import '../support/todo_io.dart';
+import '../support/window_consoles.dart';
+
+final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+/// The workflow of these cases as the list says it: releases accumulate
+/// unless [on] is false, and a release's acceptance is a gate.
+Map<String, Object?> _workflow({bool on = true}) => {
+  'origin': 'standard',
+  'problems': <Object?>[],
+  'releases': on,
+  'cycles': {
+    'task': [
+      {'id': 'build', 'name': 'Build', 'gate': false, 'optional': false},
+      {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+    ],
+    'epic': [
+      {'id': 'plan', 'name': 'Plan', 'gate': true},
+    ],
+    'release': [
+      {'id': 'changes', 'name': 'Changes', 'gate': false},
+      {'id': 'acceptance', 'name': 'Acceptance', 'gate': true},
+      {'id': 'publish', 'name': 'Publishing', 'gate': false},
+    ],
+  },
+};
+
+/// The block «Периодические» of
+/// `docs/records/2026-12-13-periodic-tasks-design.md` (task 84).
+void main() {
+  late Directory root;
+  late String project;
+  late TodoBook book;
+  late WindowController window;
+  late FakeHelper helper;
+  final words = lookupAppLocalizations(const Locale('en'));
+
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('tracker_periodic_block_test');
+    project = root.resolveSymbolicLinksSync();
+    Directory('$project/.git').createSync();
+    book = TodoBook(settle: const Duration(hours: 1), finder: findTodoAtOnce);
+    window = WindowController(memory: ListMemory());
+    helper = FakeHelper();
+  });
+
+  tearDown(() {
+    window.dispose();
+    root.deleteSync(recursive: true);
+  });
+
+  void blockTest(String description, Future<void> Function(WidgetTester) body) {
+    testWidgets(description, (tester) async {
+      try {
+        await body(tester);
+      } finally {
+        await closeTodoBook(tester, book);
+      }
+    }, variant: _macOS);
+  }
+
+  /// A tracker book over a helper that lists [items] for the project with
+  /// the archive's [archived] rows, connected unless told otherwise.
+  Future<TrackerBook> trackerOf(
+    WidgetTester tester,
+    List<Map<String, Object?>> items, {
+    List<Map<String, Object?>> archived = const [],
+    bool on = true,
+    bool connect = true,
+  }) async {
+    final list = {
+      'project': project,
+      'exists': true,
+      'revision': 1,
+      'archive': {
+        'version': 'v1',
+        'writable': true,
+        'epics': <String, Object?>{},
+      },
+      'workflow': _workflow(on: on),
+      'items': items,
+      'aliases': <String, Object?>{},
+      'notes': null,
+    };
+    helper
+      ..reply('tracker_list', list)
+      ..reply('tracker_change', {...list, 'made': 40})
+      ..reply('tracker_archive', {
+        'version': 'v1',
+        'rows': archived,
+        'next': null,
+      });
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => DateTime.parse(fixedCapturedAt),
+      ticker: noTicker,
+    );
+    addTearDown(controller.dispose);
+    final tracker = TrackerBook(controller);
+    addTearDown(tracker.dispose);
+    if (connect) {
+      await tester.runAsync(() async {
+        await controller.start();
+        await pumpEventQueue();
+      });
+    }
+    return tracker;
+  }
+
+  Future<void> pumpBlock(
+    WidgetTester tester, {
+    TrackerBook? tracker,
+    ConsoleLinks? links,
+    List<PeriodicTaskSummary> tasks = const [],
+  }) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Material(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 300,
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  TrackerPeriodicBlock(
+                    book: book,
+                    tasks: tasks,
+                    links: links,
+                    tracker: tracker,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// The block over [items], the project shown and its tracker made.
+  Future<TrackerBook> shown(
+    WidgetTester tester,
+    List<PeriodicTaskSummary> tasks, {
+    ConsoleLinks? links,
+  }) async {
+    Directory('$project/.tracker').createSync();
+    final tracker = await trackerOf(tester, const []);
+    book.showProject(project);
+    await pumpBlock(tester, tracker: tracker, links: links, tasks: tasks);
+    await tester.runAsync(pumpEventQueue);
+    await tester.pumpAndSettle();
+    return tracker;
+  }
+
+  ConsoleLinks linksTo(List<String> tabs) =>
+      ConsoleLinks(
+          opener: NoLinkOpener(),
+          home: Directory.systemTemp.path,
+          hostNames: const {},
+          note: (_) {},
+          beep: () {},
+        )
+        ..tab = (path, {line}) {
+          tabs.add(path);
+          return true;
+        }
+        // A row pressed: as a press on an item (task 238), told apart from
+        // a tab opened (the review of task 125) and from its link `#N`.
+        ..pressItem = ((project, number) =>
+            tabs.add('place ${trackerTabPath(project, number)}'))
+        ..trackerItem = (project, number) =>
+            tabs.add('link ${trackerTabPath(project, number)}');
+
+  final now = DateTime.parse(fixedCapturedAt);
+
+  PeriodicTaskSummary periodic(
+    int number,
+    String title, {
+    String? of,
+    PeriodicStatus status = PeriodicStatus.open,
+    String? rule = 'every 30m',
+    DateTime? next,
+    PeriodicPhase? phase,
+    bool commandChanged = false,
+    PeriodicRunLine? last,
+  }) => PeriodicTaskSummary(
+    project: of ?? project,
+    number: number,
+    title: title,
+    status: status,
+    runner: PeriodicRunner.command,
+    rule: rule,
+    next: next ?? now.add(const Duration(minutes: 20)),
+    phase: phase,
+    commandChanged: commandChanged,
+    last: last,
+  );
+
+  CompactBlock head(WidgetTester tester) =>
+      tester.widget<CompactBlock>(find.byType(CompactBlock));
+
+  Finder key(String name) => find.byKey(ValueKey(name));
+
+  String? pill(WidgetTester tester, int number) {
+    final found = key('tracker-periodic-pill-$number');
+    if (found.evaluate().isEmpty) return null;
+    return tester.widget<TrackerPill>(found).words;
+  }
+
+  blockTest('the project\'s periodic tasks stand with their pills', (
+    tester,
+  ) async {
+    await withClock(Clock.fixed(now), () async {
+      await shown(tester, [
+        periodic(3, 'Paused', status: PeriodicStatus.paused),
+        periodic(1, 'Going', phase: PeriodicPhase.command),
+        periodic(2, 'Quiet'),
+        periodic(4, 'Met', status: PeriodicStatus.stopped),
+        periodic(5, 'Changed', commandChanged: true),
+        periodic(6, 'Late', next: now.subtract(const Duration(minutes: 10))),
+        periodic(7, 'Elsewhere', of: '/elsewhere'),
+      ]);
+    });
+    expect(head(tester).title, words.trackerPeriodicBlock(6));
+    expect(
+      key('tracker-periodic-7'),
+      findsNothing,
+      reason: 'another project\'s task is not here',
+    );
+    final tops = [
+      for (final number in [1, 2, 3, 4, 5, 6])
+        tester.getTopLeft(key('tracker-periodic-$number')).dy,
+    ];
+    expect(tops, [...tops]..sort(), reason: 'by number');
+    expect(pill(tester, 1), words.trackerPeriodicPill('running'));
+    expect(pill(tester, 2), isNull);
+    expect(pill(tester, 3), words.trackerPeriodicPill('paused'));
+    expect(pill(tester, 4), words.trackerPeriodicPill('conditionMet'));
+    expect(pill(tester, 5), words.trackerPeriodicPill('commandChanged'));
+    expect(pill(tester, 6), words.trackerPeriodicPill('overdue'));
+  });
+
+  blockTest('a row says its rule, next time and last run', (tester) async {
+    await withClock(Clock.fixed(now), () async {
+      await shown(tester, [
+        periodic(
+          1,
+          'Mail',
+          last: PeriodicRunLine(
+            id: '1-4',
+            started: now.subtract(const Duration(minutes: 11)),
+            ended: now.subtract(const Duration(minutes: 10)),
+            outcome: PeriodicOutcome.failed,
+            why: 'exit 3',
+          ),
+        ),
+        periodic(2, 'Links', rule: 'at 09:00 mon,wed'),
+        periodic(3, 'Asked', rule: null),
+      ]);
+    });
+    expect(
+      find.textContaining(words.trackerPeriodicEveryMinutes(30)),
+      findsOneWidget,
+    );
+    expect(find.textContaining(words.trackerPeriodicNext('')), findsWidgets);
+    expect(
+      find.textContaining(words.trackerPeriodicFailed('exit 3')),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        words.trackerPeriodicAtDays(
+          '${words.trackerPeriodicWeekday('mon')}, '
+              '${words.trackerPeriodicWeekday('wed')}',
+          '09:00',
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining(words.trackerPeriodicOnRequest), findsOneWidget);
+    expect(find.text(words.trackerPeriodicNoRuns), findsNWidgets(2));
+  });
+
+  blockTest('a press opens the task\'s tab', (tester) async {
+    final tabs = <String>[];
+    await shown(tester, [periodic(84, 'Mail')], links: linksTo(tabs));
+    await tester.tap(key('tracker-periodic-84'));
+    expect(tabs, ['place ${trackerTabPath(project, 84)}']);
+  });
+
+  blockTest('a project with none says so', (tester) async {
+    await shown(tester, [periodic(1, 'Elsewhere', of: '/elsewhere')]);
+    expect(head(tester).title, words.trackerPeriodicBlock(0));
+    expect(find.text(words.trackerPeriodicNone), findsOneWidget);
+  });
+}

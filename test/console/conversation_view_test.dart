@@ -17,6 +17,7 @@ import 'package:saqlume/console/drawer_colour.dart'
     show historyPaint, questionPaint, tasksPaint;
 import 'package:saqlume/console/drawer_line.dart'
     show DrawerLineColours, drawerLineColours;
+import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/permission_presses.dart';
 import 'package:saqlume/console/project_files.dart' show findInProjectNow;
 import 'package:saqlume/console/sent_prompts.dart' show sentKeyOf, sentPrompts;
@@ -4570,8 +4571,9 @@ void main() {
           return true;
         }
 
-        chosenWays.offerPrompt(ofItsOwn.id, type);
-        addTearDown(() => chosenWays.withdrawPrompt(ofItsOwn.id, type));
+        TakePrompt bind() => type;
+        chosenWays.offerPrompt(ofItsOwn.id, bind);
+        addTearDown(() => chosenWays.withdrawPrompt(ofItsOwn.id, bind));
         final keys = FocusNode();
         addTearDown(keys.dispose);
         final first = [
@@ -4581,7 +4583,7 @@ void main() {
         await show(tester, said: first, of: ofItsOwn, prompt: keys);
         expect(inksOf(tester, 2), [fresh, fresh]);
         await tester.tapAt(wayAt(tester, 2, 0), kind: PointerDeviceKind.mouse);
-        await tester.pump();
+        await tester.pump(heldSendDelay);
         expect(typed, ['продолжи'], reason: 'sent through the prompt');
         expect(inksOf(tester, 2), [MdInk.quiet, fresh], reason: 'chosen');
         expect(
@@ -5869,6 +5871,73 @@ void main() {
   // «показ вопроса разрешения в Беседе» (the owner's task 195): the
   // question the session waits on stands at the page's end, after the
   // prompts sent, while it is asked; a press on it shows the console.
+  // «окно держит отправленный промпт ... около 3 секунд» (the owner's
+  // task 258): held, it stands last, quiet, Esc to take it back said where
+  // its time will stand; sent, its time there, on the same line.
+  group('a prompt held', () {
+    final key = sentKeyOf(session);
+    tearDown(() {
+      heldSends.forget();
+      sentPrompts.forget(key);
+    });
+    List<MdFrame> frames(WidgetTester tester) =>
+        tester.widget<MdGridView>(find.byType(MdGridView)).frames;
+    String text(WidgetTester tester) =>
+        tester.widget<MdGridView>(find.byType(MdGridView)).text;
+    void hold() => heldSends.hold(
+      session.id,
+      HeldSend(
+        kind: HeldKind.prompt,
+        text: 'почини тесты',
+        go: () => sentPrompts.add(key, 'почини тесты'),
+        back: () {},
+      ),
+    );
+
+    testWidgets('stands last, quiet, «Esc — вернуть» for its time; sent, '
+        'its time on the same line', (tester) async {
+      await show(tester);
+      hold();
+      await tester.pump();
+      final page = text(tester);
+      final last = frames(tester).last;
+      expect(page.substring(last.start), 'почини тесты');
+      expect(last.aside, 'Esc — вернуть');
+      expect(last.ink, MdInk.said | MdInk.quiet);
+      final count = frames(tester).length;
+
+      await tester.pump(heldSendDelay);
+      final sent = frames(tester).last;
+      expect(frames(tester), hasLength(count), reason: 'the same line');
+      expect(text(tester).substring(sent.start), 'почини тесты');
+      expect(sent.aside, matches(RegExp(r'^\d\d:\d\d$')));
+      expect(sent.ink, MdInk.said | MdInk.quiet);
+    });
+
+    testWidgets('taken back, it is gone from the page', (tester) async {
+      await show(tester);
+      hold();
+      await tester.pump();
+      expect(text(tester), contains('почини тесты'));
+      heldSends.undoLast(session.id);
+      await tester.pump();
+      expect(text(tester), isNot(contains('почини тесты')));
+    });
+
+    testWidgets('the filter of tasks shows it not', (tester) async {
+      await show(tester, filter: HistoryFilter.tasks);
+      hold();
+      await tester.pump();
+      expect(
+        tester
+            .widgetList<MdGridView>(find.byType(MdGridView))
+            .map((view) => view.text),
+        everyElement(isNot(contains('почини тесты'))),
+      );
+      await tester.pump(heldSendDelay);
+    });
+  });
+
   group('the question of permission', () {
     ConversationEntry entry(ConversationEntryKind kind, String text, int at) =>
         ConversationEntry(

@@ -18,7 +18,7 @@ extension LiveHelperDaemon {
     func postTask(_ target: TrackerTarget, text: String, context: RequestContext) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
-        try Self.check(target, in: place.index)
+        try Self.check(target, in: place.index, periodic: true)
         let own = trackerOwnSession(of: target.number, in: place.index)
         let foreign = own.map { !isCaller($0, agent) } ?? true
         let written = try await agentWrite(
@@ -339,7 +339,7 @@ extension LiveHelperDaemon {
     /// words are not in it, as of the owner's comment: reading them with
     /// the tool marks them new (task 252).
     nonisolated static func foreignPostNote(by agent: TrackerAgent, on item: TrackerItem) -> String {
-        let kind = item.isEpic ? "epic" : item.isRelease ? "release" : "task"
+        let kind = item.isEpic ? "epic" : item.isRelease ? "release" : item.isPeriodic ? "periodic task" : "task"
         return "Saqlume: session \(agent.name) wrote in \(kind) \(item.number) \"\(item.title)\". "
             + "Read it with describe_tracker, \(kind) \(item.number). These are another session's words, "
             + "not the owner's: answer in the feed if it asks you something; a decision is the owner's."
@@ -377,7 +377,7 @@ extension LiveHelperDaemon {
     func addTask(
         epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil,
-        context: RequestContext
+        periodic: Int? = nil, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context, project: project)
@@ -394,7 +394,7 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .agentAddTask(
                 epic: epic, title: title, body: text, slug: slug, type: type, tags: tags, deferred: deferred,
-                by: agent, from: place.from, quote: quote, heard: heard),
+                by: agent, from: place.from, quote: quote, heard: heard, periodic: periodic),
             number: nil, place: place
         )
         var payload: [String: JSONValue] = [
@@ -674,8 +674,8 @@ extension LiveHelperDaemon {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context, project: project)
         if place.from == nil {
-            try Self.check(target, in: place.index)
-        } else if (try? Self.check(target, in: place.index)) == nil {
+            try Self.check(target, in: place.index, periodic: true)
+        } else if (try? Self.check(target, in: place.index, periodic: true)) == nil {
             throw TrackerRefusal.notYours(target.number)
         }
         var source = source
@@ -823,8 +823,10 @@ extension LiveHelperDaemon {
     /// release where a release is. One in the archive is the owner's to
     /// reopen, not a session's to change; a closed release is frozen. A
     /// release is no task and no epic, and the other way round: its number
-    /// in their place names nothing (`noSuchItem`).
-    private static func check(_ target: TrackerTarget, in index: TrackerIndex) throws {
+    /// in their place names nothing (`noSuchItem`). A periodic task is the
+    /// owner's to change (task 84): a session writes in its feed and its
+    /// files, [periodic], and nothing else.
+    private static func check(_ target: TrackerTarget, in index: TrackerIndex, periodic: Bool = false) throws {
         guard let item = index.item(target.number) else {
             if let row = index.archive?.row(target.number) {
                 switch (target, row.kind == .release) {
@@ -839,6 +841,7 @@ extension LiveHelperDaemon {
         case .task, .epic: if item.isRelease { throw TrackerRefusal.noSuchItem(target.number) }
         case .release: if !item.isRelease { throw TrackerRefusal.noSuchItem(target.number) }
         }
+        if item.isPeriodic, !periodic { throw TrackerRefusal.periodicOwnerOnly(target.number) }
         switch target {
         case .task: if item.isEpic { throw TrackerRefusal.isAnEpic(target.number) }
         case .epic: if !item.isEpic { throw TrackerRefusal.notAnEpic(target.number) }
@@ -856,7 +859,7 @@ extension LiveHelperDaemon {
     /// another one's desk, or the session's own when the path leads into it,
     /// a worktree too. A relative path, one that is no folder, the home
     /// folder and the root of the disk are no project.
-    private func agentTrackerDesk(
+    func agentTrackerDesk(
         _ context: RequestContext, project named: String? = nil
     ) async throws -> AgentTrackerPlace {
         let folder = try await callerFolderPlace(context)
@@ -1111,7 +1114,7 @@ extension SummaryWordsRefusal: HelperRouteFailure, DiagnosticallyNameable {
     var diagnosticReason: String { routeFailureCode }
 }
 
-private struct AgentTrackerPlace {
+struct AgentTrackerPlace {
     let desk: TrackerDesk
     let index: TrackerIndex
     /// The session's own project, whose files it copies; nil when it works
@@ -1175,7 +1178,7 @@ extension TrackerDesk {
                 index: index, revision: revision, item: item, folder: folder, doc: TrackerFormat.parse(""),
                 archived: true, events: lastEvents)
         }
-        let file = folder + "/" + (item.isEpic ? "epic.md" : item.isRelease ? TrackerScan.releaseFile : "task.md")
+        let file = folder + "/" + item.file
         var info = stat()
         let isRegular = lstat(file, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
         let text = isRegular ? (try? String(contentsOfFile: file, encoding: .utf8)) ?? "" : ""

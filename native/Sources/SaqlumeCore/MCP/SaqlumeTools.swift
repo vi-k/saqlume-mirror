@@ -2,7 +2,7 @@ import Foundation
 
 /// The tools the server lists, each one of the helper's agent routes under
 /// the same name, and what an agent is told when one is refused. The five
-/// owner tools go to an own session only; the three lease tools, the nine
+/// owner tools go to an own session only; the three lease tools, the twenty
 /// tracker tools, `set_summary` and `ready_to_end` go to every session the
 /// helper can place.
 ///
@@ -22,11 +22,11 @@ enum SaqlumeTools {
     /// its console shows, and its word that it may be ended.
     static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
 
-    /// The tracker's tools: one to read, seventeen to write.
+    /// The tracker's tools: one to read, nineteen to write.
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
         "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
-        "post_review",
+        "post_review", "finish_run", "run_periodic",
     ]
 
     /// Every tool a call may name; the helper decides who may use which.
@@ -350,6 +350,11 @@ enum SaqlumeTools {
                         + "larger number first, at most 50. An empty string lists the first 50 of them all; "
                         + "the list's deferred says how many there are."),
             ]),
+            "feed": .object([
+                "type": .string("boolean"),
+                "description": .string(
+                    "With task, a periodic task's whole conversation; without it, its last 10 entries."),
+            ]),
         ],
         alwaysLoad: true
     )
@@ -362,9 +367,46 @@ enum SaqlumeTools {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
             setOfferTool, askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
-            postReviewTool,
+            postReviewTool, finishRunTool, runPeriodicTool,
         ]
     }
+
+    private static let finishRunTool = tool(
+        "finish_run",
+        "Ends the run of a periodic task this session took with take_task: outcome nothing (nothing "
+            + "new), found (something the owner should see) or stopped (the condition the task waited "
+            + "for came: it runs no more until the owner says); report, one line the run's history "
+            + "shows; details, the full report, kept in the run's log; state, a JSON object the next "
+            + "run gets as the task's memory (up to 64 KiB); next, a moment from a minute to 30 days "
+            + "on, when the next run is to be instead of the rule's, and next_reason, why. Failures "
+            + "are the helper's to note: there is no failed. Only the session holding the run may end "
+            + "it (tracker_periodic_not_running).",
+        properties: [
+            "task": taskNumber,
+            "outcome": .object([
+                "type": .string("string"), "enum": .array(["nothing", "found", "stopped"].map(JSONValue.string)),
+            ]),
+            "report": .object(["type": .string("string"), "maxLength": .number(4096)]),
+            "details": .object(["type": .string("string"), "maxLength": .number(512 * 1024)]),
+            "state": .object(["type": .string("object")]),
+            "next": .object([
+                "type": .string("string"),
+                "description": .string("ISO 8601 with its offset, e.g. 2026-12-14T09:00:00+05:00."),
+            ]),
+            "next_reason": .object(["type": .string("string"), "maxLength": .number(1024)]),
+        ],
+        required: ["task", "outcome", "report"]
+    )
+
+    private static let runPeriodicTool = tool(
+        "run_periodic",
+        "Starts a run of an open periodic task now, as the owner's Run now does: for a session the "
+            + "periodic task's own text asks to trigger it. A run going on is refused "
+            + "(tracker_periodic_running); a paused, stopped or closed task too "
+            + "(tracker_periodic_not_open).",
+        properties: ["task": taskNumber],
+        required: ["task"]
+    )
 
     private static let releaseNumber: JSONValue = .object([
         "type": .string("integer"),
@@ -884,6 +926,13 @@ enum SaqlumeTools {
                 "description": .string(
                     "The owner's words to you that ask for this task, copied as they wrote them: needed "
                         + "with deferred: true and with project."),
+            ]),
+            "periodic": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string(
+                    "The periodic task whose run you hold, when its run found this task: its runs see "
+                        + "the tasks they added, and check them before adding another."),
             ]),
         ],
         required: ["title"]

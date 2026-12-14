@@ -26,6 +26,7 @@ const devices = CompactBlockKind.devices;
 const agents = CompactBlockKind.agents;
 const todo = CompactBlockKind.todo;
 const trackerWorking = CompactBlockKind.trackerWorking;
+const trackerPeriodic = CompactBlockKind.trackerPeriodic;
 const trackerReleases = CompactBlockKind.trackerReleases;
 const trackerDeferred = CompactBlockKind.trackerDeferred;
 const trackerArchive = CompactBlockKind.trackerArchive;
@@ -144,6 +145,7 @@ void main() {
       expect(first.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -181,6 +183,7 @@ void main() {
         openFiles,
         mainFiles,
         trackerWorking,
+        trackerPeriodic,
         trackerReleases,
         trackerDeferred,
         trackerArchive,
@@ -196,6 +199,7 @@ void main() {
       expect(there.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         trackerDeferred,
         trackerArchive,
       ]);
@@ -402,6 +406,7 @@ void main() {
       expect(seeded.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -511,6 +516,7 @@ void main() {
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         processes,
         todo,
         trackerDeferred,
@@ -1198,6 +1204,7 @@ void main() {
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -1230,6 +1237,7 @@ void main() {
       expect(read.left, [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -1256,6 +1264,7 @@ void main() {
       expect(empty.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -1841,6 +1850,7 @@ void main() {
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2428,6 +2438,7 @@ void main() {
         expect(layout.blocksOf(PanelTab.todo), [
           trackerReleases,
           trackerWorking,
+          trackerPeriodic,
           todo,
           trackerDeferred,
           trackerArchive,
@@ -2456,6 +2467,7 @@ void main() {
       expect(layout.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2476,6 +2488,7 @@ void main() {
       expect(layout.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2528,6 +2541,7 @@ void main() {
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2562,6 +2576,7 @@ void main() {
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2613,6 +2628,7 @@ void main() {
       expect(made.left, [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2623,6 +2639,7 @@ void main() {
       expect(WindowLayout.initial.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2639,8 +2656,9 @@ void main() {
             PanelTab.todo: [devices, todo],
           },
         );
-        expect(made.blocksOf(PanelTab.health).take(2), [
+        expect(made.blocksOf(PanelTab.health).take(3), [
           trackerWorking,
+          trackerPeriodic,
           alerts,
         ]);
         expect(made.blocksOf(PanelTab.todo), [
@@ -2659,6 +2677,7 @@ void main() {
         expect(both.blocksOf(PanelTab.todo), [
           trackerReleases,
           trackerWorking,
+          trackerPeriodic,
           todo,
           trackerDeferred,
           trackerArchive,
@@ -2679,15 +2698,18 @@ void main() {
         devices,
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
       ]);
       // The owner's own order after it stands.
       final own = old.carriedToTab(trackerWorking, PanelTab.todo, beside: todo);
+      // The periodic tasks stay where they stood: only In progress moved.
       expect(WindowLayout.decode(own.encode())!.blocksOf(PanelTab.todo), [
         devices,
         trackerReleases,
+        trackerPeriodic,
         todo,
         trackerWorking,
         trackerDeferred,
@@ -2701,7 +2723,7 @@ void main() {
           PanelTab.todo: [todo, trackerReleases],
         },
       );
-      expect(apart.left, [trackerWorking]);
+      expect(apart.left, [trackerWorking, trackerPeriodic]);
       expect(apart.blocksOf(PanelTab.todo), [
         todo,
         trackerDeferred,
@@ -2738,6 +2760,36 @@ void main() {
         );
       },
     );
+
+    test('the Archive by number is chosen for a project and survives a '
+        'saved layout', () {
+      expect(WindowLayout.decode('{}')!.trackerArchiveByNumber, isEmpty);
+      final byNumber = WindowLayout.initial
+          .withTrackerArchiveByNumber('/a', true)
+          .withTrackerArchiveByNumber('/b', true);
+      expect(byNumber.trackerArchiveByNumber, {'/a', '/b'});
+      expect(
+        byNumber.withTrackerArchiveByNumber('/a', false).trackerArchiveByNumber,
+        {'/b'},
+      );
+      for (final next in [
+        byNumber,
+        byNumber.showing(DashboardSection.alerts),
+        byNumber.withTrackerWaitingOnly(true),
+        byNumber.withTrackerAllReleases('/a', true),
+        byNumber.seeded(null),
+      ]) {
+        expect(WindowLayout.decode(next.encode())!.trackerArchiveByNumber, {
+          '/a',
+          '/b',
+        });
+      }
+      expect(
+        WindowLayout.initial.toJson().containsKey('tracker_archive_by_number'),
+        isFalse,
+        reason: 'by the time closed, the default, writes no key',
+      );
+    });
 
     test('the toggle survives a saved layout', () {
       expect(WindowLayout.decode('{}')!.trackerWaitingOnly, isFalse);
@@ -2875,6 +2927,7 @@ void main() {
       expect(made.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -2915,6 +2968,7 @@ void main() {
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         trackerDeferred,
         trackerArchive,
       ]);
@@ -3076,6 +3130,7 @@ void main() {
         [
           trackerReleases,
           trackerWorking,
+          trackerPeriodic,
           todo,
           trackerDeferred,
           trackerArchive,
@@ -3097,6 +3152,7 @@ void main() {
       expect(last.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         trackerDeferred,
         trackerArchive,
@@ -3151,6 +3207,7 @@ void main() {
       expect(back.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,
+        trackerPeriodic,
         todo,
         git,
         trackerDeferred,

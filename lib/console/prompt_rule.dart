@@ -10,16 +10,48 @@ import '../tracker/tracker_grid.dart';
 /// 2026-12-08). Drawn, not of `─` letters: a width that is no whole
 /// number of cells would leave a stub of one at the right.
 final class PromptRule extends StatelessWidget {
-  const PromptRule({super.key, required this.grid, required this.colour});
+  const PromptRule({
+    super.key,
+    required this.grid,
+    required this.colour,
+    this.label,
+    this.labelStyle,
+  });
 
   final TrackerGrid grid;
   final Color colour;
+
+  /// Words in the rule, at its right, two cells of the rule after them and
+  /// a space before: «Esc — вернуть» while a send of the session is held
+  /// (task 258). The line keeps its height with them or without.
+  final String? label;
+  final TextStyle? labelStyle;
 
   @override
   Widget build(BuildContext context) => SizedBox(
     height: grid.cell.height,
     width: double.infinity,
-    child: CustomPaint(painter: _RulePainter(colour)),
+    child: switch (label) {
+      null => CustomPaint(painter: _RulePainter(colour)),
+      final label => Row(
+        children: [
+          Expanded(child: CustomPaint(painter: _RulePainter(colour))),
+          SizedBox(width: grid.cell.width),
+          Text(
+            label,
+            key: const ValueKey('prompt-rule-label'),
+            style: labelStyle,
+            strutStyle: grid.strut,
+            maxLines: 1,
+            softWrap: false,
+          ),
+          SizedBox(
+            width: grid.across(2),
+            child: CustomPaint(painter: _RulePainter(colour)),
+          ),
+        ],
+      ),
+    },
   );
 }
 
@@ -64,7 +96,13 @@ final class PromptFrame extends StatelessWidget {
     this.over = const [],
     this.yields = false,
     this.keys,
+    this.label,
+    this.labelStyle,
   });
+
+  /// Words in the upper rule ([PromptRule.label]).
+  final String? label;
+  final TextStyle? labelStyle;
 
   /// The field's keys, where a press on the frame is one on the field: on
   /// its rules, its sign, the room under it and what stands [over] it the
@@ -106,7 +144,12 @@ final class PromptFrame extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        PromptRule(grid: grid, colour: rule),
+        PromptRule(
+          grid: grid,
+          colour: rule,
+          label: label,
+          labelStyle: labelStyle,
+        ),
         ...over,
         if (yields) Flexible(child: _line(fieldArea)) else _line(fieldArea),
         PromptRule(grid: grid, colour: rule),

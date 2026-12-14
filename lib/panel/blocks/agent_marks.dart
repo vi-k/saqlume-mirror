@@ -394,6 +394,12 @@ enum AgentSign {
   /// it shows (task 82, «меню-воронка», the owner's pick of 2026-12-04).
   funnel,
 
+  /// Two arrows side by side, up on the left, down on the right: the order
+  /// of the tracker's Archive, by the time closed or by number, its own
+  /// button in the block's heading (task 136, «надо сделать отдельную кнопку
+  /// для сортировки», the owner's word of 2026-12-14).
+  sort,
+
   /// A clock, its hands at four: what the panel shows has stopped being
   /// fresh, and the notice says how long ago. The owner's pick of 2026-10-19
   /// off the forty-seventh sheet, «а», once the cup had left the rows; the
@@ -467,6 +473,10 @@ enum AgentSign {
 
   /// [undo] turned over, ↻: the To Do's redo.
   redo,
+
+  /// Two arrows chasing each other round a circle, 🔁: a periodic task,
+  /// which runs again at its time (task 84).
+  repeat,
 
   /// A section's outline and a solid one standing under it, flush with it:
   /// the button that sets a folder apart from the sections of the folders
@@ -1790,6 +1800,20 @@ class _SignPainter extends CustomPainter {
     Offset(122, 126),
   ], 10);
 
+  /// The order's two arrows: up on the left, down on the right, their
+  /// heads as wide as the up arrow's, over the funnel's height.
+  static final _sort = Path()
+    ..moveTo(98, 192)
+    ..lineTo(98, 58)
+    ..moveTo(62, 94)
+    ..lineTo(98, 58)
+    ..lineTo(134, 94)
+    ..moveTo(182, 58)
+    ..lineTo(182, 192)
+    ..moveTo(146, 156)
+    ..lineTo(182, 192)
+    ..lineTo(218, 156);
+
   static const _sliderFrom = 66.0;
   static const _sliderTo = 214.0;
   static const _knobs = [Offset(104, 71), Offset(172, 121), Offset(122, 171)];
@@ -2143,6 +2167,9 @@ class _SignPainter extends CustomPainter {
         _arcArrow(canvas, math.pi * 0.75, -math.pi * 1.5, width: 20);
       case AgentSign.redo:
         _arcArrow(canvas, math.pi * 0.25, math.pi * 1.5, width: 20);
+      case AgentSign.repeat:
+        _arcArrow(canvas, -math.pi * 0.95, math.pi * 0.7, width: 18);
+        _arcArrow(canvas, math.pi * 0.05, math.pi * 0.7, width: 18);
       case AgentSign.sectionsApart:
         canvas
           ..drawRRect(_sectionAbove, _stroke(12))
@@ -2609,6 +2636,8 @@ class _SignPainter extends CustomPainter {
           ..drawPath(_chevronUp.shift(const Offset(0, 46)), _stroke(16));
       case AgentSign.funnel:
         canvas.drawPath(_funnel, _stroke(16));
+      case AgentSign.sort:
+        canvas.drawPath(_sort, _stroke(16));
       case AgentSign.sliders:
         // Each knob stands in a gap cut out of its line, so that it reads as
         // a knob on the line rather than a bead threaded on it.

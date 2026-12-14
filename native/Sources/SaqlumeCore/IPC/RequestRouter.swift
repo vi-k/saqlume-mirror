@@ -271,6 +271,9 @@ actor RequestRouter {
     /// wrong with its request, not that nothing is open. The routes' own
     /// bounds let one through — sixty-four words of control characters,
     /// which JSON writes six bytes each.
+    /// A window listens for the helper's calls: the app runs.
+    var hasAppCallSubscriber: Bool { !appCallSubscribers.isEmpty }
+
     func publishAppCall(_ event: ServerEventEnvelope) -> Int? {
         guard Self.fitsFrame(event) else { return nil }
         var reached = 0

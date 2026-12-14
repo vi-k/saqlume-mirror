@@ -1788,12 +1788,22 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     _book.pressTag(_project, tag, shelf: shelf);
   }
 
+  /// The block of the tracker the rows draw, when they draw one: a tag of a
+  /// task there goes to its filter while it holds the task ([_shelfOf]).
+  TrackerShelf? get _drawnIn => null;
+
   /// The block whose filter a tag of [item] goes to: the one that holds it
   /// ([TrackerPlacing]), the Backlog's for one in In progress (tasks 125
-  /// and 168).
+  /// and 168). The Archive's for a closed task of an epic not closed drawn
+  /// there, which its epic's block holds too (task 136).
   TrackerShelf _shelfOf(TrackerItem item) => switch (_book.list(_project)) {
-    final list? =>
-      TrackerPlacing.of(list).shelfOf(item) ?? TrackerShelf.backlog,
+    final list? => switch (TrackerPlacing.of(list)) {
+      final placing
+          when _drawnIn == TrackerShelf.archive &&
+              placing.holds(TrackerShelf.archive, item) =>
+        TrackerShelf.archive,
+      final placing => placing.shelfOf(item) ?? TrackerShelf.backlog,
+    },
     null => TrackerShelf.backlog,
   };
 }
@@ -1914,6 +1924,13 @@ class _TrackerRowsState extends State<TrackerRows>
   /// which its rows follow.
   late ValueListenable<bool> _waitingOnly = _watchWaitingOnly();
 
+  /// The projects whose Archive stands by number (task 136), which its rows
+  /// follow.
+  late ValueListenable<Set<String>> _archiveByNumber = _watchArchiveByNumber();
+
+  ValueListenable<Set<String>> _watchArchiveByNumber() =>
+      widget.window.watch((layout) => layout.trackerArchiveByNumber);
+
   ValueListenable<bool> _watchWaitingOnly() =>
       widget.window.watch((layout) => layout.trackerWaitingOnly);
 
@@ -1942,6 +1959,7 @@ class _TrackerRowsState extends State<TrackerRows>
       _groupsFolded = _watchGroupsFolded();
       _hiddenTypes = _watchHiddenTypes();
       _waitingOnly = _watchWaitingOnly();
+      _archiveByNumber = _watchArchiveByNumber();
     }
     if (oldWidget.project != widget.project ||
         !identical(oldWidget.book, widget.book)) {
@@ -1993,6 +2011,9 @@ class _TrackerRowsState extends State<TrackerRows>
   /// The block these rows stand in by the tasks' status, the Backlog for
   /// In progress and the releases, whose rows have no filter.
   TrackerShelf get _shelf => widget.view.shelf ?? TrackerShelf.backlog;
+
+  @override
+  TrackerShelf? get _drawnIn => widget.view.shelf;
 
   /// The key the folds and kinds of [_shelf]'s block of [project] are kept
   /// by ([TrackerShelf.keyOf]).
@@ -2272,6 +2293,7 @@ class _TrackerRowsState extends State<TrackerRows>
       _groupsFolded,
       _hiddenTypes,
       _waitingOnly,
+      _archiveByNumber,
     ]),
     builder: _rows,
   );
@@ -2570,6 +2592,9 @@ class _TrackerRowsState extends State<TrackerRows>
           filter: filter,
           folds: folds,
           here: _shownHere(list.project),
+          order: _archiveByNumber.value.contains(list.project)
+              ? TrackerArchiveOrder.number
+              : TrackerArchiveOrder.closed,
         );
     final entries = entriesFor(_epicFolds(list.project));
     List<TrackerRowEntry> unfolded() => entriesFor(const TrackerEpicFolds());
@@ -2617,7 +2642,10 @@ class _TrackerRowsState extends State<TrackerRows>
           section?.entries.add(entry);
         case TrackerArchivedTaskEntry(inEpic: true):
           section?.entries.add(entry);
-        case TrackerArchivedTaskEntry():
+        case TrackerArchivedTaskEntry() ||
+            TrackerEpicEntry(alone: true) ||
+            TrackerArchivedEpicEntry(alone: true):
+          // A heading alone stands as a row of no section (task 136).
           section = null;
           pieces.add(_RowPiece(entry));
         case TrackerEpicEntry(:final epic):
@@ -2677,12 +2705,13 @@ class _TrackerRowsState extends State<TrackerRows>
         tint: tint,
         inEpic: inEpic,
       ),
-      TrackerEpicEntry(:final epic, :final folded) => _epicRow(
+      TrackerEpicEntry(:final epic, :final folded, :final alone) => _epicRow(
         context,
         words,
         list,
         epic,
         folded: folded,
+        foldable: !alone,
         tint: tint,
       ),
       TrackerArchivedEpicEntry(:final row) => _archivedEpicHead(
@@ -2984,7 +3013,9 @@ class _TrackerRowsState extends State<TrackerRows>
   /// it: under the pointer it hands the panel its card ([_handCard]) and is
   /// lit while the card is open, as a task's row. A press opens it. An epic
   /// whose number two folders carry, or whose header cannot be read, says
-  /// so; the helper writes to neither, so it does not close or open.
+  /// so; the helper writes to neither, so it does not close or open. Not
+  /// [foldable], the room of the fold mark stays empty: the Archive by
+  /// number, whose epics stand apart from their tasks (task 136).
   Widget _epicRow(
     BuildContext context,
     AppLocalizations words,
@@ -2992,6 +3023,7 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerItem epic, {
     required bool folded,
     required Color tint,
+    bool foldable = true,
   }) {
     final theme = Theme.of(context);
     final (:done, :total) = list.epicCount(epic.number);
@@ -3062,21 +3094,23 @@ class _TrackerRowsState extends State<TrackerRows>
                   SizedBox(
                     width: todoMarkWidth,
                     height: rowActionHeight,
-                    child: PlainPress(
-                      key: ValueKey('tracker-fold-${epic.folder}'),
-                      onPressed: () => widget.window.setTrackerFolded(
-                        _block(project),
-                        epic.number,
-                        folded: !folded,
-                      ),
-                      child: Center(
-                        child: BlockFoldMark(
-                          folded: folded,
-                          color: quiet,
-                          centred: true,
-                        ),
-                      ),
-                    ),
+                    child: !foldable
+                        ? null
+                        : PlainPress(
+                            key: ValueKey('tracker-fold-${epic.folder}'),
+                            onPressed: () => widget.window.setTrackerFolded(
+                              _block(project),
+                              epic.number,
+                              folded: !folded,
+                            ),
+                            child: Center(
+                              child: BlockFoldMark(
+                                folded: folded,
+                                color: quiet,
+                                centred: true,
+                              ),
+                            ),
+                          ),
                   ),
                 ],
               ),

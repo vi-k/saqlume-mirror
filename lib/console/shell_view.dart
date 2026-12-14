@@ -217,7 +217,7 @@ final class _ShellViewState extends State<ShellView> {
   @override
   void dispose() {
     if (_offeredFor case final was?) {
-      chosenWays.withdrawPrompt(was, _prompt);
+      chosenWays.withdrawPrompt(was, _bind);
     }
     widget.terminal.shell.terminal.removeListener(_followShell);
     widget.terminal.shell.controller.removeListener(_ownChosen);
@@ -397,10 +397,10 @@ final class _ShellViewState extends State<ShellView> {
     final id = widget.codex ? widget.session?.id : null;
     if (id == _offeredFor) return;
     if (_offeredFor case final was?) {
-      chosenWays.withdrawPrompt(was, _prompt);
+      chosenWays.withdrawPrompt(was, _bind);
     }
     _offeredFor = id;
-    if (id != null) chosenWays.offerPrompt(id, _prompt);
+    if (id != null) chosenWays.offerPrompt(id, _bind);
   }
 
   /// A prompt written in History's own field over the whole terminal, sent
@@ -410,11 +410,16 @@ final class _ShellViewState extends State<ShellView> {
   /// composer too long): [onDropped] gives it back to the field, its
   /// pictures with it (the review of task 282, finding 2). The keys stay in
   /// the field.
-  bool _prompt(
-    String text, {
-    required List<String> images,
-    required void Function() onDropped,
-  }) => _send(text, images: images, onDropped: onDropped);
+  ///
+  /// Bound to the terminal and session shown as it is asked
+  /// ([BindPrompt]): a prompt held a few seconds goes to that terminal
+  /// after this view went (task 258).
+  TakePrompt _bind() {
+    final terminal = widget.terminal;
+    final session = widget.codex ? widget.session : null;
+    return (text, {required images, required onDropped}) =>
+        _sendTo(terminal, session, text, images: images, onDropped: onDropped);
+  }
 
   /// [text] sent to codex's composer ([ShellTerminal.sendTask]) and, once
   /// taken, told [sentPrompts]: History shows it before codex's hook
@@ -426,11 +431,26 @@ final class _ShellViewState extends State<ShellView> {
     String text, {
     List<String> images = const [],
     void Function()? onDropped,
+  }) => _sendTo(
+    widget.terminal,
+    widget.codex ? widget.session : null,
+    text,
+    images: images,
+    onDropped: onDropped,
+  );
+
+  /// [_send] to [terminal], told [sentPrompts] under codex's [session]'s
+  /// key, none told with none.
+  static bool _sendTo(
+    ShellTerminal terminal,
+    AgentSession? session,
+    String text, {
+    List<String> images = const [],
+    void Function()? onDropped,
   }) {
-    final terminal = widget.terminal;
-    final key = switch (widget.session) {
-      final session? when widget.codex => sentKeyOf(session),
-      _ => null,
+    final key = switch (session) {
+      final session? => sentKeyOf(session),
+      null => null,
     };
     // Told under another thread, the words waiting go with this one to the
     // thread shown now: the Return sends them there.
