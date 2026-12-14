@@ -12,7 +12,6 @@ import '../markdown/md_doc.dart' show MdLook;
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../markdown/md_grid_view.dart';
 import '../markdown/md_text.dart' show consoleWrap, mdColumns;
-import '../panel/blocks/agents_block.dart' show markCalling;
 import '../tracker/tracker_answer.dart';
 import '../tracker/tracker_edits.dart';
 import '../tracker/tracker_feed.dart' show TrackerActionWord;
@@ -269,13 +268,16 @@ int offerTextColumns(double width, Size cell) => math.max(
 
 /// The height of the open offers, in lines, above their line and its rule,
 /// [columns] cells wide, the text [textColumns] ([offerTextColumns]): that
-/// of the longest tab — its tabs' row, title, where it comes from, the
-/// project it is for, its text, the presses and the refusal [refused] says
-/// it got — the presses as high as the highest of any tab. «Х-Б»: the owner
-/// chose a height that does not change as the tabs do (task 219,
-/// 2026-12-10). None with no offer.
+/// of the tab [shown] — the tabs' row, its title, where it comes from, the
+/// project it is for, its text, its presses and the refusal [refused] says
+/// it got. «размер предложений пусть не подстраивается под самый большой»
+/// (the owner's task 337, 2026-12-14): another tab shown, the block takes
+/// its height, where «Х-Б» of task 219 had kept the longest's. The tabs'
+/// row stands over one offer too: «пусть номер будет всегда» (task 337).
+/// None with no offer.
 int offersHeight({
   required List<SessionOffer> offers,
+  required SessionOffer shown,
   required int columns,
   required int textColumns,
   required AppLocalizations words,
@@ -283,45 +285,23 @@ int offersHeight({
 }) {
   if (offers.isEmpty) return 0;
   final wide = columns - PromptFrame.lead;
-  final presses = offersPressLines(offers, wide, words);
-  final tabs = offers.length < 2
-      ? 0
-      : consoleTabsLines([
-          for (final offer in offers) offerTabLabel(offer),
-        ], columns);
-  var most = 0;
-  for (final offer in offers) {
-    final lines =
-        tabs +
-        consoleWrap(offerTitle(words, offer), wide).length +
-        consoleWrap(offerFrom(words, offer), wide).length +
-        switch (offerAside(words, offer)) {
-          final aside? => consoleWrap(aside, wide).length,
-          null => 0,
-        } +
-        offerVerdictLines(words, offer, wide).length +
-        offerTextLines(offerText(words, offer), textColumns) +
-        presses +
-        switch (refused[offer.key]) {
-          final refusal? => consoleWrap(refusal, wide).length,
-          null => 0,
-        };
-    most = math.max(most, lines);
-  }
-  return most;
+  return consoleTabsLines([
+        for (final offer in offers) offerTabLabel(offer),
+      ], columns) +
+      consoleWrap(offerTitle(words, shown), wide).length +
+      consoleWrap(offerFrom(words, shown), wide).length +
+      switch (offerAside(words, shown)) {
+        final aside? => consoleWrap(aside, wide).length,
+        null => 0,
+      } +
+      offerVerdictLines(words, shown, wide).length +
+      offerTextLines(offerText(words, shown), textColumns) +
+      offerPressLines(words, shown, wide) +
+      switch (refused[shown.key]) {
+        final refusal? => consoleWrap(refusal, wide).length,
+        null => 0,
+      };
 }
-
-/// The lines the presses of the offers take, [columns] cells wide: as
-/// many as those of the tab whose presses take the most
-/// ([offerPressLines]).
-int offersPressLines(
-  List<SessionOffer> offers,
-  int columns,
-  AppLocalizations words,
-) => offers.fold(
-  1,
-  (most, offer) => math.max(most, offerPressLines(words, offer, columns)),
-);
 
 /// The lines of an offer's [text] on the grid, [columns] cells wide
 /// ([mdLaidOut]); none with no text.
@@ -340,15 +320,16 @@ int offerTextLines(String? text, int columns) {
 /// owner, 2026-12-08). See the design of task 219.
 ///
 /// Folded, one line under the prompt's lower rule, `▸ Offers · 3` in the
-/// colour that calls the owner, as the offers pill, and the prompt's rule
-/// under it. A press on the line opens them over it: the line stays where
-/// it was, its sign `▴`, «Р-Б» (the owner, 2026-12-10), the prompt goes up.
-/// An offer a tab ([ConsoleTabs]), the one shown filled with that colour
-/// («В-А»): its title, where it comes from — the task's number a link to
-/// its tab —, the project it is for, its text, and the presses of the feed
-/// at the foot, the one its session recommends after a star, its reason
-/// on hover. As high as the longest tab, no higher than [place] lets it
-/// ([offersHeight], «Х-Б»): ←/→ move neither the prompt nor the page.
+/// picker's teal ([questionPaint]), and a rule of that teal under it:
+/// «основной цвет - цвет пикера» (the owner's task 337, 2026-12-14). A
+/// press on the line opens them over it: the line stays where it was, its
+/// sign `▴`, «Р-Б» (the owner, 2026-12-10), the prompt goes up. An offer a
+/// tab ([ConsoleTabs]), one offer too, the one shown filled with that
+/// colour («В-А»): its title, where it comes from — the task's number a
+/// link to its tab —, the project it is for, its text, and the presses of
+/// the feed at the foot, the one its session recommends after a star, its
+/// reason on hover. As high as the tab shown, no higher than [place] lets
+/// it ([offersHeight]): another tab shown, the prompt moves with it.
 ///
 /// A question's tab (task 267) has its answers at the foot, each on lines of
 /// its own, and under them the field for the owner's own, whose words its
@@ -1084,7 +1065,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
               children: [
                 if (open) _tab(context, words, ink, offers, box),
                 line,
-                PromptRule(grid: grid, colour: ink.rule),
+                PromptRule(grid: grid, colour: ink.teal),
               ],
             ),
           ),
@@ -1093,8 +1074,8 @@ class _ConversationOffersState extends State<ConversationOffers> {
     );
   }
 
-  /// The tab shown over the line, as high as the longest tab, no higher
-  /// than [box] leaves over the line and its rule.
+  /// The tab shown over the line, at its own height, no higher than [box]
+  /// leaves over the line and its rule.
   Widget _tab(
     BuildContext context,
     AppLocalizations words,
@@ -1118,12 +1099,15 @@ class _ConversationOffersState extends State<ConversationOffers> {
         if (_sendOf(each.key)?.held ?? false)
           each.key: words.conversationHeldSend,
     };
+    final at = _shownIn(offers);
+    final offer = offers[at];
     final lines = math.max(
       0,
       math.min(
         room,
         offersHeight(
           offers: offers,
+          shown: offer,
           columns: columns,
           textColumns: textColumns,
           words: words,
@@ -1131,8 +1115,6 @@ class _ConversationOffersState extends State<ConversationOffers> {
         ),
       ),
     );
-    final at = _shownIn(offers);
-    final offer = offers[at];
     final aside = offerAside(words, offer);
     final sending = _sendOf(offer.key);
     final deciding = _deciding.contains(offer.key) || sending != null;
@@ -1161,7 +1143,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     final number = '#${offer.item}';
     final from = consoleWrap(offerFrom(words, offer), wide);
     final verdict = offerVerdictLines(words, offer, wide);
-    final presses = offersPressLines(offers, wide, words);
+    final presses = offerPressLines(words, offer, wide);
     final labels = [for (final each in offers) offerTabLabel(each)];
     final tabKeys = <String>[];
     for (final (index, each) in offers.indexed) {
@@ -1174,7 +1156,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     // would else push the title and the task's link out (codex review of
     // task 266, finding 1).
     final over =
-        (offers.length > 1 ? consoleTabsLines(labels, columns) : 0) +
+        consoleTabsLines(labels, columns) +
         consoleWrap(offerTitle(words, offer), wide).length +
         from.length +
         (aside == null ? 0 : consoleWrap(aside, wide).length) +
@@ -1190,16 +1172,15 @@ class _ConversationOffersState extends State<ConversationOffers> {
         : math.max(1, math.min(verdict.length, lines - over - textShown));
     final least = (over + verdictShown + textShown) * cell.height;
     final fixed = <Widget>[
-      if (offers.length > 1)
-        ConsoleTabs(
-          grid: grid,
-          name: 'conversation-offers-tab',
-          labels: labels,
-          keys: tabKeys,
-          shown: at,
-          fill: ink.callingColour,
-          onTap: (to) => _show(offers[to]),
-        ),
+      ConsoleTabs(
+        grid: grid,
+        name: 'conversation-offers-tab',
+        labels: labels,
+        keys: tabKeys,
+        shown: at,
+        fill: ink.teal,
+        onTap: (to) => _show(offers[to]),
+      ),
       plain(
         consoleWrap(offerTitle(words, offer), wide),
         grid.bold.copyWith(color: ink.type.color),
@@ -1307,11 +1288,15 @@ class _ConversationOffersState extends State<ConversationOffers> {
     // and it takes its own height in the tab's scroll. A verdict takes the
     // lines left first, the text giving way to it (task 266), unless the
     // tab scrolls anyway.
+    // The text's room counts its own line in [least]: without it a tab with
+    // room for all its text took it for too little, and scrolled a line,
+    // its tabs' row out over the block (task 337).
+    final untexted = least - textShown * cell.height;
     final squeezed =
         least > height ||
         (verdict.isEmpty &&
-            height - least < math.min(textHeight, 3 * cell.height));
-    final whole = squeezed ? least + textHeight : least;
+            height - untexted < math.min(textHeight, 3 * cell.height));
+    final whole = squeezed ? untexted + textHeight : least;
     // Higher than its room, the tab scrolls, its foot in sight first: the
     // tabs and the answers over it stay within reach (codex review of task
     // 267, finding 3). Each tab scrolls on its own, from its foot.
@@ -1481,10 +1466,10 @@ final class _OffersInk {
     color: timeColour(brightness, _console.foreground),
   );
 
-  /// The colour that calls the owner, as the offers pill's ([markCalling]).
-  late final callingColour = markCalling(brightness);
-  late final calling = grid.text.copyWith(color: callingColour);
-
-  /// The prompt's rules' orange ([historyPaint]).
-  late final rule = drawerLineColours(brightness, historyPaint).line;
+  /// The picker's teal ([questionPaint]), as its card's rules and tabs:
+  /// «основной цвет - цвет пикера» (the owner's task 337, 2026-12-14). The
+  /// line, its rule and the tab shown wore the colour that calls the owner
+  /// and the prompt's orange till then.
+  late final teal = drawerLineColours(brightness, questionPaint).line;
+  late final calling = grid.text.copyWith(color: teal);
 }

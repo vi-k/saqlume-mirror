@@ -468,11 +468,7 @@ final class TrackerStageCard extends StatelessWidget {
     }
     if (visit.files.isNotEmpty) {
       lines.add(
-        ink.fact(
-          words.trackerStageCardFiles(
-            visit.files.map((file) => file.name).join(', '),
-          ),
-        ),
+        ink.fact(words.trackerStageCardFiles(trackerFileNames(visit.files))),
       );
     }
     return lines;
@@ -888,3 +884,9 @@ final class _CardInk {
     );
   }
 }
+
+/// The files a stay put, each named once in the order it first came: the
+/// feed keeps every putting, the card says what is there (task 322:
+/// «почему на плашке требования трижды один и тот же файл?», «не надо ×3»).
+String trackerFileNames(Iterable<TrackerStageFile> files) =>
+    {for (final file in files) file.name}.join(', ');

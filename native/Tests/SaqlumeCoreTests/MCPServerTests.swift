@@ -323,6 +323,17 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(SaqlumeTools.advice(for: "tracker_deferred")?.contains("owner") == true)
     }
 
+    /// A refusal for want of a stage's outcome (task 322) tells a session to
+    /// send the field even when its schema lacks it: a client keeps a tool's
+    /// schema read before the helper learned the field, yet passes the
+    /// field, as the trial of task 322 showed; a restart only when that
+    /// fails.
+    func testTheOutcomesAdviceSendsTheFieldBeforeARestart() throws {
+        let advice = try XCTUnwrap(SaqlumeTools.advice(for: "tracker_stage_outcome"))
+        XCTAssertTrue(advice.contains("even when the schema you hold does not list it"), advice)
+        XCTAssertTrue(advice.contains("Only if the call is then refused"), advice)
+    }
+
     /// A stage's limit (task 72): the owner has Stop only when the stage's
     /// time ran out, so the advice does not promise it for the rounds.
     func testTheStageLimitsAdviceOffersStopOnlyForTheTime() throws {

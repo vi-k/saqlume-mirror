@@ -82,7 +82,12 @@ final _build = [
     entered: _at('10:00:00'),
     left: _at('12:30:00'),
     outcomes: [(at: _at('12:30:00'), text: 'The fields and the feed.')],
-    files: [(at: _at('11:00:00'), name: 'plan-notes.md')],
+    files: [
+      (at: _at('11:00:00'), name: 'plan-notes.md'),
+      (at: _at('11:10:00'), name: 'sheet.png'),
+      (at: _at('11:20:00'), name: 'plan-notes.md'),
+      (at: _at('11:30:00'), name: 'plan-notes.md'),
+    ],
   ),
   TrackerStageVisit(
     stage: 'build',
@@ -202,7 +207,10 @@ void main() {
     expect(_says('you sent it back from “Review”:'), findsOneWidget);
     expect(_says('«the card blinks»'), findsOneWidget);
     expect(_says('took 1 h 15 min'), findsOneWidget);
-    expect(_says('files: plan-notes.md'), findsOneWidget);
+    // A file put three times is named once, uncounted («почему на плашке
+    // требования трижды один и тот же файл?», «не надо ×3», the owner on
+    // the trial).
+    expect(_says('files: plan-notes.md, sheet.png'), findsOneWidget);
     expect(
       tester.getTopLeft(_says('The card under the pointer.')).dy,
       lessThan(tester.getTopLeft(_says('The fields and the feed.')).dy),

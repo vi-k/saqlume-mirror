@@ -1785,8 +1785,10 @@ enum SaqlumeTools {
                 + "owner; to work on it again, set_stage to the gate a task or an epic waits on before the "
                 + "last stage, or back a stage."
         case "tracker_stage_outcome":
-            "Call it again with outcome, one or two sentences of what was done on the stage. If outcome "
-                + "is not among the fields of your tools, ask the owner to restart this session."
+            "Call it again with outcome, one or two sentences of what was done on the stage. Send it even "
+                + "when the schema you hold does not list it: a schema read before the helper learned the "
+                + "field stays as it was. Only if the call is then refused for that field, ask the owner to "
+                + "restart this session."
         case "tracker_stage_skip":
             "Go through that stage, or give a reason in skip when it is optional and never entered, "
                 + "or a trial the owner accepted on this path."

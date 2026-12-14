@@ -15,7 +15,6 @@ import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/console/session_words.dart' show recommendedSign;
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
-import 'package:saqlume/panel/blocks/agents_block.dart' show markCalling;
 import 'package:saqlume/tracker/tracker_answer.dart';
 import 'package:saqlume/tracker/tracker_edits.dart';
 import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
@@ -337,18 +336,19 @@ void main() {
     expect(tester.getSize(find.byType(ConversationOffers)).height, 0);
   });
 
-  testWidgets('folded: ▸ and «Ждут решения · 3» in the colour that calls the '
-      'owner, the prompt\'s rule under them, nothing else', (tester) async {
+  testWidgets('folded: ▸ and «Ждут решения · 3» in the picker\'s teal, a '
+      'rule of it under them, nothing else (task 337)', (tester) async {
     await show(tester, _three);
     final sign = tester.widget<Text>(_key('conversation-offers-sign'));
     expect(sign.data, '▸');
     final brightness = Theme.of(tester.element(find.byType(ConversationOffers)))
         .brightness;
-    expect(sign.style!.color, markCalling(brightness));
+    final teal = drawerLineColours(brightness, questionPaint).line;
+    expect(sign.style!.color, teal);
     final words = tester.widget<Text>(find.text('Ждут решения · 3'));
-    expect(words.style!.color, markCalling(brightness));
+    expect(words.style!.color, teal);
     final rule = tester.widget<PromptRule>(find.byType(PromptRule));
-    expect(rule.colour, drawerLineColours(brightness, historyPaint).line);
+    expect(rule.colour, teal);
     expect(_key('conversation-offers-open'), findsNothing);
     expect(
       tester.getSize(find.byType(ConversationOffers)).height,
@@ -360,7 +360,7 @@ void main() {
 
   testWidgets('a press opens them over the line, which stays where it was, '
       '▴; the tabs #209/1 #213/2 #237/1, the one shown filled in the '
-      'colour that calls the owner', (tester) async {
+      'picker\'s teal', (tester) async {
     await show(tester, _three);
     final folded = line(tester);
     await tester.tap(_key('conversation-offers-line'));
@@ -380,7 +380,7 @@ void main() {
         matching: find.byType(ColoredBox),
       ),
     );
-    expect(shown.color, markCalling(brightness));
+    expect(shown.color, drawerLineColours(brightness, questionPaint).line);
     expect(find.text('Offer 209/1'), findsOneWidget);
     expect(find.text('#209 Task 209 · находка от saqlume#207'), findsOneWidget);
     // A press on it again folds them.
@@ -390,9 +390,11 @@ void main() {
     expect(_key('conversation-offers-open'), findsNothing);
   });
 
-  testWidgets('one offer stands with no tabs', (tester) async {
+  testWidgets('one offer stands on its tab too: «пусть номер будет всегда» '
+      '(task 337)', (tester) async {
     await show(tester, [_three[1]], start: const OffersPlace(open: true));
-    expect(find.text('#213/2'), findsNothing);
+    expect(find.text('#213/2'), findsOneWidget);
+    expect(_key('conversation-offers-tab-213-2'), findsOneWidget);
     expect(find.text('Offer 213/2'), findsOneWidget);
   });
 
@@ -402,59 +404,88 @@ void main() {
     expect(find.text('В проект /Users/owner/dev/vfs'), findsOneWidget);
   });
 
-  group('the height (Х-Б)', () {
+  group('the height (task 337)', () {
     final words = lookupAppLocalizations(const Locale('ru'));
 
-    test('is the longest tab\'s; a refusal is a line more of its own', () {
+    test('is the tab shown\'s, its tabs\' row over it; a refusal is a line '
+        'more of its own', () {
       int height(
-        List<SessionOffer> offers, {
+        List<SessionOffer> offers,
+        SessionOffer shown, {
         Map<SessionOfferKey, String>? no,
       }) => offersHeight(
         offers: offers,
+        shown: shown,
         columns: 80,
         textColumns: 76,
         words: words,
         refused: no ?? const {},
       );
-      // Title, from, one line of text, the presses.
-      expect(height([_three[1]]), 4);
-      // The tabs over each; the longest has three lines of text and
-      // another project's line.
-      expect(height(_three), 1 + 1 + 1 + 3 + 1);
-      expect(height([_three[0], _three[1]]), 1 + 1 + 1 + 3 + 1);
+      // The tab, title, from, one line of text, the presses.
+      expect(height([_three[1]], _three[1]), 5);
+      // Of three, each its own: three lines of text; one; another
+      // project's line and one of text.
+      expect(height(_three, _three[0]), 1 + 1 + 1 + 3 + 1);
+      expect(height(_three, _three[1]), 1 + 1 + 1 + 1 + 1);
+      expect(height(_three, _three[2]), 1 + 1 + 1 + 1 + 1 + 1);
       expect(
-        height(_three, no: {_three[1].key: 'Refused.'}),
+        height(_three, _three[0], no: {_three[1].key: 'Refused.'}),
         1 + 1 + 1 + 3 + 1,
-        reason: 'the refused tab is not the longest',
+        reason: 'the refused tab is not the one shown',
       );
-      expect(height(_three, no: {_three[0].key: 'Refused.'}), 8);
-      expect(height(const []), 0);
+      expect(height(_three, _three[1], no: {_three[1].key: 'Refused.'}), 6);
+      expect(height(const [], _three[0]), 0);
       // Unread: «Находка 1», and no text.
-      expect(height([_offer(5, 1, read: false)]), 3);
+      final unread = _offer(5, 1, read: false);
+      expect(height([unread], unread), 4);
     });
 
-    testWidgets('the block is as high as the longest tab; the tab shown '
-        'changes neither its height, the presses\' top nor the prompt\'s', (
-      tester,
-    ) async {
+    testWidgets('the block is as high as the tab shown: another tab, and it '
+        'takes that one\'s height, the line where it was, the prompt moving '
+        '(task 337)', (tester) async {
       await show(tester, [
         _three[0],
         _three[1],
       ], start: OffersPlace(open: true, shown: _three[1].key));
       final cell = lineHeight();
-      final block = tester.getRect(find.byType(ConversationOffers));
-      expect(block.height, (1 + 1 + 1 + 3 + 1 + 2) * cell);
+      final folded = line(tester);
+      expect(
+        tester.getSize(find.byType(ConversationOffers)).height,
+        (1 + 1 + 1 + 1 + 1 + 2) * cell,
+      );
       final presses = tester.getRect(_key('conversation-offer-presses'));
       final prompt = tester.getRect(_key('prompt'));
-      // The short tab's presses at the foot, over the line.
       expect(presses.bottom, line(tester).top);
       await tester.tap(_key('conversation-offers-tab-209-1'));
       await tester.pump();
       expect(told.last, OffersPlace(open: true, shown: _three[0].key));
       expect(find.text('Offer 209/1'), findsOneWidget);
-      expect(tester.getRect(find.byType(ConversationOffers)), block);
+      expect(
+        tester.getSize(find.byType(ConversationOffers)).height,
+        (1 + 1 + 1 + 3 + 1 + 2) * cell,
+      );
+      expect(line(tester), folded);
       expect(tester.getRect(_key('conversation-offer-presses')), presses);
-      expect(tester.getRect(_key('prompt')), prompt);
+      expect(tester.getRect(_key('prompt')).height, prompt.height - 2 * cell);
+    });
+
+    testWidgets('a tab with room for all its text does not scroll: its '
+        'tabs\' row stays in sight (task 337)', (tester) async {
+      // Its text's own line counted twice, the tab scrolled a line, the
+      // tabs' row out over the block: the longest tab so before task 337,
+      // each tab with a height of its own.
+      for (final shown in _three) {
+        await show(
+          tester,
+          _three,
+          start: OffersPlace(open: true, shown: shown.key),
+        );
+        final block = tester.getRect(_key('conversation-offers-open'));
+        final label = offerTabLabel(shown).substring(1).replaceAll('/', '-');
+        final tab = _key('conversation-offers-tab-$label');
+        expect(tab.hitTestable(), findsOneWidget, reason: label);
+        expect(tester.getRect(tab).top, block.top, reason: label);
+      }
     });
 
     testWidgets('no higher than the room under the page: the text scrolls '
@@ -1723,16 +1754,18 @@ void main() {
     test('its verdict is a line more of the tab, wrapped as the text is', () {
       int height(List<SessionOffer> offers, {int columns = 80}) => offersHeight(
         offers: offers,
+        shown: offers.first,
         columns: columns,
         textColumns: columns - 4,
         words: words,
         refused: const {},
       );
-      // Title, from, one line of text, the presses; and the verdict.
-      expect(height([_judged()]), 4 + 1);
+      // The tab, title, from, one line of text, the presses; and the
+      // verdict.
+      expect(height([_judged()]), 5 + 1);
       final lines = offerVerdictLines(words, _judged(), 20);
       expect(lines.length, greaterThan(1));
-      expect(height([_judged()], columns: 24), greaterThan(4 + 1));
+      expect(height([_judged()], columns: 24), greaterThan(5 + 1));
       expect(offerVerdictLines(words, _three[0], 76), isEmpty);
     });
 
