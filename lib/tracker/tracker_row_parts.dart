@@ -54,7 +54,7 @@ bool trackerIsClosed(TrackerItem item) => trackerStatusClosed(item.status);
 AgentSign trackerTypeSign(TrackerTaskType type) => switch (type) {
   TrackerTaskType.feature => AgentSign.sparkles,
   TrackerTaskType.bug => AgentSign.bug,
-  TrackerTaskType.debt => AgentSign.wrench,
+  TrackerTaskType.debt => AgentSign.debt,
 };
 
 /// The hue of a task's kind (task 101): sky for a feature, the colour of a
@@ -80,6 +80,34 @@ SectionHue trackerTypeHue(TrackerTaskType type) => switch (type) {
 /// the console's ground, from task 101 till then.
 Color trackerTypeColour(TrackerTaskType type, Brightness ground) =>
     sectionHueColour(trackerTypeHue(type), ground);
+
+/// The colour of a periodic task's alarm clock (task 324): the palette's
+/// violet, worn by no other sign or state, so that a periodic task stands
+/// out from the grey of a list's signs. «Б. Фиолетовый палитры» (the owner,
+/// 2026-12-14).
+Color trackerPeriodicColour(Brightness ground) =>
+    sectionHueColour(SectionHue.violet, ground);
+
+/// The sign of what tracker [item] is where it stands by its name with no
+/// column of kinds, as in Ctrl-Tab's list: a periodic task's alarm clock
+/// (task 324), a task's kind's sign, each in its colour; none for a task
+/// of no kind, an epic, a release or no item.
+({AgentSign sign, Color colour})? trackerItemSign(
+  TrackerItem? item,
+  Brightness ground,
+) {
+  if (item == null || item.isEpic || item.isRelease) return null;
+  if (item.isPeriodic) {
+    return (sign: AgentSign.alarm, colour: trackerPeriodicColour(ground));
+  }
+  return switch (item.type) {
+    final type? => (
+      sign: trackerTypeSign(type),
+      colour: trackerTypeColour(type, ground),
+    ),
+    null => null,
+  };
+}
 
 /// The kind a press on a task's sign turns it to (task 82): feature, bug,
 /// tech debt and round again; none becomes a feature.
@@ -346,6 +374,7 @@ class TrackerNumbered extends StatelessWidget {
     this.type,
     this.tint,
     this.epic,
+    this.periodic,
   });
 
   final int number;
@@ -371,15 +400,20 @@ class TrackerNumbered extends StatelessWidget {
   /// or not [typed], shows the epic's peak in it (task 245).
   final Color? epic;
 
+  /// A periodic task's colour: the row is a periodic task's, and its column,
+  /// there whether or not [typed], shows its alarm clock in it (task 324).
+  final Color? periodic;
+
   @override
   Widget build(BuildContext context) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (typed || epic != null)
+      if (typed || epic != null || periodic != null)
         TrackerTypeMark(
           key: ValueKey('tracker-type-$number'),
           type: type,
           epic: epic,
+          periodic: periodic,
           style: style,
           dim: dim,
         ),
@@ -599,8 +633,10 @@ class TrackerTags extends StatelessWidget {
 /// The column of a task's kind before its number: its sign in the kind's
 /// colour ([trackerTypeColour]), the kind's name under the pointer, or the
 /// column empty for a task of none; for an epic, its peak in [epic], its
-/// colour, «Эпик» under the pointer (task 245). A line of [style] high, so
-/// that the sign stands in the middle of the title's first line.
+/// colour, «Эпик» under the pointer (task 245); for a periodic task, its
+/// alarm clock in [periodic], «Периодическая задача» under the pointer
+/// (task 324). A line of [style] high, so that the sign stands in the
+/// middle of the title's first line.
 class TrackerTypeMark extends StatelessWidget {
   const TrackerTypeMark({
     super.key,
@@ -608,21 +644,40 @@ class TrackerTypeMark extends StatelessWidget {
     required this.style,
     this.dim = false,
     this.epic,
+    this.periodic,
   });
 
   final TrackerTaskType? type;
   final TextStyle? style;
   final bool dim;
   final Color? epic;
+  final Color? periodic;
 
   @override
   Widget build(BuildContext context) {
     final type = this.type;
-    final epic = this.epic;
+    final words = AppLocalizations.of(context)!;
     final brightness = Theme.of(context).brightness;
-    if (epic != null) {
+    // An epic's peak and a periodic task's alarm clock: the sign of what the
+    // item is, in its own colour, where a task wears its kind's.
+    final own = switch ((epic, periodic)) {
+      (final Color colour, _) => (
+        sign: AgentSign.peak,
+        colour: colour,
+        tip: words.trackerEpicSign,
+        key: 'tracker-epic-sign',
+      ),
+      (null, final Color colour) => (
+        sign: AgentSign.alarm,
+        colour: colour,
+        tip: words.trackerPeriodicSign,
+        key: 'tracker-periodic-mark',
+      ),
+      _ => null,
+    };
+    if (own != null) {
       return Tooltip(
-        message: AppLocalizations.of(context)!.trackerEpicSign,
+        message: own.tip,
         waitDuration: const Duration(milliseconds: 600),
         child: Text.rich(
           TextSpan(
@@ -635,10 +690,10 @@ class TrackerTypeMark extends StatelessWidget {
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: AgentMark(
-                      AgentSign.peak,
-                      key: const ValueKey('tracker-epic-sign'),
+                      own.sign,
+                      key: ValueKey(own.key),
                       size: trackerTypeSignSize,
-                      color: epic.withValues(alpha: dim ? 0.5 : 1),
+                      color: own.colour.withValues(alpha: dim ? 0.5 : 1),
                     ),
                   ),
                 ),
@@ -762,10 +817,15 @@ class TrackerTypeSign extends StatelessWidget {
     this.onChange,
     this.size = trackerTypeSignSize,
     this.cell = BlockAction.size,
+    this.periodic = false,
   });
 
   final TrackerTaskType? type;
   final ValueChanged<TrackerTaskType>? onChange;
+
+  /// A periodic task's: its alarm clock in its colour, which takes no
+  /// press, for a periodic task has no kind to turn (task 324).
+  final bool periodic;
   final String keyPrefix;
   final double size;
   final Size cell;
@@ -775,7 +835,7 @@ class TrackerTypeSign extends StatelessWidget {
     final words = AppLocalizations.of(context)!;
     final brightness = Theme.of(context).brightness;
     final type = this.type;
-    final onChange = this.onChange;
+    final onChange = periodic ? null : this.onChange;
     // A sign's box may stand past its [cell] by its margin, its ink within
     // the cell (`TrackerGrid.headingSign`): not squeezed to the cell.
     final sign = SizedBox.fromSize(
@@ -786,23 +846,33 @@ class TrackerTypeSign extends StatelessWidget {
         maxWidth: max(size, cell.width),
         maxHeight: max(size, cell.height),
         child: Center(
-          child: Opacity(
-            opacity: type == null ? 0.35 : 1,
-            child: AgentMark(
-              trackerTypeSign(type ?? TrackerTaskType.feature),
-              size: size,
-              color: trackerTypeColour(
-                type ?? TrackerTaskType.feature,
-                brightness,
-              ),
-            ),
-          ),
+          child: periodic
+              ? AgentMark(
+                  AgentSign.alarm,
+                  size: size,
+                  color: trackerPeriodicColour(brightness),
+                )
+              : Opacity(
+                  opacity: type == null ? 0.35 : 1,
+                  child: AgentMark(
+                    trackerTypeSign(type ?? TrackerTaskType.feature),
+                    size: size,
+                    color: trackerTypeColour(
+                      type ?? TrackerTaskType.feature,
+                      brightness,
+                    ),
+                  ),
+                ),
         ),
       ),
     );
-    final key = ValueKey('$keyPrefix-${type?.name ?? 'none'}');
+    final key = ValueKey(
+      '$keyPrefix-${periodic ? 'periodic' : type?.name ?? 'none'}',
+    );
     return Tooltip(
-      message: onChange != null
+      message: periodic
+          ? words.trackerPeriodicSign
+          : onChange != null
           ? words.trackerTypeTip(type?.name ?? 'none')
           : type == null
           ? words.trackerTypeNone

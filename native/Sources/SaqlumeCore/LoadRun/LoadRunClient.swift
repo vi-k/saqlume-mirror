@@ -4,18 +4,10 @@ import Foundation
 /// Where `saqlume-run` asks, how long it waits for what, and where it
 /// speaks. `main` fills it from the process; a case sets every wait short.
 struct LoadRunSettings {
-    /// The file box a run asks through when a sandbox keeps it off the socket
-    /// (task 149): `name` in `parent` (`LoadRunMailbox`).
-    struct FileBox {
-        var parent = "/tmp"
-        var name = "saqlume-load-\(getuid())"
-    }
-
     /// The helper's socket, as `saqlume-mcp` finds it.
     var socketPath: String
     /// How the socket is reached; a case puts a sandbox's refusal here.
     var connect: (String) throws -> LoadRunLine = { try LoadRunLine.connect(to: $0) }
-    var fileBox = FileBox()
     /// The file queue's folder (`scripts/check_queue.sh`): the files the
     /// desk hands out are locked here.
     var placesDirectory: String = DirectoryLoadPlaceFiles.defaultDirectory
@@ -64,7 +56,7 @@ final class LoadRunClient {
         /// The helper said the run is none of the queue's: not a session of
         /// the window, or monitoring off.
         case outside
-        /// No helper could be asked.
+        /// No helper could be asked, or a sandbox kept the run off its socket.
         case unqueued
     }
 
@@ -98,7 +90,7 @@ final class LoadRunClient {
     private let options: LoadRunOptions
     private let settings: LoadRunSettings
     private let events: LoadRunEvents
-    private var line: (any LoadRunChannel)?
+    private var line: LoadRunLine?
     private var lockDescriptor: Int32 = -1
     private var privateQueue: String?
     /// When the request first stood in the queue, sent again with every
@@ -354,7 +346,8 @@ final class LoadRunClient {
                     } catch {
                         let reason = switch error {
                         case .noHelper: "no helper at \(settings.socketPath)"
-                        case let .unsafeBox(why): "file box unsafe: \(why)"
+                        case .denied:
+                            Self.sandboxReason(environment: settings.environment, socketPath: settings.socketPath)
                         default: "cannot reach the helper: \(error)"
                         }
                         if let until = reconnectUntil, now < until {
@@ -374,10 +367,8 @@ final class LoadRunClient {
                 }
             }
 
-            let deadline = [
-                asking?.by, confirming?.by, askAt, noteAt, owner == nil ? nil : ownerAt,
-                line?.lookEvery.map { loadRunNow() + $0 },
-            ].compactMap { $0 }.min()
+            let deadline = [asking?.by, confirming?.by, askAt, noteAt, owner == nil ? nil : ownerAt]
+                .compactMap { $0 }.min()
             let wakes = events.wait(deadline.map { $0 - loadRunNow() })
             for case let .signal(signal) in wakes {
                 if let code = quitting(on: signal) {
@@ -416,12 +407,6 @@ final class LoadRunClient {
                         if let gone = lost("the desk did not count the lock") { return gone }
                     case let .event(type, payload) where type == LoadPlaceWire.type:
                         if let result = handle(payload, event: true) { return result }
-                    case .renewed:
-                        // A new helper at the file box: it is asked again on
-                        // the same request, with the `since` or the lock.
-                        asking = nil
-                        confirming = nil
-                        askAt = loadRunNow()
                     default:
                         break
                     }
@@ -435,8 +420,7 @@ final class LoadRunClient {
             let later = loadRunNow()
             if let pending = asking, later >= pending.by {
                 if !answered {
-                    return giveUp(
-                        line?.unansweredReason ?? "no answer from the helper in \(Int(settings.answerPatience)) s")
+                    return giveUp("no answer from the helper in \(Int(settings.answerPatience)) s")
                 }
                 if let gone = lost("no answer from the helper") { return gone }
             }
@@ -467,7 +451,7 @@ final class LoadRunClient {
         var askAt: Double?
         var reconnectUntil: Double?
         var retryUntil: Double?
-        let tick = min(1, settings.ownerEvery, line?.lookEvery ?? 1)
+        let tick = min(1, settings.ownerEvery)
 
         func stopLooking(_ why: String) {
             if place != nil { note("\(why); the place is held until the end all the same") }
@@ -538,10 +522,6 @@ final class LoadRunClient {
                         } else {
                             stopLooking("the helper did not take the place back")
                         }
-                    case .renewed:
-                        guard place != nil else { break }
-                        asking = nil
-                        askAt = loadRunNow()
                     default:
                         heardStop(message)
                     }
@@ -555,17 +535,31 @@ final class LoadRunClient {
 
     // MARK: - Parts
 
-    /// The socket, or the file box where a sandbox refuses the socket
-    /// (`EPERM`, `EACCES`): no socket or nobody at it is no helper, as before.
-    private func openLine() throws(LoadRunLine.Failure) -> any LoadRunChannel {
+    /// The helper's socket. A sandbox's refusal of it (`EPERM`, `EACCES`) is
+    /// `denied`: the run goes at once, as with no helper, and is not tried
+    /// again, for a process's sandbox does not change (task 149).
+    private func openLine() throws(LoadRunLine.Failure) -> LoadRunLine {
         do {
             return try settings.connect(settings.socketPath)
         } catch let failure as LoadRunLine.Failure {
-            guard case .denied = failure else { throw failure }
-            return try LoadRunMailbox.open(parent: settings.fileBox.parent, name: settings.fileBox.name)
+            throw failure
         } catch {
             throw .unreachable(String(describing: error))
         }
+    }
+
+    /// Why a run a sandbox keeps off the socket goes at once, said to the
+    /// agent that started it: which setting of the owner's lets it queue.
+    /// A non-empty `CODEX_SANDBOX`, set by Codex on every command of its
+    /// sandbox, picks Codex's words; whether the run goes at once is
+    /// `connect`'s to say, never the variable's.
+    static func sandboxReason(environment: [String: String], socketPath: String) -> String {
+        if let sandbox = environment["CODEX_SANDBOX"], !sandbox.isEmpty {
+            return "Codex sandbox; to queue, the owner sets sandbox_workspace_write.network_access = true, "
+                + "all network, or the narrower, experimental unix_sockets: saqlume's README"
+        }
+        let socket = LiveHelperDaemon.homeRelative(socketPath, home: NSHomeDirectory())
+        return "a sandbox keeps it off \(socket); to queue, the owner allows that socket: saqlume's README"
     }
 
     /// The owner's stop, from a message of any kind; marked before the

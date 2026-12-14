@@ -387,4 +387,87 @@ void main() {
       expect(notes.of(_project, 30, 1), isNull);
     });
   });
+
+  // Task 334, finding 9 of the design's review: a session that proposed an
+  // edit holds no task, and finds it by the list's row, no feed read.
+  group("a session's edits of periodic tasks", () {
+    Map<String, Object?> periodic(
+      int number, {
+      String state = 'edit',
+      String? session = 'claude a1',
+    }) => {
+      ..._item(number, offers: [(1, state)]),
+      'status': null,
+      'is_periodic': true,
+      'periodic': {
+        'status': 'open',
+        'runner': 'agent',
+        'edit_open': {'number': 1, 'session': ?session, 'title': 'Later'},
+      },
+    };
+
+    test('its own waiting edits are listed, held or not; another\'s, one '
+        'decided and one of no session are not', () {
+      final list = _list([
+        periodic(40),
+        periodic(41, session: 'claude b2'),
+        periodic(42, state: 'accepted'),
+        periodic(43, session: null),
+      ]);
+      final offers = trackerSessionOffers(
+        listOf: (_) => list,
+        held: const [],
+        editsIn: list,
+        proposed: (holder) => holder == 'claude a1',
+      );
+      expect(_numbers(offers), [(40, 1)]);
+      final edit = offers.single;
+      expect(edit.kind, SessionOfferKind.edit);
+      expect(edit.reason, 'Later');
+      expect(edit.edit, isNull, reason: 'its feed is not read');
+      expect(
+        trackerSessionOffers(listOf: (_) => list, held: const []),
+        isEmpty,
+        reason: 'no list of edits is given',
+      );
+    });
+
+    test('its note and whether it is stale are read from the feed', () async {
+      final list = _list([periodic(40)]);
+      List<SessionOffer> offers(TrackerOfferNotes? notes) =>
+          trackerSessionOffers(
+            listOf: (_) => list,
+            held: const [],
+            notes: notes,
+            editsIn: list,
+            proposed: (holder) => holder == 'claude a1',
+          );
+      final notes = TrackerOfferNotes(
+        (project, number) async => TrackerTask.fromJson({
+          'item': _item(number),
+          'folder': '/tmp/$number-task',
+          'body': '',
+          'entries': [
+            {
+              'at': '2026-12-14 10:00',
+              'author': 'note',
+              'text':
+                  'edit 1 by sq-#40: later\nbase: b1\n'
+                  'set rule: "every 30m" → "daily 09:00"',
+            },
+          ],
+          'files': <Object?>[],
+          'edits': [
+            {'number': 1, 'state': 'edit', 'stale': true},
+          ],
+        }),
+      );
+      addTearDown(notes.dispose);
+      notes.want(offers(notes), listOf: (_) => list);
+      await pumpEventQueue();
+      final read = offers(notes).single;
+      expect(read.edit?.base, 'b1');
+      expect(read.editStale, isTrue);
+    });
+  });
 }

@@ -333,6 +333,13 @@ void main() {
       expect(drawn.every(signs.contains), isTrue);
     });
 
+    // A gauge before the name of Runs, the owner's choice of 2026-12-14
+    // (task 151): the kettlebell before it read as the lock of a leased
+    // phone in Devices just above.
+    test('the Runs block wears a gauge, not a kettlebell', () {
+      expect(blockSign(CompactBlockKind.loadDesk), AgentSign.gauge);
+    });
+
     /// The owner's word of 2026-11-09: «меню появляется при наведении как
     /// карточка в других местах».
     testWidgets('the heading of a block that folds opens a card with the '
@@ -18816,13 +18823,13 @@ void main() {
     );
   });
 
-  /// The other half of that seam, and the reason the block holds its rows at
-  /// all: the press the owner makes here changes the list he is pressing in. He
-  /// disconnects the phone, adb stops listing it two seconds later, and his
-  /// pointer has not moved. The row keeps its place, and the card over it says
-  /// the phone has gone rather than emptying itself or going on describing a
-  /// phone that is not there.
-  testWidgets('a phone that leaves under the pointer holds its row and card', (
+  /// The other half of that seam: the press the owner makes here changes the
+  /// list he is pressing in. He disconnects the phone, adb stops listing it two
+  /// seconds later, and his pointer has not moved. The row goes at once, by the
+  /// owner's word of 2026-12-14 (task 151), and the card goes with it rather
+  /// than stand over the row that took its place or go on describing a phone
+  /// that is not there.
+  testWidgets('a phone that leaves under the pointer takes its row and card', (
     tester,
   ) async {
     Map<String, Object?> adb({required bool listed}) => {
@@ -18869,7 +18876,7 @@ void main() {
     await mouse.moveTo(tester.getCenter(_row('SM_A556E')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
-    final where = tester.getRect(_row('SM_A556E')).topLeft;
+    expect(find.byType(DeviceHoverCard), findsOneWidget);
 
     // The press itself, which is what takes the phone out of the list — and the
     // pointer stays exactly where it was, because a hand does not move for a
@@ -18880,36 +18887,22 @@ void main() {
         matching: find.byKey(const Key('adb-off-192.168.14.184:5555')),
       ),
     );
+    // Frame by frame, until the card is closed: in none of them, the frame
+    // that drew the block without the row included, does the card say
+    // anything of a phone that has gone — it closes rather than flash it.
+    for (var frame = 0; frame < 200; frame++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('gone'), findsNothing, reason: 'frame $frame');
+      if (find.byType(DeviceHoverCard).evaluate().isEmpty) break;
+    }
     await tester.pumpAndSettle();
 
-    // The row keeps its place and says what became of the phone with its mark:
-    // a crossed-out Wi-Fi where the Wi-Fi stood.
-    expect(_row('SM_A556E'), findsOneWidget);
-    expect(tester.getRect(_row('SM_A556E')).topLeft, where);
-    expect(
-      tester
-          .widget<AgentMark>(
-            find.byKey(const Key('adb-sign-192.168.14.184:5555')),
-          )
-          .sign,
-      AgentSign.wifiCrossed,
-    );
-    final card = find.byType(DeviceHoverCard);
-    expect(card, findsOneWidget);
-    expect(
-      find.descendant(of: card, matching: find.text('gone')),
-      findsOneWidget,
-      reason: 'the card outlives the phone, so it says what became of it',
-    );
-    expect(
-      find.descendant(of: card, matching: find.text('on Wi-Fi · ready')),
-      findsNothing,
-    );
-    // And what the card is about is still named: that is what he is reading.
-    expect(
-      find.descendant(of: card, matching: find.text('192.168.14.184:5555')),
-      findsOneWidget,
-    );
+    expect(_row('SM_A556E'), findsNothing);
+    expect(find.text('No devices'), findsOneWidget);
+    // The row left the tree without a word to the pointer: the block closes
+    // the panel's card, and no button of it is left to press.
+    expect(find.byType(DeviceHoverCard), findsNothing);
+    expect(find.byKey(const Key('adb-off-192.168.14.184:5555')), findsNothing);
   });
 
   /// The buttons of a phone left its row for its card, and what they say
@@ -19014,8 +19007,6 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(card, findsOneWidget);
-      // The pointer is off the block and on the card: the list stays held.
-      expect(_held, findsOneWidget);
 
       await mouse.moveTo(const Offset(1000, 600));
       // Before the close the move set off has fired: what a press's answer
@@ -19025,8 +19016,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(card, findsNothing);
-      // And with the card gone and the pointer away, the list is let go.
-      expect(_held, findsNothing);
     });
   });
 
@@ -20899,6 +20888,37 @@ void main() {
       helper.publish(snapshotJson(loadDesk: desk()));
       await tester.pumpAndSettle();
       expect(find.text('held'), findsNothing);
+    });
+
+    /// The card of a run is about the run by its key, and the run that ends
+    /// takes its row and its card: the block closes the panel's card, by the
+    /// owner's word of 2026-12-14 — the rows are not held under the pointer.
+    testWidgets('a run that ends under its card takes the card with it', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        withCentre: true,
+        snapshot: snapshotJson(loadDesk: desk(holders: [holder()])),
+      );
+      final run = find.byKey(const ValueKey('run:t1'));
+      await tester.ensureVisible(run);
+      await tester.pumpAndSettle();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(run));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.byType(LoadRunHoverCard), findsOneWidget);
+      expect(find.byType(HoverCardButtons), findsOneWidget);
+
+      helper.publish(snapshotJson(loadDesk: desk()));
+      await tester.pumpAndSettle();
+      expect(run, findsNothing);
+      // Closed, not standing empty with its edge of buttons.
+      expect(find.byType(LoadRunHoverCard), findsNothing);
+      expect(find.byType(HoverCardButtons), findsNothing);
     });
 
     testWidgets('the stop asks first: «Cancel» sends nothing, «Stop the run» '

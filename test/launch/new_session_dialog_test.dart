@@ -241,8 +241,9 @@ void main() {
 
       expect(
         find.text(
-          'Claude Code does not trust this folder yet. The session will '
-          'start, but once unloaded it will not wake again.',
+          'Claude Code does not trust this folder yet and will ask in the '
+          'console whether to trust it. Without that trust the session will '
+          'not start.',
         ),
         findsOneWidget,
       );

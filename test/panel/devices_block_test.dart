@@ -54,13 +54,15 @@ void main() {
     void Function(String avd, String row)? onShowEmulator,
     void Function(String udid, String row)? onShowSimulator,
     void Function(String device, {required bool pinned})? onSetDevicePin,
+    bool cardStays = false,
   }) => tester.pumpWidget(
     MaterialApp(
       localizationsDelegates: localizationDelegates,
       home: Scaffold(
         body: _CardStandIn(
           onHover: onHover,
-          block: (cardFor, onHover, onCardChanged) => DevicesBlock(
+          cardStays: cardStays,
+          block: (cardFor, onHover, onCardChanged, onCloseCard) => DevicesBlock(
             facts: facts,
             ios: ios,
             knows: knows,
@@ -71,6 +73,7 @@ void main() {
             onHover: onHover,
             cardFor: cardFor,
             onCardChanged: onCardChanged,
+            onCloseCard: onCloseCard,
             onSwitchToWifi: onSwitchToWifi,
             onConnectAgain: onConnectAgain,
             onForget: onForget,
@@ -952,14 +955,13 @@ void main() {
     expect(find.text('No devices'), findsOneWidget);
   });
 
-  /// The holding, by the owner's word of 2026-09-22: «сделай заморозку блока
-  /// устройств, как у других блоков».
-  ///
-  /// This is the block whose own buttons change the list they stand in. A press
-  /// on «Wi-Fi» brings a second row for the same phone within a couple of
-  /// seconds; the helper stops remembering an address the moment it becomes a
-  /// live device; pulling the cable out afterwards takes the first row away. All
-  /// of it lands with his pointer still on the row he pressed.
+  /// The rows under the pointer, by the owner's word of 2026-12-14 (task 151):
+  /// «устройствам тоже не нужна» — the freezing he had asked for on
+  /// 2026-09-22. A press on «Wi-Fi» brings a second row for the same phone
+  /// within a couple of seconds, and pulling the cable out afterwards takes the
+  /// first row away, with his pointer still on the row he pressed: the block
+  /// shows both at once, and the card stays with its own row by the name it
+  /// goes by, and goes with it.
 
   List<CompactRow> rowsOf(WidgetTester tester) => tester
       .widget<CompactBlock>(find.byType(CompactBlock))
@@ -1035,7 +1037,9 @@ void main() {
     expect(signOn(tester, 'emulator-5554'), AgentSign.warning);
   });
 
-  testWidgets('an emulator stopped under the pointer keeps its sign', (
+  /// An emulator stopped under the pointer goes from the block at once, as
+  /// it does with the pointer away: no lease or pin keeps its row.
+  testWidgets('an emulator stopped under the pointer is gone at once', (
     tester,
   ) async {
     await pump(tester, factsWith(devices: [emulator()]));
@@ -1043,26 +1047,11 @@ void main() {
 
     await pump(tester, factsWith());
 
-    expect(rowKeyed(tester, 'adb-device-emulator-5554').dimmed, isTrue);
-    expect(signOn(tester, 'emulator-5554'), AgentSign.emulator);
-  });
-
-  /// The sign at the quiet the dimmed name is drawn at, as on the row of an
-  /// emulator that stopped before the pointer came: the green says it runs.
-  testWidgets('an emulator stopped under the pointer wears its sign quiet', (
-    tester,
-  ) async {
-    Color? colour() => tester
-        .widget<AgentMark>(find.byKey(const Key('adb-sign-emulator-5554')))
-        .color;
-    await pump(tester, factsWith(devices: [emulator()]));
-    final theme = Theme.of(tester.element(find.text('Medium Phone API 36.1')));
-    expect(colour(), markMoving(theme.brightness));
-    await pointAt(tester, find.text('Medium Phone API 36.1'));
-
-    await pump(tester, factsWith());
-
-    expect(colour(), quieted(theme, theme.textTheme.bodySmall)?.color);
+    expect(
+      find.byKey(const ValueKey('adb-device-emulator-5554')),
+      findsNothing,
+    );
+    expect(find.text('No devices'), findsOneWidget);
   });
 
   /// `emulator -read-only` runs one AVD twice, and both answer with its name:
@@ -1129,60 +1118,36 @@ void main() {
     );
   });
 
-  testWidgets('a phone unplugged under the pointer keeps its place', (
-    tester,
-  ) async {
+  testWidgets('a phone unplugged under the pointer is gone at once, its card '
+      'with it', (tester) async {
     await pump(
       tester,
       factsWith(devices: [phoneOnCable()]),
       onSwitchToWifi: (_) {},
     );
     final cable = find.text('SM_A556E');
+    await pointAt(tester, cable);
+    // Nothing under the pointer is held, so nothing says it is.
     expect(frameAround(tester, cable), Colors.transparent);
-
-    final where = tester.getRect(cable).topLeft;
-    final mouse = await pointAt(tester, cable);
-
-    // The holding says so in two places at once, in one colour.
-    expect(frameAround(tester, cable), CompactBlock.lineColour);
-    expect(
-      tester.widget<Icicles>(find.byType(Icicles)).colour,
-      CompactBlock.frameColour,
-    );
-    expect(
-      tester.getRect(cable).topLeft,
-      where,
-      reason: 'the line is drawn into room that was already taken',
-    );
+    expect(find.byType(Icicles), findsNothing);
+    expect(_inCard(const Key('adb-to-wifi-RZCX61HDS1H')), findsOneWidget);
 
     // The cable comes out, which is the ordinary end of the whole ritual.
     await pump(tester, factsWith(), onSwitchToWifi: (_) {});
-
-    final row = rowKeyed(tester, 'adb-device-RZCX61HDS1H');
-    expect(row.label, 'SM_A556E');
-    // Not the link it had: the phone is not on the cable any more, and the
-    // crossed-out cable is the one thing that is true about it.
-    expect(signOn(tester, 'RZCX61HDS1H'), AgentSign.plugCrossed);
-    expect(row.dimmed, isTrue);
-    // No press can reach a phone that is only still on the screen because the
-    // pointer is holding its place.
-    expect(row.trailing, isNull);
-    expect(find.byKey(_card), findsOneWidget);
-    expect(find.byKey(const Key('adb-to-wifi-RZCX61HDS1H')), findsNothing);
-    expect(find.text('No devices'), findsNothing);
-
-    // And when he leaves, the block says what the machine says.
-    await mouse.moveTo(const Offset(-100, -100));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('adb-device-RZCX61HDS1H')), findsNothing);
     expect(find.text('No devices'), findsOneWidget);
-    expect(find.byType(Icicles), findsNothing);
+
+    // The row left the tree without a word to the pointer: the block closes
+    // its card after the frame, and no button of it is left to press.
+    await tester.pump();
+    expect(find.byKey(_card), findsNothing);
+    expect(find.byKey(const Key('adb-to-wifi-RZCX61HDS1H')), findsNothing);
   });
 
   /// What the press itself does: the phone appears a second time, on the
-  /// network, while the cable still holds the first row. The new row waits at
-  /// the end — behind the remembered one too — because the row the owner is
-  /// aiming at must not move.
-  testWidgets('a phone that arrives under the pointer waits at the end', (
+  /// network, while the cable still holds the first row — among the phones on
+  /// their link at once, above the remembered one.
+  testWidgets('a phone that arrives under the pointer stands in its place', (
     tester,
   ) async {
     final pixel = RememberedAdbAddress(
@@ -1210,15 +1175,15 @@ void main() {
     // apart by their marks, and what this case is about is the order.
     expect(rowsOf(tester).map((row) => row.key), [
       const ValueKey('adb-device-RZCX61HDS1H'),
-      const ValueKey('adb-remembered-192.168.14.9:5555'),
       const ValueKey('adb-device-192.168.14.184:5555'),
+      const ValueKey('adb-remembered-192.168.14.9:5555'),
     ]);
   });
 
-  /// The one thing that is not held: what a row says. A phone that was not
-  /// answering and now is says so at once — a still word under a live heading is
-  /// the lie this project has already had to unpick once.
-  testWidgets('a held row still says what the phone is doing now', (
+  /// What a row says under the pointer: a phone that was not answering and
+  /// now is says so at once — a still word under a live heading is the lie
+  /// this project has already had to unpick once.
+  testWidgets('a row under the pointer says what the phone is doing now', (
     tester,
   ) async {
     await pump(
@@ -1252,10 +1217,10 @@ void main() {
     );
   });
 
-  /// The doubled phone the owner reported on 2026-09-21, which the holding could
-  /// bring back: a device on the network is listed under the very address the
-  /// helper would otherwise remember it by, so a held row for one that just
-  /// dropped off would stand beside a fresh remembered row for the same phone.
+  /// The doubled phone the owner reported on 2026-09-21: a device on the
+  /// network is listed under the very address the helper would otherwise
+  /// remember it by, and one that just dropped off is the remembered row
+  /// alone.
   testWidgets('a phone the helper starts remembering does not double a row', (
     tester,
   ) async {
@@ -1287,9 +1252,8 @@ void main() {
   });
 
   /// The server dying is the other way this list empties itself, and the block
-  /// has a row that says why. That row is the answer to what he pressed, so it
-  /// is not held — unlike the phones above it.
-  testWidgets('a server lost under the pointer says so above the held rows', (
+  /// has a row that says why, in place of the phones it listed.
+  testWidgets('a server lost under the pointer says so at once', (
     tester,
   ) async {
     await pump(
@@ -1302,18 +1266,13 @@ void main() {
 
     await pump(tester, factsWith(live: false), onStartServer: () {});
 
-    expect(rowsOf(tester).map((row) => row.label), [
-      'No adb server',
-      'SM_A556E',
-    ]);
-    expect(signOn(tester, 'RZCX61HDS1H'), AgentSign.plugCrossed);
+    expect(rowsOf(tester).map((row) => row.label), ['No adb server']);
     expect(find.byKey(const Key('adb-start-server')), findsOneWidget);
   });
 
-  /// And a remembered row keeps what it says when the helper stops remembering
-  /// it: a crossed-out Wi-Fi was already in the past tense. What it loses is
-  /// the button.
-  testWidgets('a remembered row the helper forgot keeps its words', (
+  /// And a remembered row the helper stops remembering goes as it does with
+  /// the pointer away, its card with it.
+  testWidgets('a remembered row the helper forgot goes, its card with it', (
     tester,
   ) async {
     await pump(
@@ -1337,10 +1296,10 @@ void main() {
     );
 
     await pump(tester, factsWith(), onConnectAgain: (_) {});
+    await tester.pump();
 
-    expect(find.text('SM_A556E'), findsOneWidget);
-    expect(signOn(tester, '192.168.14.184:5555'), AgentSign.wifiCrossed);
-    expect(find.byKey(_card), findsOneWidget);
+    expect(find.text('SM_A556E'), findsNothing);
+    expect(find.byKey(_card), findsNothing);
     expect(
       find.byKey(const Key('adb-again-192.168.14.184:5555')),
       findsNothing,
@@ -1424,10 +1383,9 @@ void main() {
     ]);
   });
 
-  /// The cable pulled while his hand is on the row: the row keeps its place and
-  /// crosses out its mark, the way an adb row does. Unplugging a phone is the
-  /// very thing this block is watched during.
-  testWidgets('an iPhone unplugged under the pointer keeps its place', (
+  /// The cable pulled while his hand is on the row: an iPhone the helper does
+  /// not remember goes at once, the way an adb row does.
+  testWidgets('an iPhone unplugged under the pointer is gone at once', (
     tester,
   ) async {
     await pump(tester, factsWith(), ios: IosFacts(devices: [iPhone()]));
@@ -1435,9 +1393,8 @@ void main() {
 
     await pump(tester, factsWith());
 
-    expect(rowsOf(tester).map((row) => row.label), ['iPhone (nashol)']);
-    expect(iosSignOn(tester, udid), AgentSign.plugCrossed);
-    expect(rowKeyed(tester, 'ios-device-$udid').dimmed, isTrue);
+    expect(rowsOf(tester), isEmpty);
+    expect(find.text('iPhone (nashol)'), findsNothing);
   });
 
   /// By the owner's word of 2026-09-25: «может, нужно оставлять iPhone в
@@ -1533,9 +1490,9 @@ void main() {
     ]);
   });
 
-  /// Under the pointer the row follows its phone from one list to the other
-  /// rather than standing crossed out: the phone is not gone, it is
-  /// remembered, and the bin is there to be pressed.
+  /// Under the pointer the row follows its phone from one list to the other:
+  /// the two rows go by one name, so the phone is not gone, it is remembered,
+  /// and the bin is there to be pressed.
   testWidgets('an iPhone that goes under the pointer turns remembered', (
     tester,
   ) async {
@@ -1572,9 +1529,8 @@ void main() {
     expect(rowKeyed(tester, 'ios-device-$udid').dimmed, isFalse);
   });
 
-  /// Forgotten while the pointer holds it, the row keeps its place with the
-  /// last it knew, and loses the bin — there is nothing left to forget.
-  testWidgets('an iPhone forgotten under the pointer keeps its place', (
+  /// Forgotten under the pointer, the row goes, and its card with it.
+  testWidgets('an iPhone forgotten under the pointer goes, its card with it', (
     tester,
   ) async {
     await pump(
@@ -1586,9 +1542,10 @@ void main() {
     await pointAt(tester, find.text('iPhone (nashol)'));
 
     await pump(tester, factsWith(), onForgetIosDevice: (_) {});
+    await tester.pump();
 
-    expect(rowsOf(tester).map((row) => row.label), ['iPhone (nashol)']);
-    expect(find.byKey(_card), findsOneWidget);
+    expect(rowsOf(tester), isEmpty);
+    expect(find.byKey(_card), findsNothing);
     expect(find.byKey(const Key('ios-forget-$udid')), findsNothing);
   });
 
@@ -1803,6 +1760,90 @@ void main() {
     for (final key in every) {
       expect(find.byKey(key), findsNothing);
     }
+  });
+
+  /// The card is about its row by the name the row goes by, wherever the
+  /// newest answer puts the row: a phone plugged in above it moves the row
+  /// down under the card, and the card stays its own and lights it. Its row
+  /// gone, the card goes.
+  group('a card under the moving rows', () {
+    final pixel = RememberedAdbAddress(
+      serial: 'OTHER',
+      model: 'Pixel',
+      address: '192.168.14.9:5555',
+      rememberedAt: now.subtract(const Duration(minutes: 8)),
+    );
+    const again = Key('adb-again-192.168.14.9:5555');
+    const toWifi = Key('adb-to-wifi-RZCX61HDS1H');
+
+    /// The pointer on the Pixel's row opens its card, and goes on to it.
+    Future<void> onPixelsCard(
+      WidgetTester tester,
+      void Function(String address) onConnectAgain,
+    ) async {
+      await pump(
+        tester,
+        factsWith(remembered: [pixel]),
+        onConnectAgain: onConnectAgain,
+        onSwitchToWifi: (_) {},
+        cardStays: true,
+      );
+      final mouse = await pointAt(tester, find.text('Pixel'));
+      expect(_inCard(again), findsOneWidget);
+      await mouse.moveTo(tester.getCenter(find.byKey(_card)));
+      await tester.pumpAndSettle();
+    }
+
+    /// A phone plugged in, above the Pixel.
+    Future<void> plugIn(
+      WidgetTester tester,
+      void Function(String address) onConnectAgain, {
+      bool withPixel = true,
+    }) => pump(
+      tester,
+      factsWith(devices: [phoneOnCable()], remembered: [if (withPixel) pixel]),
+      onConnectAgain: onConnectAgain,
+      onSwitchToWifi: (_) {},
+      cardStays: true,
+    );
+
+    testWidgets('follows its row and closes once the row is gone', (
+      tester,
+    ) async {
+      await onPixelsCard(tester, (_) {});
+      final before = tester.getRect(find.text('Pixel'));
+
+      await plugIn(tester, (_) {});
+      expect(
+        tester.getRect(find.text('Pixel')).top,
+        greaterThan(before.top),
+        reason: 'the phone on its cable stands above it at once',
+      );
+      expect(_inCard(again), findsOneWidget);
+      expect(_inCard(toWifi), findsNothing);
+      expect(rowKeyed(tester, 'adb-remembered-192.168.14.9:5555').lit, isTrue);
+      expect(rowKeyed(tester, 'adb-device-RZCX61HDS1H').lit, isFalse);
+
+      // The helper stops remembering it: the card goes with the row.
+      await plugIn(tester, (_) {}, withPixel: false);
+      await tester.pump();
+      expect(find.text('Pixel'), findsNothing);
+      expect(find.byKey(_card), findsNothing);
+    });
+
+    testWidgets('a button in it presses its own phone after the rows moved', (
+      tester,
+    ) async {
+      final asked = <String>[];
+      await onPixelsCard(tester, asked.add);
+      await plugIn(tester, asked.add);
+      expect(rowsOf(tester).map((row) => row.key), [
+        const ValueKey('adb-device-RZCX61HDS1H'),
+        const ValueKey('adb-remembered-192.168.14.9:5555'),
+      ]);
+      await tester.tap(_inCard(again));
+      expect(asked, ['192.168.14.9:5555']);
+    });
   });
 
   /// By the owner's word of 2026-09-25: «кнопку "забыть" делаем последней и
@@ -2640,10 +2681,9 @@ void main() {
         );
       });
 
-      /// The cable comes out under the pointer: the phone's held row stays,
-      /// its lock on it, and a row of the lease beside it would be the one
-      /// lease twice.
-      testWidgets('is not drawn beside the held row of its phone', (
+      /// The cable comes out under the pointer: the phone's row goes, and the
+      /// row of its lease stands at once — the one lease, once.
+      testWidgets('stands at once when its phone goes under the pointer', (
         tester,
       ) async {
         await pump(
@@ -2651,44 +2691,34 @@ void main() {
           factsWith(devices: [phoneOnCable()]),
           leases: {'RZCX61HDS1H': heldBy(session)},
         );
-        final mouse = await pointAt(tester, find.text('SM_A556E'));
+        await pointAt(tester, find.text('SM_A556E'));
 
         await pump(
           tester,
           factsWith(),
           leases: {'RZCX61HDS1H': heldBy(session)},
         );
-        expect(rowKeyed(tester, 'adb-device-RZCX61HDS1H').dimmed, isTrue);
-        expect(find.text('until 23:10'), findsOneWidget);
         expect(
-          find.byKey(const ValueKey('adb-leased-RZCX61HDS1H')),
+          find.byKey(const ValueKey('adb-device-RZCX61HDS1H')),
           findsNothing,
         );
-
-        await mouse.moveTo(const Offset(-100, -100));
-        await tester.pumpAndSettle();
         expect(
           find.byKey(const ValueKey('adb-leased-RZCX61HDS1H')),
           findsOneWidget,
         );
+        expect(find.text('until 23:10'), findsOneWidget);
       });
 
-      /// Released under the pointer: the row stays where it was, dimmed and
-      /// without its lock, and goes once the pointer leaves.
-      testWidgets('stays under the pointer once released', (tester) async {
+      /// Released under the pointer: the row goes at once.
+      testWidgets('goes under the pointer once released', (tester) async {
         await pump(
           tester,
           factsWith(),
           leases: {'RZCX61HDS1H': heldBy(session)},
         );
-        final mouse = await pointAt(tester, find.text('RZCX61HDS1H'));
+        await pointAt(tester, find.text('RZCX61HDS1H'));
 
         await pump(tester, factsWith());
-        expect(rowKeyed(tester, 'adb-leased-RZCX61HDS1H').dimmed, isTrue);
-        expect(leaseSign(tester, leasedRowKey('RZCX61HDS1H')), isNull);
-
-        await mouse.moveTo(const Offset(-100, -100));
-        await tester.pumpAndSettle();
         expect(find.text('RZCX61HDS1H'), findsNothing);
       });
     });
@@ -3399,49 +3429,6 @@ void main() {
       expect(taken, [('RZCX61HDS1H', '192.168.14.184:5555')]);
     });
 
-    /// A row held under the pointer after its phone left every list: the
-    /// helper still ends a lease by the phone's key, so the release stays;
-    /// it takes only a phone it knows of, so the take goes.
-    testWidgets('a held row whose phone went keeps only the release', (
-      tester,
-    ) async {
-      final dropped = <(String, String)>[];
-      await pump(
-        tester,
-        factsWith(devices: [phoneOnCable()]),
-        leases: {'RZCX61HDS1H': heldBy(session)},
-        onTakeLease: (_, _) {},
-        onDropLease: (device, row) => dropped.add((device, row)),
-        onSwitchToWifi: (_) {},
-      );
-      await pointAt(tester, find.text('SM_A556E'));
-
-      await pump(
-        tester,
-        factsWith(),
-        leases: {'RZCX61HDS1H': heldBy(session)},
-        onTakeLease: (_, _) {},
-        onDropLease: (device, row) => dropped.add((device, row)),
-        onSwitchToWifi: (_) {},
-      );
-      await tester.pumpAndSettle();
-
-      expect(rowKeyed(tester, 'adb-device-RZCX61HDS1H').dimmed, isTrue);
-      expect(_inCard(const Key('adb-to-wifi-RZCX61HDS1H')), findsNothing);
-      await tester.tap(_inCard(const Key('lease-drop-RZCX61HDS1H')));
-      expect(dropped, [('RZCX61HDS1H', 'RZCX61HDS1H')]);
-
-      await pump(
-        tester,
-        factsWith(),
-        onTakeLease: (_, _) {},
-        onDropLease: (_, _) {},
-        onSwitchToWifi: (_) {},
-      );
-      await tester.pumpAndSettle();
-      expect(_inCard(const Key('lease-take-RZCX61HDS1H')), findsNothing);
-    });
-
     /// The longest ordinary label beside the lock, at the width the owner
     /// keeps the window. The squares of the test font are wider than the
     /// panel's letters, so they are scaled to make that label as wide as it
@@ -3690,14 +3677,24 @@ void _expectAfter(WidgetTester tester, Finder first, Finder then) {
 /// the pointer leaves the row, and the presses in it are taps, which leave the
 /// mouse where it was.
 class _CardStandIn extends StatefulWidget {
-  const _CardStandIn({required this.block, this.onHover});
+  const _CardStandIn({
+    required this.block,
+    this.onHover,
+    this.cardStays = false,
+  });
 
   final DevicesBlock Function(
     String? cardFor,
     void Function(PhoneOnRow? phone, Rect row, RowCardActions? actions) onHover,
     VoidCallback onCardChanged,
+    VoidCallback onCloseCard,
   )
   block;
+
+  /// Whether the card stays as the pointer leaves its row, as the panel's
+  /// does while the pointer walks to it: the cases whose pointer is on the
+  /// card. It closes then when the block says its row went.
+  final bool cardStays;
 
   /// What the case itself wants to hear of the pointer, as the block says it.
   final void Function(PhoneOnRow? phone, Rect row, RowCardActions? actions)?
@@ -3713,6 +3710,7 @@ class _CardStandInState extends State<_CardStandIn> {
 
   void _hover(PhoneOnRow? phone, Rect row, RowCardActions? actions) {
     widget.onHover?.call(phone, row, actions);
+    if (phone == null && widget.cardStays) return;
     setState(() {
       _phone = phone;
       _actions = phone == null ? null : actions;
@@ -3723,6 +3721,11 @@ class _CardStandInState extends State<_CardStandIn> {
     if (mounted) setState(() {});
   }
 
+  void _close() => setState(() {
+    _phone = null;
+    _actions = null;
+  });
+
   @override
   Widget build(BuildContext context) {
     final actions = _actions;
@@ -3732,7 +3735,7 @@ class _CardStandInState extends State<_CardStandIn> {
       children: [
         SizedBox(
           width: 280,
-          child: widget.block(_phone?.key, _hover, _changed),
+          child: widget.block(_phone?.key, _hover, _changed, _close),
         ),
         if (_phone != null)
           SizedBox(

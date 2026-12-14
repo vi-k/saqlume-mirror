@@ -2404,6 +2404,10 @@
   "@trackerEpicSign": {
     "description": "The tip of an epic's peak, the sign it wears where a task wears the sign of its kind: on the panel's row."
   },
+  "trackerPeriodicSign": "Periodic task",
+  "@trackerPeriodicSign": {
+    "description": "The tip of a periodic task's alarm clock, the sign it wears where a task wears the sign of its kind: on the panel's row, the plate over a console."
+  },
   "trackerTaskType": "{type, select, feature{Feature} bug{Bug} debt{Tech debt} other{?}}",
   "@trackerTaskType": {
     "description": "The name of a tracker task's kind, as the tip of a sign that takes no press, the items of a task's «Type ▾» and the panel's filter say it. The keys are the kinds the task file keeps: a feature, a bug, tech debt.",
@@ -2797,7 +2801,7 @@
   "@trackerPeriodicRunConsole": {"description": "The link of a periodic task's run whose session lives: it shows the session's console."},
   "trackerPeriodicRunNext": "next {next}: {reason}",
   "@trackerPeriodicRunNext": {"description": "Said under a periodic task's run that moved the next run once.", "placeholders": {"next": {"type": "String"}, "reason": {"type": "String"}}},
-  "trackerPeriodicRefused": "{code, select, periodic_rule_too_often{Runs are at least 5 minutes apart.} periodic_rule_unreadable{The rule does not read: write every 30m, at 09:00 daily or at 10:00 mon,wed.} periodic_rule_unknown_day{The rule names a day it does not know: mon, tue, wed, thu, fri, sat, sun.} periodic_rule_no_zone{A rule by a time of day needs a time zone.} periodic_rule_unknown_zone{The time zone is not known.} periodic_limit_out_of_range{The limit is from 1 minute to 24 hours.} periodic_no_command{Write the command.} periodic_no_agent{Choose the agent.} periodic_bad_value{A field holds a line break.} periodic_shift_out_of_range{The next run is moved at most 30 days ahead, and not into the past.} tracker_periodic_running{A run is going on already.} tracker_periodic_not_open{The task is paused, stopped or closed.} tracker_periodic_closed{The task is closed.} other{The periodic task does not take that.}}",
+  "trackerPeriodicRefused": "{code, select, periodic_rule_too_often{Runs are at least 5 minutes apart.} periodic_rule_unreadable{The rule does not read: write every 30m, at 09:00 daily or at 10:00 mon,wed.} periodic_rule_unknown_day{The rule names a day it does not know: mon, tue, wed, thu, fri, sat, sun.} periodic_rule_no_zone{A rule by a time of day needs a time zone.} periodic_rule_unknown_zone{The time zone is not known.} periodic_limit_out_of_range{The limit is from 1 minute to 24 hours.} periodic_no_command{Write the command.} periodic_no_agent{Choose the agent.} periodic_bad_value{A field holds a line break.} periodic_shift_out_of_range{The next run is moved at most 30 days ahead, and not into the past.} tracker_periodic_running{A run is going on already.} tracker_periodic_not_open{The task is paused, stopped or closed.} tracker_periodic_closed{The task is closed.} tracker_periodic_edit_stale{The task changed after this edit: it can only be rejected.} tracker_periodic_edit_needs_allow{The command or the script changed after they were shown: open the edit again.} other{The periodic task does not take that.}}",
   "@trackerPeriodicRefused": {"description": "Said in a periodic task's tab when the helper refused a change: what it did not take.", "placeholders": {"code": {"type": "String"}}},
   "trackerReleasesOffNote": "Releases are off in this workflow",
   "@trackerReleasesOffNote": {"description": "The Releases block's line while the project's workflow keeps no releases: no new one can be made."},
@@ -4223,7 +4227,6 @@
   "deviceStateReady": "ready",
   "deviceStateOffline": "offline",
   "deviceStateUnauthorized": "not authorised",
-  "deviceStateGone": "gone",
   "deviceStateNotAttached": "not attached",
   "@deviceStateNotAttached": {
     "description": "On the card of an iPhone the helper remembers but macOS does not list right now, in place of how it is attached: «not attached · iPhone 13 mini · iOS 26.6.2». Alone on the card of a leased phone, Android or iPhone, that no list of the devices block has. Said of the phone, so a word about the device rather than about a connection that ended. No time beside it: the helper looks only while the panel is open, so «not seen since» would count the hours it was shut."
@@ -5191,9 +5194,9 @@
   "@newSessionFolder": {
     "description": "Over the folder in the new session dialog: where the session works, chosen in the folder picker before the dialog."
   },
-  "newSessionUntrusted": "Claude Code does not trust this folder yet. The session will start, but once unloaded it will not wake again.",
+  "newSessionUntrusted": "Claude Code does not trust this folder yet and will ask in the console whether to trust it. Without that trust the session will not start.",
   "@newSessionUntrusted": {
-    "description": "Under the folder in the new session dialog, while claude is chosen and Claude Code's global file trusts neither the folder nor a folder over it up to its git root: a background session started there cannot be woken after Claude Code unloads it. The «Trust this folder» button follows it."
+    "description": "Under the folder in the new session dialog, while claude is chosen and Claude Code's global file trusts neither the folder nor a folder over it up to its git root: since Claude Code 2.1.341 `claude --bg` asks there whether to trust the folder before the session starts, and the answer is given in the launch's console. The «Trust this folder» button follows it."
   },
   "newSessionUntrustedHome": "Claude Code keeps no trust of the home folder: here it trusts one session at a time, and a background session will not wake once unloaded, if it starts at all. Start the session in a project's folder.",
   "@newSessionUntrustedHome": {
@@ -10258,14 +10261,6 @@
   "@loadRunStopping": {
     "description": "At the end of a run's row, in red: the owner stopped it, and its wrapper has not exited yet."
   },
-  "loadRunEnded": "ended",
-  "@loadRunEnded": {
-    "description": "At the end of a run's row held under the pointer: the run has left its place."
-  },
-  "loadRunLeft": "left the queue",
-  "@loadRunLeft": {
-    "description": "At the end of a waiting run's row held under the pointer: the run is no longer in the queue."
-  },
   "loadRunWaitsForHold": "Waits for the hold: a place is free",
   "@loadRunWaitsForHold": {
     "description": "Hint over the pause sign of a waiting run while the owner holds the queue and a place is free."
@@ -10446,5 +10441,192 @@
   "loadKillConfirm": "Kill",
   "@loadKillConfirm": {
     "description": "The red button of the kill question."
+  },
+  "trackerEditHeading": "Edit {number} from {by}",
+  "@trackerEditHeading": {
+    "description": "The first line of the card of a session's edit of a periodic task in its feed: a session ({by}, its name) proposes to change the task; {number} is the edit's number among the task's offers.",
+    "context": "tracker",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      },
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerEditSettingName": "{key, select, title{Title} rule{When} zone{Time zone} runner{Runs} command{Command} agent{Agent} login{Login} model{Model} limit{Limit} other{?}}",
+  "@trackerEditSettingName": {
+    "description": "The name of what a session's edit of a periodic task changes, before its value then and its value proposed, on the edit's card.",
+    "context": "tracker",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerEditNoValue": "none",
+  "@trackerEditNoValue": {
+    "description": "On the card of a session's edit of a periodic task: a setting has no value, then or as proposed.",
+    "context": "tracker"
+  },
+  "trackerEditScript": "Script: {file}",
+  "@trackerEditScript": {
+    "description": "On the card of a session's edit of a periodic task: the script it proposes for run.sh, {file} the name of its file in the task's folder, a link to it.",
+    "context": "tracker",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerEditText": "Text:",
+  "@trackerEditText": {
+    "description": "On the card of a session's edit of a periodic task: before the lines of the task's text it changes.",
+    "context": "tracker"
+  },
+  "trackerEditStale": "The task changed after this edit: it can only be rejected.",
+  "@trackerEditStale": {
+    "description": "On the card of a session's edit of a periodic task that waits: the task was changed since the session wrote the edit, so accepting it would take back that change.",
+    "context": "tracker"
+  },
+  "trackerEditAccept": "Accept",
+  "@trackerEditAccept": {
+    "description": "A button under a session's edit of a periodic task: the owner accepts it, and the task becomes as it proposes.",
+    "context": "tracker"
+  },
+  "trackerEditReject": "Reject",
+  "@trackerEditReject": {
+    "description": "A button under a session's edit of a periodic task: the owner rejects it, and the task stays as it is.",
+    "context": "tracker"
+  },
+  "trackerEditDecided": "{state, select, accepted{Accepted} rejected{Rejected} replaced{Replaced by a later edit} lapsed{Not decided: the task was closed} other{}}",
+  "@trackerEditDecided": {
+    "description": "The last line of the card of a session's edit of a periodic task that no longer waits: how it ended.",
+    "context": "tracker",
+    "placeholders": {
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerEditOpenTab": "Open the task",
+  "@trackerEditOpenTab": {
+    "description": "A button under a session's edit of a periodic task in the list under the session's prompt, for an edit of the command or the script: only the task's tab, with its Allow, accepts it.",
+    "context": "tracker"
+  },
+  "trackerEditAllowWas": "Was",
+  "@trackerEditAllowWas": {
+    "description": "In the dialog that allows a periodic task's command proposed by a session's edit: the heading of the command as it is now.",
+    "context": "tracker"
+  },
+  "trackerEditAllowNow": "Proposed",
+  "@trackerEditAllowNow": {
+    "description": "In the dialog that allows a periodic task's command proposed by a session's edit: the heading of the command the edit proposes.",
+    "context": "tracker"
+  },
+  "trackerEditAllowScriptText": "The script run.sh as it will be: lines added and removed by the edit are marked.",
+  "@trackerEditAllowScriptText": {
+    "description": "In the dialog that allows a periodic task's command and script proposed by a session's edit: above the script, its lines against the run.sh of now.",
+    "context": "tracker"
+  },
+  "trackerNoteEdit": "session {name} proposed edit {edit}: {reason}",
+  "@trackerNoteEdit": {
+    "description": "A service entry of a periodic task's feed, its first line as a gist: a session proposed to change the task.",
+    "context": "tracker",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "edit": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteEditDecided": "{state, select, accepted{the owner accepted edit {edit}} other{the owner rejected edit {edit}}}",
+  "@trackerNoteEditDecided": {
+    "description": "A service entry of a periodic task's feed: the owner decided a session's edit of the task.",
+    "context": "tracker",
+    "placeholders": {
+      "state": {
+        "type": "String"
+      },
+      "edit": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerNoteEditDecidedBy": "{state, select, accepted{session {name} accepted edit {edit} on the owner's words “{quote}”} other{session {name} rejected edit {edit} on the owner's words “{quote}”}}",
+  "@trackerNoteEditDecidedBy": {
+    "description": "A service entry of a periodic task's feed: a session decided an edit of the task on the owner's words, {quote}, so the owner can check what it took them for.",
+    "context": "tracker",
+    "placeholders": {
+      "state": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      },
+      "edit": {
+        "type": "int"
+      },
+      "quote": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteEditReplaced": "edit {edit} was replaced by edit {newer}",
+  "@trackerNoteEditReplaced": {
+    "description": "A service entry of a periodic task's feed: a session proposed a new edit while its earlier one waited, and the new one takes its place.",
+    "context": "tracker",
+    "placeholders": {
+      "edit": {
+        "type": "int"
+      },
+      "newer": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerNoteEditLapsed": "edit {edit} was not decided: the task was closed",
+  "@trackerNoteEditLapsed": {
+    "description": "A service entry of a periodic task's feed: the task was closed while a session's edit of it waited.",
+    "context": "tracker",
+    "placeholders": {
+      "edit": {
+        "type": "int"
+      }
+    }
+  },
+  "conversationEditFrom": "{title} · edit from {by}",
+  "@conversationEditFrom": {
+    "description": "On an edit's tab under the Conversation's prompt, after the number of the periodic task it changes (a link to the task): {title} the task's title, {by} the session that proposed it.",
+    "context": "conversation",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationEditOf": "{title} · edit",
+  "@conversationEditOf": {
+    "description": "On an edit's tab under the Conversation's prompt while the task's feed is not read: {title} the periodic task's title.",
+    "context": "conversation",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationEditInTab": "An edit of the command or the script is accepted in the task's tab, with Allow.",
+  "@conversationEditInTab": {
+    "description": "A quiet line on an edit's tab under the Conversation's prompt: the edit changes what a run executes, so only the task's tab, where the owner reads it whole, accepts it.",
+    "context": "conversation"
   }
 }

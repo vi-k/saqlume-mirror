@@ -346,12 +346,13 @@ enum AgentSign {
   /// Two links of a chain: the button that pairs an iPhone, «13. а».
   link,
 
-  /// A wrench: the button that prepares an iPhone, «14. а»; and the kind
-  /// of a tracker's task that is tech debt (task 76).
+  /// A wrench: the button that prepares an iPhone, «14. а»; the kind of a
+  /// tracker's task that is tech debt till task 324 gave it [debt].
   wrench,
 
   /// Two four-pointed stars, a large one and a small one over its right
-  /// shoulder: the kind of a tracker's task that is a feature (task 76).
+  /// shoulder: the kind of a tracker's task that is a feature (task 76),
+  /// filling its box since task 324.
   sparkles,
 
   /// A beetle from above: its head and feelers, its body split down the
@@ -481,9 +482,26 @@ enum AgentSign {
   /// [undo] turned over, ↻: the To Do's redo.
   redo,
 
-  /// Two arrows chasing each other round a circle, 🔁: a periodic task,
-  /// which runs again at its time (task 84).
+  /// Two arrows chasing each other round a circle, 🔁: the rule a periodic
+  /// task runs by (task 84), on its button in the task's tab.
   repeat,
+
+  /// An alarm clock: its face, the hands at twelve and four, a solid dome of
+  /// a bell over each shoulder flush with the rim, two short legs. A periodic
+  /// task, which rings at its time: before its number where another task
+  /// wears the sign of its kind, and over its block (task 324). The owner's
+  /// words: «таймер, кажется, лучше подойдёт», then of a stopwatch «это
+  /// скорость. а нам нужен таймер. давай будильник или часы. у нынешнего
+  /// надо поправить верхние "рога"», and the pick «Б1. Будильник,
+  /// колокола-купола». Drawn to fill its box as the bug does: «увеличь все
+  /// до полного поля» (the owner, 2026-12-14).
+  alarm,
+
+  /// The [wrench] grown to fill its box as the bug does: the kind of a
+  /// tracker's task that is tech debt, in the column of the kinds' signs
+  /// (task 324: «увеличь все до полного поля», the owner, 2026-12-14). The
+  /// buttons keep the [wrench] of their size.
+  debt,
 
   /// A section's outline and a solid one standing under it, flush with it:
   /// the button that sets a folder apart from the sections of the folders
@@ -561,10 +579,12 @@ enum AgentSign {
   /// name of the Devices block.
   phone,
 
-  /// A kettlebell, solid: a wide ring of a handle over a round body with a
-  /// flat foot. Before the name of the Runs block (task 151). A narrower
-  /// handle read as [padlockSolid], and the first draft was redrawn so.
-  weight,
+  /// A gauge: three quarters of a ring open at its foot, a needle from the
+  /// hub towards the upper right, at a high load, and the hub a solid dot.
+  /// Before the name of the Runs block (task 151, the owner's choice of
+  /// 2026-12-14): the kettlebell before it read as [padlockSolid], the lock
+  /// of a leased phone in the Devices block just above.
+  gauge,
 
   /// Two lines of a list, a tick before each. Before the name of the To Do
   /// block.
@@ -990,6 +1010,16 @@ class _SignPainter extends CustomPainter {
   /// the cup fills, steam and handle included.
   static const _frame = Rect.fromLTWH(56, 37, 168, 168);
 
+  /// The signs of a kind grown to fill their box (task 324): the middle of
+  /// the ink drawn, which goes to the frame's middle, and the scale that
+  /// makes the ink as wide or high as the bug's, measured on a box of 200
+  /// points.
+  static const _fits = <AgentSign, ({Offset middle, double scale})>{
+    AgentSign.alarm: (middle: Offset(140, 126.9), scale: 196 / 166),
+    AgentSign.debt: (middle: Offset(142.5, 118.5), scale: 196 / 158),
+    AgentSign.sparkles: (middle: Offset(137.9, 121.4), scale: 196 / 193),
+  };
+
   /// A four-pointed star of [AgentSign.sparkles] at [at], its points
   /// [reach] from it, its sides drawn in towards the middle.
   static Path _sparkle(Offset at, double reach) {
@@ -1043,6 +1073,21 @@ class _SignPainter extends CustomPainter {
   /// The clock's face: its centre, where the hands meet, and its rim.
   static const _clockAt = Offset(140, 121);
   static const _clockRim = 72.0;
+
+  /// The alarm clock's face, set low enough for its bells: its centre and
+  /// its rim; the bells' domes stand on a ring [_alarmBellsOut] past the
+  /// rim, [_alarmBellAngle] off twelve, so that they meet the rim's line.
+  static const _alarmAt = Offset(140, 132);
+  static const _alarmRim = 56.0;
+  static const _alarmBellsOut = 10.0;
+  static const _alarmBellAngle = 42 * math.pi / 180;
+  static const _alarmBell = 26.0;
+  static const _alarmLegAngle = 140 * math.pi / 180;
+
+  /// The point [r] from the alarm clock's centre at [angle] clockwise from
+  /// twelve.
+  static Offset _alarmAround(double r, double angle) =>
+      _alarmAt + Offset(r * math.sin(angle), -r * math.cos(angle));
 
   /// The terminal's window the job's robot stands in — the frame the waiting
   /// session's prompt stood in until the cups, and then the robots, took its
@@ -1594,26 +1639,19 @@ class _SignPainter extends CustomPainter {
     RRect.fromLTRBR(154, 56, 188, 186, const Radius.circular(10)),
   ];
 
-  /// The kettlebell of [AgentSign.weight]: the handle a ring of a rounded
-  /// rectangle, the body a round cut flat at its foot; its ink from 48 to
-  /// 194, around the middle of the square.
-  static final _weight = () {
-    final handle = Path.combine(
-      PathOperation.difference,
-      Path()..addRRect(
-        RRect.fromLTRBR(84, 48, 196, 116, const Radius.circular(32)),
-      ),
-      Path()..addRRect(
-        RRect.fromLTRBR(108, 66, 172, 104, const Radius.circular(14)),
-      ),
-    );
-    final body = Path.combine(
-      PathOperation.intersect,
-      Path()..addOval(const Rect.fromLTRB(74, 89, 206, 221)),
-      Path()..addRect(const Rect.fromLTRB(56, 37, 224, 194)),
-    );
-    return Path.combine(PathOperation.union, handle, body);
-  }();
+  /// The gauge of [AgentSign.gauge]: its ring's middle and radius, as wide
+  /// as [_clockRim] less the stroke it gains; its ink from 58 to 183 down,
+  /// 60 to 220 across, around the middle of the square. Its lines are a
+  /// step heavier than the heaviest of the signs in lines beside it,
+  /// [AgentSign.chart] and [AgentSign.plusMinus] at 18, for three quarters of
+  /// a ring hold less ink than a whole one: at 12 points it is then not
+  /// paler than [AgentSign.clock] or the solid [AgentSign.phone] above it,
+  /// in the light theme as in the dark.
+  static const _gaugeAt = Offset(140, 138);
+  static const _gaugeRim = 70.0;
+  static const _gaugeStroke = 20.0;
+  static const _gaugeNeedle = 58.0;
+  static const _gaugeHub = 19.0;
 
   /// The person of [AgentSign.login]: the head, and the shoulders the upper
   /// half of an oval, a gap between them. Left of the middle, to leave room
@@ -2029,6 +2067,14 @@ class _SignPainter extends CustomPainter {
       ..save()
       ..scale(size.width / _frame.width, size.height / _frame.height)
       ..translate(-_frame.left, -_frame.top);
+    // A kind's sign drawn smaller than its box, grown about its own middle
+    // to fill it as the bug and the peak do (task 324).
+    if (_fits[sign] case (:final middle, :final scale)) {
+      canvas
+        ..translate(_frame.center.dx, _frame.center.dy)
+        ..scale(scale)
+        ..translate(-middle.dx, -middle.dy);
+    }
     if (style == SignStyle.cups && _isCupDrawn(sign)) {
       _paintCup(canvas);
       canvas.restore();
@@ -2213,6 +2259,36 @@ class _SignPainter extends CustomPainter {
       case AgentSign.repeat:
         _arcArrow(canvas, -math.pi * 0.95, math.pi * 0.7, width: 18);
         _arcArrow(canvas, math.pi * 0.05, math.pi * 0.7, width: 18);
+      case AgentSign.alarm:
+        canvas
+          ..drawCircle(_alarmAt, _alarmRim, _stroke(16))
+          ..drawLine(_alarmAt, _alarmAround(_alarmRim * 0.55, 0), _stroke(16))
+          ..drawLine(
+            _alarmAt,
+            _alarmAround(_alarmRim * 0.45, 2 * math.pi / 3),
+            _stroke(16),
+          );
+        for (final side in const [-1.0, 1.0]) {
+          final angle = side * _alarmBellAngle;
+          // A half disc, its flat side to the face, bulging away from it.
+          final out = math.atan2(-math.cos(angle), math.sin(angle));
+          canvas
+            ..drawArc(
+              Rect.fromCircle(
+                center: _alarmAround(_alarmRim + _alarmBellsOut, angle),
+                radius: _alarmBell,
+              ),
+              out - math.pi / 2,
+              math.pi,
+              true,
+              _fill,
+            )
+            ..drawLine(
+              _alarmAround(_alarmRim + 4, side * _alarmLegAngle),
+              _alarmAround(_alarmRim + 18, side * _alarmLegAngle),
+              _stroke(16),
+            );
+        }
       case AgentSign.sectionsApart:
         canvas
           ..drawRRect(_sectionAbove, _stroke(12))
@@ -2426,8 +2502,21 @@ class _SignPainter extends CustomPainter {
         for (final bar in _pauseBars) {
           canvas.drawRRect(bar, _fill);
         }
-      case AgentSign.weight:
-        canvas.drawPath(_weight, _fill);
+      case AgentSign.gauge:
+        canvas
+          ..drawArc(
+            Rect.fromCircle(center: _gaugeAt, radius: _gaugeRim),
+            math.pi * 5 / 6,
+            math.pi * 4 / 3,
+            false,
+            _stroke(_gaugeStroke),
+          )
+          ..drawLine(
+            _gaugeAt,
+            _gaugeAt + Offset.fromDirection(-math.pi / 4, _gaugeNeedle),
+            _stroke(_gaugeStroke),
+          )
+          ..drawCircle(_gaugeAt, _gaugeHub, _fill);
       case AgentSign.login:
         final tip = _loginTurn + const Offset(-30, _loginTurnRadius);
         canvas
@@ -2471,6 +2560,7 @@ class _SignPainter extends CustomPainter {
           canvas.drawRRect(link, _stroke(14));
         }
       case AgentSign.wrench:
+      case AgentSign.debt:
         final hole = Paint()..blendMode = BlendMode.clear;
         canvas
           ..saveLayer(_frame.inflate(8), Paint())

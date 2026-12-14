@@ -1710,7 +1710,6 @@ class DeviceHoverCard extends StatelessWidget {
   const DeviceHoverCard({
     super.key,
     required this.device,
-    this.gone = false,
     this.lease,
     this.journal = const [],
     this.holderLink,
@@ -1726,7 +1725,6 @@ class DeviceHoverCard extends StatelessWidget {
     this.journal = const [],
     this.holderLink,
   }) : device = null,
-       gone = false,
        stoppedAvd = null;
 
   /// The card of a leased AVD no emulator runs: its name, «emulator ·
@@ -1739,8 +1737,7 @@ class DeviceHoverCard extends StatelessWidget {
     this.holderLink,
   }) : device = null,
        remembered = null,
-       now = null,
-       gone = false;
+       now = null;
 
   final AdbDevice? device;
   final RememberedAdbAddress? remembered;
@@ -1758,17 +1755,6 @@ class DeviceHoverCard extends StatelessWidget {
 
   /// The way to the row of the session holding the phone: see [LeaseFacts].
   final SessionRowLink? holderLink;
-
-  /// Whether adb no longer lists this phone. Its row is held under the pointer,
-  /// so the card outlives it — and then it says so instead of showing the link
-  /// and the state it last happened to have, which would go stale where they
-  /// stand and say nothing about it. The same bargain the card of a process
-  /// makes with [ConsumerHoverCard.ended].
-  ///
-  /// Never set for a remembered address: «was on Wi-Fi» is already in the past
-  /// tense, and its age counts from the moment it was remembered, so there is
-  /// nothing there to go stale.
-  final bool gone;
 
   /// The moment the panel is drawing, for the age of a remembered address. An
   /// address is a promise that ages: yesterday's may belong to another phone
@@ -1882,12 +1868,9 @@ class DeviceHoverCard extends StatelessWidget {
   /// session says vendor, state and model together.
   ///
   /// For a remembered address the state is its age: what the panel knows about
-  /// a phone it cannot see is when it last answered. For a phone adb has
-  /// stopped listing there is no link and no state left to say, so the line is
-  /// the one word that it has gone. See [gone].
+  /// a phone it cannot see is when it last answered.
   String _state(AppLocalizations words) {
     if (device case final device?) {
-      if (gone) return words.deviceStateGone;
       final link = deviceLinkLabel(words, device);
       final state = device.state == AdbDeviceState.device
           ? words.deviceStateReady
@@ -1924,7 +1907,6 @@ class IosDeviceHoverCard extends StatelessWidget {
   const IosDeviceHoverCard({
     super.key,
     required IosDevice this.device,
-    this.gone = false,
     this.lease,
     this.journal = const [],
     this.holderLink,
@@ -1938,15 +1920,11 @@ class IosDeviceHoverCard extends StatelessWidget {
     this.journal = const [],
     this.holderLink,
   }) : device = null,
-       simulator = null,
-       gone = false;
+       simulator = null;
 
-  /// [gone] for one CoreSimulator stopped listing under the pointer — deleted,
-  /// or its runtime removed.
   const IosDeviceHoverCard.simulator({
     super.key,
     required IosSimulator this.simulator,
-    this.gone = false,
     this.lease,
     this.journal = const [],
     this.holderLink,
@@ -1966,13 +1944,6 @@ class IosDeviceHoverCard extends StatelessWidget {
 
   /// The way to the row of the session holding the phone: see [LeaseFacts].
   final SessionRowLink? holderLink;
-
-  /// Whether `usbmuxd` no longer lists it. Its row is held under the pointer,
-  /// so the card outlives the cable being pulled — the same bargain
-  /// [DeviceHoverCard.gone] makes.
-  ///
-  /// Never set for a remembered one: «not attached» already says it.
-  final bool gone;
 
   @override
   Widget build(BuildContext context) {
@@ -2002,11 +1973,8 @@ class IosDeviceHoverCard extends StatelessWidget {
   }
 
   /// What Xcode says, as `flutter run` would act on it — by the owner's word
-  /// of 2026-09-26, the thing the row is for. Nothing without Xcode, and
-  /// nothing about a phone that has gone from under the pointer: «gone»
-  /// already says the rest.
+  /// of 2026-09-26, the thing the row is for. Nothing without Xcode.
   String? _xcode(AppLocalizations words) {
-    if (gone) return null;
     return switch ((device?.xcode ?? remembered?.xcode)?.readiness) {
       XcodeReadiness.ready => words.xcodeReady,
       XcodeReadiness.unpaired => words.xcodeUnpaired,
@@ -2021,7 +1989,6 @@ class IosDeviceHoverCard extends StatelessWidget {
   /// line, as everywhere else in this panel. A device that gave nothing leaves
   /// only the first of the three, which is still an answer.
   String _state(AppLocalizations words) {
-    if (gone) return words.deviceStateGone;
     if (simulator case final simulator?) {
       return [
         words.deviceLinkSimulator,
@@ -2704,7 +2671,6 @@ class LoadRunHoverCard extends StatelessWidget {
   const LoadRunHoverCard({
     super.key,
     required this.row,
-    required this.alive,
     required this.places,
     this.share,
     this.waitsForHold = false,
@@ -2716,9 +2682,6 @@ class LoadRunHoverCard extends StatelessWidget {
   });
 
   final LoadDeskRow row;
-
-  /// Whether the desk still has the row: a card stays on a row gone under it.
-  final bool alive;
   final int places;
   final LoadShare? share;
 
@@ -2780,9 +2743,7 @@ class LoadRunHoverCard extends StatelessWidget {
                         formatClockTime(words, heldSince),
                       ),
               ),
-              if (!alive)
-                line(words.loadRunEnded, style: quiet)
-              else if (stopping)
+              if (stopping)
                 line(
                   words.loadCardStopping,
                   style: plain?.copyWith(color: theme.colorScheme.error),
@@ -2806,10 +2767,7 @@ class LoadRunHoverCard extends StatelessWidget {
                   formatClockTime(words, since),
                 ),
               ),
-              if (!alive)
-                line(words.loadRunLeft, style: quiet)
-              else if (waitsForHold)
-                line(words.loadRunWaitsForHold),
+              if (waitsForHold) line(words.loadRunWaitsForHold),
             ],
           },
         ],

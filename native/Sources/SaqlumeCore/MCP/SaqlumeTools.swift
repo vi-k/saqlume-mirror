@@ -25,11 +25,11 @@ enum SaqlumeTools {
     /// its console shows, and its word that it may be ended.
     static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
 
-    /// The tracker's tools: one to read, nineteen to write.
+    /// The tracker's tools: one to read, twenty-one to write.
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
         "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
-        "post_review", "finish_run", "run_periodic",
+        "post_review", "finish_run", "run_periodic", "propose_edit", "set_edit",
     ]
 
     /// Every tool a call may name; the helper decides who may use which.
@@ -352,8 +352,9 @@ enum SaqlumeTools {
             + "decision you need of them (not post_task), set_question to close "
             + "such a question, add_epic for a new epic, move_task to move a "
             + "task into an epic or out of one, set_type for a task's kind, set_request to correct "
-            + "the request of a task or an epic, put_file for a design, plan or report, and post_review "
-            + "for the result of a round of review.",
+            + "the request of a task or an epic, put_file for a design, plan or report, post_review "
+            + "for the result of a round of review, and propose_edit and set_edit for an edit of a periodic "
+            + "task, which its answer gives as base and edits.",
         properties: [
             "epic": .object([
                 "type": .string("integer"),
@@ -404,9 +405,110 @@ enum SaqlumeTools {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
             setOfferTool, askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
-            postReviewTool, finishRunTool, runPeriodicTool,
+            postReviewTool, finishRunTool, runPeriodicTool, proposeEditTool, setEditTool,
         ]
     }
+
+    /// `propose_edit`: a session's edit of a periodic task, which waits for
+    /// the owner's decision (task 334).
+    private static let proposeEditTool = tool(
+        "propose_edit",
+        "Proposes an edit of a periodic task: its title, its whole text, settings or its script. Only the "
+            + "owner changes a periodic task; the edit waits for their Accept or Reject in its feed, and a newer "
+            + "edit of the same task replaces the one waiting. Ask a fresh agent, not you, to judge it first, as "
+            + "for offer_task: verdict and recommend are required (tracker_no_verdict). Give base, the task's "
+            + "base from describe_tracker as you read it: a task changed since is refused "
+            + "(tracker_periodic_edit_stale), read it again. An edit of runner, command or the script is "
+            + "accepted only by the owner's Allow in the task's tab. Any session may propose one, and a run of "
+            + "the task too: end the run found then. The owner's decision comes to your console while you live.",
+        properties: [
+            "task": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("The periodic task's number."),
+            ]),
+            "reason": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(300),
+                "description": .string("Why, one line: what the edit fixes."),
+            ]),
+            "verdict": .object([
+                "type": .string("string"),
+                "maxLength": .number(300),
+                "description": .string("What the judge found of the edit, one line."),
+            ]),
+            "recommend": .object([
+                "type": .string("string"),
+                "enum": .array([.string("accept"), .string("reject")]),
+                "description": .string("The decision the judge recommends."),
+            ]),
+            "recommend_reason": .object([
+                "type": .string("string"),
+                "maxLength": .number(300),
+                "description": .string("Why the judge recommends it, one line."),
+            ]),
+            "base": .object([
+                "type": .string("string"),
+                "description": .string("The task's base as describe_tracker gave it when you read the task."),
+            ]),
+            "title": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "description": .string("The new title."),
+            ]),
+            "text": .object([
+                "type": .string("string"),
+                "description": .string("The whole new text of the task."),
+            ]),
+            "settings": .object([
+                "type": .string("object"),
+                "description": .string(
+                    "The settings that change, by the keys of the task's periodic: rule, zone, runner "
+                        + "(agent, command or command_then_agent), command, agent, login, model and limit (as "
+                        + "90m or 2h); null takes one away. What is not named stays."),
+            ]),
+            "script": .object([
+                "type": .string("string"),
+                "description": .string("The whole new script, run.sh, run by the command."),
+            ]),
+        ],
+        required: ["task", "reason", "verdict", "recommend"]
+    )
+
+    /// `set_edit`: a session decides an edit of a periodic task on the
+    /// owner's words (task 334).
+    private static let setEditTool = tool(
+        "set_edit",
+        "Accepts or rejects an edit of a periodic task waiting for the owner, when the owner said so in "
+            + "words: quote them in quote, as they wrote them, from the task's feed or your console, said after "
+            + "the edit (tracker_owner_word). An edit of runner, command or the script only the owner's Allow "
+            + "accepts (tracker_periodic_edit_needs_press); a rejection on their words goes. An edit of a task "
+            + "changed since it was written can only be rejected (tracker_periodic_edit_stale).",
+        properties: [
+            "task": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("The periodic task's number."),
+            ]),
+            "edit": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("The edit's number."),
+            ]),
+            "decision": .object([
+                "type": .string("string"),
+                "enum": .array([.string("accept"), .string("reject")]),
+                "description": .string("The owner's decision."),
+            ]),
+            "quote": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "description": .string("The owner's words that decide it, copied as they wrote them."),
+            ]),
+        ],
+        required: ["task", "edit", "decision", "quote"]
+    )
 
     private static let finishRunTool = tool(
         "finish_run",

@@ -135,7 +135,7 @@ own history inside `.tracker/`, where a deleted or archived item stays. The
 folder is yours to keep out of a public git repository: the window offers to
 add it to `.gitignore`, and **Untrack** where the project's git has it. Agents
 read the tracker with the `describe_tracker` tool and write to it through
-saqlume with nineteen more: `post_task` answers in a task's conversation,
+saqlume with twenty-one more: `post_task` answers in a task's conversation,
 `take_task` and `set_task` take a task up and say it is ready for you to look
 at, `set_stage` moves it from stage to stage, `offer_task` offers you a task
 for a finding beyond the task the agent holds, `set_offer` makes such an offer
@@ -148,40 +148,41 @@ the request of a task or an epic, with a note in its conversation of who
 changed it, why and which words went and came, `put_file` puts a design, plan
 or report into a task's folder, `post_review` hands in the findings of a round
 of review, `take_release` and `set_release` lead a release (**Releases**,
-below), and `finish_run` and `run_periodic` end a run of a periodic task and
-ask for one (**Periodic tasks**, below). A task's tab reads like a session's
-Conversation: its heading stays on top and draws the task as the header over a
-session's Conversation does, a plate of its block's colour with its kind's
-sign, its number and title, its stages as pills, and on the right the pill of
-its state, which a press opens the statuses you can give it from. A task of an
-epic stands under its epic's band, a click on which opens the epic. Under the
-stages runs a bar of signs: the folder to rename in place, the tags, the kind,
-the epic, the release, **Found in**, the mode of work as a person and a robot,
-and at the right the buttons of its card, ▶ to run it in a session and delete.
-A sign's tip says its value; a press opens the same menu the card has. A title
-you change offers the folder its name right under the bar. An epic's tab shows
-its tasks under its bar, and the button of the Conversation's views at the
-right of its band turns them in full, compact or in a line; each epic keeps its
-view. An archived task only shows its bar. The request is the feed's first
-entry, yours, which you answer and change as you do an entry of yours but never
-delete, its words going into the field at the bottom to be changed, and the
-folder's files stand under it. Your entries come with ❯, a session's with ⏺ and
-the tracker's own notes with ◇, read as Markdown with links to files, and the
-pointer over an entry shows reply, edit and delete in the blank line under it.
-A task's number, such as #12, begins its title in the panel, a second line of
-the title starting under it; here and in a session's Conversation it is a link
-to the task, the number alone, and ⌘-click opens it at its place. A task that
-another live session works on is not taken a second time, and `dropped` stays
-yours. So does `done`, except that a task on review you have approved, in its
-conversation or in its session's console, is closed by the session holding it
-or by the lead of its epic. What you wrote in a conversation that no session
-has answered yet, such as a comment made while a session was starting, reaches
-the session that takes the task. A session of saqlume's that holds a task and
-was unloaded still holds it: what you or another session write in its feed
-wakes it unseen, in the background, and its notes are typed in once its prompt
-is up; its ▶ opens it. While the window is closed nothing wakes it, and on
-opening the window wakes every such session at once. One woken is not woken
-again until it reads the task it was woken for.
+below), `finish_run` and `run_periodic` end a run of a periodic task and ask
+for one, and `propose_edit` and `set_edit` propose an edit of a periodic task
+and decide it on your words (**Periodic tasks**, below). A task's tab reads
+like a session's Conversation: its heading stays on top and draws the task as
+the header over a session's Conversation does, a plate of its block's colour
+with its kind's sign, its number and title, its stages as pills, and on the
+right the pill of its state, which a press opens the statuses you can give it
+from. A task of an epic stands under its epic's band, a click on which opens
+the epic. Under the stages runs a bar of signs: the folder to rename in place,
+the tags, the kind, the epic, the release, **Found in**, the mode of work as a
+person and a robot, and at the right the buttons of its card, ▶ to run it in a
+session and delete. A sign's tip says its value; a press opens the same menu
+the card has. A title you change offers the folder its name right under the
+bar. An epic's tab shows its tasks under its bar, and the button of the
+Conversation's views at the right of its band turns them in full, compact or in
+a line; each epic keeps its view. An archived task only shows its bar. The
+request is the feed's first entry, yours, which you answer and change as you do
+an entry of yours but never delete, its words going into the field at the
+bottom to be changed, and the folder's files stand under it. Your entries come
+with ❯, a session's with ⏺ and the tracker's own notes with ◇, read as Markdown
+with links to files, and the pointer over an entry shows reply, edit and delete
+in the blank line under it. A task's number, such as #12, begins its title in
+the panel, a second line of the title starting under it; here and in a
+session's Conversation it is a link to the task, the number alone, and ⌘-click
+opens it at its place. A task that another live session works on is not taken a
+second time, and `dropped` stays yours. So does `done`, except that a task on
+review you have approved, in its conversation or in its session's console, is
+closed by the session holding it or by the lead of its epic. What you wrote in
+a conversation that no session has answered yet, such as a comment made while a
+session was starting, reaches the session that takes the task. A session of
+saqlume's that holds a task and was unloaded still holds it: what you or
+another session write in its feed wakes it unseen, in the background, and its
+notes are typed in once its prompt is up; its ▶ opens it. While the window is
+closed nothing wakes it, and on opening the window wakes every such session at
+once. One woken is not woken again until it reads the task it was woken for.
 
 **Kinds and deferred tasks.** Every task is a feature, a bug or tech debt, and
 the block shows its kind as a sign before its number: sky sparkles, a red
@@ -620,6 +621,19 @@ says one line and exits with 0 when the run began, 1 when it was refused (no
 such periodic task, or it is paused, stopped or closed), 2 for anything but a
 number, 3 when saqlume did not answer and 4 when a run goes on already.
 
+A session never changes a periodic task by itself: it proposes an edit with
+`propose_edit`, of the title, the text, the settings or the script, with why
+and what a judge found. The edit waits for you in the task's conversation, with
+what goes and what comes, **Accept** and **Reject**; the **Periodic** block
+says **WAITING FOR YOU** with a pill that takes you to it, and the Conversation
+of the session that proposed it shows it under the prompt. An edit of what the
+task runs, its runner, command or script, is accepted only in the task's tab,
+through **Allow**, which shows the command and the script before it allows
+them. An edit written over a task that changed since can only be rejected, and
+a new edit takes the place of the one waiting. When your words ask for it, the
+session decides the edit itself with `set_edit`, quoting them, but not one of
+what the task runs.
+
 A status bar runs along the bottom of the window. On its left stand the name
 and state of the session the centre shows, and last how full its context is
 before Claude Code compacts it; on its right how much of your Claude limits
@@ -814,10 +828,11 @@ other opens the picker there. **File → New Session in Folder** lists the
 last ten folders you started a session in from the window, and starts in
 them the same way. **+** on a tag's section does the same with the tag's
 folder, and a new session started there goes under that tag.
-If Claude Code does not trust the folder yet, the dialog says so: a session
-started there runs, but once Claude Code unloads it, it will not wake again.
-**Trust this folder** under the warning writes Claude Code's trust of the
-folder into its own file, as accepting its trust prompt there would. Claude
+If Claude Code does not trust the folder yet, the dialog says so: at the launch
+Claude Code asks in the console whether to trust it, and without that trust
+the session does not start. **Trust this folder** under the warning writes
+Claude Code's trust of the folder into its own file ahead of the launch, as
+accepting its trust prompt there would. Claude
 Code looks for a trust no higher than the root of the git repository a folder
 is in, so a new repository inside a trusted folder needs its own. The home
 folder has no such button: Claude Code never keeps its trust.
@@ -1405,9 +1420,46 @@ which saqlume puts at `~/Library/Application Support/Saqlume/bin/saqlume-run`:
 then runs the command. saqlume's sessions, in Claude Code and in Codex, are
 told to start their full suites, model checks and full builds this way, and
 `describe_load` tells such a session who holds the places and who waits, so
-that it can tell you whom it waits behind. A session that is not saqlume's is
-not told, and its runs go at once. A command in Codex's sandbox, which keeps it
-off saqlume's socket, asks through files in `/tmp` instead.
+that it can tell you whom it waits behind. A Claude Code session that is not
+saqlume's is not told. Codex tells the rule and `describe_load` to every
+conversation, so one that is not saqlume's hears them too, and `describe_load`
+tells it that its runs go at once. Either way, the runs of a session that is
+not saqlume's go at once.
+
+A command in a sandbox that keeps it off saqlume's socket, as Codex's default
+`workspace-write` sandbox does, runs at once and says so in one line on stderr,
+`saqlume-run: not queued (…): running at once`, with the setting that lets it
+queue. saqlume does not change your sandbox: whether to open it to the socket
+is yours to decide.
+
+- **Codex, wide.** The sandbox gets all network, not only the socket. In
+  `~/.codex/config.toml`:
+
+  ```toml
+  [sandbox_workspace_write]
+  network_access = true
+  ```
+
+- **Codex, narrow, experimental.** The network is on, but Codex's proxy narrows
+  it to a list that holds only saqlume's socket, its full path under your home:
+
+  ```toml
+  [sandbox_workspace_write]
+  network_access = true
+
+  [features.network_proxy]
+  enabled = true
+
+  [features.network_proxy.unix_sockets]
+  "/Users/<you>/Library/Application Support/Saqlume/run/helper.sock" = "allow"
+  ```
+
+- **Claude Code with its Bash sandbox.** Add the socket's path to
+  `sandbox.network.allowUnixSockets` in Claude Code's settings.
+
+To check, ask the session's agent to run `"$SAQLUME_RUN_BIN" -- true`, or the
+wrapper by its path where the variable is not set. No `not queued` line means
+the sandbox lets the run through to the socket.
 
 A script of your own project can stand in the queue too. In the Claude Code
 sessions saqlume starts and in the terminals of its window, `SAQLUME_RUN_BIN`

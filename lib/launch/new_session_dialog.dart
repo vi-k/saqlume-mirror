@@ -210,8 +210,9 @@ class _NewSessionDialogState extends State<_NewSessionDialog> {
               Text(words.newSessionFolder, style: label),
               const SizedBox(height: 2),
               Text(widget.ask.folder, key: const Key('new-session-folder')),
-              // A session started here works, but once unloaded Claude Code
-              // will not wake it: «Couldn't wake … — Workspace not trusted»
+              // Claude Code 2.1.341 and later asks in the launch's console
+              // whether to trust the folder before the session starts; before
+              // it, the session started and would not wake once unloaded
               // (the owner's ne-pishu-kod, 2026-11-30).
               if (widget.ask.untrusted && _agent == AgentVendor.claude)
                 if (_trust == _Trust.written) ...[

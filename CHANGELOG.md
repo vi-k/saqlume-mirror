@@ -10,6 +10,15 @@ and this project uses
 
 ### Added
 
+- **The session's model as the session names it.** A session's card shows the
+  model its hooks last named, marked reported: Claude Code 2.1.345 and later
+  names it on its tool calls and the end of a turn, codex on nearly every
+  event. A model switched with `/model` shows from the next such hook, by its
+  whole name, where the card used to keep the command line's or the setting's.
+  A subagent's model is not the session's. Until a hook names one — a session
+  that has not used a tool yet, or after the helper restarts — the card says
+  the command line's or the setting's, as before.
+
 - **A file's changes.** A click on a file in the **Changes** block opens it in
   a tab as its changes since the last commit: the whole file, the lines added
   on green and those removed on red among them, with **+** and **-** by the
@@ -756,6 +765,12 @@ and this project uses
   window is hidden.
 
 ### Fixed
+
+- **The warning of a folder Claude Code does not trust says what happens.**
+  Claude Code 2.1.341 asks in the console whether to trust the folder when
+  the session is launched, and the session does not start without that
+  trust; the new session dialog said the session would start and never wake
+  once unloaded.
 
 - **A long file's Source look right after it opens.** A link to a heading
   far down the file goes to the heading, **⌘A** then **⌘C** copies the whole

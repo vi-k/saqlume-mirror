@@ -42,6 +42,7 @@ import '../panel/compact_block.dart'
     show headingBand, rowActionHeight, tintedOutline;
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/picture_intake.dart';
+import '../shared/sign_beside.dart';
 import '../shared/waiting_pictures.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import '../window/edit_menu.dart';
@@ -52,6 +53,7 @@ import 'tracker_bar.dart';
 import 'tracker_book.dart';
 import 'tracker_card.dart'
     show trackerOwnersStatusWords, trackerOwnersStatusesFrom;
+import 'tracker_edits.dart';
 import 'tracker_feed.dart';
 import 'tracker_filter.dart'
     show TrackerPlacing, TrackerShelf, trackerTaskClosed, trackerUnderWay;
@@ -85,6 +87,7 @@ import 'tracker_release_parts.dart';
 import 'tracker_row_parts.dart'
     show
         TrackerEpicChoice,
+        trackerPeriodicColour,
         TrackerModeChoice,
         TrackerTypeMenu,
         TrackerTypeSign,
@@ -109,6 +112,32 @@ TrackerItem? trackerTabItem(TrackerBook? book, String path) {
       ?.items
       .where((item) => item.number == tab.number)
       .firstOrNull;
+}
+
+/// The cell of a tab's heading sign (task 324): as wide as before, as high
+/// as the sign, so that it stands in the title's line without raising it.
+const trackerHeadingSignCell = Size(16, 13);
+
+/// [sign] beside a tab's heading, on the middle of the figures of its
+/// number ([SignBeside]), in a row set on the heading's baseline. Centred in
+/// a cell of 19 points, the alarm clock and the kinds' signs stood a point
+/// and a half over the figures in the window's face: «во вкладке значок
+/// будильник явно не по центру. и у техдолга тоже посмотри» — «не по центру
+/// относительно строки заголовка» (the owner, task 324, 2026-12-14).
+Widget trackerHeadingSign(ThemeData theme, Widget sign) => SignBeside(
+  style: trackerPlateType(theme, 13).copyWith(fontWeight: FontWeight.w700),
+  width: trackerHeadingSignCell.width,
+  child: sign,
+);
+
+/// The item a tracker tab's [path] shows, live as [book] last listed it or
+/// else closed, from its project's archive: the tab of a closed task names
+/// it and wears its sign as an open one's does (task 324).
+TrackerItem? trackerTabAnyItem(TrackerBook? book, String path) {
+  final tab = trackerTabOf(path);
+  if (tab == null || book == null) return null;
+  return trackerTabItem(book, path) ??
+      book.archived(tab.project, tab.number)?.toItem();
 }
 
 /// The name of the stage the item a tracker tab shows stands at, as its
@@ -136,10 +165,7 @@ String trackerTabLabel(AppLocalizations words, TrackerBook? book, String path) {
   }
   final tab = trackerTabOf(path);
   if (tab == null) return path;
-  final release = switch (trackerTabItem(book, path)) {
-    final item? => item,
-    null => book?.archived(tab.project, tab.number)?.toItem(),
-  };
+  final release = trackerTabAnyItem(book, path);
   if (release != null && release.isRelease) {
     return '#${tab.number} ${trackerReleaseName(words, release)}';
   }
@@ -160,10 +186,7 @@ String trackerTabShortLabel(
   if (trackerNewTabOf(path) != null) return trackerTabLabel(words, book, path);
   final tab = trackerTabOf(path);
   if (tab == null) return path;
-  final item = switch (trackerTabItem(book, path)) {
-    final item? => item,
-    null => book?.archived(tab.project, tab.number)?.toItem(),
-  };
+  final item = trackerTabAnyItem(book, path);
   if (item?.isEpic ?? false) return words.fileTabEpicNumbered(tab.number);
   if (item?.isRelease ?? false) return words.fileTabReleaseNumbered(tab.number);
   return '#${tab.number}';
@@ -211,6 +234,7 @@ String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
 ({
   HeldKind kind,
   TrackerTaskType? type,
+  bool periodic,
   bool turns,
   int number,
   String title,
@@ -261,7 +285,9 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
         ? HeldKind.epic
         : HeldKind.task,
     type: task ? item.type : null,
-    turns: task && !item.duplicate && !item.headerBroken,
+    periodic: task && item.isPeriodic,
+    // A periodic task has no kind (task 324): its sign takes no press.
+    turns: task && !item.isPeriodic && !item.duplicate && !item.headerBroken,
     number: item.number,
     title: item.isRelease ? trackerReleaseName(words, item) : item.title,
     label: trackerTabLabel(words, book, path),
@@ -1812,6 +1838,82 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     }
   }
 
+  /// The owner's [decision] on edit [edit] of periodic task [task], from
+  /// its card in the feed (task 334). Accepting one of the runner, the
+  /// command or the script is the owner's Allow: the dialog shows the
+  /// command and the script as they will be, and the print the helper sent
+  /// goes back with it; left, nothing goes. A refusal is said as [_change]
+  /// says it.
+  Future<void> _decideEdit(
+    TrackerTask task,
+    TrackerPeriodicEdit edit,
+    TrackerEditDecision decision,
+  ) async {
+    final number = task.item.number;
+    if (_decidingOffers.contains((number, edit.number))) return;
+    String? scriptPrint;
+    if (decision == TrackerEditDecision.accept && edit.touchesCommand) {
+      final facts = task.editFacts(edit.number);
+      if (!await _allowEdit(task, edit, facts) || !mounted) return;
+      scriptPrint = facts?.scriptPrint;
+    }
+    if (!_decidingOffers.add((number, edit.number))) return;
+    setState(() {});
+    final book = widget.book;
+    final project = widget.project;
+    Object? refused;
+    try {
+      await book.change(
+        project,
+        TrackerDecideEdit(
+          number: number,
+          edit: edit.number,
+          decision: decision,
+          base: edit.base,
+          scriptPrint: scriptPrint,
+        ),
+        words: _words,
+      );
+    } on Object catch (error) {
+      refused = error;
+    }
+    if (!mounted) {
+      if (refused != null) book.noteRefusal(project, refused);
+      return;
+    }
+    setState(() {
+      _decidingOffers.remove((number, edit.number));
+      _refused = refused == null ? null : trackerRefusalSaid(_words, refused);
+    });
+  }
+
+  /// Asks the owner to allow what [edit] of periodic task [task] runs once
+  /// accepted: the command, the one of now above it when the edit changes
+  /// it, and the script, `run.sh` or the edit's own, marked against
+  /// `run.sh` when the edit proposes one. A runner that runs no command
+  /// asks nothing.
+  Future<bool> _allowEdit(
+    TrackerTask task,
+    TrackerPeriodicEdit edit,
+    TrackerEditFacts? facts,
+  ) async {
+    final periodic = task.item.periodic;
+    final runner = switch (edit.settings['runner']) {
+      final change? => PeriodicRunner.fromWire(change.now),
+      null => periodic?.runner,
+    };
+    if (runner == PeriodicRunner.agent) return true;
+    final command = edit.settings['command'];
+    final proposed = edit.script == null ? task.script : facts?.script;
+    return trackerAskAllowScript(
+      context,
+      command: (command == null ? periodic?.command : command.now) ?? '',
+      commandWas: command == null ? null : command.was ?? '',
+      script: proposed ?? '',
+      scriptWas: edit.script == null ? null : task.script ?? '',
+    );
+  }
+
   /// The owner's answer to question [question] of item [number], from its
   /// card in the feed: [option] pressed, whose words [said] are, or [said],
   /// their own (task 267). A refusal is said as [_change] says it, the
@@ -2954,6 +3056,12 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                     : (offer, decision) => unawaited(
                         _decideOffer(task.item.number, offer, decision),
                       ),
+                // A session's edit of a periodic task is decided under its
+                // card (task 334).
+                onDecideEdit: readOnly || !_writable
+                    ? null
+                    : (edit, decision) =>
+                          unawaited(_decideEdit(task, edit, decision)),
                 decidingOffers: {
                   for (final (number, offer) in _decidingOffers)
                     if (number == task.item.number) offer,
@@ -3677,18 +3785,18 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
                 children: [
-                  SizedBox(
-                    width: 16,
-                    height: 19,
-                    child: Center(
-                      child: AgentMark(
-                        AgentSign.repeat,
-                        key: const ValueKey('tracker-periodic-sign'),
-                        size: 11,
-                        color: look.words,
-                      ),
+                  // Its alarm clock in its colour, where a task's header
+                  // wears its kind's sign (task 324).
+                  trackerHeadingSign(
+                    theme,
+                    AgentMark(
+                      AgentSign.alarm,
+                      key: const ValueKey('tracker-periodic-sign'),
+                      size: 11,
+                      color: trackerPeriodicColour(theme.brightness),
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -3718,6 +3826,16 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                       ],
                     ),
                   ),
+                  // A session's edit waits for the owner (task 334): a
+                  // press takes the feed to its card.
+                  if (item.waitingOffers.isNotEmpty && _writable) ...[
+                    TrackerOffersPill(
+                      key: const ValueKey('tracker-task-offers-pill'),
+                      count: item.waitingOffers.length,
+                      onPressed: () => _toOffers(item),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   ?_periodicPill(theme, words, task),
                 ],
               ),
@@ -3998,16 +4116,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
     // A task's mark is the sign of its kind (task 82), turning as its kind
     // is chosen, at once (task 160).
-    final sign = SizedBox(
-      width: 16,
-      height: 19,
-      child: Center(
-        child: TrackerTypeSign(
-          type: _pressedType ?? item.type,
-          keyPrefix: 'tracker-task-type',
-          size: 11,
-          cell: const Size(16, 19),
-        ),
+    final sign = trackerHeadingSign(
+      theme,
+      TrackerTypeSign(
+        type: _pressedType ?? item.type,
+        keyPrefix: 'tracker-task-type',
+        size: 11,
+        cell: trackerHeadingSignCell,
       ),
     );
     final pills = _pills(theme, words, task, waits: waits, tint: look.colour);
@@ -4018,7 +4133,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           Align(alignment: Alignment.centerRight, child: pills),
           const SizedBox(height: 3),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
             children: [
               sign,
               const SizedBox(width: 4),
@@ -4032,9 +4148,19 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       builder: (context, constraints) => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          sign,
-          const SizedBox(width: 4),
-          Expanded(child: named),
+          // The sign on the title's first line, by its baseline; the pills
+          // keep to the top.
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                sign,
+                const SizedBox(width: 4),
+                Expanded(child: named),
+              ],
+            ),
+          ),
           const SizedBox(width: 8),
           Padding(
             padding: const EdgeInsets.only(top: 2),
@@ -4271,6 +4397,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     return (
       kind: held.kind,
       type: held.type,
+      periodic: held.periodic,
       number: held.number,
       title: held.title,
       label: held.label,

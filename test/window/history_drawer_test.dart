@@ -35,7 +35,7 @@ import 'package:saqlume/markdown/md_find_bar.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/tracker/tracker_answer.dart' show TrackerAnswerTyped;
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerChange, TrackerOfferDecision;
+    show TrackerChange, TrackerEditDecision, TrackerOfferDecision;
 import 'package:saqlume/tracker/tracker_offers.dart' show TrackerOffer;
 import 'package:saqlume/tracker/tracker_session_offers.dart';
 import 'package:saqlume/window/history_drawer.dart';
@@ -3485,6 +3485,12 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
   @override
   Future<String?> accept(SessionOffer offer, TrackerChange change) async =>
       null;
+
+  @override
+  Future<String?> decideEdit(
+    SessionOffer offer,
+    TrackerEditDecision decision,
+  ) async => null;
 
   @override
   TrackerAnswerTyped typed(SessionOffer offer) =>

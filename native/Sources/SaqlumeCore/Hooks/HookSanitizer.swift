@@ -104,6 +104,7 @@ enum HookSanitizer {
         )
         let timestamp = try parsedTimestamp(in: object) ?? receivedAt
         let basename = try cwdBasename(cwd)
+        let model = sessionsModel(event: event, in: object)
         let prompt: String? = switch (vendor, event) {
         case (_, "UserPromptSubmit"):
             isScheduledTurn(object) ? nil : ownersWords(object["prompt"] as? String)
@@ -156,9 +157,26 @@ enum HookSanitizer {
             failureText: failureText,
             askedTool: asked?.tool,
             askedWhat: asked?.what,
-            compaction: compaction
+            compaction: compaction,
+            model: model
         )
     }
+
+    /// The model the session itself named in its event (task 329), checked
+    /// as a command line's model is: one that does not pass is dropped and
+    /// the event read without it. Never a subagent's: not on its start and
+    /// stop, nor on an event whose raw input names an `agent_id` — read
+    /// before the projection, which takes codex's `agent_id` on its tool
+    /// events alone while its prompt and compaction events carry one inside
+    /// a subagent too (codex 0.177.4, `hooks/src/schema.rs`).
+    static func sessionsModel(event: String, in object: [String: Any]) -> String? {
+        guard !subagentEvents.contains(event), object["agent_id"] is NSNull || object["agent_id"] == nil,
+              let model = object["model"] as? String else { return nil }
+        return DarwinEphemeralArgumentReader.sanitizedModel(model)
+    }
+
+    /// A subagent's own start and stop.
+    static let subagentEvents: Set<String> = ["SubagentStart", "SubagentStop"]
 
     /// The events that say a compaction and who began it.
     static let compactionEvents: Set<String> = ["PreCompact", "PostCompact"]

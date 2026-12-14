@@ -225,6 +225,7 @@ final class TrackerPeriodic {
     this.runStarted,
     this.phaseStarted,
     this.runs = 0,
+    this.editOpen,
   });
 
   /// None for a header this build cannot read.
@@ -258,6 +259,17 @@ final class TrackerPeriodic {
       runStarted: moment('run_started'),
       phaseStarted: moment('phase_started'),
       runs: (json['runs'] as num?)?.toInt() ?? 0,
+      editOpen: switch (json['edit_open']) {
+        {'number': final num number} && final Map<String, Object?> open => (
+          number: number.toInt(),
+          session: switch (open['session']) {
+            final String session when session.isNotEmpty => session,
+            _ => null,
+          },
+          reason: open['title'] as String? ?? '',
+        ),
+        _ => null,
+      },
     );
   }
 
@@ -294,7 +306,14 @@ final class TrackerPeriodic {
 
   /// How many runs it has had.
   final int runs;
+
+  /// The edit a session proposed that waits for the owner (task 334): its
+  /// number, the session that proposed it (`claude <id>`) and its reason.
+  final PeriodicEditOpen? editOpen;
 }
+
+/// A periodic task's edit waiting for the owner, as the list carries it.
+typedef PeriodicEditOpen = ({int number, String? session, String reason});
 
 /// What the helper's snapshot says of one periodic task of any project:
 /// the window's block, banners and overdue mark read it, not the tracker,
@@ -316,6 +335,7 @@ final class PeriodicTaskSummary {
     this.unannouncedThrough,
     this.session,
     this.commandChanged = false,
+    this.editsOpen = 0,
   });
 
   /// One the helper wrote, or null for an entry this build cannot read.
@@ -348,6 +368,7 @@ final class PeriodicTaskSummary {
         unannouncedThrough: text('unannounced_through'),
         session: text('session'),
         commandChanged: json['command_changed'] == true,
+        editsOpen: (json['edits_open'] as num?)?.toInt() ?? 0,
       );
     }
     return null;
@@ -384,6 +405,10 @@ final class PeriodicTaskSummary {
   /// until the owner allows them.
   final bool commandChanged;
 
+  /// How many edits a session proposed wait for the owner (task 334): the
+  /// row says it waits for them, as for an Allow.
+  final int editsOpen;
+
   /// A run is going on.
   bool get running => phase != null;
 
@@ -413,7 +438,8 @@ final class PeriodicTaskSummary {
 
 /// The pill of a periodic task's row.
 enum PeriodicRowState {
-  /// Its session waits for the owner: a question or a permission.
+  /// Its session waits for the owner: a question or a permission; or a
+  /// session's edit of it does (task 334).
   waitingForYou,
   running,
   paused,
@@ -454,6 +480,8 @@ enum PeriodicRowState {
         break;
     }
     if (task.commandChanged) return commandChanged;
+    // A session's edit waits for the owner's press (task 334).
+    if (task.editsOpen > 0) return waitingForYou;
     if (task.overdueSince(now) != null) return overdue;
     return idle;
   }

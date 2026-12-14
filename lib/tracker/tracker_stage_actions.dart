@@ -401,9 +401,10 @@ String? _skippable(List<TrackerStageMark> cycle, int at) {
 }
 
 /// How many decisions of the owner [item] waits for (task 267): its open
-/// findings and questions, and the acceptance of the stage it was handed
-/// over at beside them. None when the acceptance alone waits: the pill that
-/// says «waits for you» says it already (the owner's choice of 2026-12-12).
+/// findings and questions, a periodic task's edit (task 334), and the
+/// acceptance of the stage it was handed over at beside them. None when the
+/// acceptance alone waits: the pill that says «waits for you» says it
+/// already (the owner's choice of 2026-12-12).
 int trackerToDecide(
   TrackerItem item,
   TrackerWorkflowRef? ref, {

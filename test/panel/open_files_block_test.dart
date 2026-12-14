@@ -2,18 +2,27 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_file_drop.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/dragged_files.dart';
+import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/open_files_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_row_parts.dart'
+    show trackerPeriodicColour;
 import 'package:saqlume/window/window_controller.dart';
 
+import '../support/fake_helper.dart';
+import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
+import '../support/snapshot_fixtures.dart';
 import '../support/todo_io.dart';
 import '../support/window_consoles.dart';
 
@@ -55,7 +64,11 @@ void main() {
 
   tearDown(() => root.deleteSync(recursive: true));
 
-  Future<void> pump(WidgetTester tester, {Widget? below}) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    Widget? below,
+    TrackerBook? tracker,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         locale: const Locale('en'),
@@ -72,7 +85,12 @@ void main() {
                   height: 400,
                   child: ListView(
                     children: [
-                      OpenFilesBlock(book: book, window: window, links: links),
+                      OpenFilesBlock(
+                        book: book,
+                        window: window,
+                        links: links,
+                        tracker: tracker,
+                      ),
                     ],
                   ),
                 ),
@@ -185,6 +203,96 @@ void main() {
     await tester.tap(find.byKey(ValueKey('open-file-close:$task')));
     await tester.pump();
     expect(closed, [task]);
+  });
+
+  // Task 324: a periodic task's tab wears its violet alarm clock, open or
+  // closed, the closed one found in the archive; another task's the list.
+  testWidgets('a periodic task\'s tab wears its alarm clock, open or '
+      'closed', (tester) async {
+    final helper = FakeHelper();
+    Map<String, Object?> item(int number, {bool periodic = false}) => {
+      'number': number,
+      'folder': '$number-pay',
+      'is_epic': false,
+      'epic': null,
+      'title': 'Pay $number',
+      'status': 'working',
+      'order': 1024 * number,
+      'created': '2026-11-19 10:00',
+      'closed': null,
+      'entries': 0,
+      'images': 0,
+      'header_broken': false,
+      'duplicate': false,
+      'is_periodic': periodic,
+    };
+    helper
+      ..reply('tracker_list', {
+        'project': project,
+        'exists': true,
+        'revision': 1,
+        'archive': {
+          'version': 'v1',
+          'writable': true,
+          'epics': <String, Object?>{},
+        },
+        'items': [item(22), item(23, periodic: true)],
+        'aliases': <String, Object?>{},
+        'notes': null,
+      })
+      ..reply('tracker_archive', {
+        'version': 'v1',
+        'rows': [
+          {
+            'number': 7,
+            'kind': 'periodic',
+            'status': null,
+            'title': 'Old 7',
+            'epic': null,
+            'path': '7-old',
+            'created': '2026-11-01T10:00:00+05:00',
+            'closed': '2026-11-30T14:02:11+05:00',
+            'commit': 'abc1234',
+          },
+        ],
+        'next': null,
+      });
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => DateTime.parse(fixedCapturedAt),
+      ticker: noTicker,
+    );
+    addTearDown(controller.dispose);
+    final tracker = TrackerBook(controller);
+    addTearDown(tracker.dispose);
+    await tester.runAsync(() async {
+      await controller.start();
+      await tracker.watch(project);
+      await pumpEventQueue();
+    });
+    final task = trackerTabPath(project, 22);
+    final live = trackerTabPath(project, 23);
+    final gone = trackerTabPath(project, 7);
+    open = (files: [task, live, gone], shown: task, fleeting: const {});
+    await pump(tester, tracker: tracker);
+    await tester.runAsync(pumpEventQueue);
+    await tester.pumpAndSettle();
+    expect(tracker.archived(project, 7)?.isPeriodic, isTrue);
+
+    for (final path in [live, gone]) {
+      expect(rowOf(tester, path).secondMark, isA<AgentMark>(), reason: path);
+      final mark = rowOf(tester, path).secondMark! as AgentMark;
+      expect(mark.sign, AgentSign.alarm, reason: path);
+      expect(mark.color, trackerPeriodicColour(Brightness.light));
+    }
+    expect(
+      (rowOf(tester, task).secondMark! as Icon).icon,
+      Icons.checklist,
+      reason: 'another task\'s tab keeps the list',
+    );
   });
 
   testWidgets('no file open, and no console in the centre', (tester) async {

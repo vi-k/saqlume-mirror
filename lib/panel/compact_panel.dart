@@ -1085,14 +1085,15 @@ class _CompactPanelState extends State<CompactPanel>
   );
 
   /// What the card of [phone] says of the controller: the phone as the
-  /// newest answer has it — by the name its row goes by, null once that
-  /// answer no longer mentions it — its lease and what was done to it, and
-  /// for an address, the time of the snapshot.
+  /// newest answer has it — by the name its row goes by, in whichever list
+  /// has that name now, null once no list does — its lease and what was done
+  /// to it, and for an address, the time of the snapshot.
   ///
-  /// The block holds its rows still while the pointer is on them, so the card
-  /// outlives the phone: pulling the cable out is the end of the very ritual
-  /// this block exists for, and it happens with his hand still on the row. A
-  /// card that emptied itself there would read as the panel going quiet.
+  /// By the name rather than the kind the row had: a phone on the network
+  /// that drops off is remembered under the very address it was listed by,
+  /// and its row, its card with it, goes on under that name. A phone gone
+  /// from every list takes its row with it, and the block closes the card
+  /// after that frame ([DevicesBlock.onCloseCard]).
   _PhoneFacts _phoneFacts(AppController controller, PhoneOnRow phone) {
     // An iPhone as the newest answer has it, attached or remembered: the row
     // under the pointer follows the phone from one list to the other, and so
@@ -1102,15 +1103,15 @@ class _CompactPanelState extends State<CompactPanel>
         controller.ios.remembered
             .where((each) => each.udid == udid)
             .firstOrNull;
-    final live = switch (phone) {
-      DeviceOnRow(:final device) =>
+    Object? android(String key) =>
         controller.adb.devices
-            .where((each) => each.serial == device.serial)
-            .firstOrNull,
-      AddressOnRow(:final remembered) =>
+            .where((each) => each.serial == key)
+            .firstOrNull ??
         controller.adb.remembered
-            .where((each) => each.address == remembered.address)
-            .firstOrNull,
+            .where((each) => each.address == key)
+            .firstOrNull;
+    final live = switch (phone) {
+      DeviceOnRow() || AddressOnRow() => android(phone.key),
       IosDeviceOnRow(:final device) => iphone(device.udid),
       RememberedIosOnRow(:final remembered) => iphone(remembered.udid),
       SimulatorOnRow(:final simulator) =>
@@ -1136,7 +1137,7 @@ class _CompactPanelState extends State<CompactPanel>
         for (final entry in snapshot?.deviceLeaseJournal ?? const [])
           if (entry.device == identity) entry,
       ]),
-      now: phone is AddressOnRow ? snapshot?.capturedAt : null,
+      now: live is RememberedAdbAddress ? snapshot?.capturedAt : null,
     );
   }
 
@@ -1145,52 +1146,31 @@ class _CompactPanelState extends State<CompactPanel>
     final lease = facts.lease;
     final journal = facts.journal.value;
     final live = facts.live;
+    // The phone the row went with gone from every list: its row went with it,
+    // and the card closes after this frame. Nothing is drawn till then rather
+    // than a word of a phone that is not there.
+    const gone = SizedBox.shrink();
     switch (phone) {
-      case DeviceOnRow(:final device):
-        return DeviceHoverCard(
-          device: live is AdbDevice ? live : device,
-          gone: live is! AdbDevice,
-          lease: lease,
-          journal: journal,
-          holderLink: _sessionLink,
-        );
-      case AddressOnRow(:final remembered):
-        // Nothing to say differently about an address the helper has stopped
-        // remembering: what the card says about one is where it was and how
-        // long ago, and neither of those moves.
-        return DeviceHoverCard.remembered(
-          remembered: live is RememberedAdbAddress ? live : remembered,
-          now: facts.now ?? DateTime.now().toUtc(),
-          lease: lease,
-          journal: journal,
-          holderLink: _sessionLink,
-        );
-      case IosDeviceOnRow(:final device):
+      // By the name the row goes by, on the cable or the network or only
+      // remembered: see [_phoneFacts].
+      case DeviceOnRow() || AddressOnRow():
         return switch (live) {
-          final IosDevice live => IosDeviceHoverCard(
-            device: live,
-            lease: lease,
-            journal: journal,
-            holderLink: _sessionLink,
-          ),
-          final RememberedIosDevice live => IosDeviceHoverCard.remembered(
-            remembered: live,
-            lease: lease,
-            journal: journal,
-            holderLink: _sessionLink,
-          ),
-          _ => IosDeviceHoverCard(
+          final AdbDevice device => DeviceHoverCard(
             device: device,
-            gone: true,
             lease: lease,
             journal: journal,
             holderLink: _sessionLink,
           ),
+          final RememberedAdbAddress remembered => DeviceHoverCard.remembered(
+            remembered: remembered,
+            now: facts.now ?? DateTime.now().toUtc(),
+            lease: lease,
+            journal: journal,
+            holderLink: _sessionLink,
+          ),
+          _ => gone,
         };
-      // Nothing to say differently about a phone the helper has stopped
-      // remembering under the pointer — forgotten, most likely, by the press
-      // his hand is still on: what the card says of it does not move.
-      case RememberedIosOnRow(:final remembered):
+      case IosDeviceOnRow() || RememberedIosOnRow():
         return switch (live) {
           final IosDevice live => IosDeviceHoverCard(
             device: live,
@@ -1204,12 +1184,7 @@ class _CompactPanelState extends State<CompactPanel>
             journal: journal,
             holderLink: _sessionLink,
           ),
-          _ => IosDeviceHoverCard.remembered(
-            remembered: remembered,
-            lease: lease,
-            journal: journal,
-            holderLink: _sessionLink,
-          ),
+          _ => gone,
         };
       // Nothing of it moves while the card is open but the lease, which is
       // looked up anew.
@@ -1220,16 +1195,17 @@ class _CompactPanelState extends State<CompactPanel>
           journal: journal,
           holderLink: _sessionLink,
         );
-      // As CoreSimulator lists it now — booted or shut down under the
-      // pointer — and gone when it lists it no more.
-      case SimulatorOnRow(:final simulator):
-        return IosDeviceHoverCard.simulator(
-          simulator: live is IosSimulator ? live : simulator,
-          gone: live is! IosSimulator,
-          lease: lease,
-          journal: journal,
-          holderLink: _sessionLink,
-        );
+      // As CoreSimulator lists it now, booted or shut down under the pointer.
+      case SimulatorOnRow():
+        return switch (live) {
+          final IosSimulator simulator => IosDeviceHoverCard.simulator(
+            simulator: simulator,
+            lease: lease,
+            journal: journal,
+            holderLink: _sessionLink,
+          ),
+          _ => gone,
+        };
       // The lease as the snapshot has it now, and none once it ended.
       case LeasedOnRow(lease: final held):
         return LeasedDeviceHoverCard(
@@ -2176,6 +2152,7 @@ class _CompactPanelState extends State<CompactPanel>
         onHover: _hoverPhone,
         cardFor: _hoveredPhone?.key,
         onCardChanged: _refreshCard,
+        onCloseCard: _closeCard,
         onSwitchToWifi: (serial) =>
             unawaited(widget.controller.connectDeviceOverWifi(serial)),
         onConnectAgain: (address) =>
@@ -2228,6 +2205,7 @@ class _CompactPanelState extends State<CompactPanel>
         onHover: _hoverSection,
         cardFor: _hoveredSection,
         onCardChanged: _refreshCard,
+        onCloseCard: _closeCard,
       ),
       CompactBlockKind.todo => switch (widget.todo) {
         final todo? => TodoBlock(

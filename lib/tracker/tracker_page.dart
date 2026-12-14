@@ -16,6 +16,7 @@ import '../l10n/app_localizations.dart';
 import '../markdown/md_ansi.dart';
 import '../markdown/md_doc.dart';
 import '../markdown/md_inline.dart';
+import 'tracker_edits.dart';
 import 'tracker_model.dart';
 import 'tracker_offers.dart';
 import 'tracker_questions.dart';
@@ -46,6 +47,8 @@ final class TrackerPageEntry {
     this.offerAdvice,
     this.question,
     this.acceptNear = false,
+    this.edit,
+    this.editStale = false,
   });
 
   /// Its place in the task's entries.
@@ -108,6 +111,15 @@ final class TrackerPageEntry {
   /// line is left blank for the feed to put «Accept» over, as an open
   /// offer's decisions.
   final bool acceptNear;
+
+  /// A session's edit of a periodic task it proposes, while it waits for
+  /// the owner's press in this feed (task 334): its last lines are left
+  /// blank for the feed to put «Accept» and «Reject» over.
+  final TrackerPeriodicEdit? edit;
+
+  /// Whether that edit was written over a task changed since: it can only
+  /// be rejected.
+  final bool editStale;
 }
 
 /// A task's feed as a page: its [text] and [frames] for [MdGridView], and
@@ -308,6 +320,8 @@ TrackerPage trackerPage(
   final decisions = trackerOfferDecisionsOf(task);
   // How the sessions' questions ended, by question (task 267).
   final ends = trackerQuestionEndsOf(task);
+  // How the sessions' edits of a periodic task ended, by edit (task 334).
+  final editEnds = trackerEditEndsOf(task);
   final text = StringBuffer();
   final frames = <MdFrame>[];
   final entries = <TrackerPageEntry>[];
@@ -340,6 +354,16 @@ TrackerPage trackerPage(
         ? null
         : trackerQuestionStateOf(task.item, question.number, ends);
     final asks = open && (questionState?.waits ?? false);
+    // A session's edit of a periodic task, a card as an offer is, its
+    // presses over its last line while it waits (task 334).
+    final periodicEdit = note ? trackerPeriodicEditOf(entry.text) : null;
+    final editState = periodicEdit == null
+        ? null
+        : trackerEditStateOf(task.item, periodicEdit.number, editEnds);
+    final editOpen = editState == TrackerOfferState.edit && open;
+    final editStale =
+        editState == TrackerOfferState.edit &&
+        (task.editFacts(periodicEdit!.number)?.stale ?? false);
     // Deleted since, by the window or by hand: its name plain, with no
     // picture and no link that leads nowhere.
     final gone = put != null && !task.files.contains(put.file);
@@ -439,6 +463,25 @@ TrackerPage trackerPage(
                   ).lines
                 : 0,
           )
+        : periodicEdit != null
+        ? _editBody(
+            words,
+            periodicEdit,
+            editState!,
+            stale: editStale,
+            scriptThere: switch (periodicEdit.script) {
+              final script? => task.files.contains(script),
+              null => false,
+            },
+            pressLines: editOpen
+                ? trackerEditPresses(
+                    words,
+                    periodicEdit,
+                    stale: editStale,
+                    columns: columns - MdFrame.lead,
+                  ).lines
+                : 0,
+          )
         : question != null
         ? _questionBody(
             words,
@@ -522,7 +565,7 @@ TrackerPage trackerPage(
     // A finding and a question are the session's words to the owner, though
     // the tracker writes them down as its notes: drawn as a session's, or
     // what waits for the owner is the dimmest of the feed (task 267).
-    final says = offer != null || question != null;
+    final says = offer != null || question != null || periodicEdit != null;
     frames.add(
       MdFrame(
         start: start,
@@ -572,6 +615,8 @@ TrackerPage trackerPage(
       offerAdvice: offer?.advice,
       question: asks ? question : null,
       acceptNear: near && body.isNotEmpty,
+      edit: editOpen ? periodicEdit : null,
+      editStale: editStale,
     );
     if (asked) {
       requestEntry = made;
@@ -807,6 +852,25 @@ String trackerNoted(
   // Its first line: the diff under it is the feed's to draw.
   if (trackerRequestEdit(said) case final edit?) {
     return words.trackerNoteRequestEdited(edit.by, edit.reason);
+  }
+  // A session's edit of a periodic task, and how it ended (task 334).
+  if (trackerPeriodicEditOf(said) case final edit?) {
+    return words.trackerNoteEdit(edit.by, edit.number, edit.reason);
+  }
+  if (trackerEditEndOf(said) case final end?) {
+    final state = end.state == TrackerOfferState.accepted
+        ? 'accepted'
+        : 'rejected';
+    return switch (end) {
+      (state: TrackerOfferState.replaced, :final edit, by: _, quote: _) =>
+        words.trackerNoteEditReplaced(edit, _replacedBy(said) ?? 0),
+      (state: TrackerOfferState.lapsed, :final edit, by: _, quote: _) =>
+        words.trackerNoteEditLapsed(edit),
+      (:final edit, by: final by?, :final quote, state: _) =>
+        words.trackerNoteEditDecidedBy(state, by, edit, quote ?? ''),
+      (:final edit, by: null, state: _, quote: _) =>
+        words.trackerNoteEditDecided(state, edit),
+    };
   }
   if (_doneOnTheOwnersWord.firstMatch(said) case final done?) {
     return words.todoTrackerNoteDoneQuoting(done.group(1)!, done.group(2)!);
@@ -1228,6 +1292,15 @@ trackerRequestEdit(String text) {
 
 final _requestEdited = RegExp(r'^request edited by (.+?): (.+)$');
 
+/// The number of the edit that took the place of another, as its end note
+/// `edit <N> replaced by edit <M>` says it; none for any other.
+int? _replacedBy(String said) => switch (_editReplaced.firstMatch(said)) {
+  final match? => int.parse(match[1]!),
+  null => null,
+};
+
+final _editReplaced = RegExp(r' replaced by edit ([1-9][0-9]{0,8})$');
+
 /// The page's words for a session's edit of a request: its first line,
 /// then only the lines it changed, a paragraph each, «…» between pieces
 /// apart. A line that came in place of one alike that went
@@ -1241,21 +1314,40 @@ final _requestEdited = RegExp(r'^request edited by (.+?): (.+)$');
   AppLocalizations words,
   ({String by, String reason, List<TrackerRequestLine> lines}) edit,
 ) {
-  const went = MdInk.strike | MdInk.quiet;
-  // In the console's green: the note's frame draws [MdInk.accent] in its
-  // own colour, which the words both keep wear too (codex review of task
-  // 155, finding 1).
-  final came =
-      MdInk.accent |
-      mdAnsiInk((
-        foreground: _consoleGreen,
-        background: MdAnsiColour.none,
-        flags: 0,
-      ));
   final out = StringBuffer(
     _plain(words.trackerNoteRequestEdited(edit.by, edit.reason)),
   );
   final spans = <({int start, int end, int ink})>[];
+  _lineDiff(out, spans, edit.lines);
+  return (text: out.toString(), spans: spans);
+}
+
+/// What went, struck through and quieter.
+const _went = MdInk.strike | MdInk.quiet;
+
+/// What came, in the console's green: the note's frame draws
+/// [MdInk.accent] in its own colour, which the words both keep wear too
+/// (codex review of task 155, finding 1).
+final _came =
+    MdInk.accent |
+    mdAnsiInk((
+      foreground: _consoleGreen,
+      background: MdAnsiColour.none,
+      flags: 0,
+    ));
+
+/// Writes into [out] the lines of [lines] that changed, a paragraph each,
+/// «…» between pieces apart, and their inks into [spans]: a line that came
+/// in place of one alike that went ([trackerLinePairs]) once, by words
+/// ([trackerWordDiff]), what went [_went] and what came [_came]; any other
+/// line that went [_went] whole, one that came [_came].
+void _lineDiff(
+  StringBuffer out,
+  List<({int start, int end, int ink})> spans,
+  List<TrackerRequestLine> lines,
+) {
+  const went = _went;
+  final came = _came;
   void paragraph(List<({String text, int ink})> parts) {
     out.write('\n\n');
     var first = true;
@@ -1278,7 +1370,6 @@ final _requestEdited = RegExp(r'^request edited by (.+?): (.+)$');
     }
   }
 
-  final lines = edit.lines;
   var skipped = false, shown = false;
   var i = 0;
   while (i < lines.length) {
@@ -1334,7 +1425,6 @@ final _requestEdited = RegExp(r'^request edited by (.+?): (.+)$');
       }
     }
   }
-  return (text: out.toString(), spans: spans);
 }
 
 /// xterm's green among the console's colours.
@@ -1403,6 +1493,11 @@ const _consoleGreen = 2;
     TrackerOfferState.answered ||
     TrackerOfferState.withdrawn ||
     TrackerOfferState.lapsed => null,
+    // An edit's: its number is no finding's ([_editBody]).
+    TrackerOfferState.edit ||
+    TrackerOfferState.accepted ||
+    TrackerOfferState.rejected ||
+    TrackerOfferState.replaced => null,
   };
   if (word != null) {
     out.write('\n\n');
@@ -1414,6 +1509,91 @@ const _consoleGreen = 2;
     out.write(
       '\n\n${List.filled(pressLines, trackerPictureFill).join('  \n')}',
     );
+  }
+  return (text: out.toString(), spans: spans);
+}
+
+/// The page's words for [edit], a session's edit of a periodic task (task
+/// 334), as a card, as an offer's is: who proposes it, quieter, its reason
+/// in bold, what the judge found in the judge's ink, then each value it
+/// changes, the one now struck through and the one proposed in green, its
+/// script a link to its file while [scriptThere], the lines of the text it
+/// changes as a request's edit draws them ([_lineDiff]), and last where it
+/// stands. Open, a [stale] one says it can only be rejected, and its last
+/// [pressLines] lines are left blank for the feed's presses.
+({String text, List<({int start, int end, int ink})> spans}) _editBody(
+  AppLocalizations words,
+  TrackerPeriodicEdit edit,
+  TrackerOfferState state, {
+  required bool stale,
+  required bool scriptThere,
+  required int pressLines,
+}) {
+  final out = StringBuffer();
+  final spans = <({int start, int end, int ink})>[];
+  void inked(String said, int ink) {
+    final at = out.length;
+    out.write(said);
+    spans.add((start: at, end: out.length, ink: ink));
+  }
+
+  inked(_plain(words.trackerEditHeading(edit.number, edit.by)), MdInk.quiet);
+  out.write('  \n**${_plain(edit.reason)}**');
+  if (edit.verdict case final verdict?) {
+    out.write('\n\n');
+    inked(
+      '**${_plain(words.trackerOfferJudge)}** '
+      '${conversationLinesBroken(verdict)}',
+      MdInk.judge,
+    );
+  }
+  String value(String key, String? said) => trackerEditValue(words, key, said);
+  final changes = [
+    if (edit.title case final title?) ('title', title),
+    for (final MapEntry(:key, value: change) in edit.settings.entries)
+      (key, change),
+  ];
+  for (final (index, (key, change)) in changes.indexed) {
+    out.write(index == 0 ? '\n\n' : '  \n');
+    out.write('**${_plain(words.trackerEditSettingName(key))}:** ');
+    inked(_plain(value(key, change.was)), _went);
+    out.write(' → ');
+    inked(_plain(value(key, change.now)), _came);
+  }
+  if (edit.script case final script?) {
+    out.write('\n\n');
+    final said = _plain(words.trackerEditScript(_fileMark));
+    out.write(
+      scriptThere
+          ? said.replaceFirst(_fileMark, '[${_plain(script)}]($script)')
+          : said.replaceFirst(_fileMark, _plain(script)),
+    );
+  }
+  if (edit.text case final lines?) {
+    out.write('\n\n**${_plain(words.trackerEditText)}**');
+    _lineDiff(out, spans, lines);
+  }
+  final word = switch (state) {
+    TrackerOfferState.accepted => words.trackerEditDecided('accepted'),
+    TrackerOfferState.rejected => words.trackerEditDecided('rejected'),
+    TrackerOfferState.replaced => words.trackerEditDecided('replaced'),
+    TrackerOfferState.lapsed => words.trackerEditDecided('lapsed'),
+    _ => null,
+  };
+  if (word != null) {
+    out.write('\n\n');
+    inked(_plain(word), MdInk.accent);
+  } else {
+    if (stale) {
+      out.write('\n\n');
+      inked(_plain(words.trackerEditStale), MdInk.quiet);
+    }
+    if (pressLines > 0) {
+      // A blank line for each line of its presses ([trackerEditPresses]).
+      out.write(
+        '\n\n${List.filled(pressLines, trackerPictureFill).join('  \n')}',
+      );
+    }
   }
   return (text: out.toString(), spans: spans);
 }

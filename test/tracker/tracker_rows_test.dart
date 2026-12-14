@@ -2089,6 +2089,46 @@ void main() {
     expect(numbered.epic, numbered.tint);
   });
 
+  // Task 324: a closed periodic task wears its alarm clock in the column of
+  // the kinds' signs, which it opens as an epic's peak does: in an archive
+  // of no kinds, the numbers still stand in one column.
+  testWidgets('a closed periodic task wears its alarm clock, the numbers in '
+      'one column with no kind about', (tester) async {
+    rowsView = TrackerRowsView.archive;
+    await pumpRows(
+      tester,
+      [_item(9, type: null)],
+      archive: _archive,
+      archived: [
+        _archived(6, type: null),
+        _archived(5, kind: 'periodic', type: null),
+      ],
+    );
+    final mark = find.descendant(
+      of: _key('tracker-archived-row-5'),
+      matching: _key('tracker-periodic-mark'),
+    );
+    expect(tester.widget<AgentMark>(mark).sign, AgentSign.alarm);
+    expect(
+      find.descendant(
+        of: _key('tracker-archived-row-6'),
+        matching: _key('tracker-periodic-mark'),
+      ),
+      findsNothing,
+    );
+    expect(
+      tester.getTopLeft(_key('tracker-number-5')).dx,
+      tester.getTopLeft(_key('tracker-number-6')).dx,
+      reason:
+          'the periodic task\'s number is not pushed past its '
+          'neighbour\'s',
+    );
+    expect(
+      tester.getRect(mark).right,
+      lessThanOrEqualTo(tester.getRect(_key('tracker-number-5')).left),
+    );
+  });
+
   // Task 273: the part done of an epic's bar, in its row and its card, is in
   // the loud words of the plate it stands on, as the Conversation's band
   // draws it: the palette's green of work sank into a green plate.

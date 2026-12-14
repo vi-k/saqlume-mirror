@@ -4,7 +4,7 @@
   "cwd": "/Users/example/work/saqlume",
   "hook_event_name": "SessionStart",
   "source": "startup",
-  "model": "SYNTHETIC_SECRET_CANARY",
+  "model": "gpt-5.5",
   "prompt": "SYNTHETIC_PROMPT_CANARY",
   "environment": {"TOKEN": "SYNTHETIC_ENV_CANARY"},
   "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_SECRET_CANARY", "SYNTHETIC_PROMPT_CANARY", "SYNTHETIC_ENV_CANARY"]

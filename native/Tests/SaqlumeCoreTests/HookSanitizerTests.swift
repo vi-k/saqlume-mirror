@@ -155,6 +155,15 @@ final class HookSanitizerTests: XCTestCase {
                 name
             )
 
+            // The session's model, from the session's own events alone: not
+            // a subagent's start, nor an event inside one (task 329).
+            XCTAssertEqual(
+                event.model,
+                vendor == .codex && ["SessionStart", "UserPromptSubmit", "Stop", "PreCompact", "PostCompact"]
+                    .contains(eventName) ? "gpt-5.5" : nil,
+                name
+            )
+
             let encoded = try hookEncoder().encode(event)
             let source = try XCTUnwrap(
                 JSONSerialization.jsonObject(with: input) as? [String: Any]
@@ -708,7 +717,7 @@ final class HookSanitizerTests: XCTestCase {
                     ? Data(#"{"conversationId":"f4269583-6961-4e8b-b796-8ad3ceaddaa2"}"#.utf8)
                     : Data("""
                     {"session_id":"s","cwd":"/Users/example/work/saqlume",\
-                    "hook_event_name":"\(name)"}
+                    "hook_event_name":"\(name)","model":"m-1"}
                     """.replacingOccurrences(of: "\\\n", with: "").utf8)
                 let event = try HookSanitizer.sanitize(
                     vendor: vendor,
@@ -729,8 +738,61 @@ final class HookSanitizerTests: XCTestCase {
                     return XCTFail("\(vendor) \(name) did not decode as a hook event")
                 }
                 XCTAssertEqual(accepted.event, name, "\(vendor)")
+                // The session's model goes through every gate too, but on a
+                // subagent's own start and stop (task 329).
+                XCTAssertEqual(
+                    accepted.model,
+                    vendor == .agy || HookSanitizer.subagentEvents.contains(name) ? nil : "m-1",
+                    "\(vendor) \(name)"
+                )
             }
         }
+    }
+
+    /// The model the session names in its hook goes on as the agent wrote
+    /// it, from the session's own events alone, and one that is no model is
+    /// dropped with the event read all the same (task 329).
+    func testTheSessionsModelGoesFromItsOwnEventsAlone() throws {
+        func sanitized(_ vendor: AgentVendor, _ event: String, _ extra: [String: Any]) throws -> HookEvent {
+            var object: [String: Any] = [
+                "session_id": "session-1", "cwd": "/Users/example/work/saqlume", "hook_event_name": event,
+            ]
+            object.merge(extra) { _, new in new }
+            return try HookSanitizer.sanitize(vendor: vendor, input: try json(object), receivedAt: receivedAt)
+        }
+
+        // Claude Code 2.1.346 names the whole name where `--model haiku`
+        // was typed.
+        XCTAssertEqual(
+            try sanitized(.claude, "PreToolUse", ["model": "claude-haiku-5-5", "tool_name": "Bash"]).model,
+            "claude-haiku-5-5"
+        )
+        XCTAssertEqual(try sanitized(.claude, "Stop", ["model": "opus[1m]"]).model, "opus[1m]")
+        // A subagent's model is the subagent's: on its own start and stop,
+        // and on any event whose input names it — codex's prompt and
+        // compaction events inside one too, whose `agent_id` the
+        // projection does not take.
+        XCTAssertNil(try sanitized(.claude, "PreToolUse", ["model": "claude-haiku-5-5", "agent_id": "a-1"]).model)
+        XCTAssertNil(try sanitized(.claude, "SubagentStop", ["model": "claude-haiku-5-5"]).model)
+        XCTAssertNil(try sanitized(.codex, "SubagentStart", ["model": "gpt-5.5", "agent_id": "a-1",
+                                                              "agent_type": "worker"]).model)
+        let inside = try sanitized(.codex, "UserPromptSubmit", ["model": "gpt-5.5", "agent_id": "a-1",
+                                                                 "prompt": "Look"])
+        XCTAssertNil(inside.subagentID)
+        XCTAssertNil(inside.model)
+        XCTAssertNil(try sanitized(.codex, "PostCompact", ["model": "gpt-5.5", "agent_id": "a-1",
+                                                            "trigger": "manual"]).model)
+        XCTAssertEqual(try sanitized(.codex, "UserPromptSubmit", ["model": "gpt-5.5", "agent_id": NSNull(),
+                                                                   "prompt": "Look"]).model, "gpt-5.5")
+        // What is no model is left behind, and the event is read.
+        for odd: Any in ["", "two words", "-x", String(repeating: "m", count: 65), "a\u{1}b", 42, ["gpt"]] {
+            let event = try sanitized(.claude, "Stop", ["model": odd])
+            XCTAssertEqual(event.event, "Stop")
+            XCTAssertNil(event.model, "\(odd)")
+        }
+        XCTAssertEqual(
+            try sanitized(.claude, "Stop", ["model": String(repeating: "m", count: 64)]).model?.count, 64
+        )
     }
 
     func testRejectsEmptyMalformedUnsupportedAndOversizedPayloads() {

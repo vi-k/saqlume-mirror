@@ -1339,6 +1339,7 @@ extension LiveHelperDaemon {
             takeOwnerCommands(vendor: .codex, sessionID: id)
         }
         codexRowsOnUnknownThreads = delta.rowsOnUnknownThreads
+        conversationsTakenAt = delta.conversationsTakenAt
         await takeCodexTokenCounts(of: delta.sessions.prefix(256).compactMap { session in
             session.vendor == .codex ? conversation(of: session) : nil
         })
@@ -2365,14 +2366,30 @@ extension LiveHelperDaemon {
     /// row's is its thread's, as the cycle last read its file
     /// (`codexContexts`); none while its window shows a thread nothing names
     /// yet, whose conversation may still be the one before `/new`.
+    ///
+    /// With the model its conversation's hooks last named, too, the same
+    /// way (task 329): none for a codex window on a thread nothing names
+    /// yet, nor one named before the row's process took the conversation —
+    /// a past run's. Where the book has none, the row keeps the model the
+    /// cycle gave it: its command line's or the vendor's setting.
     func withHeardContext(_ row: AgentSession) -> AgentSession {
-        switch row.vendor {
+        let heard = switch row.vendor {
         case .codex:
             row.with(contextWindow: codexRowsOnUnknownThreads.contains(row.id)
                 ? nil : row.conversationId.flatMap { codexContexts[$0.lowercased()] })
         default:
             row.with(contextWindow: sessionContextBook.window(vendor: row.vendor, ids: [row.conversationId]))
         }
+        return heard.with(reportedModel: heardModel(of: row))
+    }
+
+    /// The model the hooks of [row]'s conversation named since its process
+    /// took it, where the row may show one (`withHeardContext`).
+    func heardModel(of row: AgentSession) -> String? {
+        guard let conversation = row.conversationId,
+              !(row.vendor == .codex && codexRowsOnUnknownThreads.contains(row.id)) else { return nil }
+        let took = max(row.startedAt, conversationsTakenAt[row.id] ?? row.startedAt)
+        return sessionModelBook.model(vendor: row.vendor, sessionID: conversation, notBefore: took)
     }
 
     func republishAgents(_ transform: (AgentSession) -> AgentSession) async {

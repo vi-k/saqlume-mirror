@@ -429,6 +429,7 @@ HeldTask _held(TrackerBook book, int n) {
     block: held.block,
     open: () {},
     turnType: null,
+    periodic: false,
     stages: held.stages,
     progress: held.progress,
     epic: held.kind == HeldKind.epic ? (project: _project, number: n) : null,

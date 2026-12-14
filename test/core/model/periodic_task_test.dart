@@ -50,6 +50,7 @@ void main() {
     expect(watch.unannouncedOthers, 2);
     expect(watch.unannouncedThrough, '84-10');
     expect(watch.commandChanged, isFalse);
+    expect(watch.editsOpen, 1);
 
     final links = snapshot.periodicTasks.last;
     expect(links.status, PeriodicStatus.paused);
@@ -57,6 +58,7 @@ void main() {
     expect(links.next, isNull);
     expect(links.last, isNull);
     expect(links.commandChanged, isTrue);
+    expect(links.editsOpen, 0);
   });
 
   test('a snapshot from a helper before them has none', () {
@@ -71,6 +73,7 @@ void main() {
       String? session,
       bool commandChanged = false,
       DateTime? next,
+      int editsOpen = 0,
     }) => PeriodicTaskSummary(
       project: '/p',
       number: 1,
@@ -81,6 +84,7 @@ void main() {
       phase: phase,
       session: session,
       commandChanged: commandChanged,
+      editsOpen: editsOpen,
     );
     PeriodicRowState at(
       PeriodicTaskSummary task,
@@ -121,6 +125,23 @@ void main() {
       expect(
         at(task(commandChanged: true), const Duration(hours: 3)),
         PeriodicRowState.commandChanged,
+      );
+    });
+
+    test('an edit a session proposed waits for you, a changed command '
+        'first (task 334)', () {
+      expect(
+        at(task(editsOpen: 1), const Duration(hours: 3)),
+        PeriodicRowState.waitingForYou,
+        reason: 'over overdue',
+      );
+      expect(
+        at(task(editsOpen: 1, commandChanged: true), Duration.zero),
+        PeriodicRowState.commandChanged,
+      );
+      expect(
+        at(task(editsOpen: 1, status: PeriodicStatus.paused), Duration.zero),
+        PeriodicRowState.paused,
       );
     });
 

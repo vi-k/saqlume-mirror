@@ -4,7 +4,7 @@
   "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
   "cwd": "/Users/example/work/saqlume",
   "hook_event_name": "PreCompact",
-  "model": "SYNTHETIC_SECRET_CANARY",
+  "model": "gpt-5.5",
   "trigger": "manual",
   "synthetic_test_canaries": ["SYNTHETIC_TRANSCRIPT_CANARY", "SYNTHETIC_SECRET_CANARY"]
 }

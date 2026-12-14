@@ -14742,3 +14742,234 @@ extension TrackerRouteTests {
         XCTAssertEqual(setStage, .periodicOwnerOnly(2))
     }
 }
+
+// MARK: - A session's edit of a periodic task (task 334)
+
+extension TrackerRouteTests {
+    /// A tracker with task 1 and periodic task 2 "Mail", which a session
+    /// added with [schedule], its command waiting for the owner's Allow.
+    private static func periodicASessionAdded(
+        _ project: String, _ running: RunningDaemon, _ fixture: DaemonFixture, schedule: [String: JSONValue]
+    ) async throws {
+        try await trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let event = HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: claudeSession,
+            cwdBasename: "project", timestamp: fixture.clock.now(), prompt: "заведи проверку почты")
+        _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
+        fixture.clock.advance(by: 60)
+        _ = try await running.daemon.handle(try agent(.addTask, [
+            "title": .string("Mail"), "quote": .string("заведи проверку почты"), "schedule": .object(schedule),
+        ]), context: sessionCaller)
+    }
+
+    /// The owner types [words] into the session's console now, by the
+    /// fixture's clock.
+    private static func ownerTyped(_ running: RunningDaemon, _ fixture: DaemonFixture, _ words: String) async throws {
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: claudeSession,
+            cwdBasename: "project", timestamp: fixture.clock.now(), prompt: words
+        )), context: .unknown)
+    }
+
+    private static func string(_ value: JSONValue?) -> String? {
+        if case let .string(text)? = value { return text } else { return nil }
+    }
+
+    /// The window's answer about task 2.
+    private static func tab(_ project: String, _ running: RunningDaemon) async throws -> HelperRouteResponse {
+        try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(2)]),
+            context: windowCaller)
+    }
+
+    /// The first edit of task 2 as an answer gives it.
+    private static func firstEdit(_ answer: HelperRouteResponse) -> [String: JSONValue]? {
+        guard case let .array(edits)? = answer.payload["edits"], case let .object(edit)? = edits.first else {
+            return nil
+        }
+        return edit
+    }
+
+    private static func propose(_ fields: [String: JSONValue]) throws -> HelperRouteRequest {
+        try agent(.proposeEdit, [
+            "task": .number(2), "reason": .string("a longer gap"), "verdict": .string("No defect: accuracy"),
+            "recommend": .string("accept"),
+        ].merging(fields) { $1 })
+    }
+
+    private func waits(_ running: RunningDaemon) async -> Bool? {
+        let state = await running.daemon.trackerState
+        return await state.periodic?.summary.first { $0.number == 2 }?.commandChanged
+    }
+
+    func testASessionProposesAnEditTheOwnerAcceptsAndTheSessionHearsOfIt() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.periodicASessionAdded(
+            project, running, fixture, schedule: ["rule": .string("every 30m"), "runner": .string("command"), "command": .string("tool/mail.sh")])
+
+        let read = try await running.daemon.handle(try Self.agent(.describeTracker, ["task": .number(2)]), context: Self.sessionCaller)
+        let base = try XCTUnwrap(Self.string(read.payload["base"]))
+        XCTAssertEqual(read.payload["edits"], .array([]))
+
+        let unjudged = await Self.sessionRefusal(
+            try Self.agent(.proposeEdit, ["task": .number(2), "reason": .string("r"), "title": .string("x")]), running)
+        XCTAssertEqual(unjudged, .noVerdict)
+        let proposed = try await running.daemon.handle(
+            try Self.propose(["base": .string(base), "title": .string("Mail and chat"), "settings": .object(["rule": .string("every 1h")])]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(proposed.payload["edit"], .number(1))
+        let desks = await running.daemon.trackerState.desks
+        let row = await desks[project]?.index().item(2)?.periodic?.editOpen
+        XCTAssertEqual(row, TrackerItemEditOpen(number: 1, session: "claude \(Self.claudeSession)", title: "a longer gap"))
+        let summary = await running.daemon.trackerState.periodic?.summary.first { $0.number == 2 }
+        XCTAssertEqual(summary?.editsOpen, 1)
+
+        let tab = try await Self.tab(project, running)
+        let edit = try XCTUnwrap(Self.firstEdit(tab))
+        XCTAssertEqual(edit["state"], .string("edit"))
+        XCTAssertEqual(edit["stale"], .bool(false))
+        XCTAssertEqual(edit["touches_command"], .bool(false))
+        XCTAssertNil(edit["script_print"])
+        let waitingBefore = await waits(running)
+        XCTAssertEqual(waitingBefore, true, "the session's command waits for the owner's Allow")
+
+        _ = await Self.notice(running)
+        try await Self.owner(project, running, [
+            "kind": .string("decide_edit"), "number": .number(2), "edit": .number(1),
+            "decision": .string("accept"), "base": try XCTUnwrap(edit["base"]),
+        ])
+        let doc = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/2-mail/periodic.md", encoding: .utf8))
+        XCTAssertEqual(doc.title, "Mail and chat")
+        XCTAssertEqual(doc.periodicRule, .every(seconds: 3600))
+        // An edit of the rule alone is no Allow of the command a session set
+        // (review of the design, finding 2).
+        let waitingAfter = await waits(running)
+        XCTAssertEqual(waitingAfter, true, "the command still waits for the owner's Allow")
+        let heard = await Self.notice(running)
+        XCTAssertEqual(heard, "Saqlume: the owner accepted edit 1 of periodic task 2 \"Mail and chat\".")
+
+        // Over the task as it was before the acceptance: refused.
+        let stale = await Self.sessionRefusal(try Self.propose(["base": .string(base), "title": .string("Mail")]), running)
+        XCTAssertEqual(stale, .periodicEditStale(2, nil))
+        await running.runtime.shutdown()
+    }
+
+    func testAnAcceptedEditKeepsTheScriptTheOwnerAllowed() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.periodicASessionAdded(
+            project, running, fixture,
+            schedule: ["rule": .string("every 30m"), "runner": .string("command"), "script": .string("echo hi\n")])
+        let first = try await Self.tab(project, running)
+        let shown = try XCTUnwrap(Self.string(first.payload["script_print"]))
+        try await Self.owner(project, running, [
+            "kind": .string("periodic"), "number": .number(2), "action": .string("settings"),
+            "settings": Self.periodicSettings(PeriodicFormat.scriptCommand), "script_print": .string(shown),
+        ])
+        let allowed = await waits(running)
+        XCTAssertEqual(allowed, false)
+
+        // An edit of the limit alone leaves the allowed script allowed.
+        _ = try await running.daemon.handle(
+            try Self.propose(["settings": .object(["limit": .number(1200)])]), context: Self.sessionCaller)
+        let limitTab = try await Self.tab(project, running)
+        let limit = try XCTUnwrap(Self.firstEdit(limitTab))
+        try await Self.owner(project, running, [
+            "kind": .string("decide_edit"), "number": .number(2), "edit": .number(1),
+            "decision": .string("accept"), "base": try XCTUnwrap(limit["base"]),
+        ])
+        let kept = await waits(running)
+        XCTAssertEqual(kept, false, "the script the owner allowed stays allowed")
+
+        // An edit of the script waits for an Allow of the new text.
+        _ = try await running.daemon.handle(
+            try Self.propose(["script": .string("echo bye\n")]), context: Self.sessionCaller)
+        let tab = try await Self.tab(project, running)
+        guard case let .array(edits)? = tab.payload["edits"], case let .object(script)? = edits.last else {
+            return XCTFail("the tab gives the edit")
+        }
+        XCTAssertEqual(script["script"], .string("echo bye\n"))
+        XCTAssertEqual(script["script_print"], .string(PeriodicSettings.scriptPrint(Data("echo bye\n".utf8))))
+        let unallowed = await Self.periodicRefusal(
+            try Self.change(project, [
+                "kind": .string("decide_edit"), "number": .number(2), "edit": .number(2),
+                "decision": .string("accept"), "base": try XCTUnwrap(script["base"]),
+            ]), running)
+        XCTAssertEqual(unallowed, .periodicEditNeedsAllow(2, 2))
+        try await Self.owner(project, running, [
+            "kind": .string("decide_edit"), "number": .number(2), "edit": .number(2),
+            "decision": .string("accept"), "base": try XCTUnwrap(script["base"]),
+            "script_print": try XCTUnwrap(script["script_print"]),
+        ])
+        XCTAssertEqual(
+            try String(contentsOfFile: project + "/.tracker/2-mail/run.sh", encoding: .utf8), "echo bye\n")
+        let newScript = await waits(running)
+        XCTAssertEqual(newScript, false, "the Allow under the edit is the owner's Allow of its script")
+
+        // An edit of the command with the script kept needs no second Allow.
+        _ = try await running.daemon.handle(
+            try Self.propose(["settings": .object(["command": .string("sh run.sh --quiet")])]),
+            context: Self.sessionCaller)
+        let tabAgain = try await Self.tab(project, running)
+        guard case let .array(later)? = tabAgain.payload["edits"], case let .object(command)? = later.last else {
+            return XCTFail("the tab gives the edit")
+        }
+        try await Self.owner(project, running, [
+            "kind": .string("decide_edit"), "number": .number(2), "edit": .number(3),
+            "decision": .string("accept"), "base": try XCTUnwrap(command["base"]),
+            "script_print": try XCTUnwrap(command["script_print"]),
+        ])
+        let commandEdited = await waits(running)
+        XCTAssertEqual(commandEdited, false)
+        await running.runtime.shutdown()
+    }
+
+    func testASessionDecidesAnEditOnTheOwnersWordsTypedAfterIt() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.periodicASessionAdded(
+            project, running, fixture,
+            schedule: ["rule": .string("every 30m"), "runner": .string("command"), "command": .string("tool/mail.sh")])
+        try await Self.ownerTyped(running, fixture, "бери правку")
+        fixture.clock.advance(by: 5)
+        _ = try await running.daemon.handle(try Self.propose(["title": .string("Mail and chat")]), context: Self.sessionCaller)
+        // Typed before the edit: no word on it (review bar, Д9).
+        let before = await Self.sessionRefusal(
+            try Self.agent(.setEdit, [
+                "task": .number(2), "edit": .number(1), "decision": .string("accept"), "quote": .string("бери правку"),
+            ]), running)
+        XCTAssertEqual(before, .editWord(2, 1))
+        fixture.clock.advance(by: 5)
+        try await Self.ownerTyped(running, fixture, "да, бери правку")
+        let decided = try await running.daemon.handle(
+            try Self.agent(.setEdit, [
+                "task": .number(2), "edit": .number(1), "decision": .string("accept"), "quote": .string("да, бери правку"),
+            ]), context: Self.sessionCaller)
+        XCTAssertEqual(decided.payload["state"], .string("accepted"))
+        let doc = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/2-mail/periodic.md", encoding: .utf8))
+        XCTAssertEqual(doc.title, "Mail and chat")
+
+        // An edit of the command only the owner's press accepts.
+        _ = try await running.daemon.handle(
+            try Self.propose(["settings": .object(["command": .string("tool/other.sh")])]), context: Self.sessionCaller)
+        fixture.clock.advance(by: 5)
+        try await Self.ownerTyped(running, fixture, "принимай")
+        let press = await Self.sessionRefusal(
+            try Self.agent(.setEdit, [
+                "task": .number(2), "edit": .number(2), "decision": .string("accept"), "quote": .string("принимай"),
+            ]), running)
+        XCTAssertEqual(press, .periodicEditNeedsPress(2, 2))
+        await running.runtime.shutdown()
+    }
+}

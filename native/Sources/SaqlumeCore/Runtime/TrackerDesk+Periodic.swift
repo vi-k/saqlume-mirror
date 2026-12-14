@@ -143,7 +143,7 @@ extension PeriodicChange {
 
 extension TrackerDesk {
     /// A periodic task's file and header, refused for any other item.
-    private func periodicDocument(_ number: Int) throws -> (item: TrackerItem, file: String, text: String, doc: TrackerDocument) {
+    func periodicDocument(_ number: Int) throws -> (item: TrackerItem, file: String, text: String, doc: TrackerDocument) {
         let item = try item(number)
         guard item.isPeriodic else { throw TrackerRefusal.notPeriodic(number) }
         let file = fileOf(item)
@@ -176,7 +176,7 @@ extension TrackerDesk {
         if let script { try commit(script, file: folder + "/" + PeriodicFormat.scriptFile, folder: folder) }
     }
 
-    private static func settingFields(_ settings: PeriodicSettings) -> [(String, String?)] {
+    static func settingFields(_ settings: PeriodicSettings) -> [(String, String?)] {
         let rule = (try? PeriodicRule.parse(settings.rule, zone: settings.zone).get())
         return [
             ("rule", rule?.text ?? settings.rule), ("zone", rule?.zone),
@@ -187,6 +187,20 @@ extension TrackerDesk {
             ("model", settings.runner == .command ? nil : settings.model),
             ("limit", PeriodicFormat.limitText(settings.limit)),
         ]
+    }
+
+    /// Writes [settings] into the header [doc] of a periodic task in
+    /// [status]: the owner's from the window, or an edit they accepted.
+    static func apply(_ settings: PeriodicSettings, to doc: inout TrackerDocument, status: PeriodicStatus) {
+        let before = (doc.nonEmpty("rule"), doc.nonEmpty("zone"))
+        for (key, value) in settingFields(settings) { doc.set(key, value) }
+        // A new rule counts the next run from now, unless the owner set
+        // one once; the same rule keeps the next run, one set once with
+        // no reason too (review round 1).
+        let ruleChanged = before != (doc.nonEmpty("rule"), doc.nonEmpty("zone"))
+        if ruleChanged, status == .open, doc.periodicRun == nil, doc.periodicNextReason == nil {
+            doc.set("next", nil)
+        }
     }
 
     /// Makes [change] of periodic task [number]; false when nothing was to
@@ -202,15 +216,7 @@ extension TrackerDesk {
         case let .settings(settings, _):
             guard !status.isClosed else { throw TrackerRefusal.periodicClosed(number) }
             if let refusal = settings.refusal { throw TrackerRefusal.badPeriodic(refusal) }
-            let before = (doc.nonEmpty("rule"), doc.nonEmpty("zone"))
-            for (key, value) in Self.settingFields(settings) { doc.set(key, value) }
-            // A new rule counts the next run from now, unless the owner set
-            // one once; the same rule keeps the next run, one set once with
-            // no reason too (review round 1).
-            let ruleChanged = before != (doc.nonEmpty("rule"), doc.nonEmpty("zone"))
-            if ruleChanged, status == .open, doc.periodicRun == nil, doc.periodicNextReason == nil {
-                doc.set("next", nil)
-            }
+            Self.apply(settings, to: &doc, status: status)
         case let .nextOnce(next, reason):
             guard status == .open else { throw TrackerRefusal.periodicNotOpen(number) }
             // A run going on sets the next run as it ends: one set once now
@@ -238,6 +244,15 @@ extension TrackerDesk {
         case let .close(closed):
             guard closed.isClosed else { throw TrackerRefusal.badPeriodic("periodic_bad_status") }
             guard !status.isClosed else { return false }
+            // An edit waiting goes with the task: nobody decides it now
+            // (task 334).
+            if let open = doc.openEdit {
+                var states = doc.offers
+                states[open] = .lapsed
+                doc.setOffers(states)
+                entries.append(entry(
+                    author: "note", text: PeriodicEdits.endNote(PeriodicEditOutcome(edit: open, end: .lapsed))))
+            }
             doc.set("status", closed.rawValue)
             doc.set("closed", TrackerDesk.stamp(now, zone: zone))
             doc.set("next", nil)

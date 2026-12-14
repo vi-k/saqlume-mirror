@@ -1316,6 +1316,7 @@ void main() {
         block: null,
         open: () {},
         turnType: () {},
+        periodic: false,
         stages: null,
         progress: null,
         epic: null,
@@ -2885,6 +2886,7 @@ void main() {
       block: block,
       open: () => opened.add('#$number'),
       turnType: kind == HeldKind.task ? () => turned.add('#$number') : null,
+      periodic: false,
       stages: stage == null
           ? null
           : stagesOf(
@@ -3375,6 +3377,7 @@ void main() {
         block: task.block,
         open: task.open,
         turnType: task.turnType,
+        periodic: task.periodic,
         stages: switch (task.stages) {
           final stages? => (
             cycle: stages.cycle,
@@ -4653,6 +4656,7 @@ void main() {
       block: null,
       open: () {},
       turnType: null,
+      periodic: false,
       stages: null,
       progress: null,
       epic: epic ? (project: project, number: number) : null,
@@ -4782,6 +4786,7 @@ void main() {
               block: null,
               open: () {},
               turnType: null,
+              periodic: false,
               stages: null,
               progress: null,
               epic: null,

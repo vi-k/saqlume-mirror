@@ -81,6 +81,7 @@ extension HelperRouteKind {
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
              .askOwner, .setQuestion, .setOffer, .postReview, .finishRun, .runPeriodic,
+             .proposeEdit, .setEdit,
              // Numbers the owner reads off the status bar: a field this build
              // cannot name is a bridge built apart from the helper.
              .rateLimits,
@@ -137,6 +138,9 @@ extension HelperRouteKind {
         case .askOwner, .setQuestion: true
         // And marks an offer a task on the owner's words (task 204).
         case .setOffer: true
+        // And proposes edits of periodic tasks, and decides them on the
+        // owner's words (task 334).
+        case .proposeEdit, .setEdit: true
         // And hands the results of its rounds of review (task 269).
         case .postReview: true
         // And ends its run of a periodic task, or starts one (task 84).
@@ -969,6 +973,38 @@ extension HelperRouteRequest {
             return .setOffer(
                 target, offer: try itemNumber(payload["offer"]), added: try nullable(payload["added"], itemNumber),
                 quote: try trackerText(payload["quote"]))
+        case .proposeEdit:
+            // An edit of a periodic task (task 334): what is not given stays.
+            try requireKeys(
+                payload, kind: kind, required: ["task", "reason"],
+                optional: ["verdict", "recommend", "recommend_reason", "base", "title", "text", "settings", "script"])
+            let (verdict, verdictFits) = try offerLine(payload["verdict"])
+            let (recommendReason, reasonFits) = try offerLine(payload["recommend_reason"])
+            let recommend = try nullable(payload["recommend"]) { value -> PeriodicEditDecision in
+                guard let decision = PeriodicEditDecision(rawValue: try string(value, maximum: 16)) else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+                return decision
+            }
+            return .proposeEdit(
+                task: try itemNumber(payload["task"]),
+                proposal: PeriodicEditProposal(
+                    reason: try oneLineReason(payload["reason"], longest: longestOfferLine),
+                    verdict: verdict, recommend: recommend, recommendReason: recommendReason,
+                    base: try nullable(payload["base"]) { try string($0, maximum: 64) },
+                    title: try nullable(payload["title"], trackerTitle),
+                    text: try nullable(payload["text"], trackerText),
+                    settings: try nullable(payload["settings"], editSettings) ?? [:],
+                    script: try nullable(payload["script"]) { try string($0, maximum: PeriodicFormat.scriptLimit) }),
+                unfit: (verdictFits ? [] : ["verdict"]) + (reasonFits ? [] : ["recommend_reason"]))
+        case .setEdit:
+            try requireKeys(payload, kind: kind, required: ["task", "edit", "decision", "quote"], optional: [])
+            guard let decision = PeriodicEditDecision(rawValue: try string(payload["decision"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .setEdit(
+                task: try itemNumber(payload["task"]), edit: try itemNumber(payload["edit"]), decision: decision,
+                quote: try trackerText(payload["quote"]))
         case .setStage:
             // A session started before task 170 may still send quote: the
             // tracker reads the owner's words itself, and the key is left
@@ -1419,6 +1455,25 @@ extension HelperRouteRequest {
         }
     }
 
+    /// The settings an edit of a periodic task names (task 334): a header
+    /// key with a string, a limit in seconds as a number too, or null to
+    /// take one away. The desk refuses a key it does not know.
+    private static func editSettings(_ value: JSONValue?) throws -> [String: String?] {
+        guard case let .object(fields)? = value, fields.count <= PeriodicEdits.keys.count else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        var settings: [String: String?] = [:]
+        for (key, field) in fields {
+            switch field {
+            case .null: settings[key] = .some(nil)
+            case let .string(text) where text.utf8.count <= 8 * 1_024: settings[key] = text
+            case .number where key == "limit": settings[key] = PeriodicFormat.limitText(try integer(field))
+            default: throw HelperRouteValidationError.invalidPayload
+            }
+        }
+        return settings
+    }
+
     /// The longest verdict of an offer's judge, and the longest reason of
     /// its recommendation, in characters.
     static let longestOfferLine = 300
@@ -1677,6 +1732,20 @@ extension HelperRouteRequest {
             return .decideOffer(
                 number: try itemNumber(change["number"]), offer: try itemNumber(change["offer"]),
                 decision: decision)
+        case "decide_edit":
+            // The owner's press under a session's edit of a periodic task
+            // (task 334); an accept of the runner, the command or the script
+            // brings the print of the script its Allow showed.
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number", "edit", "decision", "base"],
+                optional: ["script_print", "delivered"])
+            guard let decision = PeriodicEditDecision(rawValue: try string(change["decision"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .decideEdit(
+                number: try itemNumber(change["number"]), edit: try itemNumber(change["edit"]), decision: decision,
+                base: try string(change["base"], maximum: 64),
+                scriptPrint: try nullable(change["script_print"]) { try string($0, maximum: 64) })
         case "add_periodic":
             // The owner's new periodic task (task 84).
             try requireKeys(
@@ -2706,6 +2775,14 @@ extension HelperRouteRequest {
         if let compaction = event.compaction {
             guard HookSanitizer.compactionEvents.contains(event.event),
                   HookSanitizer.compactionTriggers.contains(compaction) else { return false }
+        }
+        // As the bridge takes it: the session's own, never a subagent's,
+        // checked as a command line's model is (task 329).
+        if let model = event.model {
+            guard event.vendor != .agy, event.subagentID == nil,
+                  !HookSanitizer.subagentEvents.contains(event.event),
+                  event.event != HookEvent.stopSentBack,
+                  DarwinEphemeralArgumentReader.sanitizedModel(model) == model else { return false }
         }
         if let answer = event.answer {
             guard event.event == "Stop",

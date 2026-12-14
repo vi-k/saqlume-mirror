@@ -102,10 +102,6 @@ final class DaemonFixture: @unchecked Sendable {
     /// default, never the file queue of the machine running it.
     var loadPlaceFiles: (any LoadPlaceFiles)?
 
-    /// The file box of the load desk: none unless a case gives one, and
-    /// never the box of the helper running on the machine.
-    var loadFileBox: LoadMailbox.Place?
-
     /// The app's binary, by which the helper knows a caller as the window.
     var windowExecutable: String? = DaemonFixture.windowPath
     static let windowPath = "/Applications/Saqlume.app/Contents/MacOS/saqlume"
@@ -407,7 +403,6 @@ final class DaemonFixture: @unchecked Sendable {
             },
             loadPlaceFiles: loadPlaceFiles ?? DirectoryLoadPlaceFiles(
                 directory: root.appendingPathComponent("check-slots").path),
-            loadFileBox: loadFileBox,
             clock: clock.now,
             timeZone: { [timeZone] in timeZone },
             monotonicClock: clock.monotonic,

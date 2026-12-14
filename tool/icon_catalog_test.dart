@@ -129,7 +129,7 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.chart ||
     AgentSign.chip ||
     AgentSign.phone ||
-    AgentSign.weight ||
+    AgentSign.gauge ||
     AgentSign.checklist ||
     AgentSign.tree ||
     AgentSign.plusMinus ||
@@ -200,18 +200,19 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.finderSolid ||
     AgentSign.undo ||
     AgentSign.redo => [('', grey, null)],
-    AgentSign.repeat => [('', grey, null)],
+    AgentSign.repeat || AgentSign.alarm => [('', grey, null)],
     AgentSign.bin => [('', grey, null), ('на ряду', red, null)],
-    // The kinds of task (task 101); the wrench is a row's button too.
+    // The kinds of task (task 101), filling their box (task 324); the
+    // wrench of a row's button stays its size, tech debt is its own sign.
     AgentSign.sparkles => [
       ('', trackerTypeColour(TrackerTaskType.feature, b), null),
     ],
     AgentSign.bug => [('', trackerTypeColour(TrackerTaskType.bug, b), null)],
     // An epic, in its colour: here a blue one, of its own section (task 245).
     AgentSign.peak => [('', sectionHueColour(SectionHue.blue, b), null)],
-    AgentSign.wrench => [
-      ('', grey, null),
-      ('техдолг', trackerTypeColour(TrackerTaskType.debt, b), null),
+    AgentSign.wrench => [('', grey, null)],
+    AgentSign.debt => [
+      ('', trackerTypeColour(TrackerTaskType.debt, b), null),
     ],
   };
 }

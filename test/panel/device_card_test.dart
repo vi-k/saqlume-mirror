@@ -212,31 +212,6 @@ void main() {
     expect(find.text('on the cable · weird-new-state'), findsOneWidget);
   });
 
-  /// The row is held still while the pointer is on it, so the card outlives the
-  /// phone — and then the last link and state it happened to have would be a
-  /// stale word under a live heading. It says the one thing that is true.
-  testWidgets('a phone adb no longer lists says it has gone', (tester) async {
-    await pump(
-      tester,
-      const DeviceHoverCard(
-        gone: true,
-        device: AdbDevice(
-          serial: 'RZCX61HDS1H',
-          state: AdbDeviceState.device,
-          link: AdbDeviceLink.usb,
-          model: 'SM_A556E',
-        ),
-      ),
-    );
-
-    // The name and what it is called on the wire stand: they are what the owner
-    // is reading, and neither of them goes stale.
-    expect(find.text('SM_A556E'), findsOneWidget);
-    expect(find.text('RZCX61HDS1H'), findsOneWidget);
-    expect(find.text('gone'), findsOneWidget);
-    expect(find.text('on the cable · ready'), findsNothing);
-  });
-
   /// What the panel knows about a phone it cannot see is where it last answered
   /// and when. An address is a promise that ages — yesterday's may belong to
   /// another phone today — so the age is said rather than implied.
@@ -502,27 +477,6 @@ void main() {
     expect(find.text('on the cable'), findsOneWidget);
   });
 
-  /// The cable pulled while the pointer is on the row: the card outlives the
-  /// device, and says that rather than describing where it no longer is.
-  testWidgets('an iPhone that has gone says so instead of a link', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      const IosDeviceHoverCard(
-        device: IosDevice(
-          udid: '00008110-001600DE0E0B801E',
-          link: IosDeviceLink.usb,
-          name: 'iPhone (nashol)',
-          model: 'iPhone 13 mini',
-        ),
-        gone: true,
-      ),
-    );
-
-    expect(find.text('gone'), findsOneWidget);
-  });
-
   /// A simulator says what an iPhone says — its name, its UDID, its iOS —
   /// and, where the phone says how it is attached, that it is a simulator
   /// and whether it runs.
@@ -589,11 +543,7 @@ void main() {
   /// What Xcode says, under how the phone is attached — by the owner's word of
   /// 2026-09-26, what the row is for.
   group('what Xcode says', () {
-    Future<void> card(
-      WidgetTester tester,
-      XcodeView? xcode, {
-      bool gone = false,
-    }) => pump(
+    Future<void> card(WidgetTester tester, XcodeView? xcode) => pump(
       tester,
       IosDeviceHoverCard(
         device: IosDevice(
@@ -602,7 +552,6 @@ void main() {
           name: 'iPhone (nashol)',
           xcode: xcode,
         ),
-        gone: gone,
       ),
     );
 
@@ -691,23 +640,6 @@ void main() {
     testWidgets('no Xcode, and no line about it', (tester) async {
       await card(tester, null);
 
-      expect(find.textContaining('Xcode'), findsNothing);
-    });
-
-    testWidgets('a phone gone from under the pointer says only that', (
-      tester,
-    ) async {
-      await card(
-        tester,
-        const XcodeView(
-          developerModeEnabled: true,
-          paired: true,
-          reach: IosDeviceLink.network,
-        ),
-        gone: true,
-      );
-
-      expect(find.text('gone'), findsOneWidget);
       expect(find.textContaining('Xcode'), findsNothing);
     });
   });

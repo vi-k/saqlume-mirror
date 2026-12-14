@@ -697,6 +697,64 @@ extension LiveHelperDaemon {
         ])
     }
 
+    /// `propose_edit`: a session's edit of a periodic task, which waits for
+    /// the owner (task 334). Judged first, as an offer: without a verdict
+    /// and a recommendation it is refused before anything is read. Any
+    /// session of the project proposes one, holding the task or not. The
+    /// answer names the edit and the one it replaced.
+    func proposeEdit(
+        task number: Int, proposal: PeriodicEditProposal, unfit: [String], context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        if let field = unfit.first { throw TrackerRefusal.offerLineUnfit(field) }
+        guard proposal.verdict != nil, proposal.recommend != nil else { throw TrackerRefusal.noVerdict }
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(.task(number), in: place.index, periodic: true)
+        guard place.index.item(number)?.isPeriodic == true else { throw TrackerRefusal.notPeriodic(number) }
+        let written = try await agentWrite(
+            .agentProposeEdit(number: number, by: agent, proposal: proposal), number: number, place: place)
+        let edit = written.doc.openEdit ?? 0
+        var payload: [String: JSONValue] = [
+            "number": .number(Double(number)), "edit": .number(Double(edit)),
+        ]
+        let replaced = written.doc.entries.compactMap(PeriodicEdits.end(in:)).last {
+            $0.end == .replaced(by: edit)
+        }
+        if let replaced { payload["replaced"] = .number(Double(replaced.edit)) }
+        await notePeriodicSummary()
+        return HelperRouteResponse(type: "tracker_edit_proposed", payload: payload)
+    }
+
+    /// `set_edit`: a session decides an edit of a periodic task on the
+    /// owner's words, said in its feed or typed into its console after the
+    /// edit (task 334). While the owner's press on the same edit is on its
+    /// way it is refused as decided, as `set_offer`.
+    func setEdit(
+        task number: Int, edit: Int, decision: PeriodicEditDecision, quote: String, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(.task(number), in: place.index, periodic: true)
+        let key = TrackerOfferKey(project: place.index.project, number: number, offer: edit)
+        guard trackerState.decidingOffers.insert(key).inserted else {
+            throw TrackerRefusal.offerDecided(number, edit)
+        }
+        defer { trackerState.decidingOffers.remove(key) }
+        let written = try await agentWrite(
+            .agentSetEdit(
+                number: number, by: agent, edit: edit, decision: decision, quote: quote,
+                heard: heardPrompts(heardBy: agent.holder, process: agent.process)),
+            number: number, place: place)
+        // No runner, command or script is accepted on words: the schedule
+        // alone is read again.
+        if decision == .accept { await periodicDesk()?.rearm(project: place.index.project, number: number) }
+        await notePeriodicSummary()
+        return HelperRouteResponse(type: "tracker_edit", payload: [
+            "number": .number(Double(number)), "edit": .number(Double(edit)),
+            "state": .string((written.doc.offers[edit] ?? decision.state).rawValue),
+        ])
+    }
+
     /// A copy is made only of a file inside the session's own project,
     /// which the path is resolved to first: a link is followed, and where it
     /// leads must be in the project too. With `project`, another project's

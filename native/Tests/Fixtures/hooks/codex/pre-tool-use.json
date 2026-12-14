@@ -4,6 +4,7 @@
   "cwd": "/Users/example/work/saqlume",
   "hook_event_name": "PreToolUse",
   "permission_mode": "plan",
+  "model": "gpt-5.5",
   "agent_id": "codex-agent-42",
   "agent_type": "my-plugin:reviewer",
   "tool_name": "Bash",

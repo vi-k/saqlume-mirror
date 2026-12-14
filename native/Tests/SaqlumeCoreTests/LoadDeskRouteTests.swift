@@ -615,7 +615,7 @@ final class LoadDeskRouteTests: XCTestCase {
     // MARK: - Helpers
 
     private func start(
-        socket: Bool = false, peer: ProcessSnapshot? = nil, graceOver: Bool = true, box: String? = nil
+        socket: Bool = false, peer: ProcessSnapshot? = nil, graceOver: Bool = true
     ) async throws -> (DaemonFixture, RunningDaemon) {
         let credentials: PeerCredentials = peer.map { peer in
             PeerCredentials(
@@ -636,43 +636,12 @@ final class LoadDeskRouteTests: XCTestCase {
             processes: [Self.table],
             signalsRetireProcesses: false,
             makeIPCServer: server)
-        if let box { fixture.loadFileBox = LoadMailbox.Place(parent: fixture.root.path, name: box) }
         let running = try await fixture.start()
         await running.daemon.runSamplingCycle()
         // The first cycle ran as the helper came up; its grace is over,
         // unless the case is about the grace.
         if graceOver { fixture.clock.advance(by: LoadBook.grace + 1) }
         return (fixture, running)
-    }
-
-    // MARK: - The file box
-
-    /// The helper takes the file box with its socket and answers a run's
-    /// request there by the desk's own rules — the test process is in no
-    /// session of the table, so its run goes at once — and lets the box go
-    /// with the socket.
-    func testTheHelperAnswersTheFileBoxWhileItsSocketListens() async throws {
-        let (fixture, running) = try await start(box: "box")
-        defer { fixture.remove() }
-        let wrapper = try LoadRunMailbox.open(parent: fixture.root.path, name: "box")
-        defer { wrapper.close() }
-        XCTAssertNotNil(wrapper.send("take_load_place", [
-            "label": .string("check"), "command": .array([.string("scripts/check.sh")]),
-            "cwd": .string("/private/project"),
-        ]))
-        var answer: [String: JSONValue]?
-        let deadline = Date().addingTimeInterval(5)
-        while answer == nil, Date() < deadline {
-            for case let .answer(_, payload, _) in wrapper.drain() { answer = payload }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertEqual(answer?["outcome"], .string("outside"), "\(String(describing: answer))")
-
-        let lock = open(fixture.root.appendingPathComponent("box/helper.lock").path, O_RDONLY)
-        defer { close(lock) }
-        XCTAssertNotEqual(flock(lock, LOCK_SH | LOCK_NB), 0, "no helper holds the box")
-        try await running.daemon.stopIPC()
-        XCTAssertEqual(flock(lock, LOCK_SH | LOCK_NB), 0, "the box outlived the socket")
     }
 
     private func caller(_ process: ProcessSnapshot, _ running: RunningDaemon) -> RequestContext {

@@ -73,8 +73,17 @@ extension TrackerOfferState {
     /// A state of a question, not of a finding.
     var isQuestion: Bool {
         switch self {
-        case .open, .task, .fix, .drop: false
+        case .open, .task, .fix, .drop, .edit, .accepted, .rejected, .replaced: false
         case .ask, .may, .answered, .withdrawn, .lapsed: true
+        }
+    }
+
+    /// A state of a periodic task's edit (task 334). `lapsed` is a
+    /// question's too: a periodic task holds no questions.
+    var isEdit: Bool {
+        switch self {
+        case .edit, .accepted, .rejected, .replaced: true
+        case .open, .task, .fix, .drop, .ask, .may, .answered, .withdrawn, .lapsed: false
         }
     }
 

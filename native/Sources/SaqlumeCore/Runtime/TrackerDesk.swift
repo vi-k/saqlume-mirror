@@ -504,6 +504,19 @@ enum TrackerChange: Equatable, Sendable {
     case addPeriodic(title: String, body: String?, settings: PeriodicSettings, after: Int? = nil, slug: String? = nil)
     /// A change of periodic task `number`: the owner's or the schedule's.
     case periodic(number: Int, change: PeriodicChange)
+    /// `propose_edit` of a session (task 334): an edit of periodic task
+    /// `number` that waits for the owner (`TrackerDesk.agentProposeEdit`).
+    case agentProposeEdit(number: Int, by: TrackerAgent, proposal: PeriodicEditProposal)
+    /// The owner's press on edit `edit` of periodic task `number`; `base`
+    /// is the edit's print the window showed, `scriptPrint` the print of
+    /// the script its Allow showed (`TrackerDesk.decideEdit`).
+    case decideEdit(number: Int, edit: Int, decision: PeriodicEditDecision, base: String, scriptPrint: String? = nil)
+    /// `set_edit` of a session: edit `edit` decided on the owner's words
+    /// `quote`, in the feed or among `heard`, the prompts typed into its
+    /// console with when (`TrackerDesk.agentSetEdit`).
+    case agentSetEdit(
+        number: Int, by: TrackerAgent, edit: Int, decision: PeriodicEditDecision, quote: String,
+        heard: [TrackerHeardWords] = [])
 }
 
 extension TrackerChange {
@@ -636,6 +649,11 @@ extension TrackerChange {
         case let .setFoundIn(number, release?, _): "#\(number) found in release \(release)"
         case let .setFoundIn(number, nil, _): "#\(number) found in no release"
         case let .retitleRelease(number, title, _): "Release #\(number) is \(title)"
+        case let .agentProposeEdit(number, _, _): "Edit of periodic task #\(number) proposed by a session"
+        case let .decideEdit(number, edit, decision, _, _):
+            "Edit \(edit) of #\(number) \(decision == .accept ? "accepted" : "rejected") by the owner"
+        case let .agentSetEdit(number, _, edit, decision, _, _):
+            "Edit \(edit) of #\(number) \(decision == .accept ? "accepted" : "rejected") on the owner's word to a session"
         }
     }
 }
@@ -700,6 +718,23 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// A periodic task asked to be changed by a session: only the owner
     /// changes it (task 84). `tracker_periodic_owner_only`.
     case periodicOwnerOnly(Int)
+    /// A session's edit of a periodic task that changes nothing (task 334).
+    /// `tracker_periodic_edit_empty`.
+    case periodicEditEmpty(Int)
+    /// An edit written over the task as it was before a change since, of
+    /// periodic task [0]; [1] the edit, nil for one being proposed.
+    /// `tracker_periodic_edit_stale`.
+    case periodicEditStale(Int, Int?)
+    /// An accept of an edit of the runner, the command or the script with
+    /// no Allow of the script that lies in the folder after it.
+    /// `tracker_periodic_edit_needs_allow`.
+    case periodicEditNeedsAllow(Int, Int)
+    /// A session's accept on the owner's words of an edit only their press
+    /// accepts. `tracker_periodic_edit_needs_press`.
+    case periodicEditNeedsPress(Int, Int)
+    /// No words of the owner's said after edit [1] of task [0] hold the
+    /// quote. `tracker_owner_word`.
+    case editWord(Int, Int)
     /// A periodic task asked for what only a task has: a status, a stage,
     /// an epic, a release, a wait. `tracker_is_periodic`.
     case isPeriodic(Int)
@@ -969,6 +1004,11 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .isPeriodic: "tracker_is_periodic"
         case .notPeriodic: "tracker_not_periodic"
         case let .badPeriodic(code): code
+        case .periodicEditEmpty: "tracker_periodic_edit_empty"
+        case .periodicEditStale: "tracker_periodic_edit_stale"
+        case .periodicEditNeedsAllow: "tracker_periodic_edit_needs_allow"
+        case .periodicEditNeedsPress: "tracker_periodic_edit_needs_press"
+        case .editWord: "tracker_owner_word"
         case .periodicClosed: "tracker_periodic_closed"
         case .periodicNotOpen: "tracker_periodic_not_open"
         case .periodicRunning: "tracker_periodic_running"
@@ -1099,6 +1139,24 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             "The script is longer than \(PeriodicFormat.scriptLimit / 1024) KB."
         case let .badPeriodic(code):
             "The periodic task does not take that (\(code))."
+        case let .periodicEditEmpty(number):
+            "The edit changes nothing of periodic task \(number): give a title, text, settings or a script "
+                + "that differ from what it has."
+        case let .periodicEditStale(number, nil):
+            "Periodic task \(number) changed after you read it: read it again with describe_tracker, write "
+                + "your edit over it as it is now and give its base."
+        case let .periodicEditStale(number, edit?):
+            "Periodic task \(number) changed after edit \(edit) was written: it can only be rejected. "
+                + "A session may propose it again over the task as it is now."
+        case let .periodicEditNeedsAllow(number, edit):
+            "Edit \(edit) of periodic task \(number) changes what a run executes: it is accepted by Allow "
+                + "in the task's tab, which shows the command and the script."
+        case let .periodicEditNeedsPress(number, edit):
+            "Edit \(edit) of periodic task \(number) changes the runner, the command or the script: only the "
+                + "owner's Allow in the task's tab accepts it, not their words. A rejection on their words goes."
+        case let .editWord(number, edit):
+            "The owner said no such words after edit \(edit) of periodic task \(number) was written: quote in "
+                + "quote what they wrote in its feed or typed into your console since, as they wrote it."
         case let .periodicClosed(number):
             "Periodic task \(number) is closed."
         case let .periodicNotOpen(number):
@@ -2376,6 +2434,15 @@ actor TrackerDesk {
             return true
         case let .periodic(number, periodicChange):
             return try performPeriodic(number, periodicChange)
+        case let .agentProposeEdit(number, by, proposal):
+            try agentProposeEdit(number: number, by: by, proposal: proposal)
+            return true
+        case let .decideEdit(number, edit, decision, base, scriptPrint):
+            try decideEdit(number: number, edit: edit, decision: decision, base: base, scriptPrint: scriptPrint)
+            return true
+        case let .agentSetEdit(number, by, edit, decision, quote, heard):
+            try agentSetEdit(number: number, by: by, edit: edit, decision: decision, quote: quote, heard: heard)
+            return true
         case let .addTask(epic, title, body, after, slug, tags, type, deferred):
             let number = try freshNumber()
             let parent = try parentFolder(epic: epic)
@@ -3992,6 +4059,19 @@ actor TrackerDesk {
                         author: "note",
                         text: TrackerFormat.offerDecisionNote(
                             TrackerOfferDecision(offer: offer.number, state: .drop))),
+                    to: TrackerFormat.replacingHeader(in: text, with: after))
+            }
+            // An edit waiting whose note goes is the owner's rejection, as a
+            // deleted offer is their drop (task 334).
+            if let edit = PeriodicEdits.edit(in: doc.entries[index]), doc.offers[edit.number] == .edit {
+                var after = TrackerFormat.parse(text)
+                var states = after.offers
+                states[edit.number] = .rejected
+                after.setOffers(states)
+                text = TrackerFormat.appending(
+                    entry(
+                        author: "note",
+                        text: PeriodicEdits.endNote(PeriodicEditOutcome(edit: edit.number, end: .owner(.reject)))),
                     to: TrackerFormat.replacingHeader(in: text, with: after))
             }
             // So does an open question whose note goes: nobody could answer
@@ -7392,31 +7472,8 @@ actor TrackerDesk {
     /// `""`, `-` or `+`. Both requests can be read back from it, and it
     /// says what this edit changed whatever the owner writes after it.
     static func requestEditNote(by name: String, reason: String, from old: String, to new: String) -> String {
-        let was = requestLines(old), now = requestLines(new)
-        let change = now.difference(from: was)
-        var gone = Set<Int>(), came = Set<Int>()
-        for step in change {
-            switch step {
-            case let .remove(offset, _, _): gone.insert(offset)
-            case let .insert(offset, _, _): came.insert(offset)
-            }
-        }
-        var lines = ["request edited by \(name): \(reason)"]
-        var i = 0, j = 0
-        while i < was.count || j < now.count {
-            if i < was.count, gone.contains(i) {
-                lines.append(was[i].isEmpty ? "-" : "- " + was[i])
-                i += 1
-            } else if j < now.count, came.contains(j) {
-                lines.append(now[j].isEmpty ? "+" : "+ " + now[j])
-                j += 1
-            } else {
-                lines.append(was[i].isEmpty ? "" : "  " + was[i])
-                i += 1
-                j += 1
-            }
-        }
-        return lines.joined(separator: "\n")
+        (["request edited by \(name): \(reason)"] + TrackerTextDiff.written(from: old, to: new))
+            .joined(separator: "\n")
     }
 
     /// A session's edit of a request: the note `requestEditNote` wrote.
@@ -7425,10 +7482,7 @@ actor TrackerDesk {
     }
 
     /// The lines of request [body], without the blank lines around it.
-    static func requestLines(_ body: String) -> [String] {
-        let text = body.replacingOccurrences(of: "\r", with: "").trimmingCharacters(in: .newlines)
-        return text.isEmpty ? [] : text.components(separatedBy: "\n")
-    }
+    static func requestLines(_ body: String) -> [String] { TrackerTextDiff.lines(of: body) }
 
     /// What a move from epic `from` to epic `to` (nil: out of the epics)
     /// says, as `moved into epic 5`; nil when the epic stays.

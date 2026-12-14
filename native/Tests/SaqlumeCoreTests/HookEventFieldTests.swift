@@ -25,6 +25,31 @@ final class HookEventFieldTests: XCTestCase {
         return event
     }
 
+    /// The route takes the session's model as the bridge does: the
+    /// session's own, never a subagent's nor agy's, and only one a command
+    /// line's model could be (task 329).
+    func testTheRouteTakesTheSessionsModelAsTheBridgeDoes() throws {
+        var payload = base
+        payload["model"] = .string("claude-haiku-5-5")
+        XCTAssertEqual(try decoded(payload).model, "claude-haiku-5-5")
+
+        let refused: [[String: JSONValue]] = [
+            ["model": .string("two words")],
+            ["model": .string(String(repeating: "m", count: 65))],
+            ["model": .string("-x")],
+            ["model": .string("claude-haiku-5-5"), "subagent_id": .string("agent-1")],
+            ["model": .string("claude-haiku-5-5"), "event": .string("SubagentStop")],
+            ["model": .string("claude-haiku-5-5"), "event": .string("StopSentBack")],
+            ["model": .string("gpt-5.5"), "vendor": .string("agy"), "event": .string("Stop"),
+             "cwd_basename": .string("")],
+        ]
+        for extra in refused {
+            var payload = base
+            payload.merge(extra) { _, new in new }
+            XCTAssertThrowsError(try decoded(payload), "\(extra)")
+        }
+    }
+
     func testAFieldTheBridgeNamesIgnorableIsPassedOver() throws {
         var payload = base
         payload["answer"] = .string("done")
@@ -102,7 +127,7 @@ final class HookEventFieldTests: XCTestCase {
             ),
             HookEvent(
                 vendor: .claude, event: "Stop", sessionID: "session-1", cwdBasename: "saqlume",
-                timestamp: moment, stopReason: "end_turn", answer: "Done"
+                timestamp: moment, stopReason: "end_turn", answer: "Done", model: "claude-haiku-5-5"
             ),
             {
                 var event = HookEvent(
@@ -141,14 +166,14 @@ final class HookEventFieldTests: XCTestCase {
         // question's tool (the owner's task 195), the owner's words with
         // the process of their session (task 179), which a helper from
         // before 2026-12-04 refuses with the words, and a compaction with
-        // who began it (task 318).
+        // who began it (task 318), and the session's model (task 329).
         let payload = try HookEvent.withEveryField.payload()
 
         XCTAssertEqual(
             payload[HookEvent.ignorableKey],
             .array([
                 .string("asked_tool"), .string("asked_what"), .string("compaction"), .string("failure"),
-                .string("failure_text"), .string("process"),
+                .string("failure_text"), .string("model"), .string("process"),
             ])
         )
         XCTAssertEqual(Set(payload.keys), HookEvent.wireFields.union([HookEvent.ignorableKey]))
@@ -199,7 +224,8 @@ extension HookEvent {
         failureText: "API Error: Connection lost",
         askedTool: "Bash",
         askedWhat: "git status",
-        compaction: "manual"
+        compaction: "manual",
+        model: "claude-haiku-5-5"
         )
         event.process = HookEvent.Process(ProcessIdentity(pid: 4242, startTime: 7, uid: getuid()))
         return event

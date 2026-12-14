@@ -431,6 +431,15 @@ actor PeriodicDesk {
             print: PeriodicSettings.print(runner: settings.runner, command: settings.command, scriptPrint: allowing))
     }
 
+    /// The owner accepted an edit of task [number] that leaves its runner,
+    /// command and script as they were (task 334): its schedule is read
+    /// again, and the print stays the one the owner saved. A command a
+    /// session set goes on waiting for their Allow, and a script they
+    /// allowed stays allowed (review of the design, finding 2).
+    func rearm(project: String, number: Int) {
+        refresh(project: project)
+    }
+
     /// A session added task [number] with a command, which waits for the
     /// owner's Allow (task 84).
     func awaitAllow(project: String, number: Int) {
@@ -607,9 +616,13 @@ struct PeriodicSummary: Equatable, Sendable, Codable {
     var session: String?
     /// Its runner and command are not those the owner saved.
     var commandChanged = false
+    /// The edits a session proposed that wait for the owner (task 334): the
+    /// row says it waits for them, as for an Allow.
+    var editsOpen = 0
 
     enum CodingKeys: String, CodingKey {
         case project, number, title, status, rule, next, phase, runner, last, unannounced, session
+        case editsOpen = "edits_open"
         case nextReason = "next_reason"
         case unannouncedOthers = "unannounced_others"
         case unannouncedThrough = "unannounced_through"
@@ -633,6 +646,7 @@ struct PeriodicSummary: Equatable, Sendable, Codable {
         unannouncedOthers = max(0, waiting.count - 1)
         unannouncedThrough = waiting.max { (PeriodicFormat.runCount($0.id) ?? 0) < (PeriodicFormat.runCount($1.id) ?? 0) }?.id
         session = entry.periodic.run == nil ? nil : entry.session
+        editsOpen = entry.periodic.editOpen == nil ? 0 : 1
     }
 }
 

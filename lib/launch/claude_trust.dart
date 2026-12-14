@@ -37,9 +37,10 @@ String claudeGlobalConfigPath(
 /// nothing that can be read: no file, or not the shape Claude Code writes; a
 /// file with no `projects` yet trusts nothing.
 ///
-/// A session `claude --bg` starts in a folder not trusted works, but once
-/// unloaded Claude Code will not wake it: «Couldn't wake … — Workspace not
-/// trusted». See
+/// In a folder not trusted, Claude Code 2.1.341 and later has `claude --bg`
+/// ask whether to trust it before the session starts, in the launch's own
+/// terminal; before 2.1.341 the session started, and once unloaded Claude
+/// Code would not wake it: «Couldn't wake … — Workspace not trusted». See
 /// `docs/records/2026-11-30-a-folder-claude-does-not-trust-design.md`.
 ///
 /// [home] is never trusted, whatever the file says: Claude Code 2.1.339

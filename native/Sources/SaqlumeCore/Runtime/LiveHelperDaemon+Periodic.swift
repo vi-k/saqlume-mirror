@@ -200,6 +200,20 @@ extension LiveHelperDaemon {
             await periodicDesk()?.saved(project: project, number: number, settings: settings)
         case let .periodic(number, .settings(settings, allowing)):
             await periodicDesk()?.saved(project: project, number: number, settings: settings, allowing: allowing)
+        case let .decideEdit(number, edit, .accept, _, allowing):
+            guard let periodicDesk = periodicDesk() else { break }
+            // The press on an edit of the runner, the command or the script
+            // was the owner's Allow of what it showed: that print is saved.
+            // Any other leaves the print alone: a command a session set goes
+            // on waiting, a script allowed stays so (task 334, finding 2).
+            if let accepted = await desk.periodicEdit(number, edit), accepted.touchesCommand,
+               let doc = try? await desk.periodicDocument(number).doc, let settings = PeriodicSettings(doc) {
+                // No script is none: the print the folder's lack gives.
+                let shown = settings.runner == .agent ? nil : allowing.flatMap { $0.isEmpty ? nil : $0 }
+                await periodicDesk.saved(project: project, number: number, settings: settings, allowing: shown)
+            } else {
+                await periodicDesk.rearm(project: project, number: number)
+            }
         case let .periodic(number, .close):
             await periodicDesk()?.decideNow(project: project, number: number, facts: await periodicTickFacts())
         default:
@@ -224,7 +238,10 @@ extension LiveHelperDaemon {
         (command_log): start from them. \
         Add a task (add_task with periodic) only when the text says to, after checking the tasks \
         its runs added (describe_tracker lists them): never one for a finding already there. \
-        Ask the owner nothing: the owner reads the history.
+        Found a mistake in this task's own text or settings: have a fresh agent judge an edit, propose \
+        it with propose_edit over the base describe_tracker gave, and end the run found; the owner's \
+        decision comes to your console while you live. \
+        Ask the owner nothing else: the owner reads the history.
         """
 
     /// Whether [number] is a periodic task of the caller's tracker. A
@@ -379,5 +396,47 @@ extension LiveHelperDaemon {
         let archived = (index.archive?.rows ?? []).filter { $0.periodic == item.number }.map(archiveRowObject)
         fields["added_tasks"] = .array(open + archived)
         return fields
+    }
+}
+
+// MARK: - A periodic task's edits (task 334)
+
+extension LiveHelperDaemon {
+    /// What an answer about periodic task [view] says of its edits: `base`,
+    /// its print now, which `propose_edit` names, and `edits`, each with its
+    /// state, what it changes, whether the task changed since (`stale`),
+    /// the script it proposes and, for one of the runner, the command or the
+    /// script waiting, `script_print`, the print Allow sends back.
+    static func periodicEditFields(of view: TrackerTaskView) -> [String: JSONValue] {
+        guard view.item.isPeriodic, let doc = view.doc else { return [:] }
+        let (base, edits) = TrackerDesk.periodicEdits(doc, path: view.folder)
+        return ["base": .string(base), "edits": .array(edits.map(editObject))]
+    }
+
+    static func editObject(_ view: PeriodicEditView) -> JSONValue {
+        func change(_ change: PeriodicEditChange) -> JSONValue {
+            .object([
+                "was": change.was.map(JSONValue.string) ?? .null, "now": change.now.map(JSONValue.string) ?? .null,
+            ])
+        }
+        let edit = view.edit
+        var fields: [String: JSONValue] = [
+            "number": .number(Double(edit.number)), "state": .string(view.state.rawValue),
+            "by": .string(edit.by), "reason": .string(edit.reason), "base": .string(edit.base),
+            "stale": .bool(view.stale), "touches_command": .bool(edit.touchesCommand),
+        ]
+        if let session = edit.session { fields["session"] = .string(session) }
+        if let recommend = edit.recommend { fields["recommend"] = .string(recommend.rawValue) }
+        if let reason = edit.recommendReason { fields["recommend_reason"] = .string(reason) }
+        if let verdict = edit.verdict { fields["verdict"] = .string(verdict) }
+        if let title = edit.title { fields["title"] = change(title) }
+        if !edit.settings.isEmpty {
+            fields["settings"] = .object(edit.settings.mapValues(change))
+        }
+        if let text = edit.text { fields["text"] = change(text) }
+        if let name = edit.script { fields["script_file"] = .string(name) }
+        if let script = view.script { fields["script"] = .string(script) }
+        if let print = view.scriptPrint { fields["script_print"] = .string(print) }
+        return .object(fields)
     }
 }

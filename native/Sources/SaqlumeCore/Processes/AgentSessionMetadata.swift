@@ -122,6 +122,13 @@ struct AgentSessionMetadata: Equatable, Sendable {
     /// `docs/records/2026-10-11-a-background-session-with-no-window-design.md`.
     let asksForAnAnswer: Bool
 
+    /// When a spare process took its conversation, where that was long after
+    /// the process began: the minute its file names as its start
+    /// (`metadata(in:matching:)`). Nothing for a process that began with its
+    /// conversation. A model the conversation named before it is a past
+    /// run's (task 329).
+    var takenAt: Date? = nil
+
     init(
         name: String?,
         reportedState: AgentSessionState?,
@@ -327,7 +334,7 @@ final class DarwinAgentSessionMetadataReader: AgentSessionMetadataReading, @unch
         // Until then a spare is a process and no conversation.
         guard object["spare"] as? Bool != true else { return nil }
 
-        let metadata = AgentSessionMetadata(
+        var metadata = AgentSessionMetadata(
             name: sanitized(name: object["name"] as? String),
             reportedState: state(named: object["status"] as? String),
             origin: origin(namedBy: object["entrypoint"] as? String),
@@ -339,6 +346,9 @@ final class DarwinAgentSessionMetadataReader: AgentSessionMetadataReading, @unch
             shownJobID: sanitizedSessionID(object["parkedJobId"] as? String),
             asksForAnAnswer: object["status"] as? String == "waiting"
         )
+        if abs(claimed - actual) > startTolerance {
+            metadata.takenAt = Date(timeIntervalSince1970: claimed)
+        }
         return metadata.isEmpty ? nil : metadata
     }
 

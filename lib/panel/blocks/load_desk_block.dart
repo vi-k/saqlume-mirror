@@ -34,8 +34,7 @@ enum LoadPlaceKind {
   /// The owner stopped the run, and its wrapper has not exited: solid red.
   stopping,
 
-  /// A run outside the queue holds the place, or a run is gone under the
-  /// pointer: a quiet outline.
+  /// A run outside the queue holds the place: a quiet outline.
   outside,
 
   /// Not a place but a run's number in the queue: quiet, with no plate.
@@ -91,7 +90,8 @@ class LoadPlaceMark extends StatelessWidget {
   }
 }
 
-/// The group a row stood under when the block began holding still.
+/// The line a row stands under: the first waiter's, the first place's
+/// outside the queue.
 enum _Group { waiting, outside }
 
 /// The heavy runs the helper's load desk hands places to (task 151): who
@@ -99,11 +99,13 @@ enum _Group { waiting, outside }
 /// and the owner's hand on it — the hold in the heading, the stop on a
 /// holder's row and card.
 ///
-/// It holds its rows still while the pointer is on it or on the card of one
-/// of its rows, as the devices block does: a row stands in its cell and says
-/// what the newest desk says of it; one gone is quiet where it was, and one
-/// come waits at the end. A run keeps its key ([loadRunKey]) waiting and
-/// holding, so a waiter given a place stays in its cell and shows its place.
+/// Its rows are the newest desk, under the pointer too: a run that comes
+/// stands in its place at once, and one that goes is gone at once — the
+/// owner's word of 2026-12-14, «блоку прогонов не особо нужна заморозка».
+/// What stays with a row is its card: a run keeps its key ([loadRunKey])
+/// waiting and holding, the card is about the row of that key ([cardFor]) and
+/// its stop is read by it, and the card closes once the row is gone
+/// ([onCloseCard]), rather than show or stop another run.
 class LoadDeskBlock extends StatefulWidget {
   const LoadDeskBlock({
     super.key,
@@ -120,6 +122,7 @@ class LoadDeskBlock extends StatefulWidget {
     this.onHover,
     this.cardFor,
     this.onCardChanged,
+    this.onCloseCard,
   });
 
   /// The desk as the screen shows it, the owner's presses laid over it; null
@@ -172,6 +175,12 @@ class LoadDeskBlock extends StatefulWidget {
   /// The desk moved while a card of this block is open: draw it again.
   final VoidCallback? onCardChanged;
 
+  /// Closes the panel's card: the row of [cardFor] went from the block. Called
+  /// after the frame that drew the block without it, never during a build. A
+  /// row that leaves the tree tells the pointer nothing as it goes, and the
+  /// card would stand over the row that took its place.
+  final VoidCallback? onCloseCard;
+
   /// Whether [key] is the key of a row of this block.
   static bool ownsKey(String? key) =>
       key != null && (key.startsWith('run:') || key.startsWith('outside:'));
@@ -183,15 +192,12 @@ class LoadDeskBlock extends StatefulWidget {
 }
 
 class _LoadDeskBlockState extends State<LoadDeskBlock> {
-  /// The rows as they stood when the pointer came over the block, each with
-  /// the line it stood under, and nothing while the pointer is away.
-  List<({String key, _Group? group})>? _held;
+  /// The keys of the rows the block drew last: the open card closes once its
+  /// row is not among them. See [LoadDeskBlock.onCloseCard].
+  Set<String> _drawn = const {};
 
-  bool _pointerInside = false;
-
-  /// The last word of each row the block drew: a row gone under the pointer,
-  /// or under its open card, is drawn from it.
-  final Map<String, LoadDeskRow> _seen = {};
+  /// Whether a look at the open card's row waits for the end of the frame.
+  bool _cardLookPending = false;
 
   /// The project and the checkout of each folder runs were started in, as
   /// git leaves them: read once per folder.
@@ -215,7 +221,8 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     final words = AppLocalizations.of(context)!;
     final desk = widget.desk;
     if (desk == null) {
-      _held = null;
+      _drawn = const {};
+      if (widget.cardOpen) _lookAtCard();
       return CompactBlock(
         title: words.blockLoadDesk,
         empty: '',
@@ -230,12 +237,9 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
         ],
       );
     }
-    if (!_pointerInside && !widget.cardOpen) _held = null;
     final shown = _shown(desk);
-    if (_held == null && !widget.cardOpen) {
-      final keys = {for (final entry in shown) entry.row.key};
-      _seen.removeWhere((key, _) => !keys.contains(key));
-    }
+    _drawn = {for (final entry in shown) entry.row.key};
+    if (widget.cardOpen && !_drawn.contains(widget.cardFor)) _lookAtCard();
     final rows = _rows(context, words, desk, shown);
     final heading = (
       // «Free» only for an idle desk the owner does not hold: beside
@@ -257,72 +261,52 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       },
       action: _holdAction(context, words, desk),
     );
-    return MouseRegion(
-      onEnter: (_) {
-        _pointerInside = true;
-        setState(
-          () => _held ??= [
-            for (final entry in shown) (key: entry.row.key, group: entry.group),
-          ],
-        );
-      },
-      onExit: (_) {
-        if (!mounted) return;
-        _pointerInside = false;
-        if (widget.cardOpen) return;
-        setState(() {});
-      },
-      child: rows.isEmpty
-          ? CompactBlock.body(
-              title: words.blockLoadDesk,
-              titleEnd: heading.end,
-              titleEndHint: heading.hint,
-              titleAction: heading.action,
-              body: const SizedBox.shrink(),
-            )
-          : CompactBlock(
-              title: words.blockLoadDesk,
-              titleEnd: heading.end,
-              titleEndHint: heading.hint,
-              titleAction: heading.action,
-              framed: _held != null,
-              empty: '',
-              rows: rows,
-            ),
-    );
+    return rows.isEmpty
+        ? CompactBlock.body(
+            title: words.blockLoadDesk,
+            titleEnd: heading.end,
+            titleEndHint: heading.hint,
+            titleAction: heading.action,
+            body: const SizedBox.shrink(),
+          )
+        : CompactBlock(
+            title: words.blockLoadDesk,
+            titleEnd: heading.end,
+            titleEndHint: heading.hint,
+            titleAction: heading.action,
+            empty: '',
+            rows: rows,
+          );
   }
 
-  /// The rows to draw, in order: each with whether the desk still has it
-  /// and the line it stands under.
-  List<({LoadDeskRow row, bool alive, _Group? group})> _shown(LoadDesk desk) {
+  /// Closes the open card once the frame is drawn, if its row is still not
+  /// among the rows drawn: the panel's close is a `setState`, and one during
+  /// this build would throw.
+  void _lookAtCard() {
+    if (_cardLookPending) return;
+    _cardLookPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _cardLookPending = false;
+      if (!mounted) return;
+      if (widget.cardOpen && !_drawn.contains(widget.cardFor)) {
+        widget.onCloseCard?.call();
+      }
+    });
+  }
+
+  /// The rows to draw, in order: holders by place, the waiting by position,
+  /// the places outside the queue; each with the line it stands under.
+  List<({LoadDeskRow row, _Group? group})> _shown(LoadDesk desk) {
     final holders = [...desk.holders]
       ..sort((a, b) => a.place.compareTo(b.place));
     final waiting = [...desk.waiting]
       ..sort((a, b) => a.position.compareTo(b.position));
-    final sorted = <({LoadDeskRow row, _Group? group})>[
+    return [
       for (final holder in holders) (row: holder, group: null),
       for (final (index, waiter) in waiting.indexed)
         (row: waiter, group: index == 0 ? _Group.waiting : null),
       for (final (index, row) in desk.outside.indexed)
         (row: row, group: index == 0 ? _Group.outside : null),
-    ];
-    final now = {for (final entry in sorted) entry.row.key: entry.row};
-    _seen.addAll(now);
-    final held = _held;
-    if (held == null) {
-      return [
-        for (final entry in sorted)
-          (row: entry.row, alive: true, group: entry.group),
-      ];
-    }
-    final heldKeys = {for (final cell in held) cell.key};
-    return [
-      for (final cell in held)
-        if (now[cell.key] ?? _seen[cell.key] case final row?)
-          (row: row, alive: now.containsKey(cell.key), group: cell.group),
-      for (final entry in sorted)
-        if (!heldKeys.contains(entry.row.key))
-          (row: entry.row, alive: true, group: null),
     ];
   }
 
@@ -330,7 +314,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     BuildContext context,
     AppLocalizations words,
     LoadDesk desk,
-    List<({LoadDeskRow row, bool alive, _Group? group})> shown,
+    List<({LoadDeskRow row, _Group? group})> shown,
   ) {
     final theme = Theme.of(context);
     final drawn = {for (final entry in shown) entry.row.key};
@@ -355,7 +339,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
         if (key != loadDeskHoldKey && !drawn.contains(loadRunKey(key)))
           _problem(context, key, value),
       for (final entry in shown) ...[
-        _row(context, words, desk, entry.row, entry.alive, entry.group),
+        _row(context, words, desk, entry.row, entry.group),
         if (entry.row case LoadRun(:final token) when problems[token] != null)
           _problem(context, token, problems[token]!),
       ],
@@ -387,7 +371,6 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     AppLocalizations words,
     LoadDesk desk,
     LoadDeskRow row,
-    bool alive,
     _Group? group,
   ) {
     final groupLabel = switch (group) {
@@ -410,7 +393,6 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
         words,
         desk,
         row,
-        alive: alive,
         groupLabel: groupLabel,
         onHover: hover,
       ),
@@ -432,7 +414,6 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     AppLocalizations words,
     LoadDesk desk,
     LoadRun run, {
-    required bool alive,
     required String? groupLabel,
     required void Function(bool inside, Rect rect)? onHover,
   }) {
@@ -445,37 +426,28 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       LoadHolder(:final place, :final heldSince, :final stopping) => (
         LoadPlaceMark(
           place,
-          kind: !alive
-              ? LoadPlaceKind.outside
-              : stopping
+          kind: stopping
               ? LoadPlaceKind.stopping
               : heldSince == null
               ? LoadPlaceKind.taking
               : LoadPlaceKind.running,
         ),
-        !alive
-            ? words.loadRunEnded
-            : stopping
+        stopping
             ? words.loadRunStopping
             : heldSince == null
             ? words.loadRunTaking
             : formatDuration(words, now.difference(heldSince)),
-        alive && stopping
-            ? quiet?.copyWith(color: theme.colorScheme.error)
-            : quiet,
+        stopping ? quiet?.copyWith(color: theme.colorScheme.error) : quiet,
       ),
       LoadWaiter(:final position, :final since) => (
         LoadPlaceMark(position, kind: LoadPlaceKind.queue),
-        alive
-            ? formatDuration(words, now.difference(since))
-            : words.loadRunLeft,
+        formatDuration(words, now.difference(since)),
         quiet,
       ),
     };
     final key = run.key;
-    final waitsForHold =
-        alive && run is LoadWaiter && desk.held && desk.free > 0;
-    final button = alive && run is LoadHolder
+    final waitsForHold = run is LoadWaiter && desk.held && desk.free > 0;
+    final button = run is LoadHolder
         ? _stopButton(context, words, run, inCard: false)
         : null;
     return CompactRow(
@@ -489,14 +461,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       nameMark: switch (known) {
         final row? when VendorMark.draws(row.vendor) => VendorMark(
           row.vendor,
-          color: alive
-              ? programMarkColour(theme, row.vendor)
-              : quietIn(
-                  theme,
-                  theme.textTheme.bodySmall,
-                  null,
-                  further: true,
-                )!.color!,
+          color: programMarkColour(theme, row.vendor),
           size:
               VendorMark.sideOf(row.vendor) *
               VendorMark.scaleBeside(
@@ -506,7 +471,6 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
         _ => null,
       },
       label: _what(words, run),
-      dimmed: !alive,
       startsGroup: groupLabel != null,
       groupLabel: groupLabel,
       lit: widget.cardFor == key,
@@ -700,32 +664,26 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     return trimmed.substring(trimmed.lastIndexOf('/') + 1);
   }
 
-  /// The row of [key] as the newest desk has it, or as it was last seen.
-  ({LoadDeskRow row, bool alive})? _rowOf(String key) {
+  /// The row of [key] as the newest desk has it, wherever it stands there,
+  /// and null once the desk no longer has it: its card then draws nothing and
+  /// closes ([LoadDeskBlock.onCloseCard]).
+  LoadDeskRow? _rowOf(String key) {
     final desk = widget.desk;
     final rows = <LoadDeskRow>[
       ...?desk?.holders,
       ...?desk?.waiting,
       ...?desk?.outside,
     ];
-    for (final row in rows) {
-      if (row.key == key) return (row: row, alive: true);
-    }
-    return switch (_seen[key]) {
-      final row? => (row: row, alive: false),
-      null => null,
-    };
+    return rows.where((row) => row.key == key).firstOrNull;
   }
 
   Widget _card(BuildContext context, String key) {
     final words = AppLocalizations.of(context)!;
-    final found = _rowOf(key);
+    final row = _rowOf(key);
     final desk = widget.desk;
-    if (found == null || desk == null) return const SizedBox.shrink();
-    final row = found.row;
+    if (row == null || desk == null) return const SizedBox.shrink();
     return LoadRunHoverCard(
       row: row,
-      alive: found.alive,
       places: desk.places,
       share: desk.share,
       waitsForHold: desk.held && desk.free > 0,
@@ -743,12 +701,11 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     );
   }
 
-  /// The stop along the card's edge, read as the card builds: the desk moves
-  /// while it is open.
+  /// The stop along the card's edge, read as the card builds by the row's
+  /// key: the desk moves while it is open, and a stop pressed there stops this
+  /// run, wherever it stands now, and none once it is gone.
   RowCardActions _actions(String key) => RowCardActions((context) {
-    final found = _rowOf(key);
-    if (found == null || !found.alive) return const [];
-    return switch (found.row) {
+    return switch (_rowOf(key)) {
       final LoadHolder holder => [
         ?_stopButton(
           context,
@@ -757,7 +714,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
           inCard: true,
         ),
       ],
-      LoadWaiter() || LoadTakenPlace() => const [],
+      LoadWaiter() || LoadTakenPlace() || null => const [],
     };
   });
 }

@@ -28,6 +28,7 @@ import 'tracker_release_parts.dart';
 import 'tracker_row_parts.dart'
     show
         TrackerEpicChoice,
+        trackerPeriodicColour,
         TrackerTags,
         TrackerTypeMenu,
         TrackerTypeSign,
@@ -520,11 +521,15 @@ class _TrackerNewViewState extends State<TrackerNewView> {
                           width: grid.cell.width,
                           height: grid.cell.height,
                           child: Center(
+                            // A periodic task's alarm clock in its colour,
+                            // where a task's form has its kind (task 324).
                             child: AgentMark(
-                              AgentSign.repeat,
+                              AgentSign.alarm,
                               key: const ValueKey('tracker-new-periodic-sign'),
                               size: grid.headingSign,
-                              color: ink,
+                              color: trackerPeriodicColour(
+                                Theme.of(context).brightness,
+                              ),
                             ),
                           ),
                         ),

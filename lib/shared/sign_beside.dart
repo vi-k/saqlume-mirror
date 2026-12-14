@@ -99,6 +99,12 @@ class SignBeside extends StatelessWidget {
 
   static final _lines = <Object, SignLine>{};
 
+  /// Forgets the lines measured so far, for a test that loads a face after
+  /// cases measured the test font's under the same style: the window's
+  /// faces never change under it.
+  @visibleForTesting
+  static void forgetLines() => _lines.clear();
+
   @override
   Widget build(BuildContext context) {
     final words = DefaultTextStyle.of(context);

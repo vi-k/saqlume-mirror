@@ -440,6 +440,9 @@ const trackerPeriodicRefusals = {
   'tracker_periodic_running',
   'tracker_periodic_not_open',
   'tracker_periodic_closed',
+  // A session's edit the owner pressed (task 334).
+  'tracker_periodic_edit_stale',
+  'tracker_periodic_edit_needs_allow',
 };
 
 /// One open offer the dialog asks of: the item's number, the offer's, its

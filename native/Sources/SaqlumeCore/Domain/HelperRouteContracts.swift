@@ -104,6 +104,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case askOwner = "ask_owner"
     case setQuestion = "set_question"
     case setOffer = "set_offer"
+    case proposeEdit = "propose_edit"
+    case setEdit = "set_edit"
     case postReview = "post_review"
     case takeLoadPlace = "take_load_place"
     case loadPlaceLocked = "load_place_locked"
@@ -166,6 +168,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
              .askOwner, .setQuestion, .setOffer, .postReview, .finishRun, .runPeriodic,
+             .proposeEdit, .setEdit,
              // The owner's stop reads the process table for the run's tree
              // and waits for the wrapper's line to be written before the
              // signals (`LiveHelperDaemon+LoadDesk.swift`).
@@ -780,6 +783,12 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// task `added` of this project, made for it already, or, nil, a
     /// deferred task the tracker makes of it as the owner's press does.
     case setOffer(TrackerTarget, offer: Int, added: Int?, quote: String)
+    /// A session proposes an edit of periodic task `task` (task 334);
+    /// `unfit` names the verdict or reason that does not fit one line.
+    case proposeEdit(task: Int, proposal: PeriodicEditProposal, unfit: [String] = [])
+    /// A session decides edit `edit` of periodic task `task` on the
+    /// owner's words `quote`.
+    case setEdit(task: Int, edit: Int, decision: PeriodicEditDecision, quote: String)
     /// A session hands the result of a round of review of task `task`, or
     /// why the round was none (task 269); the desk checks the fields.
     case postReview(task: Int, review: TrackerReviewPost)
@@ -902,6 +911,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .askOwner: .askOwner
         case .setQuestion: .setQuestion
         case .setOffer: .setOffer
+        case .proposeEdit: .proposeEdit
+        case .setEdit: .setEdit
         case .postReview: .postReview
         case .finishRun: .finishRun
         case .runPeriodic: .runPeriodic

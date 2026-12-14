@@ -188,6 +188,10 @@ struct TrackerItemPeriodic: Equatable, Sendable, Codable {
     var runStarted: String?
     var phaseStarted: String?
     var runs: Int
+    /// The edit a session proposed that waits for the owner (task 334):
+    /// the chat's list of what waits finds a session's own by it, with no
+    /// feed read.
+    var editOpen: TrackerItemEditOpen?
 
     init?(_ doc: TrackerDocument, zone writing: TimeZone = .current) {
         guard let status = doc.periodicStatus, let runner = doc.periodicRunner else { return nil }
@@ -208,7 +212,21 @@ struct TrackerItemPeriodic: Equatable, Sendable, Codable {
         runStarted = going.map { PeriodicFormat.stamp($0.started, zone: writing) }
         phaseStarted = going.map { PeriodicFormat.stamp($0.phaseStarted, zone: writing) }
         runs = doc.periodicRuns
+        editOpen = doc.openEdit.flatMap { open in
+            PeriodicEdits.edits(in: doc).first { $0.number == open }.map {
+                TrackerItemEditOpen(number: open, session: $0.session, title: $0.reason)
+            }
+        }
     }
+}
+
+/// A periodic task's edit waiting for the owner, as the list carries it:
+/// its number, the id of the session that proposed it (`claude <id>`) and
+/// its reason.
+struct TrackerItemEditOpen: Equatable, Sendable, Codable {
+    var number: Int
+    var session: String?
+    var title: String
 }
 
 /// A task's counts on one stage (task 72), as the list carries them: the

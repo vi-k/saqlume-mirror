@@ -10,10 +10,13 @@ import '../l10n/app_localizations.dart';
 import '../launch/launch_login.dart';
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
+import '../panel/blocks/section_colours.dart' show SectionHue, sectionHueColour;
 import '../shared/app_buttons.dart' show PlainPress;
 import 'periodic_rule_choice.dart';
 import 'tracker_bar.dart';
+import 'tracker_edits.dart' show trackerLineDiff;
 import 'tracker_model.dart' show PeriodicFormText, PeriodicSettingsDraft;
+import 'tracker_page.dart' show TrackerRequestLine, TrackerRequestLineFate;
 import 'tracker_periodic_words.dart';
 
 // A periodic task's tab (task 84): the bar of its plate — its rule, who
@@ -1018,11 +1021,16 @@ class _PeriodicSettingsDialogState extends State<_PeriodicSettingsDialog> {
 
 /// Asks the owner to allow [command] and [script], the text of the task's
 /// `run.sh` (question 20 of task 84): true on Allow, false when the dialog
-/// is left.
+/// is left. For a session's edit (task 334), [commandWas] is the command
+/// of now, shown above the one proposed when they differ, and [scriptWas]
+/// the `run.sh` of now: the script is shown whole, the lines the edit adds
+/// and removes marked. An empty [script] is none: the section is left out.
 Future<bool> trackerAskAllowScript(
   BuildContext context, {
   required String command,
   required String script,
+  String? commandWas,
+  String? scriptWas,
 }) async {
   final allowed = await showDialog<bool>(
     context: context,
@@ -1038,6 +1046,44 @@ Future<bool> trackerAskAllowScript(
         color: theme.colorScheme.surfaceContainerHighest,
         child: SelectableText(text, key: key, style: code),
       );
+      final brightness = theme.brightness;
+      final added = code.copyWith(
+        color: sectionHueColour(SectionHue.green, brightness),
+      );
+      final removed = code.copyWith(
+        color: sectionHueColour(SectionHue.red, brightness),
+        decoration: TextDecoration.lineThrough,
+      );
+      Widget marked(List<TrackerRequestLine> lines, Key key) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(8),
+        color: theme.colorScheme.surfaceContainerHighest,
+        child: SelectableText.rich(
+          key: key,
+          TextSpan(
+            style: code,
+            children: [
+              for (final (index, line) in lines.indexed)
+                TextSpan(
+                  text:
+                      '${switch (line.fate) {
+                        TrackerRequestLineFate.kept => '  ',
+                        TrackerRequestLineFate.gone => '- ',
+                        TrackerRequestLineFate.came => '+ ',
+                      }}${line.text}'
+                      '${index < lines.length - 1 ? '\n' : ''}',
+                  style: switch (line.fate) {
+                    TrackerRequestLineFate.kept => null,
+                    TrackerRequestLineFate.gone => removed,
+                    TrackerRequestLineFate.came => added,
+                  },
+                ),
+            ],
+          ),
+        ),
+      );
+      final commandChanged = commandWas != null && commandWas != command;
+      final scriptChanged = scriptWas != null && scriptWas != script;
       return AppDialog(
         title: words.trackerPeriodicAllowScriptTitle,
         actions: [
@@ -1054,11 +1100,34 @@ Future<bool> trackerAskAllowScript(
         children: [
           Text(words.trackerPeriodicCommandLabel),
           const SizedBox(height: 4),
+          if (commandChanged) ...[
+            Text(words.trackerEditAllowWas, style: theme.textTheme.bodySmall),
+            const SizedBox(height: 2),
+            block(
+              commandWas.isEmpty ? words.trackerEditNoValue : commandWas,
+              const ValueKey('periodic-allow-command-was'),
+            ),
+            const SizedBox(height: 6),
+            Text(words.trackerEditAllowNow, style: theme.textTheme.bodySmall),
+            const SizedBox(height: 2),
+          ],
           block(command, const ValueKey('periodic-allow-command-text')),
-          const SizedBox(height: 12),
-          Text(words.trackerPeriodicAllowScriptText),
-          const SizedBox(height: 4),
-          block(script, const ValueKey('periodic-allow-script-text')),
+          if (script.isNotEmpty || scriptChanged) ...[
+            const SizedBox(height: 12),
+            Text(
+              scriptChanged
+                  ? words.trackerEditAllowScriptText
+                  : words.trackerPeriodicAllowScriptText,
+            ),
+            const SizedBox(height: 4),
+            if (scriptChanged)
+              marked(
+                trackerLineDiff(scriptWas, script),
+                const ValueKey('periodic-allow-script-text'),
+              )
+            else
+              block(script, const ValueKey('periodic-allow-script-text')),
+          ],
         ],
       );
     },

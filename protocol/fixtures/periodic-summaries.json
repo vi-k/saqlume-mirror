@@ -35,7 +35,8 @@
     "unannounced_others": 2,
     "unannounced_through": "84-10",
     "session": "claude 019a1b2c",
-    "command_changed": false
+    "command_changed": false,
+    "edits_open": 1
   },
   {
     "project": "/Users/owner/dev/site",
@@ -44,6 +45,7 @@
     "status": "paused",
     "runner": "command",
     "unannounced_others": 0,
-    "command_changed": true
+    "command_changed": true,
+    "edits_open": 0
   }
 ]

@@ -34,6 +34,7 @@ import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/button_shape.dart';
 import 'tracker_answer.dart';
 import 'tracker_book.dart' show TrackerSpot;
+import 'tracker_edits.dart';
 import 'tracker_grid.dart';
 import 'tracker_image_scale.dart';
 import 'tracker_model.dart';
@@ -128,6 +129,7 @@ class TrackerFeed extends StatefulWidget {
     this.fileRows,
     this.files,
     this.onDecideOffer,
+    this.onDecideEdit,
     this.decidingOffers = const {},
     this.onAnswerQuestion,
     this.answerTyped,
@@ -142,14 +144,20 @@ class TrackerFeed extends StatefulWidget {
   /// offers none.
   final void Function(int offer, TrackerOfferDecision decision)? onDecideOffer;
 
+  /// The owner's press on a session's edit of a periodic task that waits
+  /// (task 334): «Accept» or «Reject» under its card. None, and the card
+  /// offers none.
+  final void Function(TrackerPeriodicEdit edit, TrackerEditDecision decision)?
+  onDecideEdit;
+
   /// The owner's answer to a session's question of the feed (task 267): an
   /// option pressed, or words of their own typed under its card, which
   /// [answerTyped] keeps. Either none, and the card takes none.
   final void Function(int question, int? option, String said)? onAnswerQuestion;
   final TrackerAnswerTyped Function(int question)? answerTyped;
 
-  /// The offers whose decision is on its way, and the questions whose
-  /// answer is: their words stay, quiet, and take no second press.
+  /// The offers and edits whose decision is on its way, and the questions
+  /// whose answer is: their words stay, quiet, and take no second press.
   final Set<int> decidingOffers;
 
   /// The owner's presses of «Accept» under their entries that meant to
@@ -351,11 +359,12 @@ class TrackerFeedState extends State<TrackerFeed> {
   /// open offer or a question.
   bool get pageUp => _page != null && _grid.currentState != null;
 
-  /// Takes the feed to its first open offer or question, lit up, its
-  /// decisions under it (tasks 167 and 267); false when the page has none,
-  /// or is not up yet.
-  bool goToOpenOffer() =>
-      _goToCard((entry) => entry.offerOpen || entry.question != null);
+  /// Takes the feed to its first open offer, question or edit, lit up, its
+  /// decisions under it (tasks 167, 267 and 334); false when the page has
+  /// none, or is not up yet.
+  bool goToOpenOffer() => _goToCard(
+    (entry) => entry.offerOpen || entry.question != null || entry.edit != null,
+  );
 
   bool _goToCard(bool Function(TrackerPageEntry entry) wanted) {
     final first = _page?.entries.where(wanted).firstOrNull;
@@ -938,10 +947,13 @@ class TrackerFeedState extends State<TrackerFeed> {
       final question = answer != null && typedOf != null
           ? entry.question
           : null;
+      final decideEdit = widget.onDecideEdit;
+      final edit = decideEdit != null ? entry.edit : null;
       if (entry.pictures.isEmpty &&
           !entry.read &&
           offer == null &&
           question == null &&
+          edit == null &&
           near == null) {
         continue;
       }
@@ -1011,6 +1023,53 @@ class TrackerFeedState extends State<TrackerFeed> {
                           onPressed: deciding
                               ? null
                               : () => decide(offer, press.decision),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+      // An edit's presses, on the blank last lines of its card, as an
+      // offer's (task 334): «Reject» alone under a stale one.
+      if (edit != null && decideEdit != null) {
+        final deciding = widget.decidingOffers.contains(edit.number);
+        final words = AppLocalizations.of(context)!;
+        final laid = trackerEditPresses(
+          words,
+          edit,
+          stale: entry.editStale,
+          columns: _columns - MdFrame.lead,
+        );
+        children.add(
+          Positioned(
+            left: MdFrame.lead * _cell.width,
+            top: span.bottom - laid.lines * pitch,
+            width: (_columns - MdFrame.lead) * _cell.width,
+            height: laid.lines * pitch,
+            child: _passing(
+              Stack(
+                key: ValueKey('tracker-edit-actions-${edit.number}'),
+                children: [
+                  for (final press in laid.presses)
+                    Positioned(
+                      left: press.column * _cell.width,
+                      top: press.line * pitch,
+                      height: pitch,
+                      child: trackerOfferTipped(
+                        trackerEditPressTip(words, press.press, edit),
+                        TrackerActionWord(
+                          key: ValueKey(
+                            'tracker-edit-${press.press.name}-'
+                            '${edit.number}',
+                          ),
+                          word: press.label,
+                          judged: edit.verdict != null,
+                          onPressed: deciding
+                              ? null
+                              : () => decideEdit(edit, press.press.decision!),
                         ),
                       ),
                     ),

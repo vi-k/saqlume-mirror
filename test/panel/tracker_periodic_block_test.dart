@@ -9,6 +9,9 @@ import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/periodic_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/block_arrangement.dart'
+    show CompactBlockKind, blockSign;
+import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/tracker_periodic_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/todo/todo_book.dart';
@@ -16,6 +19,8 @@ import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
     show trackerNewTabOf, trackerTabPath;
 import 'package:saqlume/tracker/tracker_pill.dart';
+import 'package:saqlume/tracker/tracker_row_parts.dart'
+    show trackerPeriodicColour;
 import 'package:saqlume/window/window_controller.dart';
 
 import '../support/fake_helper.dart';
@@ -216,6 +221,7 @@ void main() {
     PeriodicPhase? phase,
     bool commandChanged = false,
     PeriodicRunLine? last,
+    int editsOpen = 0,
   }) => PeriodicTaskSummary(
     project: of ?? project,
     number: number,
@@ -227,6 +233,7 @@ void main() {
     phase: phase,
     commandChanged: commandChanged,
     last: last,
+    editsOpen: editsOpen,
   );
 
   CompactBlock head(WidgetTester tester) =>
@@ -239,6 +246,31 @@ void main() {
     if (found.evaluate().isEmpty) return null;
     return tester.widget<TrackerPill>(found).words;
   }
+
+  blockTest('a session\'s edit waits for you, its pill taking the task\'s '
+      'feed to it (task 334)', (tester) async {
+    final tabs = <String>[];
+    late TrackerBook tracker;
+    await withClock(Clock.fixed(now), () async {
+      tracker = await shown(tester, [
+        periodic(2, 'Quiet'),
+        periodic(3, 'Edited', editsOpen: 1),
+      ], links: linksTo(tabs));
+    });
+    expect(pill(tester, 2), isNull);
+    expect(key('tracker-periodic-edits-2'), findsNothing);
+    expect(pill(tester, 3), 'WAITING FOR YOU');
+    expect(
+      tester.widget<TrackerOffersPill>(key('tracker-periodic-edits-3')).count,
+      1,
+    );
+
+    await tester.tap(key('tracker-periodic-edits-3'));
+    await tester.pumpAndSettle();
+    final tab = trackerTabPath(project, 3);
+    expect(tabs, ['place $tab']);
+    expect(tracker.offersAsked(tab), isTrue);
+  });
 
   blockTest('the project\'s periodic tasks stand with their pills', (
     tester,
@@ -337,6 +369,44 @@ void main() {
     await shown(tester, [periodic(84, 'Mail')], links: linksTo(tabs));
     await tester.tap(key('tracker-periodic-84'));
     expect(tabs, ['place ${trackerTabPath(project, 84)}']);
+  });
+
+  blockTest('a row wears its violet alarm clock in the column before its '
+      'number, and its rule\'s line no sign (task 324)', (tester) async {
+    await shown(tester, [periodic(84, 'Mail')]);
+    final row = key('tracker-periodic-84');
+    final mark = find.descendant(
+      of: row,
+      matching: key('tracker-periodic-mark'),
+    );
+    expect(mark, findsOneWidget);
+    final sign = tester.widget<AgentMark>(mark);
+    expect(sign.sign, AgentSign.alarm);
+    expect(
+      sign.color,
+      trackerPeriodicColour(Brightness.light),
+      reason: 'the palette\'s violet: «Б. Фиолетовый палитры»',
+    );
+    expect(
+      tester.getTopLeft(mark).dx,
+      lessThan(tester.getTopLeft(find.textContaining('#84')).dx),
+      reason: 'before the number',
+    );
+    expect(
+      find.descendant(
+        of: row,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is AgentMark && widget.sign == AgentSign.repeat,
+        ),
+      ),
+      findsNothing,
+      reason: 'the clock in the column stands for the old sign of the rule',
+    );
+    expect(
+      blockSign(CompactBlockKind.trackerPeriodic),
+      AgentSign.alarm,
+      reason: 'the block\'s heading wears the same clock',
+    );
   });
 
   group('the tasks on pause (task 325)', () {

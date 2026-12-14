@@ -2433,7 +2433,8 @@ class _TrackerRowsState extends State<TrackerRows>
           place.entries.any(
             (entry) => switch (entry) {
               TrackerEpicTaskEntry(:final item) => item.type != null,
-              TrackerArchivedTaskEntry(:final row) => row.type != null,
+              TrackerArchivedTaskEntry(:final row) =>
+                row.type != null || row.isPeriodic,
               _ => false,
             },
           ) ||
@@ -2602,7 +2603,10 @@ class _TrackerRowsState extends State<TrackerRows>
       (entry) => switch (entry) {
         TrackerLooseTaskEntry(:final item) ||
         TrackerEpicTaskEntry(:final item) => item.type != null,
-        TrackerArchivedTaskEntry(:final row) => row.type != null,
+        // A closed periodic task wears its alarm clock in the column
+        // (task 324).
+        TrackerArchivedTaskEntry(:final row) =>
+          row.type != null || row.isPeriodic,
         // An epic wears its peak in the column: the numbers stand in one
         // (task 245).
         TrackerEpicEntry() || TrackerArchivedEpicEntry() => true,
@@ -3970,6 +3974,9 @@ class _TrackerRowsState extends State<TrackerRows>
           typed: _typed,
           type: row.type,
           tint: tint,
+          periodic: row.isPeriodic
+              ? trackerPeriodicColour(theme.brightness)
+              : null,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

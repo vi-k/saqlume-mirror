@@ -360,8 +360,10 @@ enum PeriodicWhy: String, Sendable, CaseIterable {
     case timeout
     case sessionGone = "session gone"
     case sessionNotStarted = "session not started"
-    /// Claude does not trust the project's folder yet: `claude --bg` would
-    /// start there, and its unloaded session would never wake.
+    /// Claude does not trust the project's folder yet: `claude --bg` asks
+    /// there whether to trust it before the session starts (Claude Code
+    /// 2.1.341 and later; before it, the session started and would not wake
+    /// once unloaded), and a periodic run has no one to answer.
     case folderNotTrusted = "folder not trusted"
     case asleep
     case windowClosed = "window closed"

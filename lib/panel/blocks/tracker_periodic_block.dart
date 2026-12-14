@@ -10,7 +10,7 @@ import '../../todo/todo_row_parts.dart' show todoMarkWidth;
 import '../../todo/todo_rows.dart' show TodoNote;
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_model.dart'
-    show TrackerGitState, trackerNewTabPath, trackerTabOf;
+    show TrackerGitState, trackerNewTabPath, trackerTabOf, trackerTabPath;
 import '../../tracker/tracker_periodic_words.dart';
 import '../../tracker/tracker_pill.dart';
 import '../../tracker/tracker_row_parts.dart';
@@ -286,6 +286,7 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
                 number: task.number,
                 style: title,
                 tint: tint,
+                periodic: trackerPeriodicColour(theme.brightness),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -303,26 +304,35 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
                           outlined: state == PeriodicRowState.paused,
                         ),
                       ),
-                    Row(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(end: 4),
-                          child: AgentMark(
-                            AgentSign.repeat,
-                            size: (quiet?.fontSize ?? 11) * 0.9,
-                            color: quiet?.color,
-                          ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            periodicRuleLine(words, task, now: now),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: quiet,
-                          ),
-                        ),
-                      ],
+                    // The row's alarm clock stands in the column before the
+                    // number; the rule's line goes without a sign (task 324).
+                    Text(
+                      periodicRuleLine(words, task, now: now),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: quiet,
                     ),
+                    // A session's edit waits for the owner (task 334): a
+                    // press takes its feed to the edit's card.
+                    if (task.editsOpen > 0)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TrackerOffersPill(
+                            key: Key('tracker-periodic-edits-${task.number}'),
+                            count: task.editsOpen,
+                            onPressed: open == null
+                                ? null
+                                : () {
+                                    widget.tracker?.askOffers(
+                                      trackerTabPath(project, task.number),
+                                    );
+                                    open(project, task.number);
+                                  },
+                          ),
+                        ),
+                      ),
                     Text(
                       switch (last) {
                         final last? => periodicRunWords(words, last, now: now),

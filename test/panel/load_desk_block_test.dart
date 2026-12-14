@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
@@ -111,25 +112,27 @@ void main() {
             alignment: Alignment.topLeft,
             child: _StandIn(
               key: _standKey,
-              block: (cardFor, onHover, onCardChanged) => LoadDeskBlock(
-                desk: shown,
-                problems: problems,
-                underWay: underWay,
-                beat: beat,
-                home: home,
-                sessionOf: (id) => id == session.id ? session : null,
-                link: (
-                  markOf: (context, id) => null,
-                  open: (id) => pressed.add('open $id'),
-                ),
-                onHold: (held) => pressed.add('hold $held'),
-                onStop: (holder, {required kill}) =>
-                    pressed.add('stop ${holder.token} kill $kill'),
-                onDismissProblem: (key) => pressed.add('dismiss $key'),
-                onHover: onHover,
-                cardFor: cardFor,
-                onCardChanged: onCardChanged,
-              ),
+              block: (cardFor, onHover, onCardChanged, onCloseCard) =>
+                  LoadDeskBlock(
+                    desk: shown,
+                    problems: problems,
+                    underWay: underWay,
+                    beat: beat,
+                    home: home,
+                    sessionOf: (id) => id == session.id ? session : null,
+                    link: (
+                      markOf: (context, id) => null,
+                      open: (id) => pressed.add('open $id'),
+                    ),
+                    onHold: (held) => pressed.add('hold $held'),
+                    onStop: (holder, {required kill}) =>
+                        pressed.add('stop ${holder.token} kill $kill'),
+                    onDismissProblem: (key) => pressed.add('dismiss $key'),
+                    onHover: onHover,
+                    cardFor: cardFor,
+                    onCardChanged: onCardChanged,
+                    onCloseCard: onCloseCard,
+                  ),
             ),
           ),
         ),
@@ -459,8 +462,10 @@ void main() {
   });
 
   group('rows under the pointer (R15)', () {
-    testWidgets('hold their places; a run gone is dimmed where it was, one '
-        'come waits at the end', (tester) async {
+    // The owner's word of 2026-12-14: «блоку прогонов не особо нужна
+    // заморозка». The rows are the newest desk with the pointer on them.
+    testWidgets('follow the desk at once: a run gone is gone, one come stands '
+        'in its place', (tester) async {
       await pump(
         tester,
         desk(
@@ -471,7 +476,7 @@ void main() {
           waiting: [waiter()],
         ),
       );
-      await mouseOn(tester, find.text('Прогоны'));
+      await mouseOn(tester, row('run:t1'));
       // The first holder's wrapper exits: the first waiter takes its place,
       // and a new run stands in the queue.
       await pump(
@@ -491,47 +496,105 @@ void main() {
       );
       final rows = _rows(tester);
       expect(rows.map((each) => each.key), const [
-        ValueKey('run:t1'),
-        ValueKey('run:t2'),
         ValueKey('run:w1'),
+        ValueKey('run:t2'),
         ValueKey('run:w3'),
       ]);
-      expect(rows.first.dimmed, isTrue);
-      expect(find.text('закончился'), findsOneWidget);
-      expect(find.byKey(const Key('load-stop-t1')), findsNothing);
-      // The new holder in the waiter's cell, under the line it stood under.
-      expect(rows[2].groupLabel, 'ждут');
+      expect(rows.any((each) => each.dimmed), isFalse);
       expect(find.byKey(const Key('load-stop-w1')), findsOneWidget);
-      // The new run at the end, with no line of its own.
-      expect(rows[3].groupLabel, isNull);
-      final marks = tester
-          .widgetList<LoadPlaceMark>(find.byType(LoadPlaceMark))
-          .map((mark) => mark.kind)
-          .toList();
-      expect(marks[2], LoadPlaceKind.running);
+      // The waiting line goes with the queue: over the new run, the first
+      // waiting now.
+      expect(rows[0].groupLabel, isNull);
+      expect(rows[2].groupLabel, 'ждут');
       expect(
         find.byWidgetPredicate(
           (widget) => widget is CompactBlock && widget.framed,
         ),
-        findsOneWidget,
+        findsNothing,
       );
     });
 
-    testWidgets('a waiter gone under the pointer says it left', (tester) async {
+    testWidgets('a waiter gone under the pointer is gone at once', (
+      tester,
+    ) async {
       await pump(tester, desk(holders: [holder()], waiting: [waiter()]));
-      await mouseOn(tester, find.text('Прогоны'));
+      await mouseOn(tester, row('run:w1'));
       await pump(tester, desk(holders: [holder()]));
-      expect(find.text('ушёл из очереди'), findsOneWidget);
+      expect(row('run:w1'), findsNothing);
+      expect(_rows(tester).map((each) => each.key), const [ValueKey('run:t1')]);
+    });
+  });
+
+  group('a card under the moving rows', () {
+    LoadDesk one() => desk(
+      holders: [
+        holder(token: 't2', place: 2, label: 'second', command: const ['b']),
+      ],
+    );
+    LoadDesk two() => desk(
+      holders: [
+        holder(label: 'first', command: const ['a']),
+        holder(token: 't2', place: 2, label: 'second', command: const ['b']),
+      ],
+    );
+    Finder card() => find.byType(LoadRunHoverCard);
+    Finder inCard(String text) =>
+        find.descendant(of: card(), matching: find.text(text));
+
+    /// The pointer on the row of [key] opens its card, and goes on to it.
+    Future<void> onCardOf(WidgetTester tester, String key) async {
+      final mouse = await mouseOn(tester, row(key));
+      expect(card(), findsOneWidget);
+      await mouse.moveTo(tester.getCenter(card()));
+      await tester.pump();
+    }
+
+    testWidgets('follows its row and closes once the row is gone', (
+      tester,
+    ) async {
+      await pump(tester, one());
+      await onCardOf(tester, 'run:t2');
+      final before = tester.getRect(row('run:t2'));
+
+      await pump(tester, two());
+      expect(
+        tester.getRect(row('run:t2')).top,
+        greaterThan(before.top),
+        reason: 'the new holder stands above it at once',
+      );
+      expect(inCard('second'), findsOneWidget);
+      expect(inCard('first'), findsNothing);
+      expect(_row(tester, 'run:t2').lit, isTrue);
+      expect(_row(tester, 'run:t1').lit, isFalse);
+
+      // Its run ends: the card goes with the row, after the frame.
+      await pump(
+        tester,
+        desk(
+          holders: [
+            holder(label: 'first', command: const ['a']),
+          ],
+        ),
+      );
+      await tester.pump();
+      expect(row('run:t2'), findsNothing);
+      // Closed, not standing empty with its edge of buttons.
+      expect(card(), findsNothing);
+      expect(find.byType(CardActions), findsNothing);
     });
 
-    testWidgets('let go when the pointer leaves', (tester) async {
-      await pump(tester, desk(holders: [holder()], waiting: [waiter()]));
-      final mouse = await mouseOn(tester, find.text('Прогоны'));
-      await pump(tester, desk(holders: [holder()]));
-      await mouse.moveTo(const Offset(790, 590));
-      await tester.pump();
-      expect(find.text('ушёл из очереди'), findsNothing);
-      expect(row('run:w1'), findsNothing);
+    testWidgets('a stop in the card stops its own run after the rows moved', (
+      tester,
+    ) async {
+      await pump(tester, one());
+      await onCardOf(tester, 'run:t2');
+      await pump(tester, two());
+      expect(_rows(tester).map((each) => each.key), const [
+        ValueKey('run:t1'),
+        ValueKey('run:t2'),
+      ]);
+      await tester.tap(find.byKey(const Key('load-card-stop-t2')));
+      expect(pressed, ['stop t2 kill false']);
     });
   });
 
@@ -692,8 +755,6 @@ void main() {
       final atRowEnd = <String, String>{
         'loadRunTaking': words.loadRunTaking,
         'loadRunStopping': words.loadRunStopping,
-        'loadRunEnded': words.loadRunEnded,
-        'loadRunLeft': words.loadRunLeft,
       };
       for (final entry in atRowEnd.entries) {
         expect(
@@ -766,6 +827,7 @@ class _StandIn extends StatefulWidget {
     )
     onHover,
     VoidCallback onCardChanged,
+    VoidCallback onCloseCard,
   )
   block;
 
@@ -789,9 +851,22 @@ class _StandInState extends State<_StandIn> {
     });
   }
 
+  /// As the panel's: the block says it from its `didUpdateWidget`, inside
+  /// a build, and the card is drawn again after that frame.
   void _changed() {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _changed());
+      return;
+    }
     if (mounted) setState(() {});
   }
+
+  void _close() => setState(() {
+    _key = null;
+    _card = null;
+    _actions = null;
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -804,7 +879,10 @@ class _StandInState extends State<_StandIn> {
         // Wider than the panel: the cases' glyphs are squares of the point
         // size, wider than the panel's font, and what fits is the budget's
         // question below, not theirs.
-        SizedBox(width: 400, child: widget.block(_key, _hover, _changed)),
+        SizedBox(
+          width: 400,
+          child: widget.block(_key, _hover, _changed, _close),
+        ),
         if (card != null)
           SizedBox(
             width: 320,

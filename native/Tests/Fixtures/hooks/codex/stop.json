@@ -4,6 +4,7 @@
   "cwd": "/Users/example/work/saqlume",
   "hook_event_name": "Stop",
   "permission_mode": "default",
+  "model": "gpt-5.5",
   "stop_hook_active": false,
   "last_assistant_message": "SYNTHETIC_ASSISTANT_CANARY",
   "prompt": "SYNTHETIC_PROMPT_CANARY",

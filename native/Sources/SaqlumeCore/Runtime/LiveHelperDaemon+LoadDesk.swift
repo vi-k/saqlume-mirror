@@ -43,21 +43,6 @@ extension LiveHelperDaemon {
         }
     }
 
-    /// Takes the file box (task 149), for the runs a sandbox keeps off the
-    /// socket. A box this helper cannot take — another helper holds it, or it
-    /// is not this user's alone — is left be: those runs go at once.
-    func startLoadMailbox(_ router: RequestRouter) async {
-        guard loadMailbox == nil, let place = dependencies.loadFileBox else { return }
-        let mailbox = LoadMailbox(parent: place.parent, name: place.name, router: router)
-        guard await mailbox.start() else { return }
-        loadMailbox = mailbox
-    }
-
-    func stopLoadMailbox() async {
-        await loadMailbox?.stop()
-        loadMailbox = nil
-    }
-
     func stopLoadDesk() {
         loadDeskWatch?.cancel()
         loadDeskWatch = nil

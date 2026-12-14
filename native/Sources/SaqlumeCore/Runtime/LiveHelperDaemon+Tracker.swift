@@ -302,6 +302,8 @@ extension LiveHelperDaemon {
             payload.merge(
                 Self.periodicFields(of: view.item, in: index, project: index.project, runs: Self.periodicRunsInTab)
             ) { $1 }
+            // Its edits for their cards, and what Allow sends back (task 334).
+            payload.merge(Self.periodicEditFields(of: view)) { $1 }
             // A command edited past the window waits for the owner's Allow
             // (`command_changed`), as the snapshot's summary says it.
             if let periodic = view.item.periodic, periodic.runner != .agent, let desk = periodicDesk() {
@@ -644,6 +646,8 @@ extension LiveHelperDaemon {
             guard !view.item.isEpic else { throw TrackerRefusal.isAnEpic(number) }
             if view.item.isPeriodic {
                 payload.merge(Self.periodicFields(of: view.item, in: index, project: project)) { $1 }
+                // Its print, which an edit names, and its edits (task 334).
+                payload.merge(Self.periodicEditFields(of: view)) { $1 }
                 // Its feed grows by a note a found: the last ones unless
                 // the whole is asked.
                 if !feed, case let .array(entries)? = payload["entries"], entries.count > Self.periodicFeedShown {
@@ -837,6 +841,7 @@ extension LiveHelperDaemon {
         switch change {
         case let .decideOffer(number, offer, decision, _, _): (number, offer, decision)
         case let .answerQuestion(number, offer, _): (number, offer, .answered)
+        case let .decideEdit(number, edit, decision, _, _): (number, edit, decision.state)
         default: nil
         }
     }
@@ -2289,6 +2294,18 @@ extension LiveHelperDaemon {
             return (
                 holder.holder, "Saqlume: the owner decided offer \(offer) of \(label(item)): " + what(item),
                 holder.process)
+        case let .decideEdit(number, edit, decision, _, _):
+            // The session that proposed it, by the id its note names, while
+            // it lives: it may not hold the task, or anything (task 334).
+            guard let item = after.item(number) ?? before.item(number),
+                  let open = before.item(number)?.periodic?.editOpen, open.number == edit,
+                  let session = open.session, let holder = Self.trackerHolder(session), trackerLive(holder)
+            else { return nil }
+            return (
+                holder,
+                "Saqlume: the owner \(decision == .accept ? "accepted" : "rejected") edit \(edit) of periodic task "
+                    + "\(number) \"\(item.title)\".",
+                nil)
         case let .answerQuestion(number, offer, _):
             guard let item = after.item(number), let holder = recipient(number, in: after) else { return nil }
             return (

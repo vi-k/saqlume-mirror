@@ -79,6 +79,13 @@ struct HookEvent: Codable, Equatable, Sendable {
     /// drop what is typed while the owner's goes on, and the window holds a
     /// prompt of the Conversation until it ends (the owner's task 318).
     let compaction: String?
+    /// The model the session named in this event, as the agent wrote it
+    /// (Claude Code 2.1.345 and later on its tool, permission and `Stop`
+    /// hooks, codex on nearly all), checked as a command line's model is
+    /// (`DarwinEphemeralArgumentReader.sanitizedModel`). Never a subagent's:
+    /// the bridge drops it on `SubagentStart`, `SubagentStop` and any event
+    /// whose input names an `agent_id` (task 329).
+    let model: String?
 
     /// The process of the session the owner typed into, as its bridge found
     /// it above itself (`NoticeReader.session`), on `UserPromptSubmit`: the
@@ -129,7 +136,8 @@ struct HookEvent: Codable, Equatable, Sendable {
         failureText: String? = nil,
         askedTool: String? = nil,
         askedWhat: String? = nil,
-        compaction: String? = nil
+        compaction: String? = nil,
+        model: String? = nil
     ) {
         self.vendor = vendor
         self.event = event
@@ -151,6 +159,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         self.askedTool = askedTool
         self.askedWhat = askedWhat
         self.compaction = compaction
+        self.model = model
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -174,6 +183,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         case askedTool
         case askedWhat
         case compaction
+        case model
         case process
     }
 }
@@ -258,6 +268,9 @@ extension HookEvent.CodingKeys {
             .ignorable
         // A helper before task 318 reads a compaction as work, as it did.
         case .compaction:
+            .ignorable
+        // A helper before task 329 shows the command line's model, as it did.
+        case .model:
             .ignorable
         }
     }

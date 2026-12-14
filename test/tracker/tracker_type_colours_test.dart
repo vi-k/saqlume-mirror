@@ -1,3 +1,7 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
@@ -5,8 +9,10 @@ import 'package:saqlume/app/localized_app.dart';
 import 'package:saqlume/console/drawer_colour.dart'
     show consolePaint, tasksPaint, trackerTaskPaint;
 import 'package:saqlume/l10n/app_localizations.dart';
-import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
+import 'package:saqlume/panel/blocks/agent_marks.dart'
+    show AgentMark, AgentSign;
 import 'package:saqlume/panel/blocks/section_colours.dart';
+import 'package:saqlume/shared/app_buttons.dart' show PlainPress;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart';
 
@@ -26,6 +32,66 @@ void main() {
           reason: '$type on $ground',
         );
       }
+    }
+  });
+
+  // Task 324: a periodic task wears its alarm clock in the palette's violet
+  // (the owner's answer «Б. Фиолетовый палитры»), open or closed, where a
+  // task wears its kind's sign by its name (Ctrl-Tab); an item of no kind,
+  // an epic and a release the list's.
+  test('a periodic task\'s sign is its violet alarm clock, a task\'s its '
+      'kind\'s, open or closed', () {
+    TrackerItem live(int number, {String? type, bool periodic = false}) =>
+        TrackerItem.fromJson({
+          'number': number,
+          'folder': '$number-pay',
+          'is_epic': false,
+          'title': 'Pay',
+          'status': 'working',
+          'order': 1024,
+          'created': '2026-11-19 10:00',
+          'entries': 0,
+          'images': 0,
+          'header_broken': false,
+          'duplicate': false,
+          'type': ?type,
+          'is_periodic': periodic,
+        });
+    TrackerItem closed(int number, {String kind = 'task', String? type}) =>
+        TrackerArchiveRow.fromJson({
+          'number': number,
+          'kind': kind,
+          'status': kind == 'task' ? 'done' : null,
+          'title': 'Old $number',
+          'epic': null,
+          'path': '$number-old',
+          'created': '2026-11-01T10:00:00+05:00',
+          'closed': '2026-11-30T14:02:11+05:00',
+          'commit': 'abc1234',
+          'type': ?type,
+        }).toItem();
+    for (final ground in Brightness.values) {
+      final violet = sectionHueColour(SectionHue.violet, ground);
+      expect(trackerPeriodicColour(ground), violet);
+      expect(trackerItemSign(live(1, periodic: true), ground), (
+        sign: AgentSign.alarm,
+        colour: violet,
+      ));
+      expect(trackerItemSign(closed(2, kind: 'periodic'), ground), (
+        sign: AgentSign.alarm,
+        colour: violet,
+      ));
+      expect(trackerItemSign(live(3, type: 'bug'), ground), (
+        sign: AgentSign.bug,
+        colour: trackerTypeColour(TrackerTaskType.bug, ground),
+      ));
+      expect(trackerItemSign(closed(4, type: 'debt'), ground), (
+        sign: AgentSign.debt,
+        colour: trackerTypeColour(TrackerTaskType.debt, ground),
+      ), reason: 'a closed task\'s tab wears its kind too');
+      expect(trackerItemSign(live(5), ground), isNull);
+      expect(trackerItemSign(closed(6, kind: 'epic'), ground), isNull);
+      expect(trackerItemSign(null, ground), isNull);
     }
   });
 
@@ -149,5 +215,125 @@ void main() {
     final mark = find.descendant(of: sign, matching: find.byType(AgentMark));
     expect(tester.getSize(mark), const Size.square(side));
     expect(tester.getCenter(mark), tester.getCenter(sign));
+  });
+
+  // Task 324: on the plate over a console a periodic task wears its alarm
+  // clock, which takes no press: a periodic task has no kind to turn.
+  testWidgets('a periodic task\'s sign on a plate is its violet alarm clock '
+      'and takes no press', (tester) async {
+    for (final theme in [saqlumeDarkTheme, saqlumeTheme]) {
+      final turned = <TrackerTaskType>[];
+      await pumpIn(
+        tester,
+        theme,
+        TrackerTypeSign(
+          type: null,
+          keyPrefix: 'sign',
+          periodic: true,
+          onChange: turned.add,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final sign = find.byKey(const ValueKey('sign-periodic'));
+      expect(sign, findsOneWidget);
+      final mark = tester.widget<AgentMark>(
+        find.descendant(of: sign, matching: find.byType(AgentMark)),
+      );
+      expect(mark.sign, AgentSign.alarm);
+      expect(mark.color, trackerPeriodicColour(theme.brightness));
+      expect(
+        find.descendant(of: sign, matching: find.byType(Opacity)),
+        findsNothing,
+        reason: 'not the pale sign of a task of no kind',
+      );
+      expect(find.byType(PlainPress), findsNothing);
+      await tester.tap(sign);
+      await tester.pump();
+      expect(turned, isEmpty);
+      expect(
+        tester.widget<Tooltip>(find.byType(Tooltip)).message,
+        lookupAppLocalizations(const Locale('en')).trackerPeriodicSign,
+      );
+    }
+  });
+
+  // «увеличь все до полного поля» (the owner, task 324, 2026-12-14): every
+  // sign of the kinds' column inks its whole box, as the bug does, about its
+  // middle; the wrench of a row's button keeps its size.
+  testWidgets('the kinds\' signs and the alarm clock fill their box, the '
+      'buttons\' wrench does not', (tester) async {
+    const side = 200.0;
+    Future<Rect> inkOf(AgentSign sign) async {
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        Center(
+          child: RepaintBoundary(
+            key: key,
+            child: AgentMark(sign, size: side, color: const Color(0xFF000000)),
+          ),
+        ),
+      );
+      return (await tester.runAsync(() async {
+        final boundary =
+            key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final image = await boundary.toImage();
+        final data = (await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!;
+        var (left, top, right, bottom) = (image.width, image.height, -1, -1);
+        for (var y = 0; y < image.height; y++) {
+          for (var x = 0; x < image.width; x++) {
+            if (data.getUint8((y * image.width + x) * 4 + 3) > 40) {
+              left = math.min(left, x);
+              right = math.max(right, x);
+              top = math.min(top, y);
+              bottom = math.max(bottom, y);
+            }
+          }
+        }
+        return Rect.fromLTRB(
+          left.toDouble(),
+          top.toDouble(),
+          right + 1.0,
+          bottom + 1.0,
+        );
+      }))!;
+    }
+
+    for (final sign in [
+      for (final type in TrackerTaskType.values) trackerTypeSign(type),
+      AgentSign.alarm,
+    ]) {
+      final ink = await inkOf(sign);
+      expect(
+        math.max(ink.width, ink.height),
+        greaterThanOrEqualTo(side * 0.97),
+        reason: '$sign fills its box: $ink',
+      );
+      expect(
+        (ink.center - const Offset(side / 2, side / 2)).distance,
+        lessThan(side * 0.03),
+        reason: '$sign about its middle: $ink',
+      );
+    }
+    expect(
+      (await inkOf(AgentSign.wrench)).width,
+      lessThan(side * 0.85),
+      reason: 'a row\'s button keeps the wrench of its size',
+    );
+  });
+
+  test('a periodic task\'s violet stands off the panel\'s ground', () {
+    for (final theme in [saqlumeDarkTheme, saqlumeTheme]) {
+      final surface = theme.colorScheme.surface;
+      final lit = Color.alphaBlend(trackerLit(theme), surface);
+      for (final (name, ground) in [('surface', surface), ('lit', lit)]) {
+        expect(
+          contrast(trackerPeriodicColour(theme.brightness), ground),
+          greaterThan(3.5),
+          reason: '${theme.brightness} $name',
+        );
+      }
+    }
   });
 }

@@ -139,29 +139,6 @@ actor RequestRouter {
         }
     }
 
-    /// The routes a wrapper asks through the file box (`LoadMailbox`): the
-    /// desk's three of a run's own, and nothing else, whatever the line says.
-    static let boxRoutes: Set<HelperRouteKind> = [.takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed]
-
-    /// A line of the file box: answered as the socket would answer it, if it
-    /// asks one of `boxRoutes`.
-    func handleBoxLine(_ request: RequestEnvelope, context: RequestContext) async -> ResponseEnvelope {
-        guard request.protocolVersion == SaqlumeCore.protocolVersion,
-              let kind = HelperRouteKind(rawValue: request.type), Self.boxRoutes.contains(kind)
-        else {
-            if request.protocolVersion != SaqlumeCore.protocolVersion {
-                return await handle(request, context: context)
-            }
-            return errorResponse(
-                requestID: request.requestID,
-                type: request.type,
-                code: "unknown_request",
-                message: "The file box takes only a run's own requests of the load desk"
-            )
-        }
-        return await handleRuntimeRequest(request, context: context)
-    }
-
     private func handleRuntimeRequest(
         _ request: RequestEnvelope,
         context: RequestContext

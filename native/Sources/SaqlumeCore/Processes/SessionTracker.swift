@@ -34,7 +34,8 @@ enum SessionStateSource: String, Codable, Equatable, Sendable {
 
 /// Where the model on screen came from, in the order they are believed.
 ///
-/// A run that named a model on its command line has settled the question. A run
+/// A run that named a model on its command line has settled the question, until
+/// its hooks name another (`SessionModelBook`, laid on the snapshot's row). A run
 /// that named none leaves the vendor's own setting, which is a weaker claim: it
 /// says what the vendor starts with, and `/model` inside a session changes what
 /// that session asks without touching the file. The panel says which of the two
@@ -431,6 +432,12 @@ struct SessionDelta: Equatable, Sendable {
     /// was on, and that thread's numbers are not on its screen.
     let rowsOnUnknownThreads: Set<String>
 
+    /// When each row's process took its conversation, by row id, where that
+    /// was long after the process began: a spare process of Claude Code's
+    /// handed a job (`AgentSessionMetadata.takenAt`). A model the
+    /// conversation named before it is a past run's (task 329).
+    let conversationsTakenAt: [String: Date]
+
     init(
         sessions: [TrackedAgentSession],
         started: [TrackedAgentSession],
@@ -446,7 +453,8 @@ struct SessionDelta: Equatable, Sendable {
         threads: [String: RowThread] = [:],
         shownThreads: [String: String] = [:],
         resumedThreads: [String: String] = [:],
-        rowsOnUnknownThreads: Set<String> = []
+        rowsOnUnknownThreads: Set<String> = [],
+        conversationsTakenAt: [String: Date] = [:]
     ) {
         self.sessions = sessions
         self.started = started
@@ -463,6 +471,7 @@ struct SessionDelta: Equatable, Sendable {
         self.shownThreads = shownThreads
         self.resumedThreads = resumedThreads
         self.rowsOnUnknownThreads = rowsOnUnknownThreads
+        self.conversationsTakenAt = conversationsTakenAt
     }
 }
 
@@ -2874,7 +2883,13 @@ final class SessionTracker: @unchecked Sendable {
             rowsOnUnknownThreads: Set(entries.compactMap { identity, entry in
                 entry.session.vendor == .codex && publishedByIdentity[identity]?.showsUnknownThread == true
                     ? entry.session.id : nil
-            })
+            }),
+            conversationsTakenAt: Dictionary(
+                entries.compactMap { identity, entry -> (String, Date)? in
+                    publishedByIdentity[identity]?.takenAt.map { (entry.session.id, $0) }
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
         )
     }
 

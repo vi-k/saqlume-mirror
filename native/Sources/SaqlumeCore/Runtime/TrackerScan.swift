@@ -267,7 +267,8 @@ enum TrackerScan {
             foundIn: other ? nil : doc.foundIn,
             waits: !other && doc.status == .waiting ? doc.waits : [],
             woke: other ? nil : doc.woke,
-            offers: isRelease || isPeriodic ? nil : TrackerItemOffer.list(doc.offers))
+            // A periodic task's are its edits alone (task 334).
+            offers: isRelease ? nil : TrackerItemOffer.list(doc.offers))
         item.stamp = stamp(text: text, folder: entry.path, names: names)
         if !other {
             item.limits = TrackerItemLimits(doc)

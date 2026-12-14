@@ -175,7 +175,8 @@ struct AgentSession: Codable, Equatable, Sendable {
     let attention: String?
 
     /// Which model this session runs, and which of two answers that is —
-    /// `reported` when the run named it on its own command line, `configured`
+    /// `reported` when the run named it in its hooks (task 329) or on its own
+    /// command line, `configured`
     /// when it named none and this is what the vendor's settings say. Both or
     /// neither: a model without its source is a claim the panel cannot weigh,
     /// because the setting is the weaker of the two — a model chosen inside a
@@ -452,9 +453,19 @@ struct AgentSession: Codable, Equatable, Sendable {
         copy(attention: attention, own: own, summary: summary, conversation: conversation, picker: picker, permissionAsk: permissionAsk, contextWindow: contextWindow)
     }
 
+    /// The same session with the model its hooks named (task 329), which
+    /// the session reported itself; the model as it was where none.
+    func with(reportedModel: String?) -> AgentSession {
+        copy(
+            attention: attention, own: own, summary: summary, conversation: conversation, picker: picker,
+            permissionAsk: permissionAsk, contextWindow: contextWindow, reportedModel: reportedModel
+        )
+    }
+
     private func copy(
         attention: String?, own: Bool?, summary: SessionSummary?, conversation: ConversationMark?,
-        picker: PendingPicker?, permissionAsk: PermissionAsk?, contextWindow: ContextWindow?
+        picker: PendingPicker?, permissionAsk: PermissionAsk?, contextWindow: ContextWindow?,
+        reportedModel: String? = nil
     ) -> AgentSession {
         AgentSession(
             id: id,
@@ -487,8 +498,8 @@ struct AgentSession: Codable, Equatable, Sendable {
             agentCompactingSince: agentCompactingSince,
             lastCompaction: lastCompaction,
             attention: attention,
-            model: model,
-            modelSource: modelSource,
+            model: reportedModel ?? model,
+            modelSource: reportedModel == nil ? modelSource : SessionModelSource.reported.rawValue,
             accountSlot: accountSlot,
             cliVersion: cliVersion,
             parentName: parentName,

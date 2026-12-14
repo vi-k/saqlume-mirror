@@ -3,6 +3,7 @@
   "transcript_path": "/private/tmp/SYNTHETIC_TRANSCRIPT_CANARY.jsonl",
   "cwd": "/Users/example/work/saqlume",
   "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-5.5",
   "permission_mode": "default",
   "turn_id": "SYNTHETIC_TURN_CANARY",
   "prompt": "SYNTHETIC_PROMPT_CANARY",

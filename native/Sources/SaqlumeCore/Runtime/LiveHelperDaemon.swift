@@ -253,10 +253,6 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// (`/tmp/check-slots-<uid>`). Named here so that no case looks at the
     /// queue of the machine running it, where a real check may hold a file.
     let loadPlaceFiles: any LoadPlaceFiles
-    /// Where sandboxed runs ask the desk through files (`LoadMailbox`):
-    /// `/tmp/saqlume-load-<uid>` by default, nil for none. Named here so that
-    /// no case takes the box of the helper running on the machine.
-    let loadFileBox: LoadMailbox.Place?
     let clock: @Sendable () -> Date
     /// The machine's zone now: a tracker's desk writes its feed's times in
     /// it with their offset, and reads a time written without one in the
@@ -410,7 +406,6 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
             return StopProcessGroupResult(groupID: groupID, errorCode: errno)
         },
         loadPlaceFiles: any LoadPlaceFiles = DirectoryLoadPlaceFiles(),
-        loadFileBox: LoadMailbox.Place? = LoadMailbox.Place(),
         clock: @escaping @Sendable () -> Date = Date.init,
         timeZone: @escaping @Sendable () -> TimeZone = {
             // The system's zone is kept from its first asking: a change of
@@ -476,7 +471,6 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.stopSleeper = stopSleeper
         self.stopProcessGroup = stopProcessGroup
         self.loadPlaceFiles = loadPlaceFiles
-        self.loadFileBox = loadFileBox
         self.clock = clock
         self.timeZone = timeZone
         self.builtAt = builtAt
@@ -660,9 +654,6 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// entering this actor: the desk and the connections that asked it. See
     /// `LiveHelperDaemon+LoadDesk.swift`.
     nonisolated let loadDeskWiring = LoadDeskWiring()
-    /// The file box the desk's routes are asked through from a sandbox,
-    /// while the socket listens.
-    var loadMailbox: LoadMailbox?
     /// The desk as it last changed, shown by every snapshot published.
     var loadDeskShown: LoadDeskState?
     /// Shows the desk again whenever it changes.
@@ -753,6 +744,12 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// names yet (`SessionDelta.rowsOnUnknownThreads`): their conversation
     /// may still be the thread before `/new`, whose context they get none of.
     var codexRowsOnUnknownThreads: Set<String> = []
+    /// The last model each conversation's hooks named (task 329).
+    var sessionModelBook = SessionModelBook()
+    /// When each row's process took its conversation, by row id, where long
+    /// after it began (`SessionDelta.conversationsTakenAt`), as of the last
+    /// cycle.
+    var conversationsTakenAt: [String: Date] = [:]
     /// The hook configurations' stamp Codex's server state was last read
     /// at, and whether it gave Codex's sessions the lease tools. See
     /// `readCodexLeaseTools()`.
@@ -1224,7 +1221,6 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         // Before the socket listens: its routes come through it alone.
         await startLoadDesk()
         try await server.start()
-        await startLoadMailbox(router)
         trackerState.stopped = false
         socket = RuntimeSocket(
             router: router,
@@ -1258,8 +1254,6 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         // After the socket, whatever its stop threw: the connections it
         // drained have left the desk by then.
         defer { stopLoadDesk() }
-        // Before the socket: no line of the box reaches a desk being let go.
-        await stopLoadMailbox()
         try await socket?.server.stop()
         socket = nil
     }

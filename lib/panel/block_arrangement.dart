@@ -140,11 +140,11 @@ AgentSign? blockSign(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.openFiles => AgentSign.copy,
   CompactBlockKind.trackerWorking => AgentSign.play,
   CompactBlockKind.trackerReleases => AgentSign.tag,
-  CompactBlockKind.trackerPeriodic => AgentSign.repeat,
+  CompactBlockKind.trackerPeriodic => AgentSign.alarm,
   CompactBlockKind.trackerDeferred => AgentSign.pauseRing,
   CompactBlockKind.trackerArchive => AgentSign.tickRing,
   CompactBlockKind.mainFiles => AgentSign.folder,
-  CompactBlockKind.loadDesk => AgentSign.weight,
+  CompactBlockKind.loadDesk => AgentSign.gauge,
   _ => null,
 };
 

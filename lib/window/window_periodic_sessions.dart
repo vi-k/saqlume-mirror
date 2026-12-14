@@ -38,8 +38,10 @@ final class WindowPeriodicSessions implements PeriodicCalls {
     if (!(await _launches.agents()).contains(order.agent)) return 'no_agent';
     LaunchLogin? login;
     if (order.agent == AgentVendor.claude) {
-      // `claude --bg` starts in a folder it does not trust, and its
-      // unloaded session never wakes; the home it does not start in.
+      // In a folder it does not trust `claude --bg` asks whether to trust it
+      // before the session starts (Claude Code 2.1.341 and later; before
+      // it, the session started and would not wake once unloaded), and a
+      // periodic run has no one to answer; the home it does not start in.
       if (await _launches.isHome(folder) ||
           await _launches.claudeTrusts(folder) == false) {
         return 'folder_not_trusted';

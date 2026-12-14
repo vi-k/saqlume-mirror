@@ -41,6 +41,11 @@ enum TrackerOfferState: String, Codable, Sendable, CaseIterable {
     case answered
     case withdrawn
     case lapsed
+    // A session's edit of a periodic task (task 334): waiting, and its ends.
+    case edit
+    case accepted
+    case rejected
+    case replaced
 }
 
 /// The decision recommended to the owner on an offer (task 185), by the

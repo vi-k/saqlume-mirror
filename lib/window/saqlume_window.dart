@@ -75,8 +75,7 @@ import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart'
     show isTrackerTab, trackerPageKey, trackerPageOf, trackerTabOf;
 import '../tracker/tracker_new_view.dart' show trackerNewTabClosesAtOnce;
-import '../tracker/tracker_row_parts.dart'
-    show trackerTypeColour, trackerTypeSign;
+import '../tracker/tracker_row_parts.dart' show trackerItemSign;
 import '../tracker/tracker_task_view.dart';
 import '../world/view/chronicle_panel.dart';
 import '../world/world_runner.dart';
@@ -1153,28 +1152,20 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             tab: tabName(stop),
             where: terminal?.facts?.project ?? lastPart(terminal?.folder),
           );
-        // The sign of its type in its colour, as its tracker row has it; its
-        // name in a tracker task's sky, as its tab's.
+        // The sign of its type in its colour, as its tracker row has it, a
+        // periodic task's alarm clock (task 324), open or closed; its name
+        // in a tracker task's sky, as its tab's.
         case ItemStop(:final path):
           final tab = trackerTabOf(path);
-          final item = tab == null
-              ? null
-              : _tracker
-                    .list(tab.project)
-                    ?.items
-                    .where((item) => item.number == tab.number)
-                    .firstOrNull;
-          final type = item == null || item.isEpic || item.isRelease
-              ? null
-              : item.type;
           return (
             stop: stop,
-            sign: type == null
-                ? AgentMark(AgentSign.checklist, color: still)
-                : AgentMark(
-                    trackerTypeSign(type),
-                    color: trackerTypeColour(type, brightness),
-                  ),
+            sign: switch (trackerItemSign(
+              trackerTabAnyItem(_tracker, path),
+              brightness,
+            )) {
+              final mark? => AgentMark(mark.sign, color: mark.colour),
+              null => AgentMark(AgentSign.checklist, color: still),
+            },
             name: trackerTabLabel(words, _tracker, path),
             colour: heldTaskWords(brightness),
             tab: tabName(stop),

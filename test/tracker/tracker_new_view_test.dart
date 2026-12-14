@@ -18,7 +18,8 @@ import 'package:saqlume/launch/launch_login.dart';
 import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
-import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
+import 'package:saqlume/panel/blocks/agent_marks.dart'
+    show AgentMark, AgentSign;
 import 'package:saqlume/panel/blocks/section_colours.dart'
     show SectionHue, defaultSectionPaint, sectionHueColour;
 import 'package:saqlume/tracker/periodic_rule_choice.dart'
@@ -28,6 +29,8 @@ import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_pill.dart' show trackerPillWords;
+import 'package:saqlume/tracker/tracker_row_parts.dart'
+    show trackerPeriodicColour;
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
@@ -286,7 +289,10 @@ void main() {
     testWidgets('one run by a command is made with its settings, every '
         '30 minutes unless chosen else', (tester) async {
       final (:book, :path, :made) = await periodicTab(tester);
-      expect(_key('tracker-new-periodic-sign'), findsOneWidget);
+      // Its violet alarm clock where a task's form has its kind (task 324).
+      final sign = tester.widget<AgentMark>(_key('tracker-new-periodic-sign'));
+      expect(sign.sign, AgentSign.alarm);
+      expect(sign.color, trackerPeriodicColour(Brightness.light));
       // A periodic task has no kind, epic, release, tags or status.
       expect(_key('tracker-new-type-line'), findsNothing);
       expect(_key('tracker-new-status'), findsNothing);

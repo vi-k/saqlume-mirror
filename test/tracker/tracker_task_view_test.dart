@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,7 +22,8 @@ import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/held_header.dart' show HeldHeader;
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/prompt_rule.dart';
-import 'package:saqlume/console/session_words.dart' show HeldKind, HeldTask;
+import 'package:saqlume/console/session_words.dart'
+    show HeldKind, HeldTask, recommendedSign;
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
@@ -51,7 +53,8 @@ import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_page.dart';
 import 'package:saqlume/tracker/tracker_periodic_tab.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
-import 'package:saqlume/tracker/tracker_row_parts.dart' show trackerTypeSign;
+import 'package:saqlume/tracker/tracker_row_parts.dart'
+    show trackerPeriodicColour, trackerTypeSign;
 import 'package:saqlume/tracker/tracker_rows.dart'
     show TrackerCardParts, TrackerCardsOf, TrackerCardsScope;
 import 'package:saqlume/tracker/tracker_stage_pills.dart'
@@ -6627,6 +6630,7 @@ void main() {
         block: held.block,
         open: () {},
         turnType: null,
+        periodic: false,
         stages: held.stages,
         progress: held.progress,
         epic: null,
@@ -8809,6 +8813,21 @@ void main() {
       );
     }
 
+    // Task 324: its header and the plate over a console wear its violet
+    // alarm clock, which takes no press.
+    testWidgets('its header wears its violet alarm clock, and its plate '
+        'the clock with no kind to turn', (tester) async {
+      final (opened: _, :book) = await pumpPeriodic(tester);
+      final sign = tester.widget<AgentMark>(_key('tracker-periodic-sign'));
+      expect(sign.sign, AgentSign.alarm);
+      expect(sign.color, trackerPeriodicColour(Brightness.light));
+
+      final words = lookupAppLocalizations(const Locale('en'));
+      final held = trackerTabHeld(words, book, trackerTabPath(_project, 13))!;
+      expect(held.periodic, isTrue);
+      expect(held.turns, isFalse, reason: 'a periodic task has no kind');
+    });
+
     testWidgets('its bar says its rule, command and limit, and its runs '
         'stand over the feed, the newest first', (tester) async {
       final (:opened, book: _) = await pumpPeriodic(tester);
@@ -9201,6 +9220,275 @@ void main() {
       await tester.tap(_key('tracker-periodic-run-now'));
       await tester.pumpAndSettle();
       expect(find.text('A run is going on already.'), findsOneWidget);
+    });
+
+    group("a session's edit (task 334)", () {
+      /// The tab of task 13 with edit 1 of [note] waiting, the helper
+      /// saying [facts] of it.
+      Future<void> pumpEdit(
+        WidgetTester tester, {
+        required String note,
+        Map<String, Object?> facts = const {},
+        String? script,
+      }) {
+        final more = {
+          'offers': [
+            {'number': 1, 'state': 'edit'},
+          ],
+        };
+        final log = '${scratch.path}/13-2.log';
+        File(log).writeAsStringSync('one letter\n');
+        final item = {
+          ...periodicItem(),
+          ...more,
+          'periodic': {
+            ...(periodicItem()['periodic']! as Map<String, Object?>),
+            'edit_open': {'number': 1, 'session': 'claude a1', 'title': 'why'},
+          },
+        };
+        return pumpTab(
+          tester,
+          answer: {
+            ...periodicTask(log, script: script),
+            'item': item,
+            'entries': [
+              {'at': '2026-12-14 10:00', 'author': 'note', 'text': note},
+            ],
+            'base': 'b1',
+            'edits': [
+              {'number': 1, 'state': 'edit', ...facts},
+            ],
+          },
+          list: _list(items: [item]),
+        ).then((_) {});
+      }
+
+      const schedule =
+          'edit 1 by sq-#13: the mail comes at nine\n'
+          'recommend: accept: it runs when the mail is there\n'
+          'verdict: the run before nine finds nothing\n'
+          'base: b1\n'
+          'set rule: "every 30m" → "daily 09:00"\n';
+
+      testWidgets('Accept of an edit of the schedule goes with the print it '
+          'was written over, and asks nothing', (tester) async {
+        await pumpEdit(tester, note: schedule);
+        expect(
+          tester
+              .widget<TrackerOffersPill>(_key('tracker-task-offers-pill'))
+              .count,
+          1,
+          reason: 'the plate says an edit waits',
+        );
+        expect(_key('tracker-edit-accept-1'), findsOneWidget);
+        expect(feedText(tester), contains('Edit 1 from sq-'));
+        expect(_key('tracker-edit-reject-1'), findsOneWidget);
+        expect(
+          tester.widget<TrackerActionWord>(_key('tracker-edit-accept-1')).word,
+          startsWith('$recommendedSign '),
+          reason: 'the judge recommends it',
+        );
+
+        await tester.tap(_key('tracker-edit-accept-1'));
+        await tester.pumpAndSettle();
+        expect(_key('periodic-allow-script'), findsNothing);
+        expect(changes().last, {
+          'kind': 'decide_edit',
+          'number': 13,
+          'edit': 1,
+          'decision': 'accept',
+          'base': 'b1',
+        });
+      });
+
+      testWidgets('Reject goes with no dialog', (tester) async {
+        await pumpEdit(tester, note: schedule);
+        await tester.tap(_key('tracker-edit-reject-1'));
+        await tester.pumpAndSettle();
+        expect(changes().last, {
+          'kind': 'decide_edit',
+          'number': 13,
+          'edit': 1,
+          'decision': 'reject',
+          'base': 'b1',
+        });
+      });
+
+      testWidgets('a stale edit says so and can only be rejected', (
+        tester,
+      ) async {
+        await pumpEdit(tester, note: schedule, facts: {'stale': true});
+        expect(feedText(tester), contains('The task changed after this edit'));
+        expect(_key('tracker-edit-accept-1'), findsNothing);
+        expect(_key('tracker-edit-reject-1'), findsOneWidget);
+      });
+
+      const command =
+          'edit 1 by sq-#13: mail through the new tool\n'
+          'base: b1\n'
+          'set command: "tool/mail.sh" → "tool/mail2.sh"\n'
+          'script: edit-1.sh\n';
+
+      testWidgets('Accept of an edit of the command is the owner\'s Allow: '
+          'left, nothing goes; allowed, the print the helper sent goes', (
+        tester,
+      ) async {
+        await pumpEdit(
+          tester,
+          note: command,
+          script: 'echo old\n',
+          facts: {'script': 'echo old\necho new\n', 'script_print': 'p2'},
+        );
+        final sent = changes().length;
+        await tester.tap(_key('tracker-edit-accept-1'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SelectableText>(_key('periodic-allow-command-was'))
+              .data,
+          'tool/mail.sh',
+        );
+        expect(
+          tester
+              .widget<SelectableText>(_key('periodic-allow-command-text'))
+              .data,
+          'tool/mail2.sh',
+        );
+        // The script whole, its new line marked.
+        expect(
+          tester
+              .widget<SelectableText>(_key('periodic-allow-script-text'))
+              .textSpan
+              ?.toPlainText(),
+          '  echo old\n+ echo new',
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(changes(), hasLength(sent), reason: 'Cancel accepts nothing');
+
+        await tester.tap(_key('tracker-edit-accept-1'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('periodic-allow-script'));
+        await tester.pumpAndSettle();
+        expect(changes().last, {
+          'kind': 'decide_edit',
+          'number': 13,
+          'edit': 1,
+          'decision': 'accept',
+          'base': 'b1',
+          'script_print': 'p2',
+        });
+      });
+
+      testWidgets('a decided edit says how it ended, with no presses', (
+        tester,
+      ) async {
+        final log = '${scratch.path}/13-2.log';
+        File(log).writeAsStringSync('one letter\n');
+        final item = {
+          ...periodicItem(),
+          'offers': [
+            {'number': 1, 'state': 'rejected'},
+          ],
+        };
+        await pumpTab(
+          tester,
+          answer: {
+            ...periodicTask(log),
+            'item': item,
+            'entries': [
+              {'at': '2026-12-14 10:00', 'author': 'note', 'text': schedule},
+              {
+                'at': '2026-12-14 10:05',
+                'author': 'note',
+                'text': 'edit 1 decided by the owner: rejected',
+              },
+            ],
+          },
+          list: _list(items: [item]),
+        );
+        expect(_key('tracker-edit-reject-1'), findsNothing);
+        expect(feedText(tester), contains('Rejected'));
+        expect(feedText(tester), contains('the owner rejected edit 1'));
+      });
+    });
+
+    // The heading's sign on the middle of the number's figures, in the
+    // window's face: in the test font's squares a cell of 19 points
+    // centred them anyway. «во вкладке значок будильник явно не по центру.
+    // и у техдолга тоже посмотри» — «не по центру относительно строки
+    // заголовка» (the owner, task 324, 2026-12-14). Last in the file: the
+    // face stays loaded for every case after these.
+    group("in the window's face", () {
+      final fonts =
+          '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/'
+          'material_fonts';
+      final roboto = File('$fonts/Roboto-Bold.ttf');
+      setUpAll(() async {
+        if (!roboto.existsSync()) return;
+        final loader = FontLoader('Roboto');
+        for (final face in ['Roboto-Regular.ttf', 'Roboto-Bold.ttf']) {
+          final bytes = File('$fonts/$face').readAsBytesSync();
+          loader.addFont(Future.value(ByteData.sublistView(bytes)));
+        }
+        await loader.load();
+        // The lines the cases before measured in the test font.
+        SignBeside.forgetLines();
+      });
+      final skip = roboto.existsSync() ? null : 'no Roboto in FLUTTER_ROOT';
+
+      /// The middle of the ink of [sign]'s mark against the middle of the
+      /// figures of '#13' beside it, which stand from the baseline to the
+      /// capitals' height.
+      void level(WidgetTester tester, Finder sign) {
+        final mark = tester.getCenter(
+          find.descendant(of: sign, matching: find.byType(AgentMark)).first,
+        );
+        final number = tester.renderObject<RenderParagraph>(find.text('#13'));
+        final words = TextPainter(
+          text: number.text,
+          textDirection: TextDirection.ltr,
+          textScaler: number.textScaler,
+        )..layout();
+        final baseline =
+            number.localToGlobal(Offset.zero).dy +
+            words
+                .computeDistanceToActualBaseline(TextBaseline.alphabetic)
+                .roundToDouble();
+        words.dispose();
+        expect(
+          mark.dy,
+          moreOrLessEquals(
+            baseline - 13 * SignBeside.capitalMiddle,
+            epsilon: 0.25,
+          ),
+        );
+      }
+
+      testWidgets('the alarm clock stands on the middle of the number', (
+        tester,
+      ) async {
+        await pumpPeriodic(tester);
+        level(
+          tester,
+          find.ancestor(
+            of: _key('tracker-periodic-sign'),
+            matching: find.byType(SignBeside),
+          ),
+        );
+      }, skip: skip != null);
+
+      testWidgets("a kind's sign stands on the middle of the number", (
+        tester,
+      ) async {
+        final debt = {..._item(), 'type': 'debt'};
+        await pumpTab(
+          tester,
+          answer: {...task(), 'item': debt},
+          list: _list(items: [debt]),
+        );
+        level(tester, _key('tracker-task-type-debt'));
+      }, skip: skip != null);
     });
   });
 }

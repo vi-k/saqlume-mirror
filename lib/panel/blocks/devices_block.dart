@@ -14,11 +14,11 @@ import 'platform_mark.dart';
 /// What a row of the devices block is about: a phone the adb server lists, or
 /// an address the helper keeps for one it cannot see.
 ///
-/// The subject travels with the pointer rather than its name alone, because the
-/// rows are held still while the pointer is on them: a phone that leaves adb's
-/// list keeps its row, and then there is no fresh copy of it anywhere to look a
-/// name up in. Whoever draws the card looks the phone up again all the same —
-/// the copy handed over is the fallback, not the answer.
+/// The subject travels with the pointer rather than its name alone, so that
+/// whoever draws the card has the phone as the row last drew it. Whoever draws
+/// the card looks the phone up again all the same — the copy handed over is the
+/// fallback, not the answer — and the card closes once the block no longer
+/// has the row: see [DevicesBlock.onCloseCard].
 ///
 /// Two kinds rather than one nullable pair, so that the side drawing a card
 /// cannot forget which of them it has.
@@ -120,7 +120,7 @@ final class StoppedEmulatorOnRow extends PhoneOnRow {
 /// An iOS simulator of this Mac, booted or not: a booted one always has its
 /// row, a stopped one while it is leased or pinned — the owner's «Запущенные
 /// и арендованные» of 2026-11-06. One kind for both states, because it is the
-/// same row: started or shut down under the pointer, it stays where it is.
+/// same row: started or shut down, it keeps its key, and its card with it.
 /// See `docs/records/2026-11-06-simulator-lease-design.md`.
 ///
 /// Its key is prefixed apart from an iPhone's — see [simulatorRowKey]. Its
@@ -187,12 +187,13 @@ final class LeasedOnRow extends PhoneOnRow {
 /// 5037, and one raised where macOS keeps it off the local network holds that
 /// port while being unable to reach the phone.
 ///
-/// And it holds its rows still while the pointer is on it, by the owner's word
-/// of 2026-09-22, the way the blocks of sessions and processes do. This is the
-/// block whose buttons change the list they stand in: a press on «Wi-Fi» brings
-/// a second row for the same phone within seconds, and unplugging the cable
-/// afterwards takes the first one away — both while his hand is still here. See
-/// [_DevicesBlockState._held].
+/// Its rows are the newest answer, under the pointer too: a phone that comes
+/// stands in its place at once, and one that goes is gone at once. From
+/// 2026-09-22 the block held its rows still under the pointer; the owner's
+/// word of 2026-12-14 (task 151) let them go — «устройствам тоже не нужна».
+/// What stays with a row is its card: the card is about the row by the name
+/// it goes by ([cardFor]), its buttons are read by that name, and it closes
+/// once the row is gone ([onCloseCard]), rather than show or press another.
 class DevicesBlock extends StatefulWidget {
   const DevicesBlock({
     super.key,
@@ -222,6 +223,7 @@ class DevicesBlock extends StatefulWidget {
     this.onSetDevicePin,
     this.cardFor,
     this.onCardChanged,
+    this.onCloseCard,
   });
 
   final AdbFacts facts;
@@ -229,7 +231,8 @@ class DevicesBlock extends StatefulWidget {
   /// The row whose card the panel has open, by the name the row goes by (see
   /// [PhoneOnRow.key]), and nothing while no card of this block is open. The
   /// pointer can be on the card rather than on the row, and the row is still
-  /// the one it is about: it looks hovered, and the list stays held.
+  /// the one it is about: it looks hovered, wherever the newest answer puts
+  /// it.
   final String? cardFor;
 
   /// Whether the panel's card is open on one of this block's rows.
@@ -239,6 +242,12 @@ class DevicesBlock extends StatefulWidget {
   /// differently now — a press set off from it, a pin put in — so the
   /// card is drawn again. Never called during a build.
   final VoidCallback? onCardChanged;
+
+  /// Closes the panel's card: the row of [cardFor] went from the block. Called
+  /// after the frame that drew the block without it, never during a build. A
+  /// row that leaves the tree tells the pointer nothing as it goes, and the
+  /// card would stand over the row that took its place.
+  final VoidCallback? onCloseCard;
 
   /// What is plugged in on the iOS side, which stands in the same block by the
   /// owner's word of 2026-09-22: a second block would spend a heading on a list
@@ -368,49 +377,23 @@ class DevicesBlock extends StatefulWidget {
 }
 
 class _DevicesBlockState extends State<DevicesBlock> {
-  /// The phones as they stood when the pointer came over the block — and
-  /// nothing while the pointer is away.
-  ///
-  /// Every other list in the panel moves because the machine moves. This one
-  /// moves because the owner pressed something in it: `adb tcpip` gives the
-  /// phone a second row on the network while the cable still holds the first,
-  /// the helper stops remembering an address the moment it becomes a live
-  /// device, and pulling the cable out takes a row away. All of that lands two
-  /// to five seconds after the press, with his pointer still on the row he
-  /// pressed — and until this holding, the next row slid under his hand.
-  ///
-  /// What is not held is what each row says: a phone still takes its link and
-  /// its state from the newest answer, because a still word under a live
-  /// heading is a lie and this project has already had to unpick one. Nor is
-  /// the block's own message held, nor the server's row: both are the answer to
-  /// what he just pressed, and an answer that waits for the pointer to leave is
-  /// no answer.
-  ///
-  /// Held, too, while the panel's card of one of its rows is open with the
-  /// pointer on the card: the card's buttons are this list's, and the pointer
-  /// on them is still his hand on the row. Let go when the card closes with
-  /// the pointer elsewhere — see [didUpdateWidget].
-  List<PhoneOnRow>? _held;
+  /// The names of the rows the block drew last: the open card closes once its
+  /// row is not among them. See [DevicesBlock.onCloseCard].
+  Set<String> _drawn = const {};
 
-  /// Whether the pointer is over the block itself, rather than on the card of
-  /// one of its rows or anywhere else.
-  bool _pointerInside = false;
+  /// Whether a look at the open card's row waits for the end of the frame.
+  bool _cardLookPending = false;
 
-  /// The rows to draw, in order, and whether adb still lists each one.
+  /// The rows to draw, in order, as the newest answer has them.
   ///
   /// What is on its link first, by the owner's word of 2026-10-13: «давай в
   /// устройствах устройства на связи поднимем вверх». The phones the two
   /// daemons list, Android before the iPhones, and under them the ones only
   /// remembered, in the same order.
   ///
-  /// A held phone is matched to the newest answer by the name its row goes by.
-  /// One that is no longer there keeps its place and says so, rather than
-  /// disappearing out from under the pointer; one that arrives waits at the end
-  /// until the pointer leaves and the block sorts itself again.
-  ///
   /// Last, the leases of phones none of the lists above has: see
   /// [LeasedOnRow].
-  List<({PhoneOnRow phone, bool alive})> _phones() {
+  List<PhoneOnRow> _phones() {
     final facts = widget.facts;
     final (:attached, :remembered, :booted, :shut) = _iosPhones();
     final stopped = [
@@ -432,79 +415,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
       for (final lease in widget.leases.values)
         if (!listed.contains(lease.device)) LeasedOnRow(lease),
     ]..sort((a, b) => a.identity.compareTo(b.identity));
-    sorted.addAll(leased);
-    final held = _held;
-    if (held == null) {
-      return [for (final phone in sorted) (phone: phone, alive: true)];
-    }
-    final devices = {for (final device in facts.devices) device.serial: device};
-    final addresses = {
-      for (final address in facts.remembered) address.address: address,
-    };
-    // Both iOS lists by the one name an iPhone's row goes by, attached or not:
-    // a held row follows its phone from one to the other.
-    final iPhones = {
-      for (final phone in [...attached, ...remembered]) phone.key: phone,
-    };
-    // Booted or stopped, by the one name a simulator's row goes by.
-    final simulators = {
-      for (final phone in [...booted, ...shut]) phone.key: phone,
-    };
-    // One set for both kinds, because a phone answers to one name at a time: a
-    // device on the network is listed under the very address the helper would
-    // otherwise remember it by. Without this, a held row for a phone that just
-    // dropped off the network would stand beside a fresh remembered row for the
-    // same phone — the doubled device the owner reported on 2026-09-21.
-    final drawn = <String>{};
-    final rows = <({PhoneOnRow phone, bool alive})>[];
-    for (final phone in held) {
-      drawn.add(phone.key);
-      rows.add(switch (phone) {
-        DeviceOnRow(:final device) => switch (devices[device.serial]) {
-          final live? => (phone: DeviceOnRow(live), alive: true),
-          null => (phone: phone, alive: false),
-        },
-        AddressOnRow(:final remembered) =>
-          switch (addresses[remembered.address]) {
-            final live? => (phone: AddressOnRow(live), alive: true),
-            null => (phone: phone, alive: false),
-          },
-        IosDeviceOnRow() ||
-        RememberedIosOnRow() => switch (iPhones[phone.key]) {
-          final live? => (phone: live, alive: true),
-          null => (phone: phone, alive: false),
-        },
-        // Started, or its lease ended, under the pointer: the row stays where
-        // it was, and the emulator's own row waits at the end.
-        StoppedEmulatorOnRow() => (
-          phone: phone,
-          alive: stopped.any((row) => row.key == phone.key),
-        ),
-        SimulatorOnRow() => switch (simulators[phone.key]) {
-          final live? => (phone: live, alive: true),
-          null => (phone: phone, alive: false),
-        },
-        // Released, or its phone back on a list, under the pointer: the row
-        // stays dimmed where it was, and the phone's own row waits at the end.
-        LeasedOnRow() => switch (leased
-            .where((row) => row.key == phone.key)
-            .firstOrNull) {
-          final live? => (phone: live, alive: true),
-          null => (phone: phone, alive: false),
-        },
-      });
-    }
-    // A phone whose held row went from its list keeps that row, and its
-    // lease is on it: a row of the lease's own beside it would show the one
-    // lease twice.
-    final heldPhones = {for (final phone in held) phone.identity};
-    return [
-      ...rows,
-      for (final phone in sorted)
-        if (!(phone is LeasedOnRow && heldPhones.contains(phone.identity)) &&
-            drawn.add(phone.key))
-          (phone: phone, alive: true),
-    ];
+    return sorted..addAll(leased);
   }
 
   /// The iPhones `usbmuxd` lists and the ones the helper only remembers, each
@@ -515,7 +426,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
   /// between 14:27 and 15:17 on 2026-09-25 — and two of them sorted by that
   /// would trade places every time one did. That is the price of the phones on
   /// their link standing first: in such a wave the row moves between the two
-  /// halves. Under the pointer it holds its place all the same.
+  /// halves.
   ///
   /// And the simulators, by the same rule: the booted ones, and the stopped
   /// ones a lease or a pin keeps — see [SimulatorOnRow].
@@ -558,42 +469,31 @@ class _DevicesBlockState extends State<DevicesBlock> {
   @override
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
-    // Let go once neither the pointer nor the card of a row keeps it. A card
-    // that closed with the pointer elsewhere lets it go here too, as the
-    // pointer leaving would have.
-    if (!_pointerInside && !widget.cardOpen) _held = null;
     final phones = _phones();
-    return MouseRegion(
-      // With `setState`, the way the processes block does it: the holding has a
-      // mark — the frame and the icicles — and a mark that waited for the next
-      // answer would appear seconds after the thing it marks.
-      //
-      // A list already held stays as it is: the pointer coming back from the
-      // card of one of its rows finds it where it left it.
-      onEnter: (_) {
-        _pointerInside = true;
-        setState(() => _held ??= [for (final row in phones) row.phone]);
-      },
-      onExit: (_) {
-        // Leaving can be the block going away, and a state that is gone has
-        // nothing to catch up.
-        if (!mounted) return;
-        _pointerInside = false;
-        // On the way to the card of one of its rows, or on it: the list stays
-        // until the card closes.
-        if (widget.cardOpen) return;
-        // Let go in [build].
-        setState(() {});
-      },
-      child: CompactBlock(
-        title: words.blockDevices,
-        empty: widget.knows
-            ? words.compactNoDevices
-            : words.compactAdbUnavailable,
-        framed: _held != null,
-        rows: _rows(words, phones),
-      ),
+    _drawn = {for (final phone in phones) phone.key};
+    if (widget.cardOpen && !_drawn.contains(widget.cardFor)) _lookAtCard();
+    return CompactBlock(
+      title: words.blockDevices,
+      empty: widget.knows
+          ? words.compactNoDevices
+          : words.compactAdbUnavailable,
+      rows: _rows(words, phones),
     );
+  }
+
+  /// Closes the open card once the frame is drawn, if its row is still not
+  /// among the rows drawn: the panel's close is a `setState`, and one during
+  /// this build would throw.
+  void _lookAtCard() {
+    if (_cardLookPending) return;
+    _cardLookPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _cardLookPending = false;
+      if (!mounted) return;
+      if (widget.cardOpen && !_drawn.contains(widget.cardFor)) {
+        widget.onCloseCard?.call();
+      }
+    });
   }
 
   /// What each row calls its phone: the name it goes by, or its model when it
@@ -670,15 +570,12 @@ class _DevicesBlockState extends State<DevicesBlock> {
     LeasedOnRow(:final lease) => lease.title ?? lease.device,
   };
 
-  List<CompactRow> _rows(
-    AppLocalizations words,
-    List<({PhoneOnRow phone, bool alive})> phones,
-  ) {
-    final names = _names([for (final row in phones) row.phone]);
-    final onList = {for (final row in phones) row.phone.key};
+  List<CompactRow> _rows(AppLocalizations words, List<PhoneOnRow> phones) {
+    final names = _names(phones);
+    final onList = {for (final phone in phones) phone.key};
     // Every row the block draws counts, the dimmed ones among them, as the
     // hidden sessions count for the programs' signs: see [PlatformMark].
-    final platforms = {for (final row in phones) _platformOf(row.phone)};
+    final platforms = {for (final phone in phones) _platformOf(phone)};
     final both = platforms.length == DevicePlatform.values.length;
     return [
       for (final key in widget.problems.keys)
@@ -696,16 +593,10 @@ class _DevicesBlockState extends State<DevicesBlock> {
       // server. Hiding them made Saqlume look as if it had forgotten the address
       // it is holding: said out loud by the owner on 2026-09-21, the first time
       // the server vanished under him with an address already known.
-      for (final row in phones) ...[
-        _row(
-          words,
-          row.phone,
-          alive: row.alive,
-          name: names[row.phone.key]!,
-          platform: both,
-        ),
-        ?_underWayRow(words, row.phone.key),
-        ?_problemRow(row.phone.key),
+      for (final phone in phones) ...[
+        _row(words, phone, name: names[phone.key]!, platform: both),
+        ?_underWayRow(words, phone.key),
+        ?_problemRow(phone.key),
       ],
     ];
   }
@@ -799,13 +690,9 @@ class _DevicesBlockState extends State<DevicesBlock> {
           ),
   );
 
-  /// One phone, live or last seen.
+  /// One phone, as the newest answer has it.
   ///
-  /// A row adb no longer lists carries no button: a press has to reach the
-  /// phone it is about, and this one is only still on the screen because the
-  /// pointer is holding its place.
-  ///
-  /// A live row's buttons are in its card, beside the side, since 2026-10-19:
+  /// A row's buttons are in its card, beside the side, since 2026-10-19:
   /// `docs/records/2026-10-19-a-card-beside-the-row-design.md`. What stays
   /// on the row is the turning of a press still on its way: that is the
   /// answer to something he did, and an answer that waits for the pointer to
@@ -813,13 +700,12 @@ class _DevicesBlockState extends State<DevicesBlock> {
   CompactRow _row(
     AppLocalizations words,
     PhoneOnRow phone, {
-    required bool alive,
     required String name,
     required bool platform,
   }) {
-    final sign = _sign(phone, alive: alive);
-    final second = platform ? _platformMark(phone, alive: alive) : null;
-    final turning = alive ? _turningIfPressed(phone) : null;
+    final sign = _sign(phone);
+    final second = platform ? _platformMark(phone) : null;
+    final turning = _turningIfPressed(phone);
     final lease = _leaseOnRow(words, phone) ?? _pinOnRow(phone);
     final trailing = switch ((lease, turning)) {
       (final lease?, final turning?) => Row(
@@ -842,24 +728,15 @@ class _DevicesBlockState extends State<DevicesBlock> {
         label: sign == null
             ? words.panelDeviceLine(name, deviceDetailLabel(words, device))
             : name,
-        mark: _mark(
-          sign,
-          key: 'adb-sign-${device.serial}',
-          quiet: !alive && device.isEmulator,
-        ),
+        mark: _mark(sign, key: 'adb-sign-${device.serial}'),
         secondMark: second,
-        dimmed: !alive,
         trailing: trailing,
         lit: lit,
-        onTap: alive ? _showOnPress(device) : null,
+        onTap: _showOnPress(device),
         onHover: _hover(phone),
       ),
       // The name, dimmed. Where it was reached is the card's business: an
       // address in this row took a second line of its own.
-      //
-      // Nothing here goes stale, which is why a row the helper has stopped
-      // remembering keeps its mark: a crossed-out Wi-Fi was already in the
-      // past tense. What it loses is the buttons in its card.
       AddressOnRow(:final remembered) => CompactRow(
         key: ValueKey('adb-remembered-${remembered.address}'),
         label: name,
@@ -878,7 +755,6 @@ class _DevicesBlockState extends State<DevicesBlock> {
         label: name,
         mark: _mark(sign, key: 'ios-sign-${device.udid}'),
         secondMark: second,
-        dimmed: !alive,
         trailing: trailing,
         lit: lit,
         onHover: _hover(phone),
@@ -921,13 +797,12 @@ class _DevicesBlockState extends State<DevicesBlock> {
           quiet: !simulator.booted,
         ),
         secondMark: second,
-        dimmed: !alive || !simulator.booted,
+        dimmed: !simulator.booted,
         trailing: trailing,
         lit: lit,
         onTap:
-            alive &&
-                (simulator.booted ||
-                    widget.underWay?.call(phone.key) == AdbPress.startSimulator)
+            simulator.booted ||
+                widget.underWay?.call(phone.key) == AdbPress.startSimulator
             ? _showSimulatorOnPress(phone)
             : null,
         onHover: _hover(phone),
@@ -972,12 +847,12 @@ class _DevicesBlockState extends State<DevicesBlock> {
   /// and much brighter than the sage. The gold stands near
   /// the yellow of a seen wait on the dark ground; it is his pick all the
   /// same.
-  Widget _platformMark(PhoneOnRow phone, {required bool alive}) {
+  Widget _platformMark(PhoneOnRow phone) {
     final theme = Theme.of(context);
     final platform = _platformOf(phone);
     final dimmed = switch (phone) {
-      DeviceOnRow() || IosDeviceOnRow() => !alive,
-      SimulatorOnRow(:final simulator) => !alive || !simulator.booted,
+      DeviceOnRow() || IosDeviceOnRow() => false,
+      SimulatorOnRow(:final simulator) => !simulator.booted,
       AddressOnRow() ||
       RememberedIosOnRow() ||
       StoppedEmulatorOnRow() ||
@@ -1014,8 +889,8 @@ class _DevicesBlockState extends State<DevicesBlock> {
   /// The lock of a held phone and the time its lease ends, at the row's right
   /// edge: «до 23:10», and «до 7 нояб. 01:10» for one that ends on another
   /// day. On every row the phone has — the cable's and the
-  /// network's alike, by its identity — and on a row held after the phone
-  /// went, because the lease outlives the cable.
+  /// network's alike, by its identity — and on the lease's own row once the
+  /// phone went, because the lease outlives the cable ([LeasedOnRow]).
   ///
   /// Not in the mark column: that one says how the phone is reached, and a
   /// held phone is still reached by its cable or its Wi-Fi. The colour says
@@ -1061,84 +936,65 @@ class _DevicesBlockState extends State<DevicesBlock> {
   /// not, so a sign there costs the row nothing at all, and the words are still
   /// said in full on the card under the pointer.
   ///
-  /// A phone the server no longer lists wears its link crossed out rather than
-  /// the link it had: it is not on the cable any more, and saying that it is
-  /// would be the one lie the holding must not tell.
-  ///
   /// Nothing for a state this build cannot name — a sign invented for an
   /// unknown word would say something the panel does not know. See the label.
-  static AgentSign? _sign(PhoneOnRow phone, {required bool alive}) =>
-      switch (phone) {
-        AddressOnRow() => AgentSign.wifiCrossed,
-        // Whichever way it was last attached, by the owner's word of
-        // 2026-09-25: by itself an iPhone comes back only over Wi-Fi — a cable
-        // needs a hand — and this is the sign the remembered Android row wears.
-        RememberedIosOnRow() => AgentSign.wifiCrossed,
-        StoppedEmulatorOnRow() => AgentSign.emulator,
-        // A simulator wears the emulator's sign, booted or not: the column
-        // says what the row is, and the quiet colour that it is not running.
-        SimulatorOnRow() => AgentSign.emulator,
-        // No list has it, so it is reached by nothing: the cable crossed
-        // out, the sign of a phone pulled off it, which is the usual way a
-        // leased phone leaves every list.
-        LeasedOnRow() => AgentSign.plugCrossed,
-        // An emulator stopped keeps its own sign: it was never on Wi-Fi,
-        // and the dimmed row, the sign at the name's quiet and the card's
-        // «gone» say it has stopped.
-        DeviceOnRow(:final device) when !alive =>
-          device.isEmulator
-              ? AgentSign.emulator
-              : device.link == AdbDeviceLink.usb
-              ? AgentSign.plugCrossed
-              : AgentSign.wifiCrossed,
-        // The same vocabulary for an iPhone: the column answers «how is this
-        // reached», and the answer does not depend on whose phone it is. There
-        // is no state to speak of here — `usbmuxd` lists what is attached, and
-        // a device that is not attached is not listed — so the only sign an iOS
-        // row can wear besides its link is the crossed-out one it gets when the
-        // pointer holds its place after it has gone.
-        IosDeviceOnRow(:final device) when !alive =>
-          device.link == IosDeviceLink.usb
-              ? AgentSign.plugCrossed
-              : AgentSign.wifiCrossed,
-        // What Xcode says comes first when it says Flutter would refuse, in
-        // Flutter's order and in the Android row's words: a lock for a phone
-        // that does not trust this Mac, the warning for one that does not
-        // answer as it should. By the owner's word of 2026-09-26 the row
-        // is about debugging; the card says the sentence.
-        IosDeviceOnRow(:final device)
-            when device.xcode?.readiness == XcodeReadiness.unpaired =>
-          AgentSign.padlock,
-        IosDeviceOnRow(:final device)
-            when device.xcode?.readiness == XcodeReadiness.developerMode =>
-          AgentSign.warning,
-        // And one Xcode calls ready while `flutter devices` does not list
-        // it: the same sign, because the build is refused all the same.
-        IosDeviceOnRow(:final device)
-            when device.xcode?.readiness == XcodeReadiness.unlisted =>
-          AgentSign.warning,
-        IosDeviceOnRow(:final device) => switch (device.link) {
-          IosDeviceLink.usb => AgentSign.plug,
-          IosDeviceLink.network => AgentSign.wifi,
-          _ => null,
-        },
-        // A phone on «Wireless debugging» wears a radio rather than Wi-Fi: the
-        // same phone on `adb tcpip` can stand beside it under the same name,
-        // and the two rows read as one phone twice.
-        DeviceOnRow(:final device) => switch (device.state) {
-          AdbDeviceState.device =>
-            device.isEmulator
-                ? AgentSign.emulator
-                : device.link == AdbDeviceLink.usb
-                ? AgentSign.plug
-                : device.wirelessDebugging
-                ? AgentSign.radio
-                : AgentSign.wifi,
-          AdbDeviceState.offline => AgentSign.warning,
-          AdbDeviceState.unauthorized => AgentSign.padlock,
-          _ => null,
-        },
-      };
+  static AgentSign? _sign(PhoneOnRow phone) => switch (phone) {
+    AddressOnRow() => AgentSign.wifiCrossed,
+    // Whichever way it was last attached, by the owner's word of
+    // 2026-09-25: by itself an iPhone comes back only over Wi-Fi — a cable
+    // needs a hand — and this is the sign the remembered Android row wears.
+    RememberedIosOnRow() => AgentSign.wifiCrossed,
+    StoppedEmulatorOnRow() => AgentSign.emulator,
+    // A simulator wears the emulator's sign, booted or not: the column
+    // says what the row is, and the quiet colour that it is not running.
+    SimulatorOnRow() => AgentSign.emulator,
+    // No list has it, so it is reached by nothing: the cable crossed
+    // out, the sign of a phone pulled off it, which is the usual way a
+    // leased phone leaves every list.
+    LeasedOnRow() => AgentSign.plugCrossed,
+    // The same vocabulary for an iPhone: the column answers «how is this
+    // reached», and the answer does not depend on whose phone it is.
+    // `usbmuxd` lists what is attached, and a device that is not attached
+    // is not listed: its row is the remembered one above.
+    //
+    // What Xcode says comes first when it says Flutter would refuse, in
+    // Flutter's order and in the Android row's words: a lock for a phone
+    // that does not trust this Mac, the warning for one that does not
+    // answer as it should. By the owner's word of 2026-09-26 the row
+    // is about debugging; the card says the sentence.
+    IosDeviceOnRow(:final device)
+        when device.xcode?.readiness == XcodeReadiness.unpaired =>
+      AgentSign.padlock,
+    IosDeviceOnRow(:final device)
+        when device.xcode?.readiness == XcodeReadiness.developerMode =>
+      AgentSign.warning,
+    // And one Xcode calls ready while `flutter devices` does not list
+    // it: the same sign, because the build is refused all the same.
+    IosDeviceOnRow(:final device)
+        when device.xcode?.readiness == XcodeReadiness.unlisted =>
+      AgentSign.warning,
+    IosDeviceOnRow(:final device) => switch (device.link) {
+      IosDeviceLink.usb => AgentSign.plug,
+      IosDeviceLink.network => AgentSign.wifi,
+      _ => null,
+    },
+    // A phone on «Wireless debugging» wears a radio rather than Wi-Fi: the
+    // same phone on `adb tcpip` can stand beside it under the same name,
+    // and the two rows read as one phone twice.
+    DeviceOnRow(:final device) => switch (device.state) {
+      AdbDeviceState.device =>
+        device.isEmulator
+            ? AgentSign.emulator
+            : device.link == AdbDeviceLink.usb
+            ? AgentSign.plug
+            : device.wirelessDebugging
+            ? AgentSign.radio
+            : AgentSign.wifi,
+      AdbDeviceState.offline => AgentSign.warning,
+      AdbDeviceState.unauthorized => AgentSign.padlock,
+      _ => null,
+    },
+  };
 
   /// The sign in a colour of the agents' column, by the owner's word of
   /// 2026-10-13: «и давай добавим цвет значкам. у нас же значки везде
@@ -1219,15 +1075,14 @@ class _DevicesBlockState extends State<DevicesBlock> {
 
   /// The buttons of the row [rowKey] as the block has it now — the phone's
   /// newest state, a press under way, a pin just put in — rather than as it
-  /// was when the pointer came onto it. Nothing for a row that is gone from
-  /// the block; for one adb or `usbmuxd` no longer lists, only the release of
-  /// its lease — see [_leaseAction].
+  /// was when the pointer came onto it, wherever the newest answer puts it.
+  /// Nothing for a row that is gone from the block: no button of its card
+  /// presses another phone, and the card closes ([DevicesBlock.onCloseCard]).
   List<Widget> _cardActions(BuildContext context, String rowKey) {
-    for (final row in _phones()) {
-      if (row.phone.key != rowKey) continue;
-      final lease = _leaseAction(context, row.phone, alive: row.alive);
-      if (!row.alive) return lease;
-      return switch (row.phone) {
+    for (final phone in _phones()) {
+      if (phone.key != rowKey) continue;
+      final lease = _leaseAction(context, phone);
+      return switch (phone) {
         DeviceOnRow(:final device) => [
           ..._deviceActions(context, device),
           ...lease,
@@ -1247,13 +1102,13 @@ class _DevicesBlockState extends State<DevicesBlock> {
           lease: lease,
         ),
         StoppedEmulatorOnRow(:final avd) => [
-          ?_startAction(context, avd, row.phone.key),
+          ?_startAction(context, avd, phone.key),
           ?_pinAction(context, avd),
           ...lease,
         ],
         SimulatorOnRow(:final simulator) => [
           if (!simulator.booted)
-            ?_startSimulatorAction(context, simulator.udid, row.phone.key),
+            ?_startSimulatorAction(context, simulator.udid, phone.key),
           ?_pinAction(context, simulator.udid),
           ...lease,
         ],
@@ -1275,17 +1130,10 @@ class _DevicesBlockState extends State<DevicesBlock> {
   /// the phone's identity, the name its lease goes by; it waits under the
   /// row's press like the row's other buttons.
   ///
-  /// A row no list has any more — held under the pointer, its phone gone —
-  /// keeps the release: the helper ends a lease by the phone's key whether or
-  /// not it still sees the phone. Not the take: the helper takes only a phone
-  /// it knows of, and nothing on this row says it still does. Nor on an
-  /// emulator that did not say its AVD: the helper leases an emulator by its
-  /// AVD alone, and answers any other name for it with `no_such_device`.
-  List<Widget> _leaseAction(
-    BuildContext context,
-    PhoneOnRow phone, {
-    required bool alive,
-  }) {
+  /// No take on an emulator that did not say its AVD: the helper leases an
+  /// emulator by its AVD alone, and answers any other name for it with
+  /// `no_such_device`.
+  List<Widget> _leaseAction(BuildContext context, PhoneOnRow phone) {
     final words = AppLocalizations.of(context)!;
     final device = phone.identity;
     final pressKey = _pressKey(phone);
@@ -1305,7 +1153,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
       ];
     }
     final take = widget.onTakeLease;
-    if (take == null || !alive) return const [];
+    if (take == null) return const [];
     if (phone case DeviceOnRow(:final device)
         when device.isEmulator && device.avdName == null) {
       return const [];

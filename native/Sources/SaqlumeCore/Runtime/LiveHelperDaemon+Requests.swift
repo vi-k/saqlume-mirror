@@ -145,6 +145,7 @@ extension LiveHelperDaemon {
             guard sessions?.acceptHookEvent(event) == true else {
                 throw LiveHelperDaemonError.stageUnavailable
             }
+            await takeModel(of: event)
             // Every end of the main agent's turn, a cut one too: the prompt
             // after Esc is a new turn's (the codex review of task 130,
             // 2026-12-06). A subagent's end is the subagent's.
@@ -610,6 +611,10 @@ extension LiveHelperDaemon {
             return try await setQuestion(target, question: number, end: end, context: context)
         case let .setOffer(target, offer, added, quote):
             return try await setOffer(target, offer: offer, added: added, quote: quote, context: context)
+        case let .proposeEdit(task, proposal, unfit):
+            return try await proposeEdit(task: task, proposal: proposal, unfit: unfit, context: context)
+        case let .setEdit(task, edit, decision, quote):
+            return try await setEdit(task: task, edit: edit, decision: decision, quote: quote, context: context)
         case let .putFile(target, name, source, project):
             return try await putFile(target, name: name, source: source, project: project, context: context)
         case let .trackerChange(project, change, delivered, typing, typingProcess):
@@ -881,6 +886,17 @@ extension LiveHelperDaemon {
     /// on a change; a report that says the session has none now takes the
     /// number off. A report with no windows — a key login's, or a session's
     /// before its first answer — leaves the limits alone.
+    /// The model a session's hook named (task 329), kept by conversation
+    /// whether or not the tracker takes the event for a row; a change is
+    /// put on the rows at once, not a cycle later.
+    func takeModel(of event: HookEvent) async {
+        guard let model = event.model,
+              sessionModelBook.apply(model, vendor: event.vendor, sessionID: event.sessionID, at: event.timestamp),
+              let current = shared.snapshot(),
+              current.agents.map(withHeardContext) != current.agents else { return }
+        await republishAgents(withHeardContext)
+    }
+
     func takeRateLimits(_ report: RateLimitReport) async throws {
         guard let persistence = store?.persistence else { throw LiveHelperDaemonError.stageUnavailable }
         let contextChanged = report.context != nil || report.contextCleared

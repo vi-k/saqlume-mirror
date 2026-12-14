@@ -14,9 +14,11 @@ import '../markdown/md_grid_view.dart';
 import '../markdown/md_text.dart' show consoleWrap, mdColumns;
 import '../panel/blocks/agents_block.dart' show markCalling;
 import '../tracker/tracker_answer.dart';
+import '../tracker/tracker_edits.dart';
 import '../tracker/tracker_feed.dart' show TrackerActionWord;
 import '../tracker/tracker_grid.dart';
-import '../tracker/tracker_model.dart' show TrackerChange, TrackerOfferDecision;
+import '../tracker/tracker_model.dart'
+    show TrackerChange, TrackerEditDecision, TrackerOfferDecision;
 import '../tracker/tracker_offers.dart';
 import '../tracker/tracker_questions.dart' show trackerQuestionPresses;
 import '../tracker/tracker_session_offers.dart';
@@ -56,6 +58,10 @@ abstract interface class SessionOffers implements Listenable {
 
   /// Sends [change], the acceptance [offer] is, the same.
   Future<String?> accept(SessionOffer offer, TrackerChange change);
+
+  /// Sends the owner's [decision] on the edit of a periodic task [offer]
+  /// is (task 334), the same.
+  Future<String?> decideEdit(SessionOffer offer, TrackerEditDecision decision);
 
   /// The owner's own answer typed to the question [offer] is, not sent.
   TrackerAnswerTyped typed(SessionOffer offer);
@@ -137,6 +143,10 @@ String offerTitle(AppLocalizations words, SessionOffer offer) =>
           words.conversationAcceptStage(actions.nameOf(actions.stage!)),
         _ => words.conversationAcceptTask,
       },
+      SessionOfferKind.edit =>
+        offer.edit?.reason ??
+            offer.reason ??
+            words.trackerEditHeading(offer.offer, '?'),
     };
 
 /// Where [offer] comes from: `#209 The task · finding from saqlume#207`,
@@ -155,6 +165,10 @@ String offerFrom(AppLocalizations words, SessionOffer offer) {
     SessionOfferKind.acceptance => switch (offer.by) {
       final by? => words.conversationAcceptanceFrom(title, by),
       null => words.conversationAcceptanceOf(title),
+    },
+    SessionOfferKind.edit => switch (offer.edit) {
+      final edit? => words.conversationEditFrom(title, edit.by),
+      null => words.conversationEditOf(title),
     },
   };
   return '#${offer.item} $from'
@@ -175,11 +189,24 @@ String? offerAside(AppLocalizations words, SessionOffer offer) =>
         final actions? => trackerStageByWordLine(words, actions),
         null => null,
       },
+      // A stale one can only be rejected; one of the command is accepted
+      // in the task's tab (review of the design, finding 9).
+      SessionOfferKind.edit => switch (offer.edit) {
+        _ when offer.editStale => words.trackerEditStale,
+        final edit? when edit.touchesCommand => words.conversationEditInTab,
+        _ => null,
+      },
     };
 
-/// The words [offer]'s session wrote under its title.
-String? offerText(SessionOffer offer) =>
-    offer.question?.text ?? offer.note?.text;
+/// The words [offer]'s session wrote under its title; an edit's, what it
+/// changes ([trackerEditSummary]).
+String? offerText(AppLocalizations words, SessionOffer offer) =>
+    offer.question?.text ??
+    offer.note?.text ??
+    switch (offer.edit) {
+      final edit? => trackerEditSummary(words, edit),
+      null => null,
+    };
 
 /// The lines the presses of [offer] take, [columns] cells wide.
 int offerPressLines(AppLocalizations words, SessionOffer offer, int columns) =>
@@ -198,7 +225,23 @@ int offerPressLines(AppLocalizations words, SessionOffer offer, int columns) =>
         offer.actions ?? TrackerStageActions.none,
         columns,
       ).lines,
+      SessionOfferKind.edit => _editPresses(words, offer, columns).lines,
     };
+
+/// The presses of the edit [offer] is, [columns] cells wide: «Open the
+/// task» in place of «Accept» for one of the command or the script.
+({
+  List<({TrackerEditPress press, String label, int column, int line})> presses,
+  int lines,
+})
+_editPresses(AppLocalizations words, SessionOffer offer, int columns) =>
+    trackerEditPresses(
+      words,
+      offer.edit,
+      stale: offer.editStale,
+      columns: columns,
+      opensInstead: offer.edit?.touchesCommand ?? true,
+    );
 
 /// What the judge found of the offer [note] says, in the lines it takes in
 /// [columns] cells, code's marks left out; none with no verdict (task 266).
@@ -207,7 +250,9 @@ List<String> offerVerdictLines(
   AppLocalizations words,
   SessionOffer offer,
   int columns,
-) => switch (offer.note?.verdict ?? offer.question?.verdict) {
+) => switch (offer.note?.verdict ??
+    offer.question?.verdict ??
+    offer.edit?.verdict) {
   final verdict? => consoleWrap(
     '${words.trackerOfferJudge} ${verdict.replaceAll('`', '')}',
     columns,
@@ -255,7 +300,7 @@ int offersHeight({
           null => 0,
         } +
         offerVerdictLines(words, offer, wide).length +
-        offerTextLines(offerText(offer), textColumns) +
+        offerTextLines(offerText(words, offer), textColumns) +
         presses +
         switch (refused[offer.key]) {
           final refusal? => consoleWrap(refusal, wide).length,
@@ -777,6 +822,18 @@ class _ConversationOffersState extends State<ConversationOffers> {
     return _send(offer, () => offers.decide(offer, decision));
   }
 
+  /// [press] under the edit [offer] is: its decision sent, or the task's
+  /// tab opened (task 334).
+  void _edit(SessionOffer offer, TrackerEditPress press) {
+    final decision = press.decision;
+    if (decision == null) {
+      widget.offers.open(offer.project, offer.item);
+      return;
+    }
+    final offers = widget.offers;
+    unawaited(_send(offer, () => offers.decideEdit(offer, decision)));
+  }
+
   Future<void> _answer(SessionOffer offer, int? option, String said) async {
     final offers = widget.offers;
     await _send(offer, () => offers.answer(offer, option, said));
@@ -832,6 +889,14 @@ class _ConversationOffersState extends State<ConversationOffers> {
         1 << 20,
       ).presses)
         if (press.enabled) () => _accept(offer, press.kind),
+    ],
+    SessionOfferKind.edit => [
+      for (final press in _editPresses(
+        AppLocalizations.of(context)!,
+        offer,
+        1 << 20,
+      ).presses)
+        () => _edit(offer, press.press),
     ],
   };
 
@@ -1118,7 +1183,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     // The text keeps a line of its own, which scrolls: else a verdict in a
     // low room took the last line of it, and the owner chose with no word
     // of what the choice is about (codex review of task 266, round 3).
-    final text = offerText(offer) ?? '';
+    final text = offerText(words, offer) ?? '';
     final textShown = text.isEmpty ? 0 : 1;
     final verdictShown = verdict.isEmpty
         ? 0
@@ -1373,6 +1438,26 @@ class _ConversationOffersState extends State<ConversationOffers> {
                   onPressed: press.enabled && !deciding
                       ? () => _accept(offer, press.kind)
                       : null,
+                ),
+              ),
+            ),
+        ];
+      case SessionOfferKind.edit:
+        final laid = _editPresses(words, offer, wide);
+        return [
+          for (final (index, press) in laid.presses.indexed)
+            at(
+              press.column,
+              press.line,
+              trackerOfferTipped(
+                trackerEditPressTip(words, press.press, offer.edit),
+                TrackerActionWord(
+                  key: ValueKey('conversation-edit-${press.press.name}'),
+                  word: press.label,
+                  judged: offer.edit?.verdict != null,
+                  lit: lit == index,
+                  enabled: !deciding,
+                  onPressed: deciding ? null : () => _edit(offer, press.press),
                 ),
               ),
             ),

@@ -1311,6 +1311,16 @@ class _CentrePagesState extends State<CentrePages> {
                                       AppLocalizations.of(context)!,
                                       _openItem,
                                       session: key,
+                                      // Its edits of periodic tasks, held
+                                      // or not (task 334).
+                                      folder: folder,
+                                      proposed: (holder) =>
+                                          trackerHolderTabs(
+                                            holder,
+                                            controller.agentRows,
+                                            widget.conductor.shellTerminals,
+                                          )?.key ==
+                                          key,
                                     ),
                                   _ => null,
                                 },
@@ -2414,6 +2424,7 @@ final class _SessionHeld implements HeldTasks {
         (
           kind: held.kind,
           type: held.type,
+          periodic: held.periodic,
           number: held.number,
           title: held.title,
           label: held.label,
@@ -2544,10 +2555,20 @@ final class _SessionOffers implements SessionOffers {
     this.words,
     this.onOpenItem, {
     required this.session,
+    this.folder,
+    this.proposed,
   });
 
   final TrackerBook book;
   final TrackerOfferNotes notes;
+
+  /// The session's folder, whose tracker's periodic tasks it may have
+  /// proposed edits of (task 334); none for a row with no folder.
+  final String? folder;
+
+  /// Whether the session a periodic task's edit names (`claude <id>`) is
+  /// this row's.
+  final bool Function(String holder)? proposed;
 
   /// The row's key.
   @override
@@ -2568,6 +2589,11 @@ final class _SessionOffers implements SessionOffers {
         final holder? => book.sessions?.name(holder),
         null => null,
       },
+      editsIn: switch (folder) {
+        final folder? => book.list(folder),
+        null => null,
+      },
+      proposed: proposed,
     );
     notes.want(offers, listOf: book.list);
     return offers;
@@ -2588,6 +2614,32 @@ final class _SessionOffers implements SessionOffers {
           number: offer.item,
           offer: offer.offer,
           decision: decision,
+        ),
+        words: words,
+      );
+    } on Object catch (error) {
+      return trackerRefusalSaid(words, error);
+    }
+    return null;
+  }
+
+  /// The edit's print as its note says it: one the task changed since is
+  /// refused, as a press under its card is (task 334).
+  @override
+  Future<String?> decideEdit(
+    SessionOffer offer,
+    TrackerEditDecision decision,
+  ) async {
+    final edit = offer.edit;
+    if (edit == null) return null;
+    try {
+      await book.change(
+        offer.project,
+        TrackerDecideEdit(
+          number: offer.item,
+          edit: offer.offer,
+          decision: decision,
+          base: edit.base,
         ),
         words: words,
       );
@@ -2657,11 +2709,12 @@ final class _SessionOffers implements SessionOffers {
       identical(other.notes, notes) &&
       listEquals(other.paths, paths) &&
       other.words == words &&
-      other.session == session;
+      other.session == session &&
+      other.folder == folder;
 
   @override
   int get hashCode =>
-      Object.hash(book, notes, Object.hashAll(paths), words, session);
+      Object.hash(book, notes, Object.hashAll(paths), words, session, folder);
 }
 
 /// The tasks of the tracker of a session's folder [cwd], for its

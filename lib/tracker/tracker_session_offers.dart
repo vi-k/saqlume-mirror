@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'tracker_edits.dart';
 import 'tracker_model.dart';
 import 'tracker_offers.dart';
 import 'tracker_questions.dart';
@@ -24,6 +25,10 @@ enum SessionOfferKind {
 
   /// The stage the item was handed over at, to be accepted.
   acceptance,
+
+  /// A session's edit of a periodic task, to be accepted or rejected (task
+  /// 334): the session that proposed it lists it, holding the task or not.
+  edit,
 }
 
 /// An offer by where it lies: the project of the item's tab, the item's
@@ -52,6 +57,9 @@ final class SessionOffer {
     this.optional = false,
     this.actions,
     this.by,
+    this.edit,
+    this.editStale = false,
+    this.reason,
   });
 
   final SessionOfferKind kind;
@@ -66,6 +74,18 @@ final class SessionOffer {
   final bool optional;
   final TrackerStageActions? actions;
   final String? by;
+
+  /// An edit's note as its feed says it (task 334); none while the feed is
+  /// not read.
+  final TrackerPeriodicEdit? edit;
+
+  /// An edit's reason as the list's row carries it
+  /// ([TrackerItem.editOpen]): its title while the feed is not read.
+  final String? reason;
+
+  /// Whether the edit was written over a task changed since, as the helper
+  /// said when its feed was read: it can only be rejected.
+  final bool editStale;
 
   SessionOfferKey get key => (project: project, item: item, offer: offer);
 
@@ -82,7 +102,10 @@ final class SessionOffer {
       other.by == by &&
       other.actions?.stage == actions?.stage &&
       identical(other.question, question) &&
-      identical(other.note, note);
+      identical(other.note, note) &&
+      identical(other.edit, edit) &&
+      other.editStale == editStale &&
+      other.reason == reason;
 
   @override
   int get hashCode =>
@@ -103,12 +126,19 @@ final class SessionOffer {
 /// the last one lives, [nameOf] names the one that holds the item. Their
 /// notes are [notes]' (`TrackerOfferNotes.of`). A list [listOf] has
 /// not read yet names none.
+///
+/// Last, the edits of periodic tasks of [editsIn] — the list of the
+/// session's folder — that wait for the owner and were proposed by the
+/// session [proposed] says is this one (task 334): it may hold no task,
+/// and the list's row names the edit's session, with no feed read.
 List<SessionOffer> trackerSessionOffers({
   required TrackerList? Function(String project) listOf,
   required List<String> held,
   TrackerOfferNotes? notes,
   bool Function(TrackerItem item)? heardLive,
   String? Function(TrackerItem item)? nameOf,
+  TrackerList? editsIn,
+  bool Function(String session)? proposed,
 }) {
   final seen = <(String, int)>{};
   final offers = <SessionOffer>[];
@@ -185,6 +215,28 @@ List<SessionOffer> trackerSessionOffers({
       }
     }
   }
+  if ((editsIn, proposed) case (final list?, final proposed?)) {
+    for (final item in list.items) {
+      final open = item.editOpen;
+      final session = open?.session;
+      if (open == null || session == null || !proposed(session)) continue;
+      if (item.offerState(open.number) != TrackerOfferState.edit) continue;
+      final read = notes?.editOf(list.project, item.number, open.number);
+      offers.add(
+        SessionOffer(
+          project: list.project,
+          item: item.number,
+          itemTitle: item.title,
+          offer: open.number,
+          kind: SessionOfferKind.edit,
+          stamp: item.stamp,
+          reason: open.reason,
+          edit: read?.edit,
+          editStale: read?.stale ?? false,
+        ),
+      );
+    }
+  }
   return offers;
 }
 
@@ -221,6 +273,7 @@ final class TrackerOfferNotes extends ChangeNotifier {
           String stamp,
           Map<int, TrackerOffer> notes,
           Map<int, TrackerQuestion> questions,
+          Map<int, ({TrackerPeriodicEdit edit, bool stale})> edits,
         })
       >{};
   final _reading = <(String, int)>{};
@@ -234,6 +287,14 @@ final class TrackerOfferNotes extends ChangeNotifier {
   /// Question [question] of item [item] of [project], the same.
   TrackerQuestion? questionOf(String project, int item, int question) =>
       _kept[(project, item)]?.questions[question];
+
+  /// Edit [edit] of periodic task [item] of [project], and whether it was
+  /// stale when read (task 334), the same.
+  ({TrackerPeriodicEdit edit, bool stale})? editOf(
+    String project,
+    int item,
+    int edit,
+  ) => _kept[(project, item)]?.edits[edit];
 
   /// Reads the feeds of the items of [offers] whose stamps are not the ones
   /// read, after the current task: asked from a build. Forgets those of the
@@ -270,6 +331,7 @@ final class TrackerOfferNotes extends ChangeNotifier {
   Future<void> _readOne((String, int) item, String stamp) async {
     Map<int, TrackerOffer>? notes;
     Map<int, TrackerQuestion>? questions;
+    Map<int, ({TrackerPeriodicEdit edit, bool stale})>? edits;
     try {
       final task = await _read(item.$1, item.$2);
       notes = {
@@ -277,6 +339,15 @@ final class TrackerOfferNotes extends ChangeNotifier {
           offer.offer.number: offer.offer,
       };
       questions = trackerQuestionsOf(task);
+      edits = {
+        for (final entry in task.entries)
+          if (entry.author == 'note')
+            if (trackerPeriodicEditOf(entry.text) case final edit?)
+              edit.number: (
+                edit: edit,
+                stale: task.editFacts(edit.number)?.stale ?? false,
+              ),
+      };
     } on Object {
       // What was read before, or the numbers alone, till the next stamp.
     }
@@ -287,6 +358,7 @@ final class TrackerOfferNotes extends ChangeNotifier {
       stamp: stamp,
       notes: notes ?? was?.notes ?? const {},
       questions: questions ?? was?.questions ?? const {},
+      edits: edits ?? was?.edits ?? const {},
     );
     if (notes != null) notifyListeners();
   }

@@ -220,17 +220,39 @@ enum TrackerOfferState {
   answered,
   withdrawn,
 
-  /// A question nobody answered and nobody asks any more.
-  lapsed;
+  /// A question nobody answered and nobody asks any more; an edit of a
+  /// periodic task closed while it waited (task 334).
+  lapsed,
 
-  /// Whether it is of a session's question (task 267), not of a finding.
+  /// A session's edit of a periodic task waiting for the owner (task 334).
+  edit,
+
+  /// An edit the owner accepted: the task is as it proposes.
+  accepted,
+
+  /// An edit the owner rejected, or whose entry they deleted.
+  rejected,
+
+  /// An edit its session's later one took the place of.
+  replaced;
+
+  /// Whether it is of a session's question (task 267), not of a finding
+  /// or an edit.
   bool get isQuestion => switch (this) {
     open || task || fix || drop => false,
     ask || may || answered || withdrawn || lapsed => true,
+    edit || accepted || rejected || replaced => false,
+  };
+
+  /// Whether it is of a session's edit of a periodic task (task 334); a
+  /// [lapsed] one is either's.
+  bool get isEdit => switch (this) {
+    edit || accepted || rejected || replaced || lapsed => true,
+    _ => false,
   };
 
   /// Whether it still waits for the owner.
-  bool get waits => this == open || this == ask || this == may;
+  bool get waits => this == open || this == ask || this == may || this == edit;
 
   /// The state the helper named; one this build does not know reads as
   /// [open], as the helper's file reads it: an offer is not lost.
@@ -240,6 +262,57 @@ enum TrackerOfferState {
     }
     return open;
   }
+}
+
+/// A session's edit of a periodic task (task 334): what the owner decides.
+enum TrackerEditDecision {
+  accept,
+  reject;
+
+  /// None for a word this build does not know.
+  static TrackerEditDecision? fromWire(Object? name) =>
+      values.where((decision) => decision.name == name).firstOrNull;
+}
+
+/// What the helper says of an edit beyond its note (`edits` of the task's
+/// answer): whether the task changed since, the script it proposes and the
+/// print Allow sends back.
+final class TrackerEditFacts {
+  const TrackerEditFacts({
+    required this.number,
+    required this.state,
+    this.stale = false,
+    this.script,
+    this.scriptPrint,
+  });
+
+  /// None for an entry this build cannot read.
+  static TrackerEditFacts? tryFromJson(Object? json) {
+    if (json case {'number': final num number, 'state': final String state}) {
+      return TrackerEditFacts(
+        number: number.toInt(),
+        state: TrackerOfferState.fromWire(state),
+        stale: json['stale'] == true,
+        script: json['script'] as String?,
+        scriptPrint: json['script_print'] as String?,
+      );
+    }
+    return null;
+  }
+
+  final int number;
+  final TrackerOfferState state;
+
+  /// The task changed after it was written: it can only be rejected.
+  final bool stale;
+
+  /// The script it proposes, as its file holds it.
+  final String? script;
+
+  /// For one of the runner, the command or the script waiting: the print
+  /// of the script in the folder once it is accepted, which Allow sends
+  /// back. The window counts no print itself.
+  final String? scriptPrint;
 }
 
 /// One offer of an item, by its number among the item's offers, counted
@@ -529,6 +602,9 @@ final class TrackerItem {
   /// A periodic task's header; none for any other item, or one this build
   /// cannot read.
   final TrackerPeriodic? periodic;
+
+  /// A periodic task's edit waiting for the owner (task 334).
+  PeriodicEditOpen? get editOpen => periodic?.editOpen;
 
   /// The periodic task whose run added this task.
   final int? periodicOrigin;
@@ -1522,6 +1598,8 @@ final class TrackerTask {
     this.commandChanged = false,
     this.script,
     this.scriptPrint,
+    this.base,
+    this.edits = const [],
   });
 
   factory TrackerTask.fromJson(Map<String, Object?> json) {
@@ -1586,8 +1664,28 @@ final class TrackerTask {
       commandChanged: json['command_changed'] == true,
       script: json['script'] as String?,
       scriptPrint: json['script_print'] as String?,
+      base: json['base'] as String?,
+      edits: List.unmodifiable([
+        for (final edit in switch (json['edits']) {
+          final List<Object?> edits => edits,
+          _ => const <Object?>[],
+        })
+          ?TrackerEditFacts.tryFromJson(edit),
+      ]),
     );
   }
+
+  /// A periodic task's print as the helper counts it (task 334): an edit
+  /// written over another is stale. None for any other item.
+  final String? base;
+
+  /// What the helper says of a periodic task's edits beyond their notes
+  /// (task 334); none for any other item.
+  final List<TrackerEditFacts> edits;
+
+  /// What the helper says of edit [number]; none for one it does not name.
+  TrackerEditFacts? editFacts(int number) =>
+      edits.where((edit) => edit.number == number).firstOrNull;
 
   /// A periodic task's script, `run.sh` in its folder, for the owner to read
   /// before Allow (question 20 of task 84); none when it has none.
@@ -1622,6 +1720,7 @@ final class TrackerTask {
           .firstOrNull,
       session: item.session,
       commandChanged: commandChanged,
+      editsOpen: periodic.editOpen == null ? 0 : 1,
     );
   }
 
@@ -2104,6 +2203,37 @@ final class TrackerDecideOffer extends TrackerChange {
     'offer': offer,
     'decision': decision.name,
     if (!delivered) 'delivered': false,
+  };
+}
+
+/// The owner's decision on edit [edit] of periodic task [number] (task
+/// 334): [base], the print of the task the card showed, which the helper
+/// checks the edit against; [scriptPrint], for an edit of the runner, the
+/// command or the script, the print the owner's Allow read, as the helper
+/// sent it.
+final class TrackerDecideEdit extends TrackerChange {
+  const TrackerDecideEdit({
+    required this.number,
+    required this.edit,
+    required this.decision,
+    required this.base,
+    this.scriptPrint,
+  });
+
+  final int number;
+  final int edit;
+  final TrackerEditDecision decision;
+  final String base;
+  final String? scriptPrint;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'decide_edit',
+    'number': number,
+    'edit': edit,
+    'decision': decision.name,
+    'base': base,
+    'script_print': ?scriptPrint,
   };
 }
 

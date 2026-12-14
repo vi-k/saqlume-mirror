@@ -17,6 +17,7 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/panel/blocks/agents_block.dart' show markCalling;
 import 'package:saqlume/tracker/tracker_answer.dart';
+import 'package:saqlume/tracker/tracker_edits.dart';
 import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
 import 'package:saqlume/tracker/tracker_grid.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
@@ -90,6 +91,15 @@ final class _Offers extends ChangeNotifier implements SessionOffers {
   @override
   Future<String?> accept(SessionOffer offer, TrackerChange change) {
     accepted.add((offer.key, change));
+    return going?.future ?? Future.value();
+  }
+
+  /// The edits decided, by offer (task 334).
+  final editsDecided = <(SessionOfferKey, TrackerEditDecision)>[];
+
+  @override
+  Future<String?> decideEdit(SessionOffer offer, TrackerEditDecision decision) {
+    editsDecided.add((offer.key, decision));
     return going?.future ?? Future.value();
   }
 
@@ -1930,6 +1940,69 @@ void main() {
       expect(tip(), 'Судья советует этот вариант');
       await show(tester, _three, start: const OffersPlace(open: true));
       expect(tip(), isNot(startsWith('Судья')));
+    });
+  });
+
+  // Task 334: an edit a session proposed, under its prompt.
+  group('an edit of a periodic task', () {
+    SessionOffer edit({String? command, bool stale = false}) => SessionOffer(
+      project: _project,
+      item: 40,
+      itemTitle: 'Task 40',
+      offer: 1,
+      kind: SessionOfferKind.edit,
+      reason: 'Later',
+      editStale: stale,
+      edit: TrackerPeriodicEdit(
+        number: 1,
+        by: 'saqlume#319',
+        reason: 'Later',
+        base: 'b1',
+        recommend: TrackerEditDecision.accept,
+        settings: {
+          'rule': (was: 'every 30m', now: 'daily 09:00'),
+          if (command != null) 'command': (was: 'a.sh', now: command),
+        },
+      ),
+    );
+
+    testWidgets('Accept and Reject send their decision', (tester) async {
+      await show(tester, [edit()], start: const OffersPlace(open: true));
+      expect(
+        tester.widget<TrackerActionWord>(_key('conversation-edit-accept')).word,
+        startsWith('$recommendedSign '),
+      );
+      await tester.tap(_key('conversation-edit-accept'));
+      await tester.pump();
+      await tester.tap(_key('conversation-edit-reject'));
+      await tester.pump();
+      expect(offers.editsDecided.first, (
+        edit().key,
+        TrackerEditDecision.accept,
+      ));
+      expect(_key('conversation-edit-open'), findsNothing);
+    });
+
+    testWidgets('one of the command opens the task in place of Accept', (
+      tester,
+    ) async {
+      await show(tester, [
+        edit(command: 'b.sh'),
+      ], start: const OffersPlace(open: true));
+      expect(_key('conversation-edit-accept'), findsNothing);
+      await tester.tap(_key('conversation-edit-open'));
+      await tester.pump();
+      expect(offers.opened, [(_project, 40)]);
+      expect(offers.editsDecided, isEmpty);
+    });
+
+    testWidgets('a stale one has Reject alone', (tester) async {
+      await show(tester, [
+        edit(stale: true),
+      ], start: const OffersPlace(open: true));
+      expect(_key('conversation-edit-accept'), findsNothing);
+      expect(_key('conversation-edit-open'), findsNothing);
+      expect(_key('conversation-edit-reject'), findsOneWidget);
     });
   });
 }

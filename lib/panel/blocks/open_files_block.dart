@@ -8,6 +8,7 @@ import '../../l10n/app_localizations.dart';
 import '../../todo/todo_book.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_model.dart';
+import '../../tracker/tracker_row_parts.dart' show trackerPeriodicColour;
 import '../../tracker/tracker_task_view.dart';
 import '../../window/window_controller.dart';
 import '../compact_block.dart';
@@ -98,6 +99,10 @@ class _OpenFilesBlockState extends State<OpenFilesBlock> {
     // A tab of the tracker's own — a task's, the archive's, a new item's —
     // is no file.
     final task = isTrackerTab(path);
+    // A periodic task's tab wears its alarm clock, open or closed (task
+    // 324); another task's, the list.
+    final periodic =
+        task && (trackerTabAnyItem(widget.tracker, path)?.isPeriodic ?? false);
     return CompactRow(
       key: ValueKey('open-file:$path'),
       label: task
@@ -112,11 +117,18 @@ class _OpenFilesBlockState extends State<OpenFilesBlock> {
       // column of the first mark, which stood empty before it: the owner's
       // word of 2026-11-30, «а что за отступ слева от файлов? он зачем?».
       markColumn: false,
-      secondMark: Icon(
-        task ? Icons.checklist : fileKindSign(path),
-        size: 13,
-        color: colour,
-      ),
+      secondMark: periodic
+          ? AgentMark(
+              AgentSign.alarm,
+              key: ValueKey('open-file-periodic:$path'),
+              size: 13,
+              color: trackerPeriodicColour(Theme.of(context).brightness),
+            )
+          : Icon(
+              task ? Icons.checklist : fileKindSign(path),
+              size: 13,
+              color: colour,
+            ),
       here: path == open.shown,
       slanted: open.fleeting.contains(path),
       // Let go over a console, the path goes into its line; a task's tab is

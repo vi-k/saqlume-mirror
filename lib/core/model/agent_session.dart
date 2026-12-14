@@ -52,7 +52,8 @@ enum SessionAttention { unseen, seen }
 
 /// Where the model on a session's card came from.
 ///
-/// `reported` is the run's own word, named on its command line. `configured` is
+/// `reported` is the run's own word: named in its last hook that named one
+/// (task 329), or on its command line. `configured` is
 /// the vendor's setting, which is the weaker of the two: a model chosen inside a
 /// session changes what that session asks and leaves the file alone. The card
 /// says which it is holding rather than passing both off as one fact.
