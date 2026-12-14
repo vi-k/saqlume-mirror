@@ -61,8 +61,9 @@ final class TrackerStageBack {
 /// The verdict of a finding of a round of review.
 enum TrackerFindingVerdict { defect, notDefect, unconfirmed }
 
-/// The severity a judge gave a defect (task 322).
-enum TrackerFindingSeverity { p1, p2, minor }
+/// The severity a judge gave a defect (task 322), on the owner's
+/// «бери critical/important/minor» (2026-12-14).
+enum TrackerFindingSeverity { critical, important, minor }
 
 /// One finding of a round as the helper read it.
 final class TrackerRoundFinding {
@@ -91,8 +92,9 @@ final class TrackerRoundFinding {
       fate: json['fate'] as String? ?? '',
       rule: json['rule'] as String?,
       severity: switch (json['severity']) {
-        'p1' => TrackerFindingSeverity.p1,
-        'p2' => TrackerFindingSeverity.p2,
+        // p1 and p2 from a helper of the scale before.
+        'critical' || 'p1' => TrackerFindingSeverity.critical,
+        'important' || 'p2' => TrackerFindingSeverity.important,
         'minor' => TrackerFindingSeverity.minor,
         _ => null,
       },
@@ -288,8 +290,8 @@ final class TrackerEpicTaskRow {
     this.archived = false,
     this.rounds = 0,
     this.returns = 0,
-    this.p1 = 0,
-    this.p2 = 0,
+    this.critical = 0,
+    this.important = 0,
     this.minor = 0,
     this.unrated = 0,
     this.notDefect = 0,
@@ -311,8 +313,9 @@ final class TrackerEpicTaskRow {
       archived: json['archived'] == true,
       rounds: count('rounds'),
       returns: count('returns'),
-      p1: count('p1'),
-      p2: count('p2'),
+      // p1 and p2 from a helper of the scale before.
+      critical: count('critical') + count('p1'),
+      important: count('important') + count('p2'),
       minor: count('minor'),
       unrated: count('unrated'),
       notDefect: count('not_defect'),
@@ -334,8 +337,8 @@ final class TrackerEpicTaskRow {
   final bool archived;
   final int rounds;
   final int returns;
-  final int p1;
-  final int p2;
+  final int critical;
+  final int important;
   final int minor;
 
   /// Defects written before task 322, without a severity.

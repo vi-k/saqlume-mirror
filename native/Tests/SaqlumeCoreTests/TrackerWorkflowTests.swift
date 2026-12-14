@@ -835,27 +835,27 @@ final class TrackerWorkflowTests: XCTestCase {
     // findings grew finer with important ones on every round); a copy hears
     // of it by the version after task 251's judge of tasks.
     func testALargeFixOnTheLastRoundGoesToTheOwner() throws {
-        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 24)
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 29)
         let words: [AppLanguage.Resolved: [String]] = [
             .en: [
-                "and a defect its severity: P1 (grave), P2 (important) or Minor.",
+                "and a defect its severity: critical, important or minor, its own, not the reviewer's marks.",
                 "A finding of the last round the limit allows, when its fix does not change the design, you fix and cover with such a test, with no new round;",
                 "A large fix on the last round the limit allows goes to the owner before it too.",
                 "(a record's format, a data schema, the order of parsing)",
                 "brings findings of its own, and no round is left to find them. Do not make such a fix without the owner's word: ask them with ask_owner, with the table of rounds and the options:",
                 "a round past the limit after the fix, a change of approach, or the fix with no review.",
-                "a row a round, with columns P1, P2, Minor, below the bar, and how many of the round's findings the fixes of earlier rounds brought in; the severity is the judge's.",
+                "a row a round, with columns critical, important, minor, below the bar, and how many of the round's findings the fixes of earlier rounds brought in; the severity is the judge's.",
                 "are a sign of the approach, not of loose ends: say so beside the table and offer the owner a change of approach as an option of yours.",
                 "Write that the findings grow finer only if their severity falls.",
             ],
             .ru: [
-                "а дефекту — тяжесть: P1 (тяжёлый), P2 (важный) или Minor.",
+                "а дефекту — тяжесть: critical (критичный), important (важный) или minor (мелкий), свою, а не метки ревьюера.",
                 "Находку последнего разрешённого круга, если её правка не меняет устройство, исправь и закрой таким тестом, без нового круга;",
                 "Крупная правка на последнем разрешённом круге — тоже до правки к владельцу.",
                 "(формат записи, схему данных, порядок разбора)",
                 "вносит свои находки, а круга, который их найдёт, уже не будет. Такую правку не делай без слова владельца: спроси его через ask_owner с таблицей кругов и вариантами:",
                 "круг сверх предела после правки, смена подхода или правка без ревью.",
-                "строка на круг, колонки P1, P2, Minor, ниже планки и сколько находок круга внесли правки прошлых кругов; тяжесть — от судьи.",
+                "строка на круг, колонки критичные, важные, мелкие, ниже планки и сколько находок круга внесли правки прошлых кругов; тяжесть — от судьи.",
                 "признак подхода, а не недочистки: скажи это рядом с таблицей и предложи владельцу смену подхода своим вариантом.",
                 "«Находки становятся тоньше» пиши, только если тяжесть падает.",
             ],

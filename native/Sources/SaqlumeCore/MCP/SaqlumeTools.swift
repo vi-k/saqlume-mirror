@@ -924,10 +924,10 @@ enum SaqlumeTools {
                         ]),
                         "severity": .object([
                             "type": .string("string"),
-                            "enum": .array([.string("p1"), .string("p2"), .string("minor")]),
+                            "enum": .array([.string("critical"), .string("important"), .string("minor")]),
                             "description": .string(
-                                "With defect, and only with it, as the judge rated it: p1 critical, p2 "
-                                    + "important, minor the rest."),
+                                "With defect, and only with it, as the judge rated it: critical, important, "
+                                    + "minor the rest; the reviewer's own marks ([P1], High) are not it."),
                         ]),
                         "from_fix": .object([
                             "type": .string("boolean"),

@@ -3590,7 +3590,7 @@ actor TrackerDesk {
                     throw bad(field + ".severity", "goes with defect only")
                 }
             } else if finding.severity == nil, review.fieldsKnown, !review.corrected {
-                throw bad(field + ".severity", "is missing: p1, p2 or minor, as the judge rated it")
+                throw bad(field + ".severity", "is missing: critical, important or minor, as the judge rated it")
             }
             return finding
         }

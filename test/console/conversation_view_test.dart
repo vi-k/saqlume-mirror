@@ -5921,7 +5921,12 @@ void main() {
     String? under(WidgetTester tester, MdFrame frame) {
       final all = frames(tester);
       final at = all.indexOf(frame);
-      final page = text(tester);
+      // As drawn: the digit of now over the page's `3`.
+      final swaps = tester.widget<MdGridView>(find.byType(MdGridView)).swaps;
+      final page = String.fromCharCodes([
+        for (final (i, unit) in text(tester).codeUnits.indexed)
+          swaps[i]?.codeUnitAt(0) ?? unit,
+      ]);
       final end = at + 1 < all.length ? all[at + 1].start : page.length;
       final said = page.substring(frame.start, end).trimRight();
       return RegExp(r'  \n(.+) · Esc — вернуть$').firstMatch(said)?.group(1);
@@ -5936,6 +5941,49 @@ void main() {
         back: () {},
       ),
     );
+
+    // «во время смены счётчика лента дёргается» (the owner, task 330's
+    // trial): the page laid out anew each second counted a long page's
+    // lines from its end again, its scroll a third as long for a frame.
+    testWidgets('a long page counts down without being laid out anew: '
+        'its scroll stays as long', (tester) async {
+      final long = [
+        for (var i = 0; i < 200; i++)
+          ConversationEntry(
+            kind: ConversationEntryKind.answer,
+            text: 'ответ $i ' * 12,
+            at: DateTime.utc(2026, 12, 14, 10, i % 60),
+          ),
+      ];
+      await show(tester, said: long);
+      await tester.pump(Duration.zero);
+      hold();
+      await tester.pump();
+      await tester.pump(Duration.zero);
+      await tester.pump(Duration.zero);
+      ScrollPosition position() => tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(MdGridView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      final extent = position().maxScrollExtent;
+      final page = text(tester);
+      final digits = <String?>[];
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(position().maxScrollExtent, extent, reason: '${i * 50} ms');
+        expect(position().pixels, extent, reason: 'at its end');
+        expect(text(tester), page, reason: 'the same text');
+        digits.add(under(tester, frames(tester).last));
+      }
+      expect(digits.toSet(), {'3', '2', '1'});
+      await tester.pump(const Duration(seconds: 70));
+    });
 
     testWidgets('stands last, quiet, counting down in thirds; sent, '
         'its time on the same line', (tester) async {

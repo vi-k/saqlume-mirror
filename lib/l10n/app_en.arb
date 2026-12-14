@@ -9442,6 +9442,30 @@
   "@trackerStageCardRound": {
     "description": "The card of a stage over its plate in a tab (task 322): the heading of the rounds table's column of the round's number."
   },
+  "trackerStageCardCritical": "critical",
+  "@trackerStageCardCritical": {
+    "description": "The card of a stage over its plate in a tab (task 322): the heading of the rounds table's column of critical defects, the gravest of the judge's three severities; short."
+  },
+  "trackerStageCardImportant": "important",
+  "@trackerStageCardImportant": {
+    "description": "The card of a stage (task 322): the heading of the rounds table's column of important defects, the middle severity; short."
+  },
+  "trackerStageCardMinor": "minor",
+  "@trackerStageCardMinor": {
+    "description": "The card of a stage (task 322): the heading of the rounds table's column of minor defects, the lightest severity; short."
+  },
+  "trackerStageCardSeverityCritical": "critical",
+  "@trackerStageCardSeverityCritical": {
+    "description": "The card of a stage (task 322): the severity before a defect's title in its line, one defect, the gravest severity."
+  },
+  "trackerStageCardSeverityImportant": "important",
+  "@trackerStageCardSeverityImportant": {
+    "description": "The card of a stage (task 322): the severity before a defect's title in its line, one defect, the middle severity."
+  },
+  "trackerStageCardSeverityMinor": "minor",
+  "@trackerStageCardSeverityMinor": {
+    "description": "The card of a stage (task 322): the severity before a defect's title in its line, one defect, the lightest severity."
+  },
   "trackerStageCardUnrated": "no severity",
   "@trackerStageCardUnrated": {
     "description": "The card of a stage over its plate in a tab (task 322): the heading of the rounds table's column of defects without a severity, written before task 322; short."

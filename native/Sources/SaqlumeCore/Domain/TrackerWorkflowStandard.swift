@@ -231,15 +231,15 @@ archive holds on the findings' words. A finding a task already covers the
 judge names by that task's number. For each finding it first
 decides by the three lines whether it is a defect, checks only defects
 against the code or with a test, and gives a verdict and a
-recommendation, and a defect its severity: P1 (grave), P2 (important)
-or Minor. Put the reviewer's and the judge's reports into the task
-with put_file.
+recommendation, and a defect its severity: critical, important or
+minor, its own, not the reviewer's marks. Put the reviewer's and the
+judge's reports into the task with put_file.
 
 Once the findings are judged, before fixing, hand the round's result with
 post_review: the round set_stage named, who reviewed and on which model,
 each finding with its verdict, the point of the bar and its fate, a
-defect with its severity (p1, p2, minor) and from_fix when a fix of an
-earlier round brought it in, and every point of the bar; a clean round is
+defect with its severity (critical, important, minor) and from_fix
+when a fix of an earlier round brought it in, and every point of the bar; a clean round is
 findings: []. The task goes on
 from this stage only after it. When a verdict or a fate changes later,
 hand the last round again with corrected: true. A round begun that is
@@ -285,9 +285,9 @@ owner's word; when the stage's time runs out, finish what is running and
 start no new round.
 
 When you call the owner, give a table of the rounds: a row a round, with
-columns P1, P2, Minor, below the bar, and how many of the round's
-findings the fixes of earlier rounds brought in; the severity is the
-judge's. Important findings on every round, some of them brought in by
+columns critical, important, minor, below the bar, and how many of the
+round's findings the fixes of earlier rounds brought in; the severity is
+the judge's. Important findings on every round, some of them brought in by
 fixes, are a sign of the approach, not of loose ends: say so beside the
 table and offer the owner a change of approach as an option of yours.
 Write that the findings grow finer only if their severity falls.
@@ -607,14 +607,15 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 Находку, которую уже покрывает задача, судья называет номером этой задачи.
 По каждой находке он сначала по трём строкам решает,
 дефект ли это, только дефекты проверяет по коду или тестом и даёт вердикт
-и рекомендацию, а дефекту — тяжесть: P1 (тяжёлый), P2 (важный) или
-Minor. Отчёты ревьюера и судьи положи в задачу через put_file.
+и рекомендацию, а дефекту — тяжесть: critical (критичный), important
+(важный) или minor (мелкий), свою, а не метки ревьюера. Отчёты
+ревьюера и судьи положи в задачу через put_file.
 
 Когда находки рассужены, до правок, сдай итог круга через post_review:
 номер круга из ответа set_stage, кто ревьюил и на какой модели, каждую
 находку с вердиктом, пунктом планки и судьбой, дефект — с тяжестью
-(p1, p2, minor) и с from_fix, если его внесла правка прошлого круга,
-и все пункты планки; чистый круг — findings: []. Дальше этапа задача идёт только после итога.
+(critical, important, minor) и с from_fix, если его внесла правка
+прошлого круга, и все пункты планки; чистый круг — findings: []. Дальше этапа задача идёт только после итога.
 Изменился потом вердикт или судьба находки — сдай последний круг заново
 с corrected: true. Начатый круг, которого не будет, например мелкая
 правка закрыта тестом, — no_round с причиной.
@@ -653,9 +654,9 @@ post_task; в архиве или нет её — offer_task с вердикто
 Предел отказал в круге — доведи начатое и жди слова владельца; время
 этапа вышло — доведи начатое и нового круга не начинай.
 
-Зовя владельца, дай таблицу кругов: строка на круг, колонки P1, P2,
-Minor, ниже планки и сколько находок круга внесли правки прошлых кругов;
-тяжесть — от судьи. Важные находки на каждом круге, и часть их внесли
+Зовя владельца, дай таблицу кругов: строка на круг, колонки критичные,
+важные, мелкие, ниже планки и сколько находок круга внесли правки
+прошлых кругов; тяжесть — от судьи. Важные находки на каждом круге, и часть их внесли
 правки, — признак подхода, а не недочистки: скажи это рядом с таблицей
 и предложи владельцу смену подхода своим вариантом. «Находки становятся
 тоньше» пиши, только если тяжесть падает.

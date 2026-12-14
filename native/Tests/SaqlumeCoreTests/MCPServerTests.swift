@@ -1253,7 +1253,7 @@ final class MCPServerTests: XCTestCase {
     func testTrackerFieldsGoWithTheMarkOrAreDropped() async throws {
         let finding: JSONValue = .object([
             "title": .string("t"), "verdict": .string("defect"), "fate": .string("fix"),
-            "severity": .string("p2"), "from_fix": .bool(true),
+            "severity": .string("important"), "from_fix": .bool(true),
         ])
         let bare: JSONValue = .object([
             "title": .string("t"), "verdict": .string("defect"), "fate": .string("fix"),

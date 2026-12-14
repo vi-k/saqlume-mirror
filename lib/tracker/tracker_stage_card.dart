@@ -170,7 +170,7 @@ final class _TrackerStageHoverState extends State<TrackerStageHover> {
       refresh: _refresh,
       onShow: _opening,
       fitsWords: true,
-      maxWidth: TrackerStageCard.width,
+      maxWidth: TrackerStageCard.widest,
       card: _card,
       child: widget.child,
     ),
@@ -225,8 +225,14 @@ final class TrackerStageCard extends StatelessWidget {
     this.now,
   });
 
-  /// The widest the card is: the mock's, its rounds table whole.
+  /// The widest the card's words are: the mock's.
   static const width = 360.0;
+
+  /// The widest a table may make the card: wider than [width] only when a
+  /// table needs it, its heads breaking between their words only (the
+  /// severities in words, «бери critical/important/minor», the owner
+  /// 2026-12-14, did not fit 360 in the window's face).
+  static const widest = 520.0;
 
   final List<TrackerStageMark> cycle;
   final TrackerItem item;
@@ -346,7 +352,9 @@ final class TrackerStageCard extends StatelessWidget {
       child: HoverCardSurface(
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: width - 24),
+            constraints: BoxConstraints(
+              maxWidth: math.max(width - 24, ink.tables),
+            ),
             child: Column(
               key: const ValueKey('tracker-stage-card-body'),
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -370,14 +378,10 @@ final class TrackerStageCard extends StatelessWidget {
     final lines = <Widget>[];
     // The mock's order: what the session said, the rounds and the
     // defects, then the counts, the steps back, the gate and the files.
-    switch (visit.outcomes) {
-      case [...final earlier, final last]:
-        lines.add(ink.says(last.text));
-        for (final said in earlier.reversed) {
-          lines.add(ink.quoted(formatClockTime(words, said.at), said.text));
-        }
-      case []:
-    }
+    // The last outcome of the stay alone: each handover writes the stage
+    // over again, and five of them on the trial of task 322 made «очень
+    // большая карточка» (the owner, 2026-12-14).
+    if (visit.outcomes case [..., final last]) lines.add(ink.says(last.text));
     if (visit.rounds.isNotEmpty) {
       lines
         ..add(const SizedBox(height: 4))
@@ -393,12 +397,18 @@ final class TrackerStageCard extends StatelessWidget {
           ..add(ink.label(words.trackerStageCardDefects));
         for (final defect in defects) {
           lines.add(
-            ink.fate(switch (defect.fate) {
-              'fix' => words.trackerStageCardFateFix,
-              'task' => words.trackerStageCardFateTask,
-              'offer' => words.trackerStageCardFateOffer,
-              _ => words.trackerStageCardFateNone,
-            }, [?_severityWord(defect.severity), defect.title].join(' · ')),
+            ink.fate(
+              switch (defect.fate) {
+                'fix' => words.trackerStageCardFateFix,
+                'task' => words.trackerStageCardFateTask,
+                'offer' => words.trackerStageCardFateOffer,
+                _ => words.trackerStageCardFateNone,
+              },
+              [
+                ?_severityWord(words, defect.severity),
+                defect.title,
+              ].join(' · '),
+            ),
           );
         }
       }
@@ -439,7 +449,7 @@ final class TrackerStageCard extends StatelessWidget {
         lines.add(
           ink.fact(words.trackerStageCardBackByOwner(nameOf(back.from))),
         );
-        for (final said in back.words) {
+        if (back.words case [..., final said]) {
           lines.add(ink.quoted(formatClockTime(words, back.at), said));
         }
       } else {
@@ -450,8 +460,12 @@ final class TrackerStageCard extends StatelessWidget {
     }
     if (visit.reworks.isNotEmpty) {
       lines.add(ink.fact(words.trackerStageCardRework));
+      // The owner's last words before each step back alone: those that
+      // asked for it. Before them stand the questions and answers on the
+      // way, eight entries before «бери critical/important/minor» on the
+      // trial of task 322 («очень большая карточка», the owner).
       for (final rework in visit.reworks) {
-        for (final said in rework.words) {
+        if (rework.words case [..., final said]) {
           lines.add(ink.quoted(formatClockTime(words, rework.at), said));
         }
       }
@@ -487,9 +501,9 @@ final class TrackerStageCard extends StatelessWidget {
     final unrated = rounds.any((round) => round.defects(null) > 0);
     final heads = [
       words.trackerStageCardRound,
-      'P1',
-      'P2',
-      'Minor',
+      words.trackerStageCardCritical,
+      words.trackerStageCardImportant,
+      words.trackerStageCardMinor,
       if (unrated) words.trackerStageCardUnrated,
       words.trackerStageCardBelowBar,
       words.trackerStageCardUnconfirmed,
@@ -516,8 +530,8 @@ final class TrackerStageCard extends StatelessWidget {
             (
               cells: [
                 '$number',
-                '${round.defects(TrackerFindingSeverity.p1)}',
-                '${round.defects(TrackerFindingSeverity.p2)}',
+                '${round.defects(TrackerFindingSeverity.critical)}',
+                '${round.defects(TrackerFindingSeverity.important)}',
                 '${round.defects(TrackerFindingSeverity.minor)}',
                 if (unrated) '${round.defects(null)}',
                 '${round.count(TrackerFindingVerdict.notDefect)}',
@@ -566,13 +580,14 @@ final class TrackerStageCard extends StatelessWidget {
   ) => ink.framed(
     key: const ValueKey('tracker-stage-epic-tasks'),
     rest: 1,
+    restUpTo: 200,
     heads: [
       '',
       words.trackerStageCardTask,
       words.trackerStageCardTaskRounds,
-      'P1',
-      'P2',
-      'Minor',
+      words.trackerStageCardCritical,
+      words.trackerStageCardImportant,
+      words.trackerStageCardMinor,
       words.trackerStageCardReturns,
     ],
     leftColumns: const {0, 1},
@@ -585,8 +600,8 @@ final class TrackerStageCard extends StatelessWidget {
             '#${row.number}',
             row.title,
             '${row.rounds}',
-            '${row.p1}',
-            '${row.p2}',
+            '${row.critical}',
+            '${row.important}',
             '${row.minor}',
             '${row.returns}',
           ],
@@ -597,10 +612,13 @@ final class TrackerStageCard extends StatelessWidget {
   );
 }
 
-String? _severityWord(TrackerFindingSeverity? severity) => switch (severity) {
-  TrackerFindingSeverity.p1 => 'P1',
-  TrackerFindingSeverity.p2 => 'P2',
-  TrackerFindingSeverity.minor => 'Minor',
+String? _severityWord(
+  AppLocalizations words,
+  TrackerFindingSeverity? severity,
+) => switch (severity) {
+  TrackerFindingSeverity.critical => words.trackerStageCardSeverityCritical,
+  TrackerFindingSeverity.important => words.trackerStageCardSeverityImportant,
+  TrackerFindingSeverity.minor => words.trackerStageCardSeverityMinor,
   null => null,
 };
 
@@ -623,6 +641,10 @@ final class _CardInk {
   final TextScaler textScaler;
   final TextStyle base;
   final Color quiet;
+
+  /// The width the widest table built so far needs whole, up to the card's
+  /// widest: the card's body is as wide when its words are narrower.
+  double tables = 0;
 
   Widget head(String name, String state) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
@@ -705,10 +727,12 @@ final class _CardInk {
   /// A table in frames: a line round it and between its rows and columns,
   /// its heads on a ground a little darker (the owner's word 2026-12-14:
   /// «таблице сделай рамки»). A column of no width takes the rest; past
-  /// [maxRows] the rows scroll under the heads.
+  /// [maxRows] the rows scroll under the heads. The card widens for the
+  /// table whole and, up to [restUpTo], for the widest value of [rest].
   Widget framed({
     required Key key,
     required int rest,
+    double restUpTo = 0,
     required List<String> heads,
     required List<_FramedRow> rows,
     List<String?> tips = const [],
@@ -760,8 +784,22 @@ final class _CardInk {
     // In a font wider than the card was made for, or under a larger text
     // size, the columns give way together and a word breaks: the table
     // never runs out of the card.
-    final room = TrackerStageCard.width - 24 - 2 - wordsOf(heads[rest]);
+    final restWords = math.max(
+      wordsOf(heads[rest]),
+      math.min(
+        restUpTo,
+        widest([
+          for (final row in rows)
+            if (rest < row.cells.length) measure(row.cells[rest], cell),
+        ]),
+      ),
+    );
+    final room = TrackerStageCard.widest - 24 - 2 - restWords;
     final total = measured.nonNulls.fold(0.0, (sum, width) => sum + width);
+    tables = math.max(
+      tables,
+      math.min(total + 2 + restWords, TrackerStageCard.widest - 24),
+    );
     final scale = total > room && total > 0 ? math.max(room, 0) / total : 1.0;
     final widths = [
       for (final width in measured)

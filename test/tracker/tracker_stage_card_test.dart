@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
@@ -125,7 +127,7 @@ final _review = TrackerStageVisit(
           title: 'the outcome is read as a question',
           verdict: TrackerFindingVerdict.defect,
           fate: 'fix',
-          severity: TrackerFindingSeverity.p2,
+          severity: TrackerFindingSeverity.important,
         ),
         TrackerRoundFinding(
           title: 'an old one',
@@ -161,10 +163,12 @@ Future<void> _pump(
   WidgetTester tester,
   Widget child, {
   Alignment alignment = Alignment.center,
+  Locale? locale,
 }) => tester.pumpWidget(
   MaterialApp(
     localizationsDelegates: localizationDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
+    locale: locale,
     home: Material(
       child: Align(alignment: alignment, child: child),
     ),
@@ -202,8 +206,9 @@ void main() {
     await _pump(tester, _card('build', task: _task(item, visits: _build)));
     expect(_says('Build  passed · entered 2 times'), findsOneWidget);
     expect(_says('The card under the pointer.'), findsOneWidget);
-    // An earlier outcome of the stay is quieter, with its time.
-    expect(_says('«First try.»'), findsOneWidget);
+    // The last outcome of the stay alone: an earlier one is written over
+    // by it («очень большая карточка», the owner on the trial).
+    expect(_says('First try.'), findsNothing);
     expect(_says('you sent it back from “Review”:'), findsOneWidget);
     expect(_says('«the card blinks»'), findsOneWidget);
     expect(_says('took 1 h 15 min'), findsOneWidget);
@@ -216,6 +221,59 @@ void main() {
       lessThan(tester.getTopLeft(_says('The fields and the feed.')).dy),
     );
     expect(_says('STAY 2 · '), findsOneWidget);
+  });
+
+  // A trial handed over five times and sent back for rework four (task
+  // 322's own): the last outcome alone, and for each step back the owner's
+  // last words before it, not the questions on the way («у пробы в #322
+  // получилась очень большая карточка», the owner on the trial).
+  testWidgets('a stay handed over many times says its last outcome', (
+    tester,
+  ) async {
+    final item = _item();
+    await _pump(
+      tester,
+      _card(
+        'build',
+        task: _task(
+          item,
+          visits: [
+            TrackerStageVisit(
+              stage: 'build',
+              entered: _at('10:00:00'),
+              handovers: 3,
+              cameBack: TrackerStageBack(
+                at: _at('09:58:00'),
+                from: 'review',
+                byOwner: true,
+                words: const ['what is it?', 'send it back'],
+              ),
+              outcomes: [
+                (at: _at('10:30:00'), text: 'Outcome one.'),
+                (at: _at('11:00:00'), text: 'Outcome two.'),
+                (at: _at('11:30:00'), text: 'Outcome three.'),
+              ],
+              reworks: [
+                TrackerStageBack(
+                  at: _at('10:40:00'),
+                  from: 'build',
+                  byOwner: false,
+                  words: const ['why so?', 'show the answer', 'take the first'],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(_says('Outcome three.'), findsOneWidget);
+    expect(_says('Outcome one.'), findsNothing);
+    expect(_says('Outcome two.'), findsNothing);
+    expect(_says('«take the first»'), findsOneWidget);
+    expect(_says('why so?'), findsNothing);
+    expect(_says('show the answer'), findsNothing);
+    expect(_says('«send it back»'), findsOneWidget);
+    expect(_says('what is it?'), findsNothing);
   });
 
   testWidgets('the rounds of review in a framed table', (tester) async {
@@ -253,7 +311,9 @@ void main() {
       words.trackerStageCardBelowBar,
       words.trackerStageCardUnconfirmed,
       words.trackerStageCardFromFix,
-      'Minor',
+      words.trackerStageCardCritical,
+      words.trackerStageCardImportant,
+      words.trackerStageCardMinor,
     ]) {
       final text = find.descendant(of: table, matching: find.text(head));
       expect(text, findsOneWidget, reason: head);
@@ -277,9 +337,12 @@ void main() {
       findsOneWidget,
     );
     // The defects under it, by what became of them.
-    expect(_says('P2 · the outcome is read as a question'), findsOneWidget);
+    expect(
+      _says('important · the outcome is read as a question'),
+      findsOneWidget,
+    );
     expect(_says('an old one'), findsOneWidget);
-    expect(_says('Minor · the table is too narrow'), findsOneWidget);
+    expect(_says('minor · the table is too narrow'), findsOneWidget);
     expect(find.text(words.trackerStageCardFateOffer), findsOneWidget);
     expect(_says('grey'), findsNothing);
     // The stay now, its limits and the outcome to come.
@@ -352,7 +415,7 @@ void main() {
                 status: n < 3 ? 'done' : 'working',
                 archived: n == 1,
                 rounds: n,
-                p2: n == 2 ? 1 : 0,
+                important: n == 2 ? 1 : 0,
               ),
           ],
         ),
@@ -454,5 +517,109 @@ void main() {
     expect(_says('The card under the pointer.'), findsNothing);
     await mouse.moveTo(Offset.zero);
     await tester.pump(const Duration(milliseconds: 300));
+  });
+
+  // The heads of the rounds table in the window's face, in Russian, the
+  // severities in words: each breaks between its words only, never inside
+  // one («кру г», «критичны е» on the sheet after «бери
+  // critical/important/minor», the owner, 2026-12-14). Last in the file:
+  // the face stays loaded for every case after these.
+  group("in the window's face", () {
+    final fonts =
+        '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/'
+        'material_fonts';
+    final roboto = File('$fonts/Roboto-Regular.ttf');
+    setUpAll(() async {
+      if (!roboto.existsSync()) return;
+      final loader = FontLoader('Roboto');
+      for (final face in ['Roboto-Regular.ttf', 'Roboto-Medium.ttf']) {
+        final bytes = File('$fonts/$face').readAsBytesSync();
+        loader.addFont(Future.value(ByteData.sublistView(bytes)));
+      }
+      await loader.load();
+    });
+    final skip = roboto.existsSync() ? null : 'no Roboto in FLUTTER_ROOT';
+
+    testWidgets('no head of the rounds table breaks inside a word', (
+      tester,
+    ) async {
+      final ru = lookupAppLocalizations(const Locale('ru'));
+      final item = _item();
+      await _pump(
+        tester,
+        _card('review', task: _task(item, visits: [_review])),
+        locale: const Locale('ru'),
+      );
+      final table = find.byKey(const ValueKey('tracker-stage-rounds'));
+      for (final head in [
+        ru.trackerStageCardRound,
+        ru.trackerStageCardCritical,
+        ru.trackerStageCardImportant,
+        ru.trackerStageCardMinor,
+        ru.trackerStageCardUnrated,
+        ru.trackerStageCardBelowBar,
+        ru.trackerStageCardUnconfirmed,
+        ru.trackerStageCardFromFix,
+      ]) {
+        final text = find.descendant(of: table, matching: find.text(head));
+        expect(text, findsOneWidget, reason: head);
+        final paragraph = tester.renderObject<RenderParagraph>(text);
+        final lines = {
+          for (final box in paragraph.getBoxesForSelection(
+            TextSelection(baseOffset: 0, extentOffset: head.length),
+          ))
+            box.top.round(),
+        };
+        expect(
+          lines.length,
+          lessThanOrEqualTo(head.split(' ').length),
+          reason: head,
+        );
+      }
+    }, skip: skip != null);
+
+    // The card widens for an epic's tasks too: a title as long as the
+    // sheet's is whole beside the severities in words, not «не за…».
+    testWidgets("an epic task's title is whole beside the severities", (
+      tester,
+    ) async {
+      final epic = _item(
+        stage: 'summary',
+        entered: const ['plan', 'work'],
+        skipped: const [],
+        isEpic: true,
+      );
+      const title = 'не закрывать окно задачи';
+      await _pump(
+        tester,
+        _card(
+          'work',
+          item: epic,
+          cycle: _epicCycle,
+          task: _task(
+            epic,
+            epicTasks: const [
+              TrackerEpicTaskRow(
+                number: 234,
+                title: title,
+                status: 'done',
+                rounds: 2,
+                important: 1,
+                minor: 2,
+              ),
+            ],
+          ),
+        ),
+        locale: const Locale('ru'),
+      );
+      final text = find.descendant(
+        of: find.byKey(const ValueKey('tracker-stage-epic-tasks')),
+        matching: find.text(title),
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
+        isFalse,
+      );
+    }, skip: skip != null);
   });
 }

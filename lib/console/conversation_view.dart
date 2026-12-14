@@ -296,12 +296,22 @@ class _ConversationViewState extends State<ConversationView> {
   Timer? _heldTimer;
   Map<ConversationEntry, String> _pageHeld = const {};
 
+  /// The digit each counting send's count line shows now, by its entry
+  /// ([_heldAside]): drawn over the page's own `3` ([MdGridView.swaps]),
+  /// the page not made anew each second.
+  Map<ConversationEntry, int> _heldDigits = const {};
+
+  /// [_heldDigits] at their offsets in the page shown.
+  Map<int, String> _swaps = const {};
+
   /// Each send has its own deadline. Wake only at the next change of
   /// digit or expiry of an answer still ahead of the transcript.
   Map<ConversationEntry, String> _heldAside(AppLocalizations words) {
     _heldTimer?.cancel();
+    _heldDigits = const {};
     if (widget.filter == HistoryFilter.tasks) return const {};
     final labels = Map<ConversationEntry, String>.identity();
+    final digits = Map<ConversationEntry, int>.identity();
     final now = heldSends.clock();
     DateTime? next;
     void wake(DateTime at) {
@@ -315,7 +325,9 @@ class _ConversationViewState extends State<ConversationView> {
           label = words.agentStateCompacting;
         case HeldState.counting:
           final digit = send.digit(now);
-          label = '$digit';
+          // Always 3 in the page's text: the digit of now is drawn over it.
+          label = '3';
+          digits[_entriesOf(send).last] = digit;
           if (digit > 1) wake(send.due.subtract(send.step * (digit - 1)));
         case null:
           continue;
@@ -334,6 +346,7 @@ class _ConversationViewState extends State<ConversationView> {
     for (final send in heldSends.sentPickers(widget.session.id)) {
       wake(send.due.add(HeldSends.pickerKept));
     }
+    _heldDigits = digits;
     if (next case final at?) {
       // Timers truncate to milliseconds. Round up so a fractional third
       // never wakes the page just before the digit changes.
@@ -1937,6 +1950,7 @@ class _ConversationViewState extends State<ConversationView> {
         if (mounted) _lostLaid.value++;
       });
     }
+    _swaps = _swapsIn(page, shown, words);
     _pageOf = shown;
     _gridTasks = widget.trackerTasks?.revision;
     _pageLost = lost;
@@ -2268,6 +2282,32 @@ class _ConversationViewState extends State<ConversationView> {
     );
   }
 
+  /// Where in [page], made of [shown], each digit of [_heldDigits] stands:
+  /// the `3` of its count line under its entry.
+  Map<int, String> _swapsIn(
+    ({String text, List<MdFrame> frames}) page,
+    List<ConversationEntry> shown,
+    AppLocalizations words,
+  ) {
+    if (_heldDigits.isEmpty) return const {};
+    final under = '  \n${_escaped(words.conversationHeldUnder('3'))}';
+    final digitAt =
+        3 + _escaped(words.conversationHeldUnder('\u0000')).indexOf('\u0000');
+    final swaps = <int, String>{};
+    for (final (index, entry) in shown.indexed) {
+      final digit = _heldDigits[entry];
+      if (digit == null || index >= page.frames.length) continue;
+      final start = page.frames[index].start;
+      final end = index + 1 < page.frames.length
+          ? page.frames[index + 1].start
+          : page.text.length;
+      final at = page.text.lastIndexOf(under, end - under.length);
+      if (at < start) continue;
+      swaps[at + digitAt] = '$digit';
+    }
+    return swaps;
+  }
+
   Widget _gridOf(
     ({String text, List<MdFrame> frames}) page,
     BoxConstraints place,
@@ -2288,6 +2328,7 @@ class _ConversationViewState extends State<ConversationView> {
     taskFolders: () => widget.heldTasks?.folders ?? const [],
     taskFoldersPending: () => widget.heldTasks?.foldersPending,
     pageKey: widget.session.conversation?.key,
+    swaps: _swaps,
     // A way to go on under a Command-click goes into the prompt, and the
     // grid lets it be.
     commandTaken: (global) =>

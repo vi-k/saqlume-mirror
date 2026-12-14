@@ -1465,7 +1465,7 @@ final class TrackerRouteTests: XCTestCase {
                     findings: [
                         TrackerFinding(
                             title: "The count is wrong after Anew", verdict: .defect, rule: "Д1", fate: .fix,
-                            severity: .p2, fromFix: true),
+                            severity: .important, fromFix: true),
                     ],
                     fieldsKnown: true)),
         ])
@@ -9749,7 +9749,7 @@ extension TrackerRouteTests {
             TrackerEntry(
                 at: "2026-12-14 10:20", author: "note",
                 text: "findings of round 1 at stage review by a: codex\nmodels: reviewer x\n"
-                    + "- defect Д1 fix P2: a\n- defect Д1 fix: b\n- not_defect Н1 none: c\n- defect - fix Minor from-fix: d"),
+                    + "- defect Д1 fix important: a\n- defect Д1 fix: b\n- not_defect Н1 none: c\n- defect - fix minor from-fix: d"),
             TrackerEntry(at: "2026-12-14 10:30", author: "note", text: "stage build by a"),
             TrackerEntry(
                 at: "2026-12-14 10:40", author: "note",
@@ -9760,8 +9760,8 @@ extension TrackerRouteTests {
             order: ["build", "review"], zone: zone)
         guard case let .object(fields) = row else { return XCTFail("no row") }
         XCTAssertEqual(fields["rounds"], .number(2))
-        XCTAssertEqual(fields["p1"], .number(0))
-        XCTAssertEqual(fields["p2"], .number(1))
+        XCTAssertEqual(fields["critical"], .number(0))
+        XCTAssertEqual(fields["important"], .number(1))
         XCTAssertEqual(fields["minor"], .number(1))
         XCTAssertEqual(fields["unrated"], .number(1))
         XCTAssertEqual(fields["not_defect"], .number(1))

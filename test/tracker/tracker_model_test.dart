@@ -389,7 +389,7 @@ void main() {
                   'verdict': 'defect',
                   'fate': 'fix',
                   'rule': 'Д1',
-                  'severity': 'p2',
+                  'severity': 'important',
                   'from_fix': false,
                 },
                 {
@@ -435,8 +435,8 @@ void main() {
           'archived': false,
           'rounds': 2,
           'returns': 1,
-          'p1': 0,
-          'p2': 1,
+          'critical': 0,
+          'important': 1,
           'minor': 1,
           'unrated': 1,
           'not_defect': 1,
@@ -463,11 +463,24 @@ void main() {
     expect(round.models, {'reviewer': 'gpt-6.2-sol', 'effort': 'xhigh'});
     // A finding of a verdict this build does not know is passed over.
     expect(round.findings, hasLength(3));
-    expect(round.defects(TrackerFindingSeverity.p2), 1);
+    expect(round.defects(TrackerFindingSeverity.important), 1);
     expect(round.defects(null), 1);
     expect(round.count(TrackerFindingVerdict.notDefect), 1);
     expect(round.fromFix, 1);
     expect(round.findings.first.rule, 'Д1');
+    // A helper of the scale before sends p1 and p2 (2026-12-14).
+    for (final (old, now) in [
+      ('p1', TrackerFindingSeverity.critical),
+      ('p2', TrackerFindingSeverity.important),
+    ]) {
+      final finding = TrackerRoundFinding.tryFromJson({
+        'title': 't',
+        'verdict': 'defect',
+        'fate': 'fix',
+        'severity': old,
+      });
+      expect(finding?.severity, now, reason: old);
+    }
     expect(review.rounds.last.noRound, 'мелкая правка');
     expect(review.rounds.last.round, isNull);
     final verify = task.visits.last;
@@ -479,7 +492,14 @@ void main() {
     expect(row.number, 4);
     expect(row.stage, 'build');
     expect(
-      [row.rounds, row.returns, row.p1, row.p2, row.minor, row.unrated],
+      [
+        row.rounds,
+        row.returns,
+        row.critical,
+        row.important,
+        row.minor,
+        row.unrated,
+      ],
       [2, 1, 0, 1, 1, 1],
     );
     expect([row.notDefect, row.unconfirmed, row.fromFix], [1, 1, 1]);

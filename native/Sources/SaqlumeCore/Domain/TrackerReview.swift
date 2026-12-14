@@ -18,18 +18,25 @@ enum TrackerFindingFate: String, CaseIterable, Equatable, Sendable {
 }
 
 /// How grave a defect is (task 322): the owner's rounds of review are
-/// counted by it, P1 critical, P2 important, Minor the rest.
+/// counted by it — critical, important, minor — «бери
+/// critical/important/minor» (the owner, 2026-12-14).
 enum TrackerFindingSeverity: String, CaseIterable, Equatable, Sendable {
-    case p1
-    case p2
+    case critical
+    case important
     case minor
 
-    /// The word the feed's line of a finding carries: P1, P2, Minor.
-    var word: String {
-        switch self {
-        case .p1: "P1"
-        case .p2: "P2"
-        case .minor: "Minor"
+    /// The word the feed's line of a finding carries, its raw value.
+    var word: String { rawValue }
+
+    /// The severity [word] names: one of the raw values, or the words of
+    /// the scale before (P1, P2, Minor in the feed; p1, p2 from a session
+    /// whose schema was read before the change), nil for any other.
+    init?(reading word: some StringProtocol) {
+        switch word {
+        case "critical", "p1", "P1": self = .critical
+        case "important", "p2", "P2": self = .important
+        case "minor", "Minor": self = .minor
+        default: return nil
         }
     }
 }
@@ -241,7 +248,7 @@ extension TrackerFormat {
             let title = Range(match.range(at: 6), in: line)
         else { return nil }
         let severity = Range(match.range(at: 4), in: line).flatMap { range in
-            TrackerFindingSeverity.allCases.first { $0.word == line[range] }
+            TrackerFindingSeverity(reading: line[range])
         }
         return TrackerFinding(
             title: String(line[title]), verdict: verdict, rule: rule == "-" ? nil : rule, fate: fate,
@@ -257,5 +264,5 @@ extension TrackerFormat {
     private static let noRoundPattern = try! NSRegularExpression(
         pattern: #"^no round at stage (\S+) by (.+?): (.+)$"#)
     private static let findingPattern = try! NSRegularExpression(
-        pattern: #"^- (\S+) (\S+) (\S+)(?: (P1|P2|Minor))?(?: (from-fix))?: (.+)$"#)
+        pattern: #"^- (\S+) (\S+) (\S+)(?: (critical|important|minor|P1|P2|Minor))?(?: (from-fix))?: (.+)$"#)
 }

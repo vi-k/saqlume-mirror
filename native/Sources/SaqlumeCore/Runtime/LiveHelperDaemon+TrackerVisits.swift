@@ -74,7 +74,7 @@ extension LiveHelperDaemon {
         var feed = TrackerFormat.parse("---\nstatus: open\n---\n")
         feed.entries = entries
         let results = TrackerFormat.reviewResults(in: feed)
-        var counts: [String: Int] = ["p1": 0, "p2": 0, "minor": 0, "unrated": 0, "not_defect": 0, "unconfirmed": 0, "from_fix": 0]
+        var counts: [String: Int] = ["critical": 0, "important": 0, "minor": 0, "unrated": 0, "not_defect": 0, "unconfirmed": 0, "from_fix": 0]
         for finding in results.flatMap(\.findings) {
             switch finding.verdict {
             case .defect: counts[finding.severity?.rawValue ?? "unrated", default: 0] += 1

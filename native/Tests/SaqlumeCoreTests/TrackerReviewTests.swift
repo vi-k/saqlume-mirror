@@ -46,8 +46,8 @@ final class TrackerReviewTests: XCTestCase {
     func testASeverityAndFromFixAreWrittenAndReadBack() {
         var rated = result
         rated.findings = [
-            TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: "Д1", fate: .fix, severity: .p1),
-            TrackerFinding(title: "P2: заголовок", verdict: .defect, rule: nil, fate: .offer, severity: .p2,
+            TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: "Д1", fate: .fix, severity: .critical),
+            TrackerFinding(title: "minor: заголовок", verdict: .defect, rule: nil, fate: .offer, severity: .important,
                 fromFix: true),
             TrackerFinding(title: "Мелочь", verdict: .defect, rule: "Д1", fate: .task, severity: .minor),
             TrackerFinding(title: "Без тяжести", verdict: .defect, rule: "Д1", fate: .fix, fromFix: true),
@@ -56,9 +56,9 @@ final class TrackerReviewTests: XCTestCase {
         let text = TrackerFormat.reviewNote(rated)
         XCTAssertTrue(text.hasSuffix(
             """
-            - defect Д1 fix P1: Счёт врёт
-            - defect - offer P2 from-fix: P2: заголовок
-            - defect Д1 task Minor: Мелочь
+            - defect Д1 fix critical: Счёт врёт
+            - defect - offer important from-fix: minor: заголовок
+            - defect Д1 task minor: Мелочь
             - defect Д1 fix from-fix: Без тяжести
             - not_defect Н6 none: Ниже планки
 
@@ -67,6 +67,22 @@ final class TrackerReviewTests: XCTestCase {
         let old = TrackerFormat.reviewResult(in: note(
             "findings of round 1 at stage review by a: codex\nmodels: reviewer x\n- defect Д1 fix: Старая\n"))
         XCTAssertEqual(old?.findings, [TrackerFinding(title: "Старая", verdict: .defect, rule: "Д1", fate: .fix)])
+    }
+
+    // The scale before the owner's «бери critical/important/minor»
+    // (2026-12-14): a line written with P1, P2, Minor reads as critical,
+    // important, minor, and the route takes p1 and p2 from a session whose
+    // schema was read before the change.
+    func testTheScaleBeforeReadsAsTheNewOne() {
+        let before = TrackerFormat.reviewResult(in: note(
+            "findings of round 1 at stage review by a: codex\nmodels: reviewer x\n"
+                + "- defect Д1 fix P1: Один\n- defect - offer P2 from-fix: Два\n- defect Д6 fix Minor: Три\n"))
+        XCTAssertEqual(before?.findings.map(\.severity), [.critical, .important, .minor])
+        XCTAssertEqual(before?.findings.map(\.title), ["Один", "Два", "Три"])
+        XCTAssertEqual(TrackerFindingSeverity(reading: "p1"), .critical)
+        XCTAssertEqual(TrackerFindingSeverity(reading: "p2"), .important)
+        XCTAssertNil(TrackerFindingSeverity(reading: "p3"))
+        XCTAssertNil(TrackerFindingSeverity(reading: "Critical"))
     }
 
     // A clean round with only the reviewer's model, unknown too, and no bar.

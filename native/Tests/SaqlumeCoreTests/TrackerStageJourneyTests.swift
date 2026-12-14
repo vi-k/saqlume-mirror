@@ -446,7 +446,7 @@ final class TrackerStageJourneyTests: XCTestCase {
         XCTAssertEqual(first.outcomes.first?.stamp, "2026-12-05 11:00")
         let review = journey.visits[1]
         XCTAssertEqual(review.rounds.count, 2)
-        XCTAssertEqual(review.rounds[0].result?.findings.first?.severity, .p1)
+        XCTAssertEqual(review.rounds[0].result?.findings.first?.severity, .critical)
         XCTAssertEqual(review.rounds[0].result?.corrected, true)
         XCTAssertEqual(review.rounds[1].noRound, "мелочь закрыта тестом")
         XCTAssertEqual(journey.visits[2].rounds, [])

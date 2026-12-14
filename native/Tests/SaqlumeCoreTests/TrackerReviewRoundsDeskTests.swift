@@ -362,7 +362,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         _ = try await desk.apply(step("review"))
         let bare = TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: nil, fate: .fix)
         let missing = await refusal(desk, review(1, findings: [bare], known: true))
-        XCTAssertEqual(missing, .badReview("findings[0].severity", "is missing: p1, p2 or minor, as the judge rated it"))
+        XCTAssertEqual(missing, .badReview("findings[0].severity", "is missing: critical, important or minor, as the judge rated it"))
         XCTAssertEqual(missing?.routeFailureCode, "tracker_bad_review")
         var below = TrackerFinding(title: "Серое", verdict: .notDefect, rule: nil, fate: .none)
         below.severity = .minor
@@ -371,10 +371,10 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
             XCTAssertEqual(wrong, .badReview("findings[0].severity", "goes with defect only"))
         }
         var rated = bare
-        rated.severity = .p2
+        rated.severity = .important
         rated.fromFix = true
         _ = try await desk.apply(review(1, findings: [rated], known: true))
-        XCTAssertEqual(notes().last?.components(separatedBy: "\n").last, "- defect - fix P2 from-fix: Счёт врёт")
+        XCTAssertEqual(notes().last?.components(separatedBy: "\n").last, "- defect - fix important from-fix: Счёт врёт")
         XCTAssertEqual(results().map(\.findings), [[rated]])
         _ = try await desk.apply(review(1, findings: [bare], corrected: true, known: true))
         XCTAssertEqual(results().map(\.findings), [[bare]])

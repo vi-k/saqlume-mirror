@@ -1539,7 +1539,7 @@ extension HelperRouteRequest {
                 let fate = TrackerFindingFate(rawValue: try string(fields["fate"], maximum: 16))
             else { throw HelperRouteValidationError.invalidPayload }
             let severity = try nullable(fields["severity"]) { value in
-                guard let severity = TrackerFindingSeverity(rawValue: try string(value, maximum: 16)) else {
+                guard let severity = TrackerFindingSeverity(reading: try string(value, maximum: 16)) else {
                     throw HelperRouteValidationError.invalidPayload
                 }
                 return severity

@@ -612,14 +612,16 @@ void main() {
     test('a finding says its severity and a fix that brought it in', () {
       const note =
           'findings of round 2 at stage review by a: codex\n'
-          '- defect Д1 fix P2: Карточка мигает\n'
-          '- defect - fix Minor from-fix: Рамка съехала\n'
-          '- defect - task from-fix: Старая запись\n';
+          '- defect Д1 fix important: Карточка мигает\n'
+          '- defect - fix minor from-fix: Рамка съехала\n'
+          '- defect - task from-fix: Старая запись\n'
+          '- defect - fix P1: Прежняя шкала\n';
       expect(
         trackerNoted(ru, note, epic: false).split('\n\n').last,
-        '- дефект, P2, Д1, чинится здесь: Карточка мигает\n'
-        '- дефект, Minor, чинится здесь, внесла правка: Рамка съехала\n'
-        '- дефект, в задачу, внесла правка: Старая запись',
+        '- дефект, важный, Д1, чинится здесь: Карточка мигает\n'
+        '- дефект, мелкий, чинится здесь, внесла правка: Рамка съехала\n'
+        '- дефект, в задачу, внесла правка: Старая запись\n'
+        '- дефект, критичный, чинится здесь: Прежняя шкала',
       );
       expect(
         trackerNoted(

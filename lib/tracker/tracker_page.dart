@@ -1165,7 +1165,8 @@ final _reviewHead = RegExp(
 // A finding of it: `- <verdict> <rule or -> <fate>[ <severity>][ from-fix]:
 // <title>`, the severity and the mark of a fix since task 322.
 final _reviewFinding = RegExp(
-  r'^- (\S+) (\S+) (\S+)(?: (P1|P2|Minor))?(?: (from-fix))?: (.+)$',
+  r'^- (\S+) (\S+) (\S+)(?: (critical|important|minor|P1|P2|Minor))?'
+  r'(?: (from-fix))?: (.+)$',
 );
 
 /// What a note of a round's result says (task 269), in [words]: a line
@@ -1212,9 +1213,17 @@ String? _reviewNoted(AppLocalizations words, String said) {
       'offer' => words.trackerNoteFindingOffer,
       _ => null,
     };
+    // The severity in the owner's words; P1, P2, Minor are the scale
+    // before «бери critical/important/minor» (2026-12-14).
+    final severity = switch (m[4]) {
+      'critical' || 'P1' => words.trackerStageCardSeverityCritical,
+      'important' || 'P2' => words.trackerStageCardSeverityImportant,
+      'minor' || 'Minor' => words.trackerStageCardSeverityMinor,
+      _ => null,
+    };
     final marks = [
       verdict,
-      ?m[4],
+      ?severity,
       if (m[2] != '-') m[2]!,
       ?fate,
       if (m[5] != null) words.trackerNoteFindingFromFix,

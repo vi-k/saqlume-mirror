@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -277,6 +277,7 @@ class MdGridView extends StatefulWidget {
     this.endRoom = 0,
     this.pastEnd = false,
     this.pastEndCover = 0,
+    this.swaps = const {},
     this.covered,
     this.endHolds = false,
     this.scrollbar = true,
@@ -345,6 +346,13 @@ class MdGridView extends StatefulWidget {
   /// stops under it rather than going under it. History's header: «из-за
   /// этого весь текст уходит» (the owner, 2026-11-26).
   final double pastEndCover;
+
+  /// Characters drawn in place of the text's own at these offsets, each one
+  /// unit for one unit of the same width: a change of them is painted
+  /// anew, the text not laid out again. A held send's count, 3, 2, 1:
+  /// laid out anew each second, a long page's end jerked (the owner, task
+  /// 330's trial: «во время смены счётчика лента дёргается»).
+  final Map<int, String> swaps;
 
   /// Where something standing over the text hides it, in points from the
   /// top left of the text's view, under the find bar while it is open
@@ -2753,6 +2761,7 @@ class MdGridViewState extends State<MdGridView>
               endRoom: widget.endRoom,
               pastEnd: widget.pastEnd,
               pastEndCover: widget.pastEndCover,
+              swaps: widget.swaps,
               covered: widget.covered,
               endHolds: widget.endHolds,
               startsAtEnd: widget.followEnd && widget.place == null,
@@ -2831,6 +2840,7 @@ class _Grid extends LeafRenderObjectWidget {
     required this.endRoom,
     required this.pastEnd,
     required this.pastEndCover,
+    required this.swaps,
     this.covered,
     required this.endHolds,
     required this.startsAtEnd,
@@ -2866,6 +2876,7 @@ class _Grid extends LeafRenderObjectWidget {
   final int endRoom;
   final bool pastEnd;
   final double pastEndCover;
+  final Map<int, String> swaps;
   final Rect? covered;
   final bool endHolds;
   final Map<int, double> sideways;
@@ -2912,6 +2923,7 @@ class _Grid extends LeafRenderObjectWidget {
     endRoom: endRoom,
     pastEnd: pastEnd,
     pastEndCover: pastEndCover,
+    swaps: swaps,
     covered: covered,
     endHolds: endHolds,
     startsAtEnd: startsAtEnd,
@@ -2947,6 +2959,7 @@ class _Grid extends LeafRenderObjectWidget {
     ..endRoom = endRoom
     ..pastEnd = pastEnd
     ..pastEndCover = pastEndCover
+    ..swaps = swaps
     ..endHolds = endHolds
     ..onLaidOut = onLaidOut
     ..sideways = sideways
@@ -2978,6 +2991,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     this._endRoom = 0,
     this._pastEnd = false,
     this._pastEndCover = 0,
+    this._swaps = const {},
     this._covered,
     this.endHolds = false,
     this.startsAtEnd = false,
@@ -3300,6 +3314,14 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     if (value == _pastEndCover) return;
     _pastEndCover = value;
     markNeedsLayout();
+  }
+
+  /// See [MdGridView.swaps]: painted anew, not laid out.
+  Map<int, String> _swaps;
+  set swaps(Map<int, String> value) {
+    if (mapEquals(value, _swaps)) return;
+    _swaps = value;
+    markNeedsPaint();
   }
 
   /// The scroll at which the text's last line, with the lines under it,
@@ -4183,7 +4205,9 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           }
           ink &= ~_symbolInks;
         }
-        final glyph = text.substring(u, v);
+        final source = line.sources[u];
+        final glyph =
+            (source >= 0 ? _swaps[source] : null) ?? text.substring(u, v);
         if (glyph != ' ' && glyph != _brailleBlank) {
           glyphs.add((_glyphs.of(glyph, ink), Offset(left, y)));
         } else if (_glyphs.paint.strikes(ink) ||
