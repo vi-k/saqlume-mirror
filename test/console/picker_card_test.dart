@@ -1839,6 +1839,70 @@ void main() {
       expect(find.byKey(const ValueKey('picker-card')), findsNothing);
     });
 
+    // The review of task 258, round 1, finding 2: the helper not reached
+    // once they went, the card gone meanwhile, the owner's words are back
+    // on the card built again.
+    testWidgets('not delivered once they went, the card gone, the owner\'s '
+        'words are back on the card built again', (tester) async {
+      final directory = Directory.systemTemp.createTempSync('picker-drafts');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final drafts = PickerDrafts(directory.path);
+      final reply = Completer<bool?>();
+      final sent = await show(
+        tester,
+        [colour],
+        heldFor: 'row',
+        drafts: drafts,
+        answered: reply.future,
+      );
+      await tester.enterText(find.byType(TextField), 'мой ответ');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(held, findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(heldSendDelay);
+      expect(sent, [
+        ['мой ответ'],
+      ]);
+      reply.complete(null);
+      await tester.pump();
+      await show(tester, [colour], heldFor: 'row', drafts: drafts);
+      await tester.pump();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'мой ответ',
+      );
+    });
+
+    testWidgets('not delivered once they went, a card built while they were '
+        'on their way gets the owner\'s words back', (tester) async {
+      final directory = Directory.systemTemp.createTempSync('picker-drafts');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final drafts = PickerDrafts(directory.path);
+      final reply = Completer<bool?>();
+      await show(
+        tester,
+        [colour],
+        heldFor: 'row',
+        drafts: drafts,
+        answered: reply.future,
+      );
+      await tester.enterText(find.byType(TextField), 'мой ответ');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(heldSendDelay);
+      await show(tester, [colour], heldFor: 'row', drafts: drafts);
+      await tester.pump();
+      reply.complete(null);
+      await tester.pump();
+      await tester.pump();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'мой ответ',
+      );
+    });
+
     testWidgets('after Esc gave it back, the next Esc takes the question '
         'back from the session', (tester) async {
       final keys = PickerKeys();

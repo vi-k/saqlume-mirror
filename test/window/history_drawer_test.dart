@@ -1789,6 +1789,29 @@ void main() {
         );
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+      // The review of task 258, round 1, finding 1: folded over the quiet
+      // card of an answer held, the block gives the keys to the card, and
+      // the next Esc takes the answer back.
+      testWidgets('folded over a quiet card with its answer held, the next '
+          'Esc takes the answer back', (tester) async {
+        addTearDown(heldSends.forget);
+        await showOffers(tester, row: picking());
+        await tester.pump();
+        await tester.tap(find.text('Красный'));
+        await tester.pump();
+        expect(find.byKey(const ValueKey('picker-held')), findsOneWidget);
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        expect(opened, findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(opened, findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(find.byKey(const ValueKey('picker-held')), findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
       testWidgets('with the console\'s tab shown none stand', (tester) async {
         await show(
           tester,

@@ -129,9 +129,14 @@ class PickerCard extends StatefulWidget {
 /// meanwhile — its session shown again — stands as the one that sent
 /// them, and hears what becomes of them (task 258).
 final class _PickerSend extends ChangeNotifier {
-  _PickerSend(this.answers);
+  _PickerSend(this.answers, this.draft);
 
   final List<String?> answers;
+
+  /// What was marked and typed as they went: back in the drafts, and on a
+  /// card built while they were on their way, when the helper is not
+  /// reached (the review of task 258, round 1, finding 2).
+  final PickerDraft draft;
 
   /// Held still: Esc takes them back.
   var held = true;
@@ -216,6 +221,10 @@ class _PickerCardState extends State<PickerCard> {
   /// The answers sent and held or on their way ([_pickerSends]), heard.
   _PickerSend? _sending;
 
+  /// Whether they were sent from a card before this one: built from the
+  /// draft dropped as they went, it takes their draft back if they are.
+  var _adopted = false;
+
   /// Hears [send], the card's answers held or on their way.
   void _hear(_PickerSend send) {
     _sending?.removeListener(_sendChanged);
@@ -243,6 +252,7 @@ class _PickerCardState extends State<PickerCard> {
     }
     _sending = null;
     send.removeListener(_sendChanged);
+    if (send.taken == null && _adopted) setState(() => _restore(send.draft));
     _answered(send.taken);
   }
 
@@ -333,6 +343,7 @@ class _PickerCardState extends State<PickerCard> {
       final row = widget.heldFor;
       if (row != null && (!send.held || heldSends.pickerOf(row, id) != null)) {
         _sent = send.answers;
+        _adopted = true;
         _hear(send);
       } else if (send.held) {
         _pickerSends.remove(id);
@@ -403,7 +414,9 @@ class _PickerCardState extends State<PickerCard> {
   /// The keys to the tab shown: the item its pointer is on, or «Submit».
   /// Not on a card sent and standing quiet, nor on one gone.
   bool _take() {
-    if (_refused || _busy) return false;
+    // Quiet with its answers held, it takes them: Esc from it takes them
+    // back (the review of task 258, round 1, finding 1).
+    if (_refused || (_busy && !(_sending?.held ?? false))) return false;
     final node = _nodeOf(_tab);
     if (node.context == null) return false;
     if (!node.hasPrimaryFocus) node.requestFocus();
@@ -565,7 +578,7 @@ class _PickerCardState extends State<PickerCard> {
     final picker = widget.picker;
     final drafts = widget.drafts;
     final onAnswer = widget.onAnswer;
-    final send = _pickerSends[picker.id] = _PickerSend(answers);
+    final send = _pickerSends[picker.id] = _PickerSend(answers, _draft);
     setState(() {
       _sent = answers;
       _undelivered = false;
@@ -585,6 +598,9 @@ class _PickerCardState extends State<PickerCard> {
           unawaited(
             onAnswer(answers).then((taken) {
               _pickerSends.remove(picker.id);
+              // Not reached: the question still waits, and the owner's
+              // words wait with it, the card shown or not.
+              if (taken == null) drafts?.keep(picker.sessionId, send.draft);
               send
                 ..taken = taken
                 ..answered = true

@@ -707,6 +707,23 @@ void main() {
       expect(enabled(tester, TrackerOfferDecision.fix), isTrue);
     });
 
+    // The review of task 258, round 1: an acceptance sent at once went
+    // through every case.
+    testWidgets('an acceptance is held as a decision is', (tester) async {
+      await show(
+        tester,
+        [_handed(267)],
+        start: const OffersPlace(open: true),
+        heldFor: 'row',
+      );
+      await tester.tap(_key('conversation-accept-accept'));
+      await tester.pump();
+      expect(offers.accepted, isEmpty);
+      expect(held, findsOneWidget);
+      await tester.pump(heldSendDelay);
+      expect(offers.accepted, hasLength(1));
+    });
+
     testWidgets('an answer is held as a decision is', (tester) async {
       await show(
         tester,
