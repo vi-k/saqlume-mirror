@@ -286,6 +286,8 @@ final class TrackerEditFacts {
     this.stale = false,
     this.script,
     this.scriptPrint,
+    this.scriptAfter,
+    this.scriptWas,
   });
 
   /// None for an entry this build cannot read.
@@ -297,6 +299,8 @@ final class TrackerEditFacts {
         stale: json['stale'] == true,
         script: json['script'] as String?,
         scriptPrint: json['script_print'] as String?,
+        scriptAfter: json['script_after'] as String?,
+        scriptWas: json['script_was'] as String?,
       );
     }
     return null;
@@ -315,6 +319,16 @@ final class TrackerEditFacts {
   /// of the script in the folder once it is accepted, which Allow sends
   /// back. The window counts no print itself.
   final String? scriptPrint;
+
+  /// The text of that script, which Allow shows: the edit's own or the
+  /// folder's `run.sh`, a file left by an agent's task too (codex review of
+  /// task 334, round 1, finding 1). None for no script.
+  final String? scriptAfter;
+
+  /// The folder's `run.sh` as it is, which Allow marks the change against:
+  /// an agent's task keeps one its tab is not given (codex review of task
+  /// 334, round 2, finding 2). Empty for none.
+  final String? scriptWas;
 }
 
 /// One offer of an item, by its number among the item's offers, counted

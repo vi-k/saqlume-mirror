@@ -122,6 +122,37 @@ final class LiveHelperDaemonPickerTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// Esc on the picker in the window is the owner's, though Claude Code
+    /// 2.1.335 says the turn its `deny` cuts was cut by Claude Code, a
+    /// refused permission: the row waits as after his Esc in the terminal
+    /// (the owner's task 189).
+    func testTheWindowsEscStaysTheOwnersThoughClaudeCodeSaysItsOwn() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        try await Self.hook("PermissionRequest", prompt: nil, running: running)
+        await running.daemon.runSamplingCycle()
+
+        let asked = Self.ask(running.daemon)
+        let picker = try await Self.rowPicker(of: running, present: true)
+        fixture.clock.advance(by: 2)
+        let decline = PickerDecline(vendor: .claude, sessionID: Self.sessionA, id: picker?.id ?? "")
+        let taken = try await running.daemon.handle(.declinePicker(decline), context: .inProcess)
+        XCTAssertEqual(taken.payload, ["taken": .bool(true)])
+        _ = try await asked.value
+        fixture.clock.advance(by: 1)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "Interrupt", sessionID: Self.sessionA, cwdBasename: "project",
+            timestamp: fixture.clock.now(), stopReason: "permission_denied", interruptSource: "system"
+        )), context: .unknown)
+        await running.daemon.runSamplingCycle()
+        let row = try await Self.row(of: running)
+        XCTAssertEqual(row.state, AgentSessionState.waitingInput.rawValue)
+        XCTAssertNil(row.turnFailure, "the owner's Esc")
+        await running.runtime.shutdown()
+    }
+
     /// Esc come after the terminal's answer finds no picker: the session's
     /// turn goes on, and the helper says nothing of it.
     func testTheWindowsEscAfterTheTerminalsAnswerLeavesTheTurn() async throws {

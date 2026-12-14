@@ -63,6 +63,7 @@ extension LiveHelperDaemon {
         } ?? false
         let taken = shown && permissionDesk.answer(key, id: answer.id, with: answer.option)
         if taken, denied {
+            ownersCuts.note(key)
             await cutTheTurn(key)
             endTheTurn(key)
         }
@@ -181,6 +182,48 @@ extension LiveHelperDaemon {
         case "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "SessionEnd", "UserPromptSubmit",
              "Interrupt": return true
         default: return false
+        }
+    }
+}
+
+/// The sessions whose turn the owner cut from the window — «Нет» to a
+/// question of permission, Esc on the picker —, each until Claude Code's
+/// own `Interrupt` of it comes, or the session's next turn or its end. The
+/// guard answers both with `deny` and `interrupt`, and Claude Code 2.1.335
+/// says the turn so cut was cut by itself, on a refused permission
+/// (`system`, `permission_denied`): taken at its word, the owner's own
+/// answer drew the row as a turn Claude Code broke off (the owner's task
+/// 189). Noted while the helper's actor still holds the guard's answer,
+/// so before Claude Code can say anything of it. Under a lock, as
+/// [CutTurnGuesses]: it is read as each event comes.
+final class OwnersCuts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cut = Set<PermissionDesk.Key>()
+
+    func note(_ key: PermissionDesk.Key) {
+        _ = lock.withLock { cut.insert(key) }
+    }
+
+    /// [event] as the helper takes it: Claude Code's `Interrupt` of a turn
+    /// the owner cut from the window with no word of who cut it, so the
+    /// owner's; any other as it came. The session's next prompt and its end
+    /// say the cut turn is over without it: a Claude Code before 2.1.335,
+    /// or with the event off, says nothing of it. A subagent's word is its
+    /// own.
+    func owned(_ event: HookEvent) -> HookEvent {
+        guard event.subagentID == nil else { return event }
+        let key = PermissionDesk.Key(vendor: event.vendor, sessionID: event.sessionID)
+        switch event.event {
+        case "Interrupt":
+            guard lock.withLock({ cut.remove(key) }) != nil else { return event }
+            var owners = event
+            owners.interruptSource = nil
+            return owners
+        case "UserPromptSubmit", "SessionEnd":
+            _ = lock.withLock { cut.remove(key) }
+            return event
+        default:
+            return event
         }
     }
 }

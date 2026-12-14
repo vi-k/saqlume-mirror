@@ -7,6 +7,7 @@ import '../app/dashboard_section.dart';
 import '../console/console_launch.dart';
 import '../console/console_link.dart' show consoleLinkInTab;
 import '../console/drawer_colour.dart';
+import '../console/held_sends.dart' show heldSendDelay, heldSends;
 import '../console/held_view.dart';
 import '../console/offers_place.dart';
 import '../console/session_heading.dart';
@@ -206,6 +207,7 @@ final class WindowLayout {
     bool arranged = false,
     bool signsMove = true,
     SignStyle signStyle = SignStyle.robots,
+    Duration sendDelay = heldSendDelay,
     String? codeEditor,
     String? consoleFont,
     int? consoleWeight,
@@ -257,6 +259,7 @@ final class WindowLayout {
       arranged: arranged,
       signsMove: signsMove,
       signStyle: signStyle,
+      sendDelay: sendDelay,
       codeEditor: codeEditor,
       consoleFont: consoleFont,
       consoleWeight: consoleWeight,
@@ -303,6 +306,7 @@ final class WindowLayout {
     required this.arranged,
     required this.signsMove,
     required this.signStyle,
+    required this.sendDelay,
     required this.codeEditor,
     required this.consoleFont,
     required this.consoleWeight,
@@ -486,6 +490,12 @@ final class WindowLayout {
   /// «View → Signs». Robots until the owner chooses; like the widths it is
   /// not arranging.
   final SignStyle signStyle;
+
+  /// How long the window holds what the owner sends from a Conversation
+  /// before it goes ([heldSends]): «сразу, через 1, 2, 3 сек» (the owner's
+  /// task 317). [heldSendDelay] until he chooses; [Duration.zero] sends at
+  /// once. Like the widths it is not arranging.
+  final Duration sendDelay;
 
   /// The code editor the owner chose to open folders and files with, by the
   /// scheme it answers (`vscode`), when he ticked «Remember the choice» or
@@ -875,6 +885,7 @@ final class WindowLayout {
     arranged: arranged,
     signsMove: signsMove,
     signStyle: signStyle,
+    sendDelay: sendDelay,
     codeEditor: codeEditor,
     consoleFont: consoleFont,
     consoleWeight: consoleWeight,
@@ -928,6 +939,7 @@ final class WindowLayout {
     arranged: arranged,
     signsMove: signsMove,
     signStyle: signStyle,
+    sendDelay: sendDelay,
     codeEditor: codeEditor,
     consoleFont: consoleFont,
     consoleWeight: consoleWeight,
@@ -1079,6 +1091,11 @@ final class WindowLayout {
 
   WindowLayout withSignStyle(SignStyle style) => copyWith(signStyle: style);
 
+  WindowLayout withSendDelay(Duration delay) => copyWith(sendDelay: delay);
+
+  /// The longest [sendDelay] a stored layout is read with.
+  static const sendDelayMost = Duration(seconds: 10);
+
   WindowLayout withSessionHeading(SessionHeading heading) =>
       copyWith(sessionHeading: heading);
 
@@ -1100,6 +1117,7 @@ final class WindowLayout {
     arranged: arranged,
     signsMove: signsMove,
     signStyle: signStyle,
+    sendDelay: sendDelay,
     codeEditor: codeEditor,
     consoleFont: font,
     consoleWeight: consoleWeight,
@@ -1146,6 +1164,7 @@ final class WindowLayout {
     arranged: arranged,
     signsMove: signsMove,
     signStyle: signStyle,
+    sendDelay: sendDelay,
     codeEditor: codeEditor,
     consoleFont: consoleFont,
     consoleWeight: weight,
@@ -1193,6 +1212,7 @@ final class WindowLayout {
     arranged: arranged,
     signsMove: signsMove,
     signStyle: signStyle,
+    sendDelay: sendDelay,
     codeEditor: codeEditor,
     consoleFont: consoleFont,
     consoleWeight: consoleWeight,
@@ -1239,6 +1259,7 @@ final class WindowLayout {
     arranged: arranged,
     signsMove: signsMove,
     signStyle: signStyle,
+    sendDelay: sendDelay,
     codeEditor: id,
     consoleFont: consoleFont,
     consoleWeight: consoleWeight,
@@ -2041,6 +2062,7 @@ final class WindowLayout {
     bool? arranged,
     bool? signsMove,
     SignStyle? signStyle,
+    Duration? sendDelay,
     Map<String, String?>? todoFiles,
     bool? todoDoneOpen,
     bool? trackerWaitingOnly,
@@ -2084,6 +2106,7 @@ final class WindowLayout {
       arranged: arranged ?? this.arranged,
       signsMove: signsMove ?? this.signsMove,
       signStyle: signStyle ?? this.signStyle,
+      sendDelay: sendDelay ?? this.sendDelay,
       codeEditor: codeEditor,
       consoleFont: consoleFont,
       consoleWeight: consoleWeight,
@@ -2136,6 +2159,7 @@ final class WindowLayout {
     'arranged': arranged,
     'signs_move': signsMove,
     'sign_style': signStyle.name,
+    'send_delay_ms': sendDelay.inMilliseconds,
     'session_heading': sessionHeading.toJson(),
     'code_editor': ?codeEditor,
     'console_font': ?consoleFont,
@@ -2445,6 +2469,13 @@ final class WindowLayout {
       signStyle:
           enumFromWireName(value['sign_style'], SignStyle.values) ??
           SignStyle.robots,
+      // A layout of before the choice, or a time past [sendDelayMost],
+      // holds as long as before it.
+      sendDelay: switch (value['send_delay_ms']) {
+        final int ms when ms >= 0 && ms <= sendDelayMost.inMilliseconds =>
+          Duration(milliseconds: ms),
+        _ => heldSendDelay,
+      },
       codeEditor: switch (value['code_editor']) {
         final String id when id.isNotEmpty => id,
         _ => null,

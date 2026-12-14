@@ -145,8 +145,10 @@ struct AgentSession: Codable, Equatable, Sendable {
     let jobAsksOutLoud: Bool?
 
     /// The kind of the API error that ended the turn this session waits at, as
-    /// the agent spelled it (`server_error`, `rate_limit`, ...). On the wire
-    /// only while it waits after such a turn; a helper too old to know says
+    /// the agent spelled it (`server_error`, `rate_limit`, ...), or who cut the
+    /// turn when not the owner did (`interrupt.permission_denied`,
+    /// `interrupt.other`, `interrupt.session`, task 189). On the wire only
+    /// while it waits after such a turn; a helper too old to know says
     /// nothing. See `TrackedAgentSession.turnFailure`.
     let turnFailure: String?
 

@@ -51,6 +51,10 @@ typedef TakePrompt = bool Function(
 /// the console lives on in the conductor.
 typedef BindPrompt = TakePrompt Function();
 
+/// Whether the console bound as it is asked still types a prompt, another
+/// given now refused or joined to it ([HeldSend.busy]).
+typedef BindBusy = bool Function() Function();
+
 /// The key [ChosenWays] keeps the ways chosen of [list] by when it is
 /// spent, its ways chosen no longer shown: a list of a turn before, or the
 /// window's under an error before. Kept apart from the lists shown, a few
@@ -94,12 +98,29 @@ final class ChosenWays extends ChangeNotifier {
 
   /// Says the console of [session] sends the prompts written in History's
   /// own field by what [bind] gives.
-  void offerPrompt(String session, BindPrompt bind) => _prompts[session] = bind;
+  /// [busy] says whether it still types one ([bindBusy]).
+  void offerPrompt(String session, BindPrompt bind, {BindBusy? busy}) {
+    _prompts[session] = bind;
+    if (busy == null) {
+      _busy.remove(session);
+    } else {
+      _busy[session] = busy;
+    }
+  }
 
   /// Lets go of [bind] for [session], unless another console offered since.
   void withdrawPrompt(String session, BindPrompt bind) {
-    if (_prompts[session] == bind) _prompts.remove(session);
+    if (_prompts[session] != bind) return;
+    _prompts.remove(session);
+    _busy.remove(session);
   }
+
+  /// What [offerPrompt] was told, by session.
+  final _busy = <String, BindBusy>{};
+
+  /// Whether the console of [session] shown now still types a prompt,
+  /// bound to that console as [bindPrompt] is. None where it did not say.
+  bool Function()? bindBusy(String session) => _busy[session]?.call();
 
   /// How the console of [session] shown now takes a prompt, bound to that
   /// console: it takes it there later too, its view gone. None with no

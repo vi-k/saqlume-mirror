@@ -33,7 +33,9 @@ enum ClaudeHookAdapter {
         // the row stood «работает» for the ten minutes a hook's word lasts,
         // the owner's task 130 of 2026-12-05.
         "StopFailure",
-        // A turn the owner cut short, with no `Stop` after it, as Codex's.
+        // A turn cut short, with no `Stop` after it, as Codex's. Since
+        // 2.1.335 it says who cut it — the owner, another session, Claude
+        // Code itself — and why (`HookEvent.interruptSource`, task 189).
         "Interrupt",
         "SessionEnd",
     ]

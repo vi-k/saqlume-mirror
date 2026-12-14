@@ -652,6 +652,11 @@ final class MCPServerTests: XCTestCase {
             "set_summary": [],
             "ready_to_end": [],
         ])
+        // The trial of task 334: a session put the judge's additions into
+        // the owner's own text and proposed them as one edit.
+        let proposeEdit = tools.first { $0["name"] as? String == "propose_edit" }
+        XCTAssertTrue((proposeEdit?["description"] as? String)?.contains(
+            "Words the owner gave you for it go as they gave them") == true)
         let summary = tools.first { $0["name"] as? String == "set_summary" }
         // Task 131: the line under the console is not the owner's answer.
         XCTAssertTrue((summary?["description"] as? String)?.contains("These lines are not an answer to the owner") == true)

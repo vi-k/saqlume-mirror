@@ -6289,6 +6289,22 @@ void main() {
     expect(drafts.of('sent'), isNull);
   });
 
+  // «сразу, через 1, 2, 3 сек» (the owner's task 317): the book holds the
+  // sends as long as the window's layout says, from the start and after a
+  // change in Settings.
+  testWidgets('the book holds as long as the layout says', (tester) async {
+    addTearDown(() => heldSends.delay = heldSendDelay);
+    final opened = await openWindow(
+      tester,
+      helper,
+      layout: WindowLayout.initial.withSendDelay(Duration.zero),
+    );
+    expect(heldSends.delay, Duration.zero);
+    opened.window.setSendDelay(const Duration(seconds: 2));
+    await tester.pump();
+    expect(heldSends.delay, const Duration(seconds: 2));
+  });
+
   // «окно держит отправленный промпт ... около 3 секунд» (the owner's task
   // 258): a quit asked meanwhile takes it back, the question first, before
   // anything can go while it stands; the quit writes its draft.

@@ -218,8 +218,10 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
     let parentSessionID: String?
 
     /// The kind of the API error that ended the turn this session waits at
-    /// (Claude Code's `StopFailure`, `error`), as the agent spelled it; nothing
-    /// while it does not wait, or waits after a turn that ended as turns do.
+    /// (Claude Code's `StopFailure`, `error`), as the agent spelled it, or
+    /// who cut the turn when not the owner did (`HookEvent.cutKind`, its
+    /// own prefix `interrupt.`); nothing while it does not wait, or waits
+    /// after a turn that ended as turns do.
     let turnFailure: String?
 
     /// The question of permission this session waits on, its tool and what
@@ -588,9 +590,10 @@ final class SessionTracker: @unchecked Sendable {
         /// may be stamped first.
         var sentBackAt: Date?
 
-        /// The kind of the API error that ended the turn (`StopFailure`),
-        /// until the session works again: bookkeeping keeps it, any other
-        /// word takes it.
+        /// The kind of the API error that ended the turn (`StopFailure`), or
+        /// who cut it when not the owner did (`HookEvent.cutKind`), until the
+        /// session works again: bookkeeping keeps it, any other word takes
+        /// it.
         var failure: String? = nil
 
         /// The question of permission the agent asked (`PermissionRequest`),
@@ -3350,9 +3353,12 @@ final class SessionTracker: @unchecked Sendable {
                 stopAt: stopAt,
                 sentBackAt: sentBackAt,
                 // A failure says no kind only from a Claude Code that sent
-                // none: still a turn the error ended.
+                // none: still a turn the error ended. A turn Claude Code or
+                // another session cut says who cut it, the same way
+                // (`HookEvent.cutKind`, task 189).
                 failure: name == "stopfailure" && !subagentFailed
                     ? candidate.event.failure ?? "unknown"
+                    : name == "interrupt" ? candidate.event.cutKind
                     : isBookkeeping ? sameSessionBinding?.failure : nil,
                 // A question the bridge could not name replaces the one
                 // before all the same: that one is answered.

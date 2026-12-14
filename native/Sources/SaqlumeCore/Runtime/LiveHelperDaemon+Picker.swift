@@ -77,6 +77,7 @@ extension LiveHelperDaemon {
         )
         if taken {
             let key = PermissionDesk.Key(vendor: decline.vendor, sessionID: decline.sessionID)
+            ownersCuts.note(key)
             // Read before the desk's change reaches the row: the row still
             // carries the picker taken back.
             await cutTheTurn(key) { row in

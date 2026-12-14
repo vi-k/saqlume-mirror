@@ -95,6 +95,47 @@ void main() {
     expect(find.byKey(const Key('chart-row-charts1')), findsOneWidget);
   });
 
+  /// «сразу, через 1, 2, 3 сек» (the owner's task 317): the choice is the
+  /// window's, three seconds until he makes it.
+  testWidgets('Conversation offers at once and one to three seconds, and a '
+      'press keeps the choice in the layout', (tester) async {
+    final opened = await openSettings(tester);
+    final choice = find.byKey(const Key('setting-send-delay'));
+    await reveal(tester, choice);
+    expect(find.text(words.settingsConversationTitle), findsOneWidget);
+    for (final label in [
+      words.settingsSendDelayNow,
+      words.settingsSendDelaySeconds(1),
+      words.settingsSendDelaySeconds(2),
+      words.settingsSendDelaySeconds(3),
+    ]) {
+      expect(
+        find.descendant(of: choice, matching: find.text(label)),
+        findsOneWidget,
+        reason: label,
+      );
+    }
+    expect(opened.window.layout.sendDelay, const Duration(seconds: 3));
+
+    await tester.tap(
+      find.descendant(
+        of: choice,
+        matching: find.text(words.settingsSendDelayNow),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(opened.window.layout.sendDelay, Duration.zero);
+
+    await tester.tap(
+      find.descendant(
+        of: choice,
+        matching: find.text(words.settingsSendDelaySeconds(2)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(opened.window.layout.sendDelay, const Duration(seconds: 2));
+  });
+
   CompactBlockChoice chartRow(WindowController window, String id) =>
       window.layout.chartRows.singleWhere((row) => row.id == id);
 

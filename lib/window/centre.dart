@@ -71,6 +71,7 @@ import 'tracker_held_tabs.dart'
     show
         TrackerClosedTask,
         TrackerLetGoTask,
+        rowTabsKey,
         trackerHolderTabs,
         trackerPlaceOf,
         trackerTasksHeldBefore;
@@ -419,11 +420,26 @@ class _CentrePagesState extends State<CentrePages> {
     bool done(String key) {
       if (layout.offersOf(key).isDefault) return false;
       final held = layout.fileTabs[key]?.held ?? const <String>[];
+      // Its edits of periodic tasks count too, as the list under its prompt
+      // reads them: a session that proposed one holds none (codex review
+      // of task 334, round 1, finding 6).
+      final rows = controller.agentRows;
+      final terminals = widget.conductor.shellTerminals;
+      final row = rows
+          .where((row) => rowTabsKey(row, rows, terminals) == key)
+          .firstOrNull;
+      final folder = absoluteFolder(row?.cwd, home: widget.links.home);
       return trackerSessionOffersKnown(listOf: book.list, held: held) &&
           trackerSessionOffers(
             listOf: book.list,
             held: held,
             heardLive: (item) => trackerHeardLive(item, book.sessions),
+            editsIn: switch (folder) {
+              final folder? => book.list(folder),
+              null => null,
+            },
+            proposed: (holder) =>
+                trackerHolderTabs(holder, rows, terminals)?.key == key,
           ).isEmpty;
     }
 

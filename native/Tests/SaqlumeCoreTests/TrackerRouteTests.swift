@@ -619,7 +619,7 @@ final class TrackerRouteTests: XCTestCase {
             changes.append(change)
         }
         // The two lines that say `delivered: false`; the rest say nothing.
-        XCTAssertEqual(undelivered, [changes.count - 24, changes.count - 21])
+        XCTAssertEqual(undelivered, [changes.count - 27, changes.count - 24])
         // The last names the session the window types into.
         XCTAssertEqual(typed, [
             changes.count - 1: .session(vendor: .claude, sessionID: "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"),
@@ -699,6 +699,11 @@ final class TrackerRouteTests: XCTestCase {
             .decideOffer(number: 167, offer: 1, decision: .task),
             .decideOffer(number: 167, offer: 2, decision: .fix),
             .decideOffer(number: 167, offer: 3, decision: .drop),
+            // A session's edit of a periodic task decided (task 334).
+            .decideEdit(number: 84, edit: 2, decision: .accept, base: "9f2c41d07ab3e5c6"),
+            .decideEdit(
+                number: 84, edit: 3, decision: .accept, base: "9f2c41d07ab3e5c6", scriptPrint: "5d0e8a1fc3b7"),
+            .decideEdit(number: 84, edit: 4, decision: .reject, base: "9f2c41d07ab3e5c6"),
             // Their answer to a question, and the stage they let pass with
             // an acceptance (task 267).
             .answerQuestion(number: 267, offer: 2, answer: .option(1)),
@@ -15170,6 +15175,7 @@ extension TrackerRouteTests {
         }
         XCTAssertEqual(script["script"], .string("echo bye\n"))
         XCTAssertEqual(script["script_print"], .string(PeriodicSettings.scriptPrint(Data("echo bye\n".utf8))))
+        XCTAssertEqual(script["script_after"], .string("echo bye\n"), "Allow shows the text it allows")
         let unallowed = await Self.periodicRefusal(
             try Self.change(project, [
                 "kind": .string("decide_edit"), "number": .number(2), "edit": .number(2),
@@ -15194,6 +15200,13 @@ extension TrackerRouteTests {
         guard case let .array(later)? = tabAgain.payload["edits"], case let .object(command)? = later.last else {
             return XCTFail("the tab gives the edit")
         }
+        // The folder's run.sh is what runs after it: Allow shows it, though
+        // the edit brings none (codex review of task 334, round 1, finding 1).
+        XCTAssertEqual(command["script_after"], .string("echo bye\n"))
+        // And what lies there now, the change marked against it (round 2,
+        // finding 2).
+        XCTAssertEqual(command["script_was"], .string("echo bye\n"))
+        XCTAssertEqual(command["script_print"], .string(PeriodicSettings.scriptPrint(Data("echo bye\n".utf8))))
         try await Self.owner(project, running, [
             "kind": .string("decide_edit"), "number": .number(2), "edit": .number(3),
             "decision": .string("accept"), "base": try XCTUnwrap(command["base"]),

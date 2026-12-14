@@ -437,6 +437,8 @@ extension LiveHelperDaemon {
         if let name = edit.script { fields["script_file"] = .string(name) }
         if let script = view.script { fields["script"] = .string(script) }
         if let print = view.scriptPrint { fields["script_print"] = .string(print) }
+        if let script = view.scriptAfter { fields["script_after"] = .string(script) }
+        if let script = view.scriptWas { fields["script_was"] = .string(script) }
         return .object(fields)
     }
 }

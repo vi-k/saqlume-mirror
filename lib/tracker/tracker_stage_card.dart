@@ -7,6 +7,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
@@ -225,7 +226,7 @@ final class TrackerStageCard extends StatelessWidget {
   });
 
   /// The widest the card is: the mock's, its rounds table whole.
-  static const width = 340.0;
+  static const width = 360.0;
 
   final List<TrackerStageMark> cycle;
   final TrackerItem item;
@@ -241,7 +242,7 @@ final class TrackerStageCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final ink = _CardInk(theme);
+    final ink = _CardInk(theme, MediaQuery.textScalerOf(context));
     final now = this.now ?? clock.now();
     final index = cycle.indexWhere((mark) => mark.id == stage);
     final mark = index < 0 ? null : cycle[index];
@@ -498,20 +499,21 @@ final class TrackerStageCard extends StatelessWidget {
       words.trackerStageCardUnconfirmed,
       words.trackerStageCardFromFix,
     ];
-    final widths = [
-      36.0,
-      27.0,
-      27.0,
-      40.0,
-      if (unrated) 50.0,
-      38.0,
-      62.0,
+    final tips = [
       null,
+      null,
+      null,
+      null,
+      if (unrated) words.trackerStageCardUnratedTip,
+      words.trackerStageCardBelowBarTip,
+      words.trackerStageCardUnconfirmedTip,
+      words.trackerStageCardFromFixTip,
     ];
     return ink.framed(
       key: const ValueKey('tracker-stage-rounds'),
-      widths: widths,
+      rest: heads.length - 1,
       heads: heads,
+      tips: tips,
       rows: [
         for (final round in rounds)
           if (round.round case final number?)
@@ -567,7 +569,7 @@ final class TrackerStageCard extends StatelessWidget {
     List<TrackerEpicTaskRow> rows,
   ) => ink.framed(
     key: const ValueKey('tracker-stage-epic-tasks'),
-    widths: const [44.0, null, 40.0, 27.0, 27.0, 40.0, 44.0],
+    rest: 1,
     heads: [
       '',
       words.trackerStageCardTask,
@@ -613,7 +615,7 @@ typedef _FramedRow = ({List<String> cells, Set<int> loud, String? note});
 
 /// The type and the parts of the card, as the mock draws them.
 final class _CardInk {
-  _CardInk(this.theme)
+  _CardInk(this.theme, this.textScaler)
     : base = (theme.textTheme.bodySmall ?? const TextStyle()).copyWith(
         fontSize: 12,
         height: 1.35,
@@ -622,6 +624,7 @@ final class _CardInk {
       quiet = cardQuietColour(theme);
 
   final ThemeData theme;
+  final TextScaler textScaler;
   final TextStyle base;
   final Color quiet;
 
@@ -709,9 +712,10 @@ final class _CardInk {
   /// [maxRows] the rows scroll under the heads.
   Widget framed({
     required Key key,
-    required List<double?> widths,
+    required int rest,
     required List<String> heads,
     required List<_FramedRow> rows,
+    List<String?> tips = const [],
     Set<int> leftColumns = const {0},
     int? maxRows,
     bool quietFirst = false,
@@ -723,22 +727,72 @@ final class _CardInk {
     );
     final headStyle = cell.copyWith(fontSize: 11, color: quiet);
     final red = sectionHueColour(SectionHue.red, theme.brightness);
-    Widget box(int i, String text, TextStyle style) {
+    // Every column but [rest] is as wide as its widest value or the widest
+    // word of its head, measured in the font the card draws with: a head
+    // breaks between its words, never inside one, and nothing is cut
+    // (task 322: «обрезаны названия»). [rest] takes what is left.
+    double measure(String text, TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: textScaler,
+        maxLines: 1,
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    double widest(Iterable<double> widths) =>
+        widths.fold(0.0, math.max).ceilToDouble() + 7;
+    double wordsOf(String head) =>
+        widest([for (final word in head.split(' ')) measure(word, headStyle)]);
+    final loudStyle = cell.copyWith(fontWeight: FontWeight.w600);
+    final measured = [
+      for (final (i, head) in heads.indexed)
+        if (i == rest)
+          null
+        else
+          math.max(
+            wordsOf(head),
+            widest([
+              for (final row in rows)
+                if (i < row.cells.length) measure(row.cells[i], loudStyle),
+            ]),
+          ),
+    ];
+    // In a font wider than the card was made for, or under a larger text
+    // size, the columns give way together and a word breaks: the table
+    // never runs out of the card.
+    final room = TrackerStageCard.width - 24 - 2 - wordsOf(heads[rest]);
+    final total = measured.nonNulls.fold(0.0, (sum, width) => sum + width);
+    final scale = total > room && total > 0 ? math.max(room, 0) / total : 1.0;
+    final widths = [
+      for (final width in measured)
+        if (width == null) null else (width * scale).floorToDouble(),
+    ];
+    Widget box(int i, String text, TextStyle style, {bool head = false}) {
       final last = i == widths.length - 1;
-      final inner = Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      Widget inner = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
         decoration: BoxDecoration(border: last ? null : Border(right: side)),
+        alignment: head ? Alignment.bottomCenter : null,
         child: Text(
           text,
           style: style,
           textAlign: leftColumns.contains(i)
               ? TextAlign.left
               : TextAlign.center,
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
+          maxLines: head ? null : 1,
+          softWrap: head,
+          overflow: head ? null : TextOverflow.ellipsis,
         ),
       );
+      if (head && i < tips.length) {
+        if (tips[i] case final tip?) {
+          inner = Tooltip(message: tip, child: inner);
+        }
+      }
       return switch (widths[i]) {
         final width? => SizedBox(width: width, child: inner),
         null => Expanded(child: inner),
@@ -816,7 +870,8 @@ final class _CardInk {
           Container(
             color: theme.colorScheme.onSurface.withValues(alpha: 0.05),
             child: line([
-              for (final (i, head) in heads.indexed) box(i, head, headStyle),
+              for (final (i, head) in heads.indexed)
+                box(i, head, headStyle, head: true),
             ]),
           ),
           if (maxRows != null && rows.length > maxRows)

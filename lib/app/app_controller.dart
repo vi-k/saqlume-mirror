@@ -5181,11 +5181,10 @@ final class AppController extends ChangeNotifier {
           formatDuration(words, snapshot.capturedAt.difference(since)),
         ),
         // A turn an API error ended says what ended it: the owner's move
-        // after a limit is not the one after a question.
+        // after a limit is not the one after a question. So does one Claude
+        // Code or another session cut (task 189).
         _ => switch (session.turnFailure) {
-          final failure? => words.agentTurnFailed(
-            turnFailureLabel(words, failure),
-          ),
+          final failure? => turnEndBanner(words, failure),
           null => words.agentWaitsForYou,
         },
       };

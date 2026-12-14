@@ -2802,6 +2802,13 @@ extension HelperRouteRequest {
             else { return false }
             if let what = event.askedWhat, PermissionAsk.cut(what) != what { return false }
         }
+        // As the bridge takes it: from Claude Code's `Interrupt` alone, a
+        // word in the letters of an id (task 189).
+        if let source = event.interruptSource {
+            guard event.event == "Interrupt", event.vendor == .claude,
+                  HookSanitizer.isSafeToken(source, maximumByteCount: HookSanitizer.maximumInterruptWordByteCount)
+            else { return false }
+        }
         // As the bridge takes it: from a compaction's own two events, in
         // the agent's words (task 318).
         if let compaction = event.compaction {

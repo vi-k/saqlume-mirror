@@ -141,7 +141,10 @@ extension LiveHelperDaemon {
         case let .rateLimits(report):
             try await takeRateLimits(report)
             return HelperRouteResponse(type: "rate_limits_accepted", payload: [:])
-        case let .hookEvent(event):
+        case let .hookEvent(said):
+            // Claude Code's word of a turn the owner cut from the window is
+            // the owner's, whoever it names.
+            let event = ownersCuts.owned(said)
             guard sessions?.acceptHookEvent(event) == true else {
                 throw LiveHelperDaemonError.stageUnavailable
             }

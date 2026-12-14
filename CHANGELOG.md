@@ -10,6 +10,12 @@ and this project uses
 
 ### Added
 
+- **How long a send from a Conversation waits.** A prompt, a picker's answer
+  or a decision on an offer sent from a Conversation waits before it goes, and
+  Esc takes it back meanwhile. **Settings → Conversation** chooses how long:
+  **At once**, 1, 2 or 3 seconds, 3 until you choose. At once sends with
+  nothing to take back, but for a prompt sent while you compact the session,
+  which still waits for the compaction to end.
 - **Periodic tasks.** A tracker task can run on a schedule and never close by
   itself: a look at the mail for new issues every half hour, the models run at
   night. The **+** of the new **Periodic** block makes one: it runs every so

@@ -368,7 +368,7 @@ final class _ConsoleViewState extends State<ConsoleView> {
       chosenWays.withdrawPrompt(was, _bind);
     }
     _offeredFor = id;
-    if (id != null) chosenWays.offerPrompt(id, _bind);
+    if (id != null) chosenWays.offerPrompt(id, _bind, busy: _bindBusy);
   }
 
   /// A prompt written in History's own field over the whole console, sent
@@ -379,6 +379,13 @@ final class _ConsoleViewState extends State<ConsoleView> {
   ///
   /// Bound to the console shown as it is asked ([BindPrompt]): a prompt
   /// held a few seconds goes to it after this view went (task 258).
+  /// Whether the console shown as it is asked still types a prompt
+  /// ([BindBusy]).
+  bool Function() _bindBusy() {
+    final console = widget.console;
+    return () => console.typingWaits;
+  }
+
   TakePrompt _bind() {
     final console = widget.console;
     return (text, {required images, required onDropped}) {

@@ -2895,6 +2895,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _tellSignMotion();
     _tellSignStyle();
     _tellWorldMenu();
+    // The book holds the sends after a change for as long as the owner
+    // chose (task 317).
+    heldSends.delay = widget.window.layout.sendDelay;
     final minimum = widget.window.layout.minimumWindowWidth();
     if (minimum == _toldMinimum) return;
     _toldMinimum = minimum;

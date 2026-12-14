@@ -146,16 +146,19 @@ actor PeriodicDesk {
                 if seen.busy { busy[key, default: 0] += Int(Self.step) }
                 world.session = PeriodicSessionFacts(
                     alive: seen.alive, busySeconds: busy[key] ?? 0,
-                    turnFailure: seen.turnFailure.map(Self.turnFailure))
+                    turnFailure: seen.turnFailure.flatMap(Self.turnFailure))
             }
         }
         return world
     }
 
     /// A Claude turn's `StopFailure` kind as the book reads it: the account's
-    /// limit, or any other error.
-    static func turnFailure(_ kind: String) -> PeriodicTurnFailure {
-        ["rate_limit", "billing_error"].contains(kind) ? .limit : .failed
+    /// limit, or any other error. A turn cut by Claude Code or another
+    /// session (`HookEvent.cutKind`) is none: the run waits after it, as
+    /// after any interrupt (task 189).
+    static func turnFailure(_ kind: String) -> PeriodicTurnFailure? {
+        if kind.hasPrefix(HookEvent.cutPrefix) { return nil }
+        return ["rate_limit", "billing_error"].contains(kind) ? .limit : .failed
     }
 
     private func carry(

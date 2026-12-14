@@ -242,6 +242,41 @@ extension LiveHelperDaemon {
         }
     }
 
+    /// The end of the owner's compaction of Claude Code's session
+    /// [sessionID], begun at [since], read from its conversation's file
+    /// (`DarwinCompactionEnds`): the result of its `/compact`, whatever it
+    /// says, ends it as its `PostCompact` would, and the session goes back
+    /// to what it did before. «Not enough messages to compact» says
+    /// `PreCompact` and no end, and the row stood «сжимает контекст» over a
+    /// prompt held for the ten minutes of its word's freshness (the review
+    /// of task 318, round 2; the owner chose «Кончать сжатие по строке
+    /// результата /compact»). A result written up to [resultSlack] before
+    /// the hook's stamp is this command's: Claude Code refuses at once, and
+    /// the bridge stamps its event as it gets it; such a span ends a
+    /// millisecond after its start. The tracker takes a session's events
+    /// in their order, so the end is stamped after the last it took
+    /// [lastEventAt]: a subagent's hook taken in the cycle before the
+    /// result was read had it thrown away (the review of task 318, round
+    /// 3, finding 2).
+    func takeCompactionEnds(sessionID: String, since: Date, lastEventAt: Date?, cwdBasename: String) {
+        let ends = dependencies.compactionEnds.newEnds(sessionID: sessionID)
+        guard let end = ends.last(where: { $0.at >= since.addingTimeInterval(-Self.resultSlack) })
+        else { return }
+        _ = sessions?.acceptHookEvent(HookEvent(
+            vendor: .claude, event: "PostCompact", sessionID: sessionID, cwdBasename: cwdBasename,
+            timestamp: max(
+                end.at,
+                since.addingTimeInterval(0.001),
+                (lastEventAt ?? since).addingTimeInterval(0.001)
+            ),
+            compaction: "manual"
+        ))
+    }
+
+    /// How long before a compaction's start, as its hook stamps it, the
+    /// result of its command may be written (`takeCompactionEnds`).
+    nonisolated static let resultSlack: TimeInterval = 5
+
     /// The errors codex turns of the thread [threadID] ended on, read from
     /// its file (`DarwinCodexTurnFailures`), into its conversation as
     /// failures, of the moments codex wrote them: codex calls no hook on such

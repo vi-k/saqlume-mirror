@@ -148,6 +148,12 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// jobs are: a case must not read the conversations of whoever runs it.
     let codexTurnFailures: any CodexTurnFailureReading
 
+    /// The ends of the owner's `/compact` in Claude Code's sessions, read
+    /// from their conversations' files for a compaction no hook ends
+    /// (`takeCompactionEnds`). Named here for the reason the jobs are: a
+    /// case must not read the conversations of whoever runs it.
+    let compactionEnds: any CompactionEndReading
+
     /// codex's counts of tokens and limits, read by the cycle from the files
     /// of its threads (`takeCodexTokenCounts`). Named here for the reason the
     /// jobs are: a case must not read the conversations of whoever runs it.
@@ -360,6 +366,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         sessionFiles: any AgentSessionMetadataReading = DarwinAgentSessionMetadataReader(),
         ownerCommands: any OwnerShellCommandReading = DarwinOwnerShellCommands(),
         codexTurnFailures: any CodexTurnFailureReading = DarwinCodexTurnFailures(),
+        compactionEnds: any CompactionEndReading = DarwinCompactionEnds(),
         codexTokenCounts: any CodexTokenCountReading = DarwinCodexTokenCounts(),
         conversationWrites: any ConversationWritesReading = DarwinConversationWrites(),
         windowExecutable: String? = consoleApplicationExecutable(),
@@ -449,6 +456,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.sessionFiles = sessionFiles
         self.ownerCommands = ownerCommands
         self.codexTurnFailures = codexTurnFailures
+        self.compactionEnds = compactionEnds
         self.codexTokenCounts = codexTokenCounts
         self.conversationWrites = conversationWrites
         self.windowExecutable = windowExecutable
@@ -579,6 +587,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// The sessions whose turn the bridge's end may have cut, until their
     /// next word says. See `LiveHelperDaemon+Permission.swift`.
     nonisolated let turnsLikelyCut = CutTurnGuesses()
+    /// The sessions whose turn the owner cut from the window, until Claude
+    /// Code says so itself. See `LiveHelperDaemon+Permission.swift`.
+    nonisolated let ownersCuts = OwnersCuts()
     let supervisor: RuntimeSupervisor
     let databaseRecovery: DatabaseRecovery
 

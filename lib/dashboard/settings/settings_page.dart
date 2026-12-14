@@ -264,6 +264,13 @@ class SettingsPage extends StatelessWidget {
           description: words.settingsCodeEditorDescription,
           children: [_CodeEditorChoice(editors: codeEditors)],
         ),
+        // After the editor: both say how the window does what the owner
+        // asks of it in a session.
+        _Section(
+          title: words.settingsConversationTitle,
+          description: words.settingsConversationDescription,
+          children: [SendDelayChoice(window: window)],
+        ),
         _GroupHeading(words.settingsGroupAppearance),
         _Section(
           title: words.settingsThemeTitle,

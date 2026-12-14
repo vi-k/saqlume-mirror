@@ -142,6 +142,47 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// «Нет» from the window is the owner's, though Claude Code 2.1.335 says
+    /// the turn it cuts by it was cut by Claude Code, a refused permission
+    /// (`system`, `permission_denied`): the helper knows it cut the turn by
+    /// his answer, and the row waits as after his Esc. A cut of Claude
+    /// Code's own in the next turn is Claude Code's (the owner's task 189).
+    func testNoFromTheWindowStaysTheOwnersThoughClaudeCodeSaysItsOwn() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        try await Self.waitForPermission(running)
+        let bridge = try Self.bridge()
+        defer { bridge.terminate() }
+
+        let asked = Self.ask(running.daemon, by: bridge.processIdentifier)
+        let ask = try await Self.rowAsk(of: running, offered: true)
+        fixture.clock.advance(by: 2)
+        let taken = try await running.daemon.handle(.answerPermission(Self.answer(ask, 2)), context: .inProcess)
+        XCTAssertEqual(taken.payload, ["taken": .bool(true)])
+        _ = try await asked.value
+        fixture.clock.advance(by: 1)
+        try await Self.interrupt(
+            source: "system", reason: "permission_denied", at: fixture.clock.now(), running: running
+        )
+        await running.daemon.runSamplingCycle()
+        let cut = try await Self.row(of: running)
+        XCTAssertEqual(cut.state, AgentSessionState.waitingInput.rawValue)
+        XCTAssertNil(cut.turnFailure, "the owner's no")
+
+        fixture.clock.advance(by: 5)
+        try await Self.hook("UserPromptSubmit", at: fixture.clock.now().timeIntervalSince(Self.now), running: running)
+        fixture.clock.advance(by: 1)
+        try await Self.interrupt(
+            source: "system", reason: "permission_denied", at: fixture.clock.now(), running: running
+        )
+        await running.daemon.runSamplingCycle()
+        let next = try await Self.row(of: running)
+        XCTAssertEqual(next.state, AgentSessionState.waitingInput.rawValue)
+        XCTAssertEqual(next.turnFailure, "interrupt.permission_denied", "Claude Code's own")
+        await running.runtime.shutdown()
+    }
+
     /// No or Esc in the terminal takes the hook away and says nothing else
     /// (the probe of 2026-12-09): the bridge gone with the question
     /// unanswered is the turn cut.
@@ -522,6 +563,17 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
         _ = try await running.daemon.handle(.hookEvent(HookEvent(
             vendor: .claude, event: event, sessionID: session, cwdBasename: "project",
             timestamp: now.addingTimeInterval(seconds), subagentID: subagent, prompt: prompt
+        )), context: .unknown)
+    }
+
+    /// Claude Code's `Interrupt` of the session, saying who cut the turn
+    /// and why.
+    private static func interrupt(
+        source: String, reason: String, at moment: Date, running: RunningDaemon
+    ) async throws {
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "Interrupt", sessionID: session, cwdBasename: "project",
+            timestamp: moment, stopReason: reason, interruptSource: source
         )), context: .unknown)
     }
 

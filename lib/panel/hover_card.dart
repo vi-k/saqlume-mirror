@@ -701,7 +701,7 @@ class AgentHoverCard extends StatelessWidget {
       _life(
         'agent-card-state',
         agentSessionStateLabel(words, session),
-        session.stateSince,
+        agentSessionShownSince(session),
         words,
         switch (agentStateColour(
           agentSessionShownState(session),

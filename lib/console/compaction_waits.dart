@@ -112,6 +112,7 @@ final class CompactionWaits {
     // Not known whether it got there: never twice.
     if (entries == null) return;
     sent.confirm(key, entries);
+    final again = <HeldSend>[];
     for (final each in gone) {
       final waiting = _waitingOf(key, each);
       if (waiting == null) continue;
@@ -119,8 +120,10 @@ final class CompactionWaits {
         'sent $key: ${wordPrint(waiting.text)} dropped in a compaction, again',
       );
       sent.drop(key, waiting);
-      each.send.go();
+      again.add(each.send);
     }
+    // One by one, as the prompts that waited the compaction out go.
+    held.again(row.id, again);
   }
 
   /// The prompt [key] still waits for that [each] gave: its words, given

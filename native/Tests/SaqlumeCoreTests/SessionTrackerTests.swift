@@ -4753,6 +4753,59 @@ final class SessionTrackerTests: XCTestCase {
         XCTAssertNil(cut.turnFailure)
     }
 
+    /// Who cut the turn, as Claude Code's `Interrupt` says it (2.1.335, the
+    /// owner's task 189): a cut of Claude Code's own — a refused
+    /// permission, anything else of its — waits as a turn an API error
+    /// ended does, its kind beside the wait until the session works again;
+    /// another session's stop is said beside it too. The owner's, one by a
+    /// word this build does not know, and one that names nobody wait as
+    /// they did.
+    func testAClaudeInterruptSaysWhoCutTheTurn() throws {
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let tracker = makeTracker()
+        func tick(
+            _ second: TimeInterval, _ name: String? = nil, source: String? = nil, reason: String? = nil,
+            subagent: String? = nil
+        ) throws -> TrackedAgentSession {
+            try XCTUnwrap(tracker.reconcile(
+                processes: [claudeSnapshot(pid: 50)],
+                events: name.map { [HookEvent(
+                    vendor: .claude, event: $0, sessionID: "s", cwdBasename: "monorepo",
+                    timestamp: base.addingTimeInterval(second), stopReason: reason, subagentID: subagent,
+                    interruptSource: source
+                )] } ?? [],
+                now: base.addingTimeInterval(second)
+            ).sessions.first)
+        }
+        let cases: [(source: String?, reason: String?, kind: String?)] = [
+            ("system", "permission_denied", "interrupt.permission_denied"),
+            ("system", "other", "interrupt.other"),
+            ("system", "a_reason_of_tomorrow", "interrupt.other"),
+            ("system", nil, "interrupt.other"),
+            ("session", "stop", "interrupt.session"),
+            ("user", "stop", nil),
+            ("user", "rewind", nil),
+            ("user", "permission_denied", nil),
+            ("a_source_of_tomorrow", "stop", nil),
+            (nil, nil, nil),
+        ]
+        for (index, (source, reason, kind)) in cases.enumerated() {
+            let at = Double(index) * 100
+            let label = "\(source ?? "-") \(reason ?? "-")"
+            XCTAssertEqual(try tick(at, "UserPromptSubmit").state, .working, label)
+            let cut = try tick(at + 1, "Interrupt", source: source, reason: reason)
+            XCTAssertEqual(cut.state, .waitingInput, label)
+            XCTAssertEqual(cut.waitingSince, base.addingTimeInterval(at + 1), label)
+            XCTAssertEqual(cut.turnFailure, kind, label)
+            XCTAssertEqual(try tick(at + 30).turnFailure, kind, "\(label): the kind stays while the row waits")
+            XCTAssertEqual(
+                try tick(at + 31, "SubagentStop", subagent: "a").turnFailure, kind,
+                "\(label): a subagent coming back is bookkeeping"
+            )
+            XCTAssertNil(try tick(at + 40, "PreToolUse").turnFailure, "\(label): work takes it off")
+        }
+    }
+
     /// A turn the bridge's guard sends back is not the owner's to answer:
     /// the guard says so (`HookEvent.stopSentBack`) beside the `Stop` the
     /// agent's event sender says regardless, and either may be stamped

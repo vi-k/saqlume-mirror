@@ -176,6 +176,57 @@ class ChartRows extends StatelessWidget {
   }
 }
 
+/// How long a send from a Conversation is held before it goes: at once, or
+/// a second, two or three (the owner's task 317).
+///
+/// Written to the window's layout, as the rows above: the book that holds
+/// the sends is the window's. A time a later build stored is offered beside
+/// the rest rather than snapped to the nearest, as the lid's limit is.
+class SendDelayChoice extends StatelessWidget {
+  const SendDelayChoice({super.key, required this.window});
+
+  final WindowController window;
+
+  static const _offered = <Duration>[
+    Duration.zero,
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 3),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    return ListenableBuilder(
+      listenable: window,
+      builder: (context, _) {
+        final chosen = window.layout.sendDelay;
+        final choices = [..._offered, if (!_offered.contains(chosen)) chosen]
+          ..sort();
+        return DesktopSegments<Duration>(
+          key: const Key('setting-send-delay'),
+          segments: [
+            for (final delay in choices)
+              ButtonSegment(
+                value: delay,
+                label: Text(
+                  delay == Duration.zero
+                      ? words.settingsSendDelayNow
+                      : words.settingsSendDelaySeconds(
+                          (delay.inMilliseconds / 1000).ceil(),
+                        ),
+                ),
+              ),
+          ],
+          selected: {chosen},
+          onSelectionChanged: (selection) =>
+              window.setSendDelay(selection.first),
+        );
+      },
+    );
+  }
+}
+
 /// An arrow in the hand of the panel's own signs. The sign takes its
 /// colour from the button, so a press that would change nothing is greyed by
 /// the button itself.

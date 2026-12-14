@@ -2983,6 +2983,83 @@ void main() {
         });
       });
 
+      // Codex review of task 334, round 1, finding 6: a session that
+      // proposed an edit of a periodic task holds no task, and its list
+      // opened was forgotten on each read of the tracker.
+      testWidgets('an edit it proposed, holding no task, keeps its list '
+          'open over a read of the tracker', (tester) async {
+        Map<String, Object?> list(int revision) => {
+          ..._offersList(project, revision, {}),
+          'items': [
+            {
+              ..._offersItem(revision, {1: 'edit'}),
+              'status': null,
+              'is_periodic': true,
+              'periodic': {
+                'status': 'open',
+                'runner': 'agent',
+                'edit_open': {
+                  'number': 1,
+                  'session': 'claude conv-it',
+                  'title': 'Later',
+                },
+              },
+            },
+          ],
+        };
+        void listed(int revision) => helper
+          ..reply('tracker_list', list(revision))
+          ..reply('tracker_task', {
+            ..._offersTask(project, revision, {}),
+            'item': (list(revision)['items']! as List).single,
+          });
+        void read(int revision) {
+          listed(revision);
+          helper.publish(
+            snapshotJson(
+                agents: [
+                  agentSessionJson(
+                    id: 'it',
+                    vendor: 'claude',
+                    jobId: '975e0f1b',
+                    cwd: project,
+                    conversationId: 'conv-it',
+                  ),
+                  agentSessionJson(id: 'other', jobId: 'aaaaaaaa'),
+                ],
+              )
+              ..['trackers'] = [
+                {'project': project, 'revision': revision},
+              ],
+          );
+        }
+
+        listed(1);
+        late TrackerBook book;
+        await console(
+          tester,
+          tracker: (controller) => book = TrackerBook(controller),
+        );
+        read(1);
+        await tester.runAsync(() => book.watch(project));
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        await _pressHistoryTab(tester);
+        await tester.pumpAndSettle();
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        await tester.tap(line);
+        await tester.pumpAndSettle();
+        expect(opened, findsOneWidget);
+        expect(window.layout.offersOf(job), const OffersPlace(open: true));
+
+        read(2);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        expect(window.layout.offersOf(job), const OffersPlace(open: true));
+        expect(opened, findsOneWidget);
+      });
+
       // Requirement 13: kept open over a restart, before the tracker is
       // read there are no offers, and none were decided.
       testWidgets('kept open, they stay so till the list is read, and come '

@@ -617,6 +617,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
         kind: HeldKind.prompt,
         text: text,
         images: images,
+        busy: chosenWays.bindBusy(id),
         go: () {
           void refused() => _back(key, was, refused: true);
           if (deliver(text, images: images, onDropped: refused)) {

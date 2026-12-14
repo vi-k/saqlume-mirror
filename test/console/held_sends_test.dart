@@ -99,6 +99,56 @@ void main() {
     });
   });
 
+  group('the delay the owner chose (task 317)', () {
+    test('at once, a send goes as it is held, never held', () {
+      final book = HeldSends(delay: Duration.zero);
+      final seen = <bool>[];
+      book.addListener(() => seen.add(book.holds('s')));
+      for (final kind in HeldKind.values) {
+        book.hold('s', send(kind.name, kind: kind));
+      }
+      expect(said, ['go prompt', 'go picker', 'go offer']);
+      expect(book.holds('s'), isFalse);
+      expect(seen, [false, false, false]);
+      expect(book.undoLast('s'), isFalse, reason: 'nothing to take back');
+      expect(said, hasLength(3));
+    });
+
+    test('at once, a prompt in its compaction waits for its end all the '
+        'same, and Esc takes it back meanwhile', () {
+      final book = HeldSends(delay: Duration.zero)..compacting({'s'});
+      book
+        ..hold('s', send('a'))
+        ..hold('s', send('b'))
+        ..hold('s', send('c', kind: HeldKind.offer));
+      expect(said, ['go c'], reason: 'only a prompt waits');
+      expect(book.waits('s'), isTrue);
+      expect(book.undoLast('s'), isTrue);
+      expect(said, ['go c', 'back b']);
+      book.compacting({});
+      expect(said, ['go c', 'back b', 'go a']);
+      expect(book.holds('s'), isFalse);
+    });
+
+    test('a second holds a second, and a change holds the sends after it', () {
+      fakeAsync((time) {
+        final book = HeldSends(delay: const Duration(seconds: 1))
+          ..hold('s', send('a'));
+        time.elapse(const Duration(milliseconds: 999));
+        expect(said, isEmpty);
+        time.elapse(const Duration(milliseconds: 1));
+        expect(said, ['go a']);
+        book.hold('s', send('b'));
+        book.delay = Duration.zero;
+        expect(said, ['go a'], reason: 'held before the change');
+        book.hold('s', send('c'));
+        expect(said, ['go a', 'go c']);
+        time.elapse(const Duration(seconds: 1));
+        expect(said, ['go a', 'go c', 'go b']);
+      });
+    });
+  });
+
   group('the owner compaction (task 318)', () {
     final start = DateTime.utc(2026, 12, 14, 6, 9);
 
@@ -120,6 +170,161 @@ void main() {
         expect(said, ['go pick', 'go x', 'go a', 'go b']);
         expect(book.holds('s'), isFalse);
         expect(book.waits('s'), isFalse);
+      });
+    });
+
+    // The review of task 318, round 1, finding 1: given in one go, Claude
+    // Code's console refused the second, codex joined them under one Return.
+    test('the prompts out of it go one by one, each once the one before '
+        'it is typed', () {
+      fakeAsync((time) {
+        var typing = false;
+        HeldSend typed(String name) => HeldSend(
+          kind: HeldKind.prompt,
+          text: name,
+          busy: () => typing,
+          go: () {
+            said.add('go $name, ${typing ? 'refused' : 'typed'}');
+            typing = true;
+          },
+          back: () => said.add('back $name'),
+        );
+        final book = HeldSends(clock: () => start.add(time.elapsed))
+          ..compacting({'s'})
+          ..hold('s', typed('a'))
+          ..hold('s', typed('b'))
+          ..hold('s', typed('c'));
+        time.elapse(heldSendDelay);
+        book.compacting({});
+        expect(said, ['go a, typed']);
+        expect(book.of('s').map((send) => send.text), ['b', 'c']);
+        time.elapse(const Duration(seconds: 2));
+        expect(said, ['go a, typed'], reason: 'while a is typed');
+        typing = false;
+        time.elapse(HeldSends.pace);
+        expect(said, ['go a, typed', 'go b, typed']);
+        typing = false;
+        time.elapse(HeldSends.pace);
+        expect(said, ['go a, typed', 'go b, typed', 'go c, typed']);
+        expect(book.holds('s'), isFalse);
+      });
+    });
+
+    // The review of task 318, round 2, finding 1: a prompt due once the
+    // compaction ended went from its timer at once, past the queue.
+    test(
+      'a prompt due while the ones out of it still go joins their queue',
+      () {
+        fakeAsync((time) {
+          var typing = false;
+          HeldSend typed(String name) => HeldSend(
+            kind: HeldKind.prompt,
+            text: name,
+            busy: () => typing,
+            go: () {
+              said.add('go $name, ${typing ? 'refused' : 'typed'}');
+              typing = true;
+            },
+            back: () => said.add('back $name'),
+          );
+          final book = HeldSends(clock: () => start.add(time.elapsed))
+            ..compacting({'s'})
+            ..hold('s', typed('a'))
+            ..hold('s', typed('b'));
+          time.elapse(heldSendDelay - const Duration(seconds: 1));
+          book.hold('s', typed('c'));
+          time.elapse(const Duration(seconds: 1));
+          book.compacting({});
+          expect(said, ['go a, typed']);
+          // c's time comes while a is typed.
+          time.elapse(const Duration(seconds: 2));
+          expect(said, ['go a, typed']);
+          typing = false;
+          time.elapse(HeldSends.pace);
+          expect(said, ['go a, typed', 'go b, typed']);
+          typing = false;
+          time.elapse(HeldSends.pace);
+          expect(said, ['go a, typed', 'go b, typed', 'go c, typed']);
+          expect(book.holds('s'), isFalse);
+          // With the queue gone, a prompt goes at its time again.
+          typing = false;
+          book.hold('s', typed('d'));
+          time.elapse(heldSendDelay);
+          expect(said.last, 'go d, typed');
+        });
+      },
+    );
+
+    test('a prompt due while the last one out of it is typed waits for it', () {
+      // The review of task 318, round 3, finding 3.
+      fakeAsync((time) {
+        var typing = false;
+        HeldSend typed(String name) => HeldSend(
+          kind: HeldKind.prompt,
+          text: name,
+          busy: () => typing,
+          go: () {
+            said.add('go $name, ${typing ? 'refused' : 'typed'}');
+            typing = true;
+          },
+          back: () => said.add('back $name'),
+        );
+        final book = HeldSends(clock: () => start.add(time.elapsed))
+          ..compacting({'s'})
+          ..hold('s', typed('a'));
+        time.elapse(heldSendDelay);
+        book.hold('s', typed('b'));
+        time.elapse(heldSendDelay - const Duration(milliseconds: 300));
+        book.compacting({});
+        expect(said, ['go a, typed']);
+        // b's time comes while a is typed.
+        time.elapse(const Duration(seconds: 1));
+        expect(said, ['go a, typed']);
+        typing = false;
+        time.elapse(HeldSends.pace);
+        expect(said, ['go a, typed', 'go b, typed']);
+        expect(book.holds('s'), isFalse);
+      });
+    });
+
+    test('given again, a dropped prompt goes after the ones still waiting, '
+        'one by one', () {
+      fakeAsync((time) {
+        var typing = false;
+        HeldSend typed(String name) => HeldSend(
+          kind: HeldKind.prompt,
+          text: name,
+          busy: () => typing,
+          go: () {
+            said.add('go $name');
+            typing = true;
+          },
+          back: () => said.add('back $name'),
+        );
+        final book = HeldSends(clock: () => start.add(time.elapsed))
+          ..compacting({'s'})
+          ..hold('s', typed('waits'));
+        time.elapse(heldSendDelay);
+        book
+          ..compacting({})
+          ..again('s', [typed('x'), typed('y')]);
+        expect(said, ['go waits']);
+        typing = false;
+        time.elapse(HeldSends.pace);
+        expect(said, ['go waits', 'go x']);
+        // A compaction again: nothing more goes until it ends.
+        book.compacting({'s'});
+        typing = false;
+        time.elapse(const Duration(seconds: 5));
+        expect(said, ['go waits', 'go x']);
+        book.compacting({});
+        expect(said, ['go waits', 'go x', 'go y']);
+        // Quitting, nothing goes after.
+        book.again('s', [typed('z')]);
+        book.returnAll();
+        typing = false;
+        time.elapse(const Duration(seconds: 5));
+        expect(said, ['go waits', 'go x', 'go y']);
       });
     });
 

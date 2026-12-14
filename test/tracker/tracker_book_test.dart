@@ -4153,6 +4153,26 @@ void main() {
         offer: 3,
         decision: TrackerOfferDecision.drop,
       ),
+      // A session's edit of a periodic task decided (task 334).
+      TrackerDecideEdit(
+        number: 84,
+        edit: 2,
+        decision: TrackerEditDecision.accept,
+        base: '9f2c41d07ab3e5c6',
+      ),
+      TrackerDecideEdit(
+        number: 84,
+        edit: 3,
+        decision: TrackerEditDecision.accept,
+        base: '9f2c41d07ab3e5c6',
+        scriptPrint: '5d0e8a1fc3b7',
+      ),
+      TrackerDecideEdit(
+        number: 84,
+        edit: 4,
+        decision: TrackerEditDecision.reject,
+        base: '9f2c41d07ab3e5c6',
+      ),
       TrackerAnswerQuestion(number: 267, offer: 2, option: 1, said: 'Tabs'),
       TrackerAnswerQuestion(
         number: 267,

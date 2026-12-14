@@ -2825,12 +2825,17 @@ class _TrackerRowsState extends State<TrackerRows>
             : 'tracker-group-fold-${group.name}-${epic.folder}',
       ),
       behavior: HitTestBehavior.opaque,
-      onTap: () => widget.window.setTrackerGroupFolded(
-        _groupBlock(list.project),
-        group,
-        epic.number,
-        folded: open,
-      ),
+      // Shown or hidden, the rows change the block's height: the side lets
+      // go, as for the paused group (task 339).
+      onTap: () {
+        SideLetGo.of(context);
+        widget.window.setTrackerGroupFolded(
+          _groupBlock(list.project),
+          group,
+          epic.number,
+          folded: open,
+        );
+      },
       child: Builder(
         builder: (hover) => MouseRegion(
           cursor: SystemMouseCursors.click,
@@ -3114,11 +3119,14 @@ class _TrackerRowsState extends State<TrackerRows>
                         ? null
                         : PlainPress(
                             key: ValueKey('tracker-fold-${epic.folder}'),
-                            onPressed: () => widget.window.setTrackerFolded(
-                              _block(project),
-                              epic.number,
-                              folded: !folded,
-                            ),
+                            onPressed: () {
+                              SideLetGo.of(context);
+                              widget.window.setTrackerFolded(
+                                _block(project),
+                                epic.number,
+                                folded: !folded,
+                              );
+                            },
                             child: Center(
                               child: BlockFoldMark(
                                 folded: folded,

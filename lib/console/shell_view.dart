@@ -399,7 +399,7 @@ final class _ShellViewState extends State<ShellView> {
       chosenWays.withdrawPrompt(was, _bind);
     }
     _offeredFor = id;
-    if (id != null) chosenWays.offerPrompt(id, _bind);
+    if (id != null) chosenWays.offerPrompt(id, _bind, busy: _bindBusy);
   }
 
   /// A prompt written in History's own field over the whole terminal, sent
@@ -413,6 +413,13 @@ final class _ShellViewState extends State<ShellView> {
   /// Bound to the terminal and session shown as it is asked
   /// ([BindPrompt]): a prompt held a few seconds goes to that terminal
   /// after this view went (task 258).
+  /// Whether the terminal shown as it is asked still holds pasted words for
+  /// their Return ([BindBusy]): another pasted now goes with them as one.
+  bool Function() _bindBusy() {
+    final terminal = widget.terminal;
+    return () => terminal.taskWaits;
+  }
+
   TakePrompt _bind() {
     final terminal = widget.terminal;
     final session = widget.codex ? widget.session : null;

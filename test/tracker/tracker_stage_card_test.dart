@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
@@ -236,6 +237,37 @@ void main() {
     );
     final frame = tester.widget<Container>(table).decoration! as BoxDecoration;
     expect(frame.border, isNotNull);
+    // Every head is whole: it breaks between its words, never cut short,
+    // and the table stays within the card even in the wide font of tests
+    // («обрезаны названия. непонятно», the owner on the trial).
+    for (final head in [
+      words.trackerStageCardUnrated,
+      words.trackerStageCardBelowBar,
+      words.trackerStageCardUnconfirmed,
+      words.trackerStageCardFromFix,
+      'Minor',
+    ]) {
+      final text = find.descendant(of: table, matching: find.text(head));
+      expect(text, findsOneWidget, reason: head);
+      final paragraph = tester.renderObject<RenderParagraph>(text);
+      expect(paragraph.didExceedMaxLines, isFalse, reason: head);
+    }
+    expect(
+      tester.getSize(table).width,
+      lessThanOrEqualTo(
+        tester
+            .getSize(find.byKey(const ValueKey('tracker-stage-card-body')))
+            .width,
+      ),
+    );
+    // What a column counts is said over its head.
+    expect(
+      find.descendant(
+        of: table,
+        matching: find.byTooltip(words.trackerStageCardBelowBarTip),
+      ),
+      findsOneWidget,
+    );
     // The defects under it, by what became of them.
     expect(_says('P2 · the outcome is read as a question'), findsOneWidget);
     expect(_says('an old one'), findsOneWidget);

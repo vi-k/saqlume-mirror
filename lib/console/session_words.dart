@@ -1572,7 +1572,7 @@ extension on _SessionStatus {
     for (final part in heading.shown) {
       switch (part) {
         case SessionHeadingPart.state:
-          final said = switch (session.stateSince) {
+          final said = switch (agentSessionShownSince(session)) {
             final since? => '$state ${time(since)}',
             null => state,
           };

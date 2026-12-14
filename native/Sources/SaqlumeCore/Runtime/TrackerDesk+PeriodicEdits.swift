@@ -43,14 +43,24 @@ extension TrackerDesk {
     /// [scriptPrint(after:folder:doc:)] of the task in [path], the whole path
     /// of its folder.
     static func scriptPrint(after edit: PeriodicEdit, path: String, doc: TrackerDocument) -> String? {
+        scriptAfter(edit, path: path, doc: doc).map { $0.map(PeriodicSettings.scriptPrint) ?? "" }
+    }
+
+    /// The script that lies in the task's folder at [path] once [edit] is
+    /// accepted and runs: the edit's own, or the folder's `run.sh`; an
+    /// inner nil for a runner with no command or a task with no script. Nil
+    /// when the edit's script is gone. Allow shows it and allows its print,
+    /// a `run.sh` left by an agent's task too (codex review of task 334,
+    /// round 1, finding 1).
+    static func scriptAfter(_ edit: PeriodicEdit, path: String, doc: TrackerDocument) -> Data?? {
         var after = doc
         for (key, change) in edit.settings { after.set(key, change.now) }
-        if after.periodicRunner == .agent { return "" }
+        if after.periodicRunner == .agent { return .some(nil) }
         if let name = edit.script {
-            return FileManager.default.contents(atPath: path + "/" + name).map(PeriodicSettings.scriptPrint)
+            guard let data = FileManager.default.contents(atPath: path + "/" + name) else { return nil }
+            return .some(data)
         }
-        return FileManager.default.contents(atPath: path + "/" + PeriodicFormat.scriptFile)
-            .map(PeriodicSettings.scriptPrint) ?? ""
+        return .some(FileManager.default.contents(atPath: path + "/" + PeriodicFormat.scriptFile))
     }
 
     /// Periodic task [number]'s print as an edit is written over it now.
@@ -286,6 +296,14 @@ struct PeriodicEditView: Equatable, Sendable {
     /// of the runner, the command or the script waiting: what Allow sends
     /// back (`TrackerDesk.scriptPrint(after:folder:doc:)`).
     let scriptPrint: String?
+    /// The text of that script, for Allow to show what it allows: none for
+    /// a runner with no command or a task with no script.
+    let scriptAfter: String?
+    /// The folder's `run.sh` as it is, for Allow to mark what changes: an
+    /// agent's task keeps one the tab is not given (codex review of task
+    /// 334, round 2, finding 2). Empty for none; nil when Allow is not
+    /// asked.
+    let scriptWas: String?
 }
 
 extension TrackerDesk {
@@ -299,8 +317,8 @@ extension TrackerDesk {
     /// [periodicEdits(_:)] of the task [doc] in [path], the whole path of
     /// its folder.
     static func periodicEdits(_ doc: TrackerDocument, path: String) -> (base: String, edits: [PeriodicEditView]) {
-        let base = PeriodicEdits.base(
-            doc, script: FileManager.default.contents(atPath: path + "/" + PeriodicFormat.scriptFile))
+        let folderScript = FileManager.default.contents(atPath: path + "/" + PeriodicFormat.scriptFile)
+        let base = PeriodicEdits.base(doc, script: folderScript)
         var ends: [Int: TrackerOfferState] = [:]
         for end in doc.entries.compactMap(PeriodicEdits.end(in:)) { ends[end.edit] = end.end.state }
         let views = PeriodicEdits.edits(in: doc).map { edit -> PeriodicEditView in
@@ -308,9 +326,12 @@ extension TrackerDesk {
             let waiting = state == .edit
             let script = edit.script.flatMap { FileManager.default.contents(atPath: path + "/" + $0) }
                 .map { String(decoding: $0, as: UTF8.self) }
+            let after = waiting && edit.touchesCommand ? scriptAfter(edit, path: path, doc: doc) : nil
             return PeriodicEditView(
                 edit: edit, state: state, stale: waiting && edit.base != base, script: script,
-                scriptPrint: waiting && edit.touchesCommand ? scriptPrint(after: edit, path: path, doc: doc) : nil)
+                scriptPrint: after.map { $0.map(PeriodicSettings.scriptPrint) ?? "" },
+                scriptAfter: after.flatMap { $0 }.map { String(decoding: $0, as: UTF8.self) },
+                scriptWas: after == nil ? nil : folderScript.map { String(decoding: $0, as: UTF8.self) } ?? "")
         }
         return (base, views)
     }

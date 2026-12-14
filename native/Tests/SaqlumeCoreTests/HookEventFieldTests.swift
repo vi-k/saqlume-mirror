@@ -117,7 +117,7 @@ final class HookEventFieldTests: XCTestCase {
         let every = try ProtocolCodec.encodeDomain(HookEvent.withEveryField)
         XCTAssertEqual(Set(every.keys), HookEvent.wireFields)
 
-        // No one event carries them all; these six do between them.
+        // No one event carries them all; these seven do between them.
         let moment = Date(timeIntervalSince1970: 1_796_360_400)
         let events = [
             HookEvent(
@@ -149,6 +149,10 @@ final class HookEventFieldTests: XCTestCase {
                 vendor: .claude, event: "PreCompact", sessionID: "session-1", cwdBasename: "saqlume",
                 timestamp: moment, compaction: "manual"
             ),
+            HookEvent(
+                vendor: .claude, event: "Interrupt", sessionID: "session-1", cwdBasename: "saqlume",
+                timestamp: moment, stopReason: "permission_denied", interruptSource: "system"
+            ),
         ]
         let carried = try events.reduce(into: Set<String>()) { keys, event in
             keys.formUnion(try ProtocolCodec.encodeDomain(event).keys)
@@ -166,14 +170,15 @@ final class HookEventFieldTests: XCTestCase {
         // question's tool (the owner's task 195), the owner's words with
         // the process of their session (task 179), which a helper from
         // before 2026-12-04 refuses with the words, and a compaction with
-        // who began it (task 318), and the session's model (task 329).
+        // who began it (task 318), the session's model (task 329), and who
+        // cut a turn (task 189).
         let payload = try HookEvent.withEveryField.payload()
 
         XCTAssertEqual(
             payload[HookEvent.ignorableKey],
             .array([
                 .string("asked_tool"), .string("asked_what"), .string("compaction"), .string("failure"),
-                .string("failure_text"), .string("model"), .string("process"),
+                .string("failure_text"), .string("interrupt_source"), .string("model"), .string("process"),
             ])
         )
         XCTAssertEqual(Set(payload.keys), HookEvent.wireFields.union([HookEvent.ignorableKey]))
@@ -225,7 +230,8 @@ extension HookEvent {
         askedTool: "Bash",
         askedWhat: "git status",
         compaction: "manual",
-        model: "claude-haiku-5-5"
+        model: "claude-haiku-5-5",
+        interruptSource: "system"
         )
         event.process = HookEvent.Process(ProcessIdentity(pid: 4242, startTime: 7, uid: getuid()))
         return event

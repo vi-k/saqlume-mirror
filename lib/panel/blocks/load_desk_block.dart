@@ -20,10 +20,10 @@ import 'session_sections.dart' show sessionNameColour;
 import 'vendor_mark.dart';
 
 /// The memory a place's share gives, as the heading's hint and the card say
-/// it: «16 ГБ», «7,5 ГБ» — in the language's numbers beside «6,9 ядра» on the
-/// card, with no empty tenth, and the number and its unit never on two lines.
-/// «16.0 ГБ» put its number on a line of its own on the card (task 150,
-/// review 1). The unit and the digits are [formatBytes]'s.
+/// it: «16 ГБ», «7.5 ГБ» — a point on any language, as everywhere in the
+/// window (`docs/conventions.md`), with no empty tenth, and the number and its
+/// unit never on two lines. «16.0 ГБ» put its number on a line of its own on
+/// the card (task 150, review 1). The unit and the digits are [formatBytes]'s.
 String loadShareMemory(AppLocalizations words, LoadShare share) {
   final units = words.bytePrefixes.split(' ');
   var value = share.memoryMb * 1048576.0;
@@ -34,7 +34,7 @@ String loadShareMemory(AppLocalizations words, LoadShare share) {
   }
   final number = NumberFormat(
     value >= 100 || unit == 0 ? '0' : '0.#',
-    words.localeName,
+    _pointLocale,
   ).format(value);
   return '$number\u00a0${units[unit]}';
 }
@@ -134,11 +134,14 @@ _Group _groupOf(LoadRunWhy why) => switch (why) {
   LoadRunWhy.notQueued => _Group.notQueued,
 };
 
-/// Cores as words say them, with the language's decimal mark: «12,4».
-String loadCores(BuildContext context, double cores) => NumberFormat(
-  '0.0',
-  Localizations.localeOf(context).toString(),
-).format(cores);
+/// Cores as the block says them: «12.4», a point on any language
+/// (`docs/conventions.md`, the owner's word of 2026-09-05).
+String loadCores(BuildContext context, double cores) =>
+    NumberFormat('0.0', _pointLocale).format(cores);
+
+/// The locale whose numbers the block writes: a point for the decimal mark
+/// whatever the window's language.
+const _pointLocale = 'en';
 
 /// The heavy runs the helper's load desk hands places to (task 151): who
 /// holds a place, who waits for one, what holds a place outside the queue,

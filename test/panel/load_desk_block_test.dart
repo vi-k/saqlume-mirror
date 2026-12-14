@@ -386,7 +386,7 @@ void main() {
       expect(find.text('1240% · 9 мин'), findsOneWidget);
       expect(
         tooltipOf(tester, find.text('1240% · 9 мин')),
-        '12,4 ядра из 14 за последние 30 с',
+        '12.4 ядра из 14 за последние 30 с',
       );
       final sign = find.descendant(
         of: row('session_run:6000-1'),
@@ -499,7 +499,7 @@ void main() {
       expect(find.text('690% · 12 мин'), findsOneWidget);
       expect(
         tooltipOf(tester, find.text('690% · 12 мин')),
-        '6,9 ядра из 14 за последние 30 с',
+        '6.9 ядра из 14 за последние 30 с',
       );
       // Without a measure, the time alone, as before.
       expect(find.text('12 мин'), findsOneWidget);
@@ -784,15 +784,15 @@ void main() {
   });
 
   group('cards', () {
-    test('a share\'s memory is said in the language\'s numbers, with no '
-        'empty tenth, its unit never on a line of its own', () {
+    test('a share\'s memory takes a point on any language, with no empty '
+        'tenth, its unit never on a line of its own', () {
       final ru = lookupAppLocalizations(const Locale('ru'));
       final en = lookupAppLocalizations(const Locale('en'));
       String memory(AppLocalizations words, int mb) =>
           loadShareMemory(words, LoadShare(cpus: 7, memoryMb: mb));
       expect(memory(ru, 16384), '16\u00a0ГБ');
       expect(memory(en, 16384), '16\u00a0GB');
-      expect(memory(ru, 7680), '7,5\u00a0ГБ');
+      expect(memory(ru, 7680), '7.5\u00a0ГБ');
       expect(memory(en, 7680), '7.5\u00a0GB');
       expect(memory(ru, 512), '512\u00a0МБ');
     });
@@ -926,7 +926,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        inCard('Ест 1240%: 12,4 ядра из 14, за последние 30 с'),
+        inCard('Ест 1240%: 12.4 ядра из 14, за последние 30 с'),
         findsOneWidget,
       );
       expect(inCard('Идёт 9 мин, с 00:03; замечен в 00:05'), findsOneWidget);
@@ -999,7 +999,7 @@ void main() {
         ),
       );
       final mouse = await mouseOn(tester, row('run:t1'));
-      final uses = inCard('Ест 690%: 6,9 ядра из 14, за последние 30 с');
+      final uses = inCard('Ест 690%: 6.9 ядра из 14, за последние 30 с');
       expect(uses, findsOneWidget);
       final share = inCard('Доля места: ядер — 7, памяти — 16\u00a0ГБ');
       expect(tester.getTopLeft(uses).dy, lessThan(tester.getTopLeft(share).dy));
@@ -1033,7 +1033,7 @@ void main() {
       await pump(tester, desk(cpus: 14, outside: [bypass()]));
       await mouseOn(tester, row('session_run:6000-1'));
       final why = inCard('Мимо очереди: команда запущена без saqlume-run');
-      final uses = inCard('Ест 1240%: 12,4 ядра из 14, за последние 30 с');
+      final uses = inCard('Ест 1240%: 12.4 ядра из 14, за последние 30 с');
       final time = inCard('Идёт 9 мин, с 00:03; замечен в 00:05');
       expect(space(tester, why, uses), greaterThan(0));
       expect(space(tester, uses, time), 0);
@@ -1065,7 +1065,7 @@ void main() {
         of: find.byType(LoadRunHoverCard),
         matching: find.textContaining('Место 1 из'),
       );
-      final uses = inCard('Ест 690%: 6,9 ядра из 14, за последние 30 с');
+      final uses = inCard('Ест 690%: 6.9 ядра из 14, за последние 30 с');
       final share = inCard('Доля места: ядер — 7, памяти — 16 ГБ');
       expect(space(tester, place, uses), greaterThan(0));
       expect(space(tester, uses, share), 0);

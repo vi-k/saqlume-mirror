@@ -1960,13 +1960,17 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     };
     if (runner == PeriodicRunner.agent) return true;
     final command = edit.settings['command'];
-    final proposed = edit.script == null ? task.script : facts?.script;
+    // What lies in the folder and runs once it is accepted, as the helper
+    // reads it: the print Allow sends is of this text. A run.sh an agent's
+    // task kept shows too (codex review of task 334, round 1, finding 1).
+    final proposed = facts?.scriptAfter ?? '';
+    final shown = facts?.scriptWas ?? task.script ?? '';
     return trackerAskAllowScript(
       context,
       command: (command == null ? periodic?.command : command.now) ?? '',
       commandWas: command == null ? null : command.was ?? '',
-      script: proposed ?? '',
-      scriptWas: edit.script == null ? null : task.script ?? '',
+      script: proposed,
+      scriptWas: proposed == shown ? null : shown,
     );
   }
 

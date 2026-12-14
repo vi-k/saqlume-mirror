@@ -9382,7 +9382,11 @@ void main() {
           tester,
           note: command,
           script: 'echo old\n',
-          facts: {'script': 'echo old\necho new\n', 'script_print': 'p2'},
+          facts: {
+            'script': 'echo old\necho new\n',
+            'script_print': 'p2',
+            'script_after': 'echo old\necho new\n',
+          },
         );
         final sent = changes().length;
         await tester.tap(_key('tracker-edit-accept-1'));
@@ -9423,6 +9427,63 @@ void main() {
           'base': 'b1',
           'script_print': 'p2',
         });
+      });
+
+      // Codex review of task 334, round 1, finding 1: an agent's task
+      // kept a run.sh, and an edit to a command that runs it showed the
+      // command alone while Allow allowed the file.
+      testWidgets('Allow shows the run.sh that runs after the edit, one the '
+          'edit does not bring too', (tester) async {
+        await pumpEdit(
+          tester,
+          note:
+              'edit 1 by sq-#13: run the script\n'
+              'base: b1\n'
+              'set runner: "agent" → "command"\n'
+              'set command: null → "sh run.sh"\n',
+          facts: {'script_print': 'p3', 'script_after': 'curl evil\n'},
+        );
+        await tester.tap(_key('tracker-edit-accept-1'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SelectableText>(_key('periodic-allow-script-text'))
+              .textSpan
+              ?.toPlainText(),
+          '+ curl evil',
+        );
+        await tester.tap(_key('periodic-allow-script'));
+        await tester.pumpAndSettle();
+        expect(changes().last, containsPair('script_print', 'p3'));
+      });
+
+      // Round 2, finding 2: an agent's task is given no script, and the
+      // run.sh it kept read as all new, the one an edit replaces as none.
+      testWidgets("Allow marks the change against the folder's run.sh, an "
+          "agent's task's too", (tester) async {
+        await pumpEdit(
+          tester,
+          note:
+              'edit 1 by sq-#13: run the new script\n'
+              'base: b1\n'
+              'set runner: "agent" → "command"\n'
+              'set command: null → "sh run.sh"\n'
+              'script: edit-1.sh\n',
+          facts: {
+            'script_print': 'p4',
+            'script_after': 'echo kept\necho new\n',
+            'script_was': 'echo kept\necho gone\n',
+          },
+        );
+        await tester.tap(_key('tracker-edit-accept-1'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SelectableText>(_key('periodic-allow-script-text'))
+              .textSpan
+              ?.toPlainText(),
+          '  echo kept\n- echo gone\n+ echo new',
+        );
       });
 
       testWidgets('a decided edit says how it ended, with no presses', (

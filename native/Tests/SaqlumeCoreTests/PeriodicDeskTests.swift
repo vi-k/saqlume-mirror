@@ -169,6 +169,18 @@ final class PeriodicDeskTests: XCTestCase {
 
     // MARK: - Cases
 
+    /// A Claude turn's end as the book reads it: an API error ends the run,
+    /// the account's limit apart; an interrupt, whoever cut the turn, leaves
+    /// it waiting as it did (task 189).
+    func testOnlyAnAPIErrorIsATurnFailureOfTheRun() {
+        XCTAssertEqual(PeriodicDesk.turnFailure("rate_limit"), .limit)
+        XCTAssertEqual(PeriodicDesk.turnFailure("server_error"), .failed)
+        XCTAssertEqual(PeriodicDesk.turnFailure("a_kind_of_tomorrow"), .failed)
+        for kind in ["interrupt.permission_denied", "interrupt.other", "interrupt.session"] {
+            XCTAssertNil(PeriodicDesk.turnFailure(kind), kind)
+        }
+    }
+
     func testADueCommandRunsAndEndsInOneCommit() async throws {
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
         let ticked = await desk.tick(PeriodicTickFacts(windowOpen: false))

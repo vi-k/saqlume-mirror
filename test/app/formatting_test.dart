@@ -438,18 +438,74 @@ void main() {
     );
   });
 
-  // «сделай вместо статуса "работает"» (the owner on task 318, 2026-12-14).
-  test('a compaction is said in place of the state', () {
-    AgentSession row(AgentSessionState state, {bool owner = false}) =>
+  /// Task 189: a turn Claude Code cut itself is said as one an API error
+  /// ended, by what cut it — a refused permission, anything else of its —,
+  /// and another session's stop beside the wait as well.
+  test('a turn cut by Claude Code or another session says who cut it', () {
+    expect(
+      turnFailureLabel(ru, 'interrupt.permission_denied'),
+      'отказ в разрешении',
+    );
+    expect(turnFailureLabel(ru, 'interrupt.other'), 'ход оборвал Claude Code');
+    expect(
+      turnFailureLabel(ru, 'interrupt.a_kind_of_tomorrow'),
+      'ход оборвал Claude Code',
+    );
+    expect(
+      turnFailureLabel(ru, 'interrupt.session'),
+      'ход остановила другая сессия',
+    );
+    expect(
+      turnFailureLabel(en, 'interrupt.permission_denied'),
+      'permission denied',
+    );
+    expect(turnFailureLabel(en, 'interrupt.other'), 'Claude Code cut the turn');
+    expect(
+      turnFailureLabel(en, 'interrupt.session'),
+      'another session stopped the turn',
+    );
+    expect(
+      agentSessionStateLabel(
+        ru,
         AgentSession(
           id: 'session-1',
           vendor: AgentVendor.claude,
-          state: state,
-          stateName: state.name,
+          state: AgentSessionState.waitingInput,
+          stateName: 'waitingInput',
           cwdBasename: 'saqlume',
-          compactingSince: owner ? DateTime.utc(2026, 12, 14, 11) : null,
-          agentCompactingSince: owner ? null : DateTime.utc(2026, 12, 14, 11),
-        );
+          turnFailure: 'interrupt.permission_denied',
+        ),
+      ),
+      'ждёт ввода · отказ в разрешении',
+    );
+    // Another session stops a turn on purpose: no failure.
+    expect(turnEndIsAFailure('interrupt.session'), isFalse);
+    expect(turnEndIsAFailure(null), isFalse);
+    for (final kind in [
+      'interrupt.permission_denied',
+      'interrupt.other',
+      'server_error',
+    ]) {
+      expect(turnEndIsAFailure(kind), isTrue, reason: kind);
+    }
+  });
+
+  // «сделай вместо статуса "работает"» (the owner on task 318, 2026-12-14).
+  test('a compaction is said in place of the state', () {
+    AgentSession row(
+      AgentSessionState state, {
+      bool owner = false,
+      DateTime? since,
+    }) => AgentSession(
+      id: 'session-1',
+      vendor: AgentVendor.claude,
+      state: state,
+      stateName: state.name,
+      cwdBasename: 'saqlume',
+      stateSince: since,
+      compactingSince: owner ? DateTime.utc(2026, 12, 14, 11) : null,
+      agentCompactingSince: owner ? null : DateTime.utc(2026, 12, 14, 11),
+    );
     expect(
       agentSessionStateLabel(ru, row(AgentSessionState.working)),
       'сжимает контекст',
@@ -471,6 +527,30 @@ void main() {
       agentSessionShownState(row(AgentSessionState.waitingInput, owner: true)),
       AgentSessionState.working,
       reason: 'in the colour of work',
+    );
+    // The review of task 318, round 1, finding 9: since the compaction's
+    // start, not the turn's.
+    final turn = DateTime.utc(2026, 12, 14, 10, 48);
+    final quiet = AgentSession(
+      id: 'session-1',
+      vendor: AgentVendor.claude,
+      state: AgentSessionState.working,
+      stateName: 'working',
+      cwdBasename: 'saqlume',
+      stateSince: turn,
+    );
+    expect(agentSessionShownSince(quiet), turn);
+    expect(
+      agentSessionShownSince(row(AgentSessionState.working, since: turn)),
+      DateTime.utc(2026, 12, 14, 11),
+      reason: 'the agent\'s own',
+    );
+    expect(
+      agentSessionShownSince(
+        row(AgentSessionState.waitingInput, owner: true, since: turn),
+      ),
+      DateTime.utc(2026, 12, 14, 11),
+      reason: 'the owner\'s',
     );
   });
 

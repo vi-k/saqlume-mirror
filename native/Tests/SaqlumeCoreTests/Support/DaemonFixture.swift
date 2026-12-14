@@ -77,6 +77,7 @@ final class DaemonFixture: @unchecked Sendable {
     /// unless a case says otherwise, so no case reads the conversations of
     /// the machine running it.
     let codexTurnFailures = FixtureCodexTurnFailures()
+    let compactionEnds = FixtureCompactionEnds()
 
     /// What the files of this case's codex threads last said of tokens and
     /// limits. None unless a case says otherwise, so no case reads the
@@ -367,6 +368,7 @@ final class DaemonFixture: @unchecked Sendable {
             sessionFiles: sessionFiles,
             ownerCommands: ownerCommands,
             codexTurnFailures: codexTurnFailures,
+            compactionEnds: compactionEnds,
             codexTokenCounts: codexTokenCounts,
             conversationWrites: conversationWrites,
             windowExecutable: windowExecutable,
@@ -1379,6 +1381,22 @@ final class FixtureCodexTurnFailures: CodexTurnFailureReading, @unchecked Sendab
             let said = waiting.removeValue(forKey: threadID.lowercased()) ?? []
             return said.filter { failure in floor.map { failure.at > $0 } ?? true }
         }
+    }
+}
+
+/// The ends of the owner's `/compact` the files of Claude Code's
+/// conversations say, set by a case between cycles, each said once.
+final class FixtureCompactionEnds: CompactionEndReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [String: [CompactionEnd]] = [:]
+
+    /// A `/compact` of [sessionID] wrote its result at [at].
+    func ended(at: Date, sessionID: String) {
+        lock.withLock { waiting[sessionID, default: []].append(.init(at: at)) }
+    }
+
+    func newEnds(sessionID: String) -> [CompactionEnd] {
+        lock.withLock { waiting.removeValue(forKey: sessionID) ?? [] }
     }
 }
 

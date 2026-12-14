@@ -3906,6 +3906,10 @@ void main() {
       ('rate_limit', 'turn broke off: usage limit'),
       ('billing_error', 'turn broke off: account sign-in'),
       ('model_not_found', 'turn broke off: request refused'),
+      // Task 189: a turn Claude Code cut, and another session's stop.
+      ('interrupt.permission_denied', 'turn broke off: permission denied'),
+      ('interrupt.other', 'Claude Code cut the turn'),
+      ('interrupt.session', 'another session stopped the turn'),
     ]) {
       waitingTest('a turn ended by $kind says so in the banner', (time, _) {
         helper.publish(snapshotJson(agents: [waiting(turnFailure: kind)]));

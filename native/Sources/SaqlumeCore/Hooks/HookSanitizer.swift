@@ -74,11 +74,14 @@ enum HookSanitizer {
             in: object,
             allowedValues: projection.permissionModes
         )
-        let stopReason = try projectedEnum(
-            "reason",
-            in: object,
-            allowedValues: projection.stopReasons
-        )
+        // Claude Code's interrupt says who cut the turn and why (2.1.335,
+        // task 189), in words that grow: any short one goes, and a field
+        // out of shape is left behind alone. Codex's names nobody.
+        let interrupt = vendor == .claude && event == "Interrupt"
+        let stopReason = interrupt
+            ? interruptWord("reason", in: object)
+            : try projectedEnum("reason", in: object, allowedValues: projection.stopReasons)
+        let interruptSource = interrupt ? interruptWord("source", in: object) : nil
         let subagentID = try projectedToken(
             "agent_id",
             in: object,
@@ -158,7 +161,8 @@ enum HookSanitizer {
             askedTool: asked?.tool,
             askedWhat: asked?.what,
             compaction: compaction,
-            model: model
+            model: model,
+            interruptSource: interruptSource
         )
     }
 
@@ -188,6 +192,20 @@ enum HookSanitizer {
     /// The longest kind of an API error taken: Claude Code's are a word or
     /// three.
     static let maximumFailureByteCount = 64
+
+    /// The longest word of an interrupt taken, who cut the turn or why:
+    /// Claude Code's are a word or two.
+    static let maximumInterruptWordByteCount = 64
+
+    /// [key]'s word of Claude Code's `Interrupt`, any word in the letters
+    /// of an id: one this build does not know goes on, and one out of shape
+    /// — not a string, too long, letters of its own — is no word, the
+    /// event read without it.
+    static func interruptWord(_ key: String, in object: [String: Any]) -> String? {
+        guard let word = object[key] as? String,
+              isSafeToken(word, maximumByteCount: maximumInterruptWordByteCount) else { return nil }
+        return word
+    }
 
     /// The tools a session keeps its task list with, and what each says when
     /// a step is taken up: Claude Code's `TaskUpdate` with the status

@@ -1381,6 +1381,15 @@ extension LiveHelperDaemon {
             takeCodexTurnFailures(threadID: id, cwdBasename: session.cwdBasename)
             takeOwnerCommands(vendor: .codex, sessionID: id)
         }
+        // Nor does a `/compact` Claude Code refused: its end is read the same
+        // way (`takeCompactionEnds`, the review of task 318).
+        for session in delta.sessions.prefix(256) where session.vendor == .claude {
+            guard let since = session.compactingSince, let id = session.agentSessionID else { continue }
+            takeCompactionEnds(
+                sessionID: id, since: since, lastEventAt: session.lastHookEventAt,
+                cwdBasename: session.cwdBasename
+            )
+        }
         codexRowsOnUnknownThreads = delta.rowsOnUnknownThreads
         conversationsTakenAt = delta.conversationsTakenAt
         await takeCodexTokenCounts(of: delta.sessions.prefix(256).compactMap { session in

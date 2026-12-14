@@ -3296,6 +3296,136 @@ void main() {
       }
     });
 
+    // Offer 4 of task 325, task 339: the folds of an epic in the Backlog and
+    // In progress held the block as the paused group did, the rows unfolded
+    // cut under its edge until the pointer left the panel.
+    for (final kind in [
+      CompactBlockKind.todo,
+      CompactBlockKind.trackerWorking,
+    ]) {
+      for (final fold in ['epic', 'open', 'deferred', 'closed']) {
+        testWidgets('unfolding the $fold fold of an epic in ${kind.name} '
+            'under the pointer lets the side go at once (task 339)', (
+          tester,
+        ) async {
+          final root = Directory.systemTemp.createTempSync('panel_epic');
+          addTearDown(() => root.deleteSync(recursive: true));
+          final project = root.resolveSymbolicLinksSync();
+          Directory('$project/.git').createSync();
+          Directory('$project/.tracker').createSync();
+          Map<String, Object?> item(
+            int number, {
+            String? status,
+            bool epic = false,
+          }) => {
+            'number': number,
+            'folder': epic ? '$number-epic' : '1-epic/$number-task',
+            'is_epic': epic,
+            'epic': epic ? null : 1,
+            'title': epic ? 'Storage' : 'Task $number',
+            'status': status,
+            'order': number * 1024,
+            'created': '2026-11-19 10:00',
+            'closed': status == 'done' ? '2026-11-19 11:00' : null,
+            'entries': 0,
+            'images': 0,
+            'header_broken': false,
+            'duplicate': false,
+            'type': 'feature',
+            // Led, the epic stands in In progress, out of the Backlog.
+            if (epic && kind == CompactBlockKind.trackerWorking)
+              'session': 'claude b',
+          };
+          helper.reply('tracker_list', {
+            'project': project,
+            'exists': true,
+            'revision': 1,
+            'items': [
+              item(1, epic: true),
+              for (var number = 2; number < 8; number++)
+                item(
+                  number,
+                  status: switch (fold) {
+                    'deferred' => 'deferred',
+                    'closed' => 'done',
+                    _ => 'open',
+                  },
+                ),
+            ],
+            'aliases': <String, Object?>{},
+            'notes': null,
+          });
+          final todo = TodoBook(
+            settle: const Duration(hours: 1),
+            finder: findTodoAtOnce,
+          );
+          try {
+            await open(
+              tester,
+              tracker: TrackerBook.new,
+              todo: todo,
+              snapshot: snapshotJson(
+                settings: settingsJson(
+                  compactBlocks: [
+                    for (final shown in CompactBlockKind.values)
+                      compactBlockJson(
+                        shown.name,
+                        shown:
+                            shown == kind ||
+                            shown == CompactBlockKind.processes,
+                      ),
+                  ],
+                ),
+                topConsumers: [
+                  for (var i = 0; i < 30; i++) process('p$i', 100 + i),
+                ],
+              ),
+            );
+            tester.view.physicalSize = const Size(280, 420);
+            todo.showProject(project);
+            await tester.runAsync(pumpEventQueue);
+            await tester.pumpAndSettle();
+            final press = find.byKey(
+              ValueKey(switch (fold) {
+                'epic' => 'tracker-fold-1-epic',
+                'closed' => 'tracker-closed-fold-1-epic',
+                _ => 'tracker-group-fold-$fold-1-epic',
+              }),
+            );
+            expect(press, findsOneWidget);
+            // Folded first, by a touch that stands on nothing: the epic and
+            // its open and put off ones are shown at first.
+            if (fold != 'closed') {
+              await tester.tap(press);
+              await tester.pumpAndSettle();
+            }
+            expect(find.text('Task 7'), findsNothing);
+            final block = find.byKey(ValueKey(kind));
+            final processes = find.byKey(
+              const ValueKey(CompactBlockKind.processes),
+            );
+            await onto(tester, 'Storage');
+            final before = tester.getSize(block).height;
+            final processesBefore = tester.getSize(processes).height;
+
+            await tester.tap(press);
+            await tester.pump();
+            await tester.pump();
+
+            expect(
+              tester.getSize(block).height,
+              greaterThan(before),
+              reason: 'took the room the rows unfolded need at once',
+            );
+            expect(tester.getSize(processes).height, lessThan(processesBefore));
+            expect(find.text('Task 7'), findsOneWidget);
+          } finally {
+            await closeTodoBook(tester, todo);
+          }
+        });
+      }
+    }
+
     testWidgets('a block that goes from under the pointer lets the side go', (
       tester,
     ) async {

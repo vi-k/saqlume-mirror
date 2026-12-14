@@ -104,7 +104,9 @@ final class HookSanitizerTests: XCTestCase {
             // Claude Code 2.1.337's end of a turn an API error cut, and its
             // turn the owner cut short: neither is a subagent's.
             (.claude, "stop-failure", "StopFailure", nil, nil, nil, nil),
-            (.claude, "interrupt", "Interrupt", nil, nil, nil, nil),
+            // Its interrupt says why the turn was cut, and who cut it
+            // (2.1.335, task 189).
+            (.claude, "interrupt", "Interrupt", nil, "stop", nil, nil),
             // A call that failed after the owner allowed it in the terminal:
             // it lets the question of permission go, as `PostToolUse` does
             // (the review of task 195, Minor-2). Its error is free text and
@@ -128,6 +130,7 @@ final class HookSanitizerTests: XCTestCase {
             XCTAssertEqual(event.stopReason, reason)
             XCTAssertEqual(event.subagentID, subagentID)
             XCTAssertEqual(event.subagentType, subagentType)
+            XCTAssertEqual(event.interruptSource, eventName == "Interrupt" ? "user" : nil, name)
             XCTAssertFalse(event.sessionID.isEmpty)
             // The owner's message goes on, and only from the hook that is
             // about it: the prompt in any other event is left behind.
@@ -405,6 +408,69 @@ final class HookSanitizerTests: XCTestCase {
         XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: onStop))
         var unsafe = wire
         unsafe["failure"] = .string("no such kind")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: unsafe))
+    }
+
+    /// Who cut a turn and why, from Claude Code's `Interrupt` alone (task
+    /// 189): any short word goes, one this build does not know among them,
+    /// and a field out of shape is dropped alone, the event read without
+    /// it. Codex's `Interrupt` names nobody. The helper's door takes who cut
+    /// it from Claude Code's `Interrupt` alone, and a helper built before
+    /// the field passes it over.
+    func testWhoCutATurnGoesFromClaudesInterruptAlone() throws {
+        func sanitized(
+            _ fields: String, vendor: AgentVendor = .claude, event: String = "Interrupt"
+        ) throws -> HookEvent {
+            try HookSanitizer.sanitize(vendor: vendor, input: Data("""
+            {"session_id": "s-1", "cwd": "/Users/example/work/saqlume", "hook_event_name": "\(event)"\(fields)}
+            """.utf8), receivedAt: Date())
+        }
+        let denied = try sanitized(#", "source": "system", "reason": "permission_denied", "via": "terminal""#)
+        XCTAssertEqual(denied.interruptSource, "system")
+        XCTAssertEqual(denied.stopReason, "permission_denied")
+        let tomorrow = try sanitized(#", "source": "a_source_of_tomorrow", "reason": "a_reason_of_tomorrow""#)
+        XCTAssertEqual(tomorrow.interruptSource, "a_source_of_tomorrow")
+        XCTAssertEqual(tomorrow.stopReason, "a_reason_of_tomorrow")
+        let long = String(repeating: "s", count: 65)
+        for fields in [
+            #", "source": 7, "reason": "two words""#,
+            #", "source": ["system"], "reason": {"why": "stop"}"#,
+            ", \"source\": \"\(long)\", \"reason\": \"\"",
+            #", "source": null, "reason": null"#,
+        ] {
+            let odd = try sanitized(fields)
+            XCTAssertEqual(odd.event, "Interrupt", fields)
+            XCTAssertNil(odd.interruptSource, fields)
+            XCTAssertNil(odd.stopReason, fields)
+        }
+        let halfOdd = try sanitized(#", "source": "session", "reason": 3"#)
+        XCTAssertEqual(halfOdd.interruptSource, "session", "the field in shape stays")
+        XCTAssertNil(halfOdd.stopReason)
+        XCTAssertNil(try sanitized(#", "source": "system""#, event: "Stop").interruptSource)
+        XCTAssertNil(try sanitized(#", "source": "startup""#, event: "SessionStart").interruptSource)
+        let codex = try sanitized(#", "source": "system", "reason": "other""#, vendor: .codex)
+        XCTAssertNil(codex.interruptSource)
+        XCTAssertNil(codex.stopReason)
+        // `SessionEnd`'s reason stays one of its words.
+        XCTAssertThrowsError(try sanitized(#", "reason": "a_reason_of_tomorrow""#, event: "SessionEnd"))
+
+        let wire = try HookEvent(
+            vendor: .claude, event: "Interrupt", sessionID: "s-1", cwdBasename: "saqlume",
+            timestamp: Date(timeIntervalSince1970: 0), stopReason: "permission_denied", interruptSource: "system"
+        ).payload()
+        XCTAssertEqual(wire["interrupt_source"], .string("system"))
+        XCTAssertEqual(wire["stop_reason"], .string("permission_denied"))
+        // A helper built before it takes the interrupt for the owner's, as it did.
+        XCTAssertEqual(wire[HookEvent.ignorableKey], .array([.string("interrupt_source")]))
+        XCTAssertNoThrow(try HelperRouteRequest.decode(kind: .hookEvent, payload: wire))
+        var onStop = wire
+        onStop["event"] = .string("Stop")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: onStop))
+        var ofCodex = wire
+        ofCodex["vendor"] = .string("codex")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: ofCodex))
+        var unsafe = wire
+        unsafe["interrupt_source"] = .string("two words")
         XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: unsafe))
     }
 

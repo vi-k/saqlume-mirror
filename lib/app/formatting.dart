@@ -410,12 +410,24 @@ String agentStateLabel(
   AgentSessionState.unknown => name,
 };
 
+/// The kinds the helper names a turn cut by someone other than the owner
+/// with, beside Claude Code's own for an API error (`HookEvent.cutKind`,
+/// task 189): Claude Code itself on a refused permission, on anything else
+/// of its, another session.
+const turnCutPrefix = 'interrupt.';
+const turnCutByPermission = 'interrupt.permission_denied';
+const turnCutBySession = 'interrupt.session';
+
 /// The word for what ended a waiting session's turn: one of four, for the
 /// thirteen kinds Claude Code 2.1.337 names (`StopFailure`'s `error`). What
 /// the owner does next decides the four: wait and write again, wait for the
 /// limit, sign in, change what he asked. A kind this build does not know is
-/// the connection's, the commonest.
+/// the connection's, the commonest. A turn cut by Claude Code or by another
+/// session says who cut it (task 189).
 String turnFailureLabel(AppLocalizations words, String kind) => switch (kind) {
+  turnCutByPermission => words.turnFailurePermissionDenied,
+  turnCutBySession => words.turnStoppedBySession,
+  _ when kind.startsWith(turnCutPrefix) => words.turnFailureCutByClaude,
   'rate_limit' => words.turnFailureLimit,
   'authentication_failed' ||
   'oauth_org_not_allowed' ||
@@ -429,6 +441,21 @@ String turnFailureLabel(AppLocalizations words, String kind) => switch (kind) {
   _ => words.turnFailureConnection,
 };
 
+/// Whether what ended the turn ([turnFailureLabel]) went wrong, for the row's
+/// red robots: another session stops a turn on purpose, and its wait is
+/// said in words alone (task 189). Nothing ended it when [kind] is null.
+bool turnEndIsAFailure(String? kind) =>
+    kind != null && kind != turnCutBySession;
+
+/// The banner's words for a wait after a turn [kind] ended: «ход оборвался:»
+/// before the word, but for a word that is a clause of its own.
+String turnEndBanner(AppLocalizations words, String kind) {
+  final label = turnFailureLabel(words, kind);
+  return kind.startsWith(turnCutPrefix) && kind != turnCutByPermission
+      ? label
+      : words.agentTurnFailed(label);
+}
+
 /// The state whose colour a session's state wears: work while its context
 /// is compacted, whatever the agent's files made of the row (task 318).
 AgentSessionState agentSessionShownState(AgentSession session) =>
@@ -436,8 +463,17 @@ AgentSessionState agentSessionShownState(AgentSession session) =>
     ? AgentSessionState.working
     : session.state;
 
+/// Since when a session's state is as it is said: its compaction's start
+/// while its context is compacted ([agentSessionStateLabel]), not the
+/// turn's it goes on in (the review of task 318, round 1, finding 9).
+DateTime? agentSessionShownSince(AgentSession session) =>
+    session.compactingSince ??
+    session.agentCompactingSince ??
+    session.stateSince;
+
 /// The session's state in words, with what ended its turn after them when an
-/// API error did: «ждёт ввода · связь оборвалась, ход не дописан». Every
+/// API error, Claude Code itself or another session did: «ждёт ввода · связь
+/// оборвалась, ход не дописан», «ждёт ввода · отказ в разрешении». Every
 /// place that writes a session's state writes it through this, so the card,
 /// the console's line and the conversation do not part.
 ///

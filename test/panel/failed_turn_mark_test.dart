@@ -53,5 +53,36 @@ void main() {
         AgentSign.waiting,
       );
     });
+
+    // Task 189: a turn Claude Code cut itself wears them too; another
+    // session's stop was meant, and keeps the robots of a wait.
+    test('a turn Claude Code cut wears the red robots, another session\'s '
+        'stop does not, on ${theme.brightness.name}', () {
+      for (final kind in ['interrupt.permission_denied', 'interrupt.other']) {
+        final cut = row(AgentSessionState.waitingInput, failure: kind);
+        expect(
+          sessionMark(cut, theme, isMuted: false, unseen: true)!.sign,
+          AgentSign.failedRinging,
+          reason: kind,
+        );
+        expect(
+          sessionMark(cut, theme, isMuted: false, unseen: false)!.sign,
+          AgentSign.failed,
+          reason: kind,
+        );
+      }
+      final stopped = row(
+        AgentSessionState.waitingInput,
+        failure: 'interrupt.session',
+      );
+      expect(
+        sessionMark(stopped, theme, isMuted: false, unseen: true)!.sign,
+        AgentSign.ringing,
+      );
+      expect(
+        sessionMark(stopped, theme, isMuted: false, unseen: false)!.sign,
+        AgentSign.waiting,
+      );
+    });
   }
 }

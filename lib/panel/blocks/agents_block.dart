@@ -2614,8 +2614,9 @@ AgentMark? sessionMark(
       // robot in red, their eyes crossed out — the owner's word of
       // 2026-12-06 on task 130, «для ряда нарисуй свой знак», and his pick
       // off the sheet, «не увидено - как сейчас, только красный, глаза как
-      // у Е / увидено - Е».
-      : session.turnFailure != null && session.isWaitingForOwner
+      // у Е / увидено - Е». A turn Claude Code cut itself too, and not one
+      // another session stopped on purpose (task 189).
+      : turnEndIsAFailure(session.turnFailure) && session.isWaitingForOwner
       ? AgentMark(
           unseen ? AgentSign.failedRinging : AgentSign.failed,
           key: Key('failed-${session.id}'),

@@ -42,6 +42,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadRunNotices.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadRunWatch.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/OwnSessions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PeriodicBook.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PeriodicEdits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PeriodicFormat.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PeriodicRule.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PhoneSpelling.swift
@@ -70,6 +71,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerAcceptance.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerAnalytics.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerArchive.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerComposition.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerFields.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerFormat.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerIndex.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerQuestions.swift
@@ -77,6 +79,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerSlug.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageJourney.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageLimits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageRules.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerTextDiff.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerReview.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflow.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflowMarkdown.swift
@@ -196,6 +199,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexThreadMemory.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexThreadTable.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexTokenCounts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexTurnFailures.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CompactionEnds.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ConfiguredModelReader.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ConversationStarts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ConversationTail.swift
@@ -254,6 +258,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Telegram.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Tracker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerAgent.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerPrompt.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerVisits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerAnalytics.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+TrackerWorkflow.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon.swift
@@ -278,6 +283,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SystemSleepFlag.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TerminalPath.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Archive.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Periodic.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+PeriodicEdits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Questions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Releases.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk.swift

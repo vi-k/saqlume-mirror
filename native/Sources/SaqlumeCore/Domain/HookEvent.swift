@@ -7,6 +7,10 @@ struct HookEvent: Codable, Equatable, Sendable {
     let cwdBasename: String
     let timestamp: Date
     let permission: String?
+    /// The reason the event names: Claude Code's and codex's `SessionEnd`
+    /// (`clear`, `logout` and the rest), and Claude Code's `Interrupt`
+    /// (2.1.335 and later: `stop`, `rewind`, `permission_denied`, `other`),
+    /// whatever word it names there (`HookSanitizer.interruptWord`).
     let stopReason: String?
     let subagentID: String?
     let subagentType: String?
@@ -86,6 +90,15 @@ struct HookEvent: Codable, Equatable, Sendable {
     /// the bridge drops it on `SubagentStart`, `SubagentStop` and any event
     /// whose input names an `agent_id` (task 329).
     let model: String?
+    /// Who cut the turn Claude Code's `Interrupt` (2.1.335 and later) says
+    /// was cut, as it spelled it: `user` for the owner — Esc, a rewind, a
+    /// stop from another app —, `session` for another session of Claude,
+    /// `system` for Claude Code itself — another hook, a plugin, its check
+    /// of permission. Any short word goes, one this build does not know
+    /// among them; none from a Claude Code before it, nor ever from codex,
+    /// whose `Interrupt` names nobody (task 189). The helper leaves it out
+    /// of an interrupt it knows the owner's (`OwnersCuts`).
+    var interruptSource: String?
 
     /// The process of the session the owner typed into, as its bridge found
     /// it above itself (`NoticeReader.session`), on `UserPromptSubmit`: the
@@ -137,7 +150,8 @@ struct HookEvent: Codable, Equatable, Sendable {
         askedTool: String? = nil,
         askedWhat: String? = nil,
         compaction: String? = nil,
-        model: String? = nil
+        model: String? = nil,
+        interruptSource: String? = nil
     ) {
         self.vendor = vendor
         self.event = event
@@ -160,6 +174,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         self.askedWhat = askedWhat
         self.compaction = compaction
         self.model = model
+        self.interruptSource = interruptSource
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -184,6 +199,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         case askedWhat
         case compaction
         case model
+        case interruptSource
         case process
     }
 }
@@ -231,6 +247,31 @@ extension HookEvent {
     }
 }
 
+extension HookEvent {
+    /// What the row says ended a turn Claude Code's `Interrupt` cut, when
+    /// not the owner cut it (task 189), beside the kinds of an API error
+    /// (`TrackedAgentSession.turnFailure`): Claude Code itself on a refused
+    /// permission ([cutByPermission]), on anything else of its own
+    /// ([cutByClaude]), another session ([cutBySession]). Nil for the
+    /// owner's, for one by a word this build does not know, and for an
+    /// interrupt that names nobody: they wait as the owner's did.
+    var cutKind: String? {
+        guard event == "Interrupt", vendor == .claude, subagentID == nil else { return nil }
+        return switch interruptSource {
+        case "system": stopReason == "permission_denied" ? Self.cutByPermission : Self.cutByClaude
+        case "session": Self.cutBySession
+        default: nil
+        }
+    }
+
+    /// The kinds [cutKind] names, apart from Claude Code's own for an API
+    /// error by their prefix: the window says each in its words.
+    static let cutPrefix = "interrupt."
+    static let cutByPermission = cutPrefix + "permission_denied"
+    static let cutByClaude = cutPrefix + "other"
+    static let cutBySession = cutPrefix + "session"
+}
+
 extension HookEvent.CodingKeys {
     /// The field's name on the wire: the encoder's snake case.
     var wireName: String {
@@ -271,6 +312,10 @@ extension HookEvent.CodingKeys {
             .ignorable
         // A helper before task 329 shows the command line's model, as it did.
         case .model:
+            .ignorable
+        // A helper before task 189 takes every interrupt for the owner's,
+        // as it did.
+        case .interruptSource:
             .ignorable
         }
     }

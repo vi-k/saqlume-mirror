@@ -111,6 +111,9 @@ final class WindowController extends ChangeNotifier {
 
   void setSignStyle(SignStyle style) => _change(_layout.withSignStyle(style));
 
+  /// How long a send from a Conversation is held (task 317).
+  void setSendDelay(Duration delay) => _change(_layout.withSendDelay(delay));
+
   /// The heading over each session's words, as set in the settings.
   void setSessionHeading(SessionHeading heading) =>
       _change(_layout.withSessionHeading(heading));

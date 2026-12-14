@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/console/held_sends.dart' show heldSendDelay;
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/session_heading.dart';
@@ -971,6 +972,41 @@ void main() {
           .withCodeEditor('vscode')
           .seeded(null);
       expect(changed.signStyle, SignStyle.cups);
+    });
+
+    /// «сразу, через 1, 2, 3 сек» (the owner's task 317): three seconds
+    /// until he chooses, his choice kept through a launch and every other
+    /// change, a time no build offers read as three.
+    test('the send delay survives a round trip, and an odd one reads as '
+        'three seconds', () {
+      expect(layout().sendDelay, heldSendDelay);
+      final now = layout().withSendDelay(Duration.zero);
+      expect(WindowLayout.decode(now.encode())!.sendDelay, Duration.zero);
+      expect(now.toJson()['send_delay_ms'], 0);
+      expect(
+        WindowLayout.decode(jsonEncode({'left': []}))!.sendDelay,
+        heldSendDelay,
+      );
+      for (final odd in [-1, 10001, '1000', 1.5]) {
+        final read = WindowLayout.decode(
+          jsonEncode({
+            ...layout().toJson(),
+            'send_delay_ms': odd,
+            'right_width': 333,
+          }),
+        )!;
+        expect(read.sendDelay, heldSendDelay, reason: '$odd');
+        expect(read.rightWidth, 333, reason: '$odd');
+      }
+      final changed = layout()
+          .withSendDelay(const Duration(seconds: 1))
+          .foldedRight()
+          .showing(DashboardSection.alerts)
+          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .withSignStyle(SignStyle.cups)
+          .withCodeEditor('vscode')
+          .seeded(null);
+      expect(changed.sendDelay, const Duration(seconds: 1));
     });
 
     /// The heading over a session's words as the owner set it in the
