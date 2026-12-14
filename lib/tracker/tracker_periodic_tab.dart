@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_dialog.dart';
 import '../app/formatting.dart';
+import '../console/console_palette.dart' show consoleTextStyle;
 import '../core/model/periodic_task.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launch_login.dart';
@@ -115,7 +116,9 @@ class TrackerPeriodicBar extends StatelessWidget {
       words.trackerPeriodicBarRunner(p.runner.wire),
       periodicRunnerLine(p),
       if (login != null && p.runner.hasAgent)
-        words.trackerPeriodicBarLogin(login),
+        words.trackerPeriodicBarLogin(
+          login == periodicSharedLogin ? words.loginShared : login,
+        ),
     ].join(': ');
     final limit = formatDuration(
       words,
@@ -273,12 +276,16 @@ class TrackerPeriodicRuns extends StatelessWidget {
     required this.count,
     required this.style,
     required this.quiet,
+    this.going = false,
     this.onOpenLog,
     this.consoleOf,
   });
 
   /// As the helper gave them, the oldest first.
   final List<PeriodicRunLine> runs;
+
+  /// Whether a run goes on: with none ended, it is the first.
+  final bool going;
 
   /// How many runs it has had, all told.
   final int count;
@@ -384,7 +391,10 @@ class TrackerPeriodicRuns extends StatelessWidget {
           style: quietStyle.copyWith(fontWeight: FontWeight.w600),
         ),
         if (newest.isEmpty)
-          Text(words.trackerPeriodicNoRuns, style: quietStyle)
+          Text(
+            going ? words.trackerPeriodicFirstRun : words.trackerPeriodicNoRuns,
+            style: quietStyle,
+          )
         else
           ConstrainedBox(
             constraints: BoxConstraints(maxHeight: lineHeight * _shownLines),
@@ -456,7 +466,8 @@ final class PeriodicSettingsForm extends ChangeNotifier {
   final TextEditingController rule;
   final TextEditingController command;
 
-  /// The login's folder, none for the shared login.
+  /// The login's folder, [periodicSharedLogin] for the shared login, none
+  /// for the one a new session in the project is offered first.
   String? login;
   final TextEditingController model;
 
@@ -743,12 +754,14 @@ class PeriodicSettingsFields extends StatelessWidget {
             ),
           ],
         ];
+        // The project's, the shared one as such, then the window's own:
+        // «Shared» runs under the shared login, whatever a new session in
+        // the project is offered (review round 1 of task 84).
         final logins = [
-          if (!choices.logins.any((login) => login.isShared))
-            LaunchLogin.shared,
-          ...choices.logins,
+          ...choices.logins.where((login) => !login.isShared),
           if (form.login case final folder?
-              when !choices.logins.any((login) => login.directory == folder))
+              when folder != periodicSharedLogin &&
+                  !choices.logins.any((login) => login.directory == folder))
             LaunchLogin(directory: folder),
         ];
         final models = form.agent == 'claude'
@@ -842,12 +855,20 @@ class PeriodicSettingsFields extends StatelessWidget {
                 segments<String>(
                   'periodic-settings-login',
                   [
+                    (
+                      '',
+                      words.trackerPeriodicLoginProject,
+                      'periodic-settings-login-project',
+                    ),
+                    (
+                      periodicSharedLogin,
+                      words.loginShared,
+                      'periodic-settings-login-$periodicSharedLogin',
+                    ),
                     for (final login in logins)
                       (
                         login.key,
-                        login.isShared
-                            ? words.loginShared
-                            : login.word ?? login.key,
+                        login.word ?? login.key,
                         'periodic-settings-login-${login.key}',
                       ),
                   ],
@@ -993,6 +1014,56 @@ class _PeriodicSettingsDialogState extends State<_PeriodicSettingsDialog> {
       children: [PeriodicSettingsFields(form: _form, choices: widget.choices)],
     );
   }
+}
+
+/// Asks the owner to allow [command] and [script], the text of the task's
+/// `run.sh` (question 20 of task 84): true on Allow, false when the dialog
+/// is left.
+Future<bool> trackerAskAllowScript(
+  BuildContext context, {
+  required String command,
+  required String script,
+}) async {
+  final allowed = await showDialog<bool>(
+    context: context,
+    builder: (context) {
+      final words = AppLocalizations.of(context)!;
+      final theme = Theme.of(context);
+      final code = consoleTextStyle
+          .toTextStyle(color: theme.colorScheme.onSurface)
+          .copyWith(letterSpacing: 0);
+      Widget block(String text, Key key) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(8),
+        color: theme.colorScheme.surfaceContainerHighest,
+        child: SelectableText(text, key: key, style: code),
+      );
+      return AppDialog(
+        title: words.trackerPeriodicAllowScriptTitle,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(words.stopCancel),
+          ),
+          FilledButton(
+            key: const ValueKey('periodic-allow-script'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(words.trackerPeriodicAllow),
+          ),
+        ],
+        children: [
+          Text(words.trackerPeriodicCommandLabel),
+          const SizedBox(height: 4),
+          block(command, const ValueKey('periodic-allow-command-text')),
+          const SizedBox(height: 12),
+          Text(words.trackerPeriodicAllowScriptText),
+          const SizedBox(height: 4),
+          block(script, const ValueKey('periodic-allow-script-text')),
+        ],
+      );
+    },
+  );
+  return allowed ?? false;
 }
 
 /// [moment] as the field of the next run writes it, in the Mac's zone:

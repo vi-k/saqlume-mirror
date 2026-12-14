@@ -261,6 +261,153 @@ final class LoadDeskRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    // MARK: - describe_load
+
+    /// Two runs of other sessions hold both places and the caller's own run
+    /// waits: the caller reads its run as its own, its place in the queue and
+    /// the two it waits behind by their sessions' names, and nothing of the
+    /// desk's keys — no token, no session id — nor the user's name (task 149,
+    /// R5, R6, R8). Once its run holds a place, the answer says so.
+    func testDescribeLoadTellsAWaiterItsPlaceAndWhomItWaitsBehind() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let row = try await Self.makeTheSessionOwn(running.daemon)
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        for (index, name) in ["saqlume#139", "hisbible"].enumerated() {
+            _ = await desk.take(LoadTake(ask: LoadAsk(
+                label: "check \(index + 1)", command: ["scripts/check.sh"], cwd: home + "/development/\(name)",
+                session: "other-session-\(index + 1)", sessionName: name)),
+                connection: LoadConnection(UInt64(900 + index)))
+        }
+        let waiting = try await running.daemon.handle(
+            Self.place(cwd: home + "/development/scopo"), context: caller(Self.wrapper, running))
+        let drawn = try ProtocolCodec.encodeDomain(row)
+        let name = try XCTUnwrap(
+            Self.string(drawn["name"]).flatMap { $0.isEmpty ? nil : $0 }
+                ?? row.pid.map { "\(row.vendor.rawValue) \($0)" })
+
+        let read = try await describeLoad(caller(Self.command, running), running)
+
+        XCTAssertEqual(waiting.payload["outcome"], .string("queued"))
+        XCTAssertEqual(read.type, "load_desk")
+        let answer = read.payload
+        XCTAssertEqual(answer["places"], .number(2))
+        XCTAssertEqual(answer["held_by_owner"], .bool(false))
+        XCTAssertNotNil(answer["share"])
+        XCTAssertNotNil(answer["files"])
+        let holders = Self.objects(answer["holders"])
+        XCTAssertEqual(holders.map { $0["session_name"] }, [.string("saqlume#139"), .string("hisbible")])
+        XCTAssertEqual(holders.map { $0["place"] }, [.number(1), .number(2)])
+        XCTAssertEqual(holders.map { $0["yours"] }, [.bool(false), .bool(false)])
+        XCTAssertEqual(holders.first?["cwd"], .string("~/development/saqlume#139"))
+        XCTAssertEqual(holders.first?["command"], .array([.string("scripts/check.sh")]))
+        let waiters = Self.objects(answer["waiting"])
+        XCTAssertEqual(waiters.count, 1)
+        XCTAssertEqual(waiters.first?["position"], .number(1))
+        XCTAssertEqual(waiters.first?["yours"], .bool(true))
+        XCTAssertEqual(waiters.first?["session_name"], .string(name))
+        XCTAssertEqual(waiters.first?["cwd"], .string("~/development/scopo"))
+        XCTAssertEqual(waiters.first?["label"], .string("check"))
+        guard case let .object(you)? = answer["you"] else { return XCTFail("no you in \(answer.keys.sorted())") }
+        XCTAssertEqual(you["runs"], .string("queued"))
+        XCTAssertNil(you["reason"])
+        XCTAssertEqual(you["session_name"], .string(name))
+        let mine = Self.objects(you["waiting"])
+        XCTAssertEqual(mine.first?["position"], .number(1))
+        XCTAssertEqual(mine.first?["label"], .string("check"))
+        XCTAssertEqual(
+            Self.objects(mine.first?["ahead"]).map { $0["session_name"] },
+            [.string("saqlume#139"), .string("hisbible")])
+        XCTAssertEqual(Self.objects(you["holding"]).count, 0)
+        // Nothing an agent could stop a run with, nor whose session it is.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let text = String(decoding: try encoder.encode(JSONValue.object(answer)), as: UTF8.self)
+        let state = await desk.state()
+        for secret in state.holders.map(\.token) + state.waiting.map(\.token)
+            + [row.id, "other-session-1", "other-session-2", home + "/"] {
+            XCTAssertFalse(text.contains(secret), secret)
+        }
+
+        await desk.leave(LoadConnection(900))
+        let after = try await describeLoad(caller(Self.command, running), running)
+        guard case let .object(youAfter)? = after.payload["you"] else { return XCTFail("no you") }
+        XCTAssertEqual(Self.objects(youAfter["waiting"]).count, 0)
+        XCTAssertEqual(Self.objects(youAfter["holding"]).map { $0["label"] }, [.string("check")])
+        XCTAssertEqual(Self.objects(youAfter["holding"]).map { $0["place"] }, [.number(1)])
+        await running.runtime.shutdown()
+    }
+
+    /// A caller in a session not the owner's, and one in none, read the queue
+    /// and that their runs go at once; with monitoring off the answer says
+    /// so. A run of no known session is nobody's, the caller's of no session
+    /// included (R6, R7).
+    func testDescribeLoadSaysWhoseRunsGoAtOnceAndWhy() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        _ = await desk.take(
+            LoadTake(ask: LoadAsk(label: "nobody's", command: ["swift", "test"], cwd: "/private/elsewhere")),
+            connection: LoadConnection(900))
+
+        let foreign = try await describeLoad(caller(Self.command, running), running)
+        let stranger = try await describeLoad(caller(Self.stranger, running), running)
+        _ = try await running.daemon.handle(
+            .updateSettings(Settings(sleepMode: .off, monitoringEnabled: false)), context: .inProcess)
+        let unwatched = try await describeLoad(caller(Self.command, running), running)
+
+        for (read, reason) in [(foreign, "not_own"), (stranger, "not_own"), (unwatched, "monitoring_off")] {
+            guard case let .object(you)? = read.payload["you"] else { return XCTFail("no you in \(read.payload)") }
+            XCTAssertEqual(you["runs"], .string("at_once"))
+            XCTAssertEqual(you["reason"], .string(reason))
+            let holders = Self.objects(read.payload["holders"])
+            XCTAssertEqual(holders.map { $0["label"] }, [.string("nobody's")])
+            XCTAssertEqual(holders.map { $0["yours"] }, [.bool(false)])
+            XCTAssertNil(holders.first?["session_name"])
+        }
+        guard case let .object(strangerYou)? = stranger.payload["you"] else { return XCTFail("no you") }
+        XCTAssertNil(strangerYou["session_name"])
+        await running.runtime.shutdown()
+    }
+
+    /// Before the first cycle the helper cannot say where the caller stands,
+    /// and says so; the queue is read all the same.
+    func testDescribeLoadBeforeTheFirstCycleShowsTheQueueAndKnowsNoCallerYet() async throws {
+        let fixture = try DaemonFixture(
+            clock: FixtureClock(Self.now),
+            settings: Settings(sleepMode: .off, monitoringEnabled: false),
+            processes: [Self.table],
+            signalsRetireProcesses: false,
+            makeIPCServer: { _, _ in FixtureNoopIPCServer() })
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        _ = try await running.daemon.handle(
+            .updateSettings(Settings(sleepMode: .off, monitoringEnabled: true)), context: .inProcess)
+
+        let read = try await describeLoad(caller(Self.command, running), running)
+
+        guard case let .object(you)? = read.payload["you"] else { return XCTFail("no you in \(read.payload)") }
+        XCTAssertEqual(you["runs"], .string("not_known_yet"))
+        XCTAssertNil(you["reason"])
+        XCTAssertEqual(read.payload["places"], .number(2))
+        XCTAssertEqual(read.payload["holders"], .array([]))
+        await running.runtime.shutdown()
+    }
+
+    /// A helper with no desk has no queue to read: the agent is told so and
+    /// runs as usual (R9).
+    func testDescribeLoadWithoutADeskSaysThereIsNoQueue() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        await running.daemon.stopLoadDesk()
+
+        let refused = await Self.failureCode { try await self.describeLoad(self.caller(Self.command, running), running) }
+
+        XCTAssertEqual(refused, "no_load_queue")
+        await running.runtime.shutdown()
+    }
+
     // MARK: - On the socket
 
     /// Two wrappers, one free place (the other file is locked by a run
@@ -468,7 +615,7 @@ final class LoadDeskRouteTests: XCTestCase {
     // MARK: - Helpers
 
     private func start(
-        socket: Bool = false, peer: ProcessSnapshot? = nil, graceOver: Bool = true
+        socket: Bool = false, peer: ProcessSnapshot? = nil, graceOver: Bool = true, box: String? = nil
     ) async throws -> (DaemonFixture, RunningDaemon) {
         let credentials: PeerCredentials = peer.map { peer in
             PeerCredentials(
@@ -489,12 +636,43 @@ final class LoadDeskRouteTests: XCTestCase {
             processes: [Self.table],
             signalsRetireProcesses: false,
             makeIPCServer: server)
+        if let box { fixture.loadFileBox = LoadMailbox.Place(parent: fixture.root.path, name: box) }
         let running = try await fixture.start()
         await running.daemon.runSamplingCycle()
         // The first cycle ran as the helper came up; its grace is over,
         // unless the case is about the grace.
         if graceOver { fixture.clock.advance(by: LoadBook.grace + 1) }
         return (fixture, running)
+    }
+
+    // MARK: - The file box
+
+    /// The helper takes the file box with its socket and answers a run's
+    /// request there by the desk's own rules — the test process is in no
+    /// session of the table, so its run goes at once — and lets the box go
+    /// with the socket.
+    func testTheHelperAnswersTheFileBoxWhileItsSocketListens() async throws {
+        let (fixture, running) = try await start(box: "box")
+        defer { fixture.remove() }
+        let wrapper = try LoadRunMailbox.open(parent: fixture.root.path, name: "box")
+        defer { wrapper.close() }
+        XCTAssertNotNil(wrapper.send("take_load_place", [
+            "label": .string("check"), "command": .array([.string("scripts/check.sh")]),
+            "cwd": .string("/private/project"),
+        ]))
+        var answer: [String: JSONValue]?
+        let deadline = Date().addingTimeInterval(5)
+        while answer == nil, Date() < deadline {
+            for case let .answer(_, payload, _) in wrapper.drain() { answer = payload }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(answer?["outcome"], .string("outside"), "\(String(describing: answer))")
+
+        let lock = open(fixture.root.appendingPathComponent("box/helper.lock").path, O_RDONLY)
+        defer { close(lock) }
+        XCTAssertNotEqual(flock(lock, LOCK_SH | LOCK_NB), 0, "no helper holds the box")
+        try await running.daemon.stopIPC()
+        XCTAssertEqual(flock(lock, LOCK_SH | LOCK_NB), 0, "the box outlived the socket")
     }
 
     private func caller(_ process: ProcessSnapshot, _ running: RunningDaemon) -> RequestContext {
@@ -504,11 +682,23 @@ final class LoadDeskRouteTests: XCTestCase {
     }
 
     private static func place(
-        since: Date? = nil, holding: LoadTake.Holding? = nil, inside: String? = nil, owner: Int32? = nil
+        since: Date? = nil, holding: LoadTake.Holding? = nil, inside: String? = nil, owner: Int32? = nil,
+        cwd: String = "/private/project"
     ) -> HelperRouteRequest {
         .takeLoadPlace(LoadPlaceRequest(
-            label: "check", command: ["scripts/check.sh"], cwd: "/private/project",
+            label: "check", command: ["scripts/check.sh"], cwd: cwd,
             since: since, holding: holding, inside: inside, owner: owner))
+    }
+
+    /// `describe_load` by its name on the wire, as the MCP server asks it.
+    private func describeLoad(_ context: RequestContext, _ running: RunningDaemon) async throws -> HelperRouteResponse {
+        let kind = try XCTUnwrap(HelperRouteKind(rawValue: "describe_load"), "the helper knows no describe_load")
+        return try await running.daemon.handle(try HelperRouteRequest.decode(kind: kind, payload: [:]), context: context)
+    }
+
+    private static func objects(_ value: JSONValue?) -> [[String: JSONValue]] {
+        guard case let .array(items)? = value else { return [] }
+        return items.compactMap { if case let .object(fields) = $0 { fields } else { nil } }
     }
 
     private static func takeLine(_ id: String, first: Bool = false, owner: Int32? = nil) -> String {

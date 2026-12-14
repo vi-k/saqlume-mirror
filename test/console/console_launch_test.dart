@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Locale;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/console_launch.dart';
+import 'package:saqlume/console/saqlume_run_bin.dart';
 
 import '../support/real_shell.dart';
 
@@ -697,6 +699,85 @@ exit 1
       '--settings',
       '{"theme":"custom:saqlume-dark"}',
     ]);
+  });
+
+  /// The helper's `saqlume-run` under the case's home, its mode [mode].
+  String runBin(String mode) {
+    final file = File(saqlumeRunBinPath(room.path))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('#!/bin/sh\n');
+    Process.runSync('/bin/chmod', [mode, file.path]);
+    return file.path;
+  }
+
+  ConsoleSpawn launchIn(Map<String, String> environment, {String? theme}) =>
+      launchSpawn(
+        claude: '/Users/o/.local/bin/claude',
+        request: const LaunchRequest(folder: '/Users/o/p', storage: ''),
+        environment: environment,
+        columns: 80,
+        rows: 24,
+        theme: theme,
+        runBin: saqlumeRunBin(room.path),
+      );
+
+  /// Decision 149, §3: the job's own settings carry the path, beside the
+  /// theme. Claude Code puts `env` of its settings in its own process, so
+  /// the agent's Bash, hooks and MCP server see it; the flag lies in the
+  /// job's `respawnFlags` and lives through a respawn (probe 2026-12-14).
+  test("a launch names the helper's saqlume-run in --settings env", () {
+    final path = runBin('755');
+
+    expect(launchIn(const {}, theme: 'custom:saqlume').arguments, [
+      '--bg',
+      '--settings',
+      jsonEncode({
+        'theme': 'custom:saqlume',
+        'env': {'SAQLUME_RUN_BIN': path},
+      }),
+    ]);
+    expect(launchIn(const {}).arguments, [
+      '--bg',
+      '--settings',
+      jsonEncode({
+        'env': {'SAQLUME_RUN_BIN': path},
+      }),
+    ]);
+  });
+
+  test('a saqlume-run that is not there or not runnable is not named', () {
+    expect(saqlumeRunBin(room.path), isNull);
+    expect(launchIn(const {}, theme: 'custom:saqlume').arguments, [
+      '--bg',
+      '--settings',
+      '{"theme":"custom:saqlume"}',
+    ]);
+    runBin('644');
+    expect(saqlumeRunBin(room.path), isNull);
+    expect(launchIn(const {}).arguments, ['--bg']);
+    Directory(saqlumeRunBinPath(room.path)).parent.deleteSync(recursive: true);
+    Directory(saqlumeRunBinPath(room.path)).createSync(recursive: true);
+    expect(saqlumeRunBin(room.path), isNull);
+  });
+
+  test('a runnable saqlume-run is named by its path', () {
+    final path = runBin('700');
+    expect(saqlumeRunBin(room.path), path);
+  });
+
+  /// Decision 149, р1.8: a `claude --bg` that starts the shared daemon hands
+  /// the daemon its environment, and the daemon hands it to every job.
+  test('the launch itself never carries the variable', () {
+    runBin('755');
+    final spawn = launchIn(const {
+      'TERM': 'xterm-256color',
+      'SAQLUME_RUN_BIN': '/elsewhere/saqlume-run',
+    });
+
+    expect(spawn.environment, {
+      'TERM': 'xterm-256color',
+      'CLAUDE_SECURESTORAGE_CONFIG_DIR': '',
+    });
   });
 
   /// Probe 2026-11-21: `claude -p -- "-reply with the single word yes"`

@@ -14236,7 +14236,7 @@ extension TrackerRouteTests {
         ]), context: Self.windowCaller)
         let state = await running.daemon.trackerState
         let periodic = try XCTUnwrap(state.periodic)
-        let saved = PeriodicSettings.print(runner: .command, command: "tool/mail.sh")
+        let saved = PeriodicSettings.print(runner: .command, command: "tool/mail.sh", script: nil)
         let matches = await periodic.printMatches(project: project, number: 2, print: saved)
         XCTAssertTrue(matches)
 
@@ -14247,7 +14247,7 @@ extension TrackerRouteTests {
         let desks = await running.daemon.trackerState.desks
         await desks[project]?.rescan()
         let edited = await periodic.printMatches(
-            project: project, number: 2, print: PeriodicSettings.print(runner: .command, command: "tool/other.sh"))
+            project: project, number: 2, print: PeriodicSettings.print(runner: .command, command: "tool/other.sh", script: nil))
         XCTAssertFalse(edited, "an edit past the window keeps the owner's print")
 
         _ = try await running.daemon.handle(try Self.change(project, [
@@ -14255,7 +14255,7 @@ extension TrackerRouteTests {
             "settings": Self.periodicSettings("tool/other.sh"),
         ]), context: Self.windowCaller)
         let allowed = await periodic.printMatches(
-            project: project, number: 2, print: PeriodicSettings.print(runner: .command, command: "tool/other.sh"))
+            project: project, number: 2, print: PeriodicSettings.print(runner: .command, command: "tool/other.sh", script: nil))
         XCTAssertTrue(allowed, "the owner's save allows the changed command")
     }
 
@@ -14324,6 +14324,87 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    /// add_task with a script (question 20 of task 84): the script goes into
+    /// the task's folder as `run.sh`, the command runs it, and the owner's
+    /// Allow covers its text: a script changed after waits for Allow again.
+    func testASessionsScriptIsTheTasksAndTheOwnersAllowCoversItsText() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let event = HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: "project", timestamp: fixture.clock.now(), prompt: "заведи проверку почты скриптом")
+        _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
+        fixture.clock.advance(by: 60)
+        func add(_ schedule: [String: JSONValue]) async -> (String?, HelperRouteResponse?) {
+            do {
+                let answer = try await running.daemon.handle(try Self.agent(.addTask, [
+                    "title": .string("Mail"), "quote": .string("заведи проверку почты скриптом"),
+                    "schedule": .object(schedule),
+                ]), context: Self.sessionCaller)
+                return (nil, answer)
+            } catch {
+                return ((error as? any HelperRouteFailure)?.routeFailureCode ?? "\(error)", nil)
+            }
+        }
+        let (forAgent, _) = await add([
+            "rule": .string("every 30m"), "runner": .string("agent"), "agent": .string("claude"),
+            "script": .string("echo hi\n"),
+        ])
+        XCTAssertEqual(forAgent, "periodic_script_needs_command")
+        let (_, added) = await add([
+            "rule": .string("every 30m"), "runner": .string("command"), "script": .string("echo hi\n"),
+        ])
+        XCTAssertEqual(added?.payload["awaits_allow"], .bool(true))
+        let folder = project + "/.tracker/2-mail"
+        XCTAssertEqual(try String(contentsOfFile: folder + "/run.sh", encoding: .utf8), "echo hi\n")
+        let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/periodic.md", encoding: .utf8))
+        XCTAssertEqual(doc.value("command"), PeriodicFormat.scriptCommand)
+
+        let state = await running.daemon.trackerState
+        let periodic = try XCTUnwrap(state.periodic)
+        func waits() async -> Bool? { await periodic.summary.first { $0.number == 2 }?.commandChanged }
+        let before = await waits()
+        XCTAssertEqual(before, true, "the script waits for the owner's Allow")
+        // The tab gives the script with its print, which Allow sends back.
+        let read = try HelperRouteRequest.decode(
+            kind: .trackerTask, payload: ["project": .string(project), "number": .number(2)])
+        let tab = try await running.daemon.handle(read, context: Self.windowCaller)
+        XCTAssertEqual(tab.payload["script"], .string("echo hi\n"))
+        guard case let .string(shown)? = tab.payload["script_print"] else {
+            return XCTFail("the tab gives the script's print")
+        }
+        func save(allowing: String?) async throws {
+            var change: [String: JSONValue] = [
+                "kind": .string("periodic"), "number": .number(2), "action": .string("settings"),
+                "settings": Self.periodicSettings(PeriodicFormat.scriptCommand),
+            ]
+            if let allowing { change["script_print"] = .string(allowing) }
+            _ = try await running.daemon.handle(try Self.change(project, change), context: Self.windowCaller)
+        }
+        // Settings saved with no script read allow none: the script waits.
+        try await save(allowing: nil)
+        let unread = await waits()
+        XCTAssertEqual(unread, true, "settings saved without reading the script do not allow it")
+        // The script changed past what the tab showed: Allow of what was
+        // shown does not cover the new text.
+        try "echo changed\n".write(toFile: folder + "/run.sh", atomically: false, encoding: .utf8)
+        try await save(allowing: shown)
+        let stale = await waits()
+        XCTAssertEqual(stale, true, "Allow covers only the text the owner read")
+        try "echo hi\n".write(toFile: folder + "/run.sh", atomically: false, encoding: .utf8)
+        let allowed = await waits()
+        XCTAssertEqual(allowed, false, "the owner's Allow covers the script they read")
+
+        try "echo changed\n".write(toFile: folder + "/run.sh", atomically: false, encoding: .utf8)
+        let changed = await waits()
+        XCTAssertEqual(changed, true, "a script changed after the Allow waits for it again")
+        await running.runtime.shutdown()
+    }
+
     /// Run now is only for a periodic task with no run; from a process
     /// other than the window (`saqlume-run-periodic`) only for an open one; a
     /// pause of a task not open is refused.
@@ -14387,8 +14468,16 @@ extension TrackerRouteTests {
             kind: .periodicRun, payload: ["project": .string(project), "number": .number(2)]),
             context: Self.sessionCaller)
 
-        let header = try String(contentsOfFile: project + "/.tracker/2-mail/periodic.md", encoding: .utf8)
-        XCTAssertTrue(header.contains("run: 2-1 trigger "), header)
+        // The command is not there and ends at once: its run, a trigger's,
+        // ends as it does, and is not lost (review round 1).
+        let history = project + "/.tracker/2-mail/runs.jsonl"
+        func lines() -> [PeriodicRunLine] {
+            PeriodicFormat.runs(in: (try? String(contentsOfFile: history, encoding: .utf8)) ?? "")
+        }
+        for _ in 0..<300 where lines().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(lines().map(\.id), ["2-1"])
+        XCTAssertEqual(lines().first?.by, .trigger)
+        await running.runtime.shutdown()
     }
 
     /// A command edited past the window is said in the task's tab until the
@@ -14463,7 +14552,8 @@ extension TrackerRouteTests {
     /// A tracker with task 1 and periodic task 2, its run 2-1 in phase
     /// [phase], held by [holder].
     private static func periodicWithARun(
-        _ project: String, _ running: RunningDaemon, phase: String, holder: String? = nil
+        _ project: String, _ running: RunningDaemon, phase: String, holder: String? = nil,
+        report: PeriodicCommandReport? = nil
     ) async throws {
         try await trackerWithATask(project, running)
         _ = try await running.daemon.handle(try change(project, [
@@ -14481,7 +14571,8 @@ extension TrackerRouteTests {
         text = text.replacingOccurrences(
             of: "runs: 0",
             with: "runs: 1\nrun: 2-1 schedule \(moment) \(moment) \(phase) \(moment)"
-                + (holder.map { "\nsession: \($0)" } ?? ""))
+                + (holder.map { "\nsession: \($0)" } ?? "")
+                + (report.map { "\nrun_report: \($0.written)" } ?? ""))
         try text.write(toFile: path, atomically: false, encoding: .utf8)
         let desks = await running.daemon.trackerState.desks
         await desks[project]?.rescan()
@@ -14509,6 +14600,7 @@ extension TrackerRouteTests {
         let taken = try await running.daemon.handle(try Self.agent(.takeTask, ["task": .number(2)]), context: Self.sessionCaller)
         XCTAssertEqual(taken.payload["run"], .string("2-1"))
         XCTAssertEqual(taken.payload["stage_text"], .string(LiveHelperDaemon.periodicRunRules))
+        XCTAssertNil(taken.payload["command_report"], "a run no command handed over has no report of one")
         let path = project + "/.tracker/2-mail/periodic.md"
         var doc = TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
         XCTAssertEqual(doc.periodicRun?.phase, .agent)
@@ -14524,10 +14616,26 @@ extension TrackerRouteTests {
             if case let .number(n) = value { return Int(n) } else { return nil }
         })
 
+        // The task's older logs, as many as are kept: the session's makes
+        // one too many, and the oldest goes (review round 1).
+        let base = await running.daemon.baseDirectory
+        let logs = PeriodicCommandRunner(root: LiveHelperDaemon.periodicLogs(baseDirectory: base), path: TerminalPath())
+        let logFolder = logs.folder(project: project, number: 2)
+        try FileManager.default.createDirectory(atPath: logFolder, withIntermediateDirectories: true)
+        for old in 0..<PeriodicCommandRunner.keptLogs {
+            let file = logFolder + "/old-\(old).log"
+            try "old\n".write(toFile: file, atomically: false, encoding: .utf8)
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: TimeInterval(1_000_000 + old))], ofItemAtPath: file)
+        }
         _ = try await running.daemon.handle(try Self.agent(.finishRun, [
             "task": .number(2), "outcome": .string("found"), "report": .string("one letter"),
             "details": .string("The letter from the bank."), "state": .object(["seen": .number(3)]),
         ]), context: Self.sessionCaller)
+        let kept = try FileManager.default.contentsOfDirectory(atPath: logFolder)
+        XCTAssertEqual(kept.count, PeriodicCommandRunner.keptLogs, "a session's logs are kept as a command's")
+        XCTAssertFalse(kept.contains("old-0.log"), "the oldest goes")
+        XCTAssertTrue(kept.contains("2-1.log"))
         doc = TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
         XCTAssertNil(doc.periodicRun)
         XCTAssertNil(doc.session)
@@ -14536,8 +14644,6 @@ extension TrackerRouteTests {
         XCTAssertEqual(lines.first?.report, "one letter")
         XCTAssertEqual(lines.first?.session, "claude \(Self.claudeSession)")
         XCTAssertEqual(lines.first?.log, "2-1")
-        let base = await running.daemon.baseDirectory
-        let logs = PeriodicCommandRunner(root: LiveHelperDaemon.periodicLogs(baseDirectory: base), path: TerminalPath())
         let log = try String(contentsOfFile: logs.log(project: project, number: 2, id: "2-1"), encoding: .utf8)
         XCTAssertEqual(log, "The letter from the bank.\n")
         XCTAssertEqual(
@@ -14568,6 +14674,28 @@ extension TrackerRouteTests {
         XCTAssertEqual(tab.payload["state"], .object(["seen": .number(3)]))
         XCTAssertNotNil(periodic["next_reason"] ?? periodic["runs"], "keys as the wire spells them")
         XCTAssertNil(periodic["nextReason"])
+    }
+
+    /// A run its command handed over gives the session what the command
+    /// found and its log (review round 1 of task 84).
+    func testASessionTakingARunItsCommandHandedOverGetsTheCommandsReportAndLog() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.periodicWithARun(
+            project, running, phase: "launching", report: PeriodicCommandReport(report: "2 письма от банка"))
+        let base = await running.daemon.baseDirectory
+        let logs = PeriodicCommandRunner(root: LiveHelperDaemon.periodicLogs(baseDirectory: base), path: TerminalPath())
+        let log = logs.log(project: project, number: 2, id: "2-1")
+        try FileManager.default.createDirectory(
+            atPath: (log as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try "letter 1\nletter 2\n".write(toFile: log, atomically: false, encoding: .utf8)
+
+        let taken = try await running.daemon.handle(try Self.agent(.takeTask, ["task": .number(2)]), context: Self.sessionCaller)
+        XCTAssertEqual(taken.payload["command_report"], .string("2 письма от банка"))
+        XCTAssertEqual(taken.payload["command_log"], .string(log))
+        await running.runtime.shutdown()
     }
 
     /// The window's and the sessions' periodic routes read their fixtures.

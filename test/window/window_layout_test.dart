@@ -23,6 +23,7 @@ const charts = CompactBlockKind.charts;
 const alerts = CompactBlockKind.alerts;
 const processes = CompactBlockKind.processes;
 const devices = CompactBlockKind.devices;
+const loadDesk = CompactBlockKind.loadDesk;
 const agents = CompactBlockKind.agents;
 const todo = CompactBlockKind.todo;
 const trackerWorking = CompactBlockKind.trackerWorking;
@@ -140,6 +141,7 @@ void main() {
         charts,
         processes,
         devices,
+        loadDesk,
       ]);
       expect(first.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(first.blocksOf(PanelTab.todo), [
@@ -187,6 +189,7 @@ void main() {
         trackerReleases,
         trackerDeferred,
         trackerArchive,
+        loadDesk,
       });
     });
   });
@@ -209,10 +212,16 @@ void main() {
         alerts,
         charts,
         processes,
+        loadDesk,
         devices,
       ]);
       final source = back.carriedToTab(charts, PanelTab.source);
-      expect(source.blocksOf(PanelTab.health), [alerts, processes, devices]);
+      expect(source.blocksOf(PanelTab.health), [
+        alerts,
+        processes,
+        loadDesk,
+        devices,
+      ]);
       expect(source.blocksOf(PanelTab.source), [
         worktrees,
         changes,
@@ -229,9 +238,9 @@ void main() {
       final first = layout(left: [devices]);
       expect(identical(first.carriedToLeft(devices), first), isTrue);
       expect(
-        identical(first.carriedToTab(processes, PanelTab.health), first),
+        identical(first.carriedToTab(loadDesk, PanelTab.health), first),
         isTrue,
-        reason: 'the processes stand last in Health with the devices away',
+        reason: 'the runs stand last in Health with the devices away',
       );
     });
 
@@ -401,6 +410,7 @@ void main() {
         charts,
         alerts,
         devices,
+        loadDesk,
       ]);
       expect(seeded.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(seeded.blocksOf(PanelTab.todo), [
@@ -498,7 +508,12 @@ void main() {
       // What the old keys said is in the tabs and their memory.
       final again = WindowLayout.decode(read.encode())!;
       expect(again.left, [devices]);
-      expect(again.blocksOf(PanelTab.health), [charts, alerts, processes]);
+      expect(again.blocksOf(PanelTab.health), [
+        charts,
+        alerts,
+        processes,
+        loadDesk,
+      ]);
       expect(again.tabMemory, {
         noProjectPlace: (tab: PanelTab.health, folded: true),
       });
@@ -1214,6 +1229,7 @@ void main() {
         charts,
         processes,
         devices,
+        loadDesk,
       ]);
     });
 
@@ -1247,6 +1263,7 @@ void main() {
         charts,
         devices,
         processes,
+        loadDesk,
       ]);
       expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(read.blocksOf(PanelTab.todo), isEmpty);
@@ -1259,6 +1276,7 @@ void main() {
         charts,
         processes,
         devices,
+        loadDesk,
       ]);
       expect(empty.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(empty.blocksOf(PanelTab.todo), [
@@ -1845,7 +1863,12 @@ void main() {
       expect(read.left, [devices]);
       // A stored Sleep line, a block no more, is dropped, and so are the
       // incidents, which stand over the agents now.
-      expect(read.blocksOf(PanelTab.health), [alerts, charts, processes]);
+      expect(read.blocksOf(PanelTab.health), [
+        alerts,
+        charts,
+        processes,
+        loadDesk,
+      ]);
       expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(read.blocksOf(PanelTab.todo), [
         trackerReleases,
@@ -2389,7 +2412,12 @@ void main() {
           .carriedToLeft(devices);
       expect(moved.left, [git, devices]);
       expect(moved.tabOf(devices), isNull);
-      expect(moved.blocksOf(PanelTab.health), [alerts, charts, processes]);
+      expect(moved.blocksOf(PanelTab.health), [
+        alerts,
+        charts,
+        processes,
+        loadDesk,
+      ]);
       expect(moved.arranged, isTrue);
     });
 
@@ -2432,7 +2460,12 @@ void main() {
           'chart_rows': [],
         })!;
         expect(layout.left, [devices]);
-        expect(layout.blocksOf(PanelTab.health), [charts, alerts, processes]);
+        expect(layout.blocksOf(PanelTab.health), [
+          charts,
+          alerts,
+          processes,
+          loadDesk,
+        ]);
         // The Changes, new to it, over the Git block: see [arrangedBlocks].
         expect(layout.blocksOf(PanelTab.source), [changes, git, worktrees]);
         expect(layout.blocksOf(PanelTab.todo), [
@@ -2462,6 +2495,7 @@ void main() {
         devices,
         alerts,
         processes,
+        loadDesk,
       ]);
       expect(layout.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(layout.blocksOf(PanelTab.todo), [
@@ -2483,7 +2517,12 @@ void main() {
         'hidden': ['charts', 'git'],
       })!;
       expect(layout.left, [processes]);
-      expect(layout.blocksOf(PanelTab.health), [alerts, devices, charts]);
+      expect(layout.blocksOf(PanelTab.health), [
+        alerts,
+        devices,
+        charts,
+        loadDesk,
+      ]);
       expect(layout.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(layout.blocksOf(PanelTab.todo), [
         trackerReleases,
@@ -2536,6 +2575,7 @@ void main() {
         alerts,
         processes,
         devices,
+        loadDesk,
       ]);
       expect(read.blocksOf(PanelTab.source), [worktrees, changes]);
       expect(read.blocksOf(PanelTab.todo), [
@@ -2571,6 +2611,7 @@ void main() {
         devices,
         charts,
         processes,
+        loadDesk,
       ]);
       expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(read.blocksOf(PanelTab.todo), [
@@ -2610,6 +2651,7 @@ void main() {
           devices,
           charts,
           processes,
+          loadDesk,
         ], reason: '$tabs');
         expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       }
@@ -2922,7 +2964,12 @@ void main() {
         PanelTab.todo,
       ]);
       expect(made.blocksOf(PanelTab.explorer), [openFiles, mainFiles, files]);
-      expect(made.blocksOf(PanelTab.health), [devices, charts, processes]);
+      expect(made.blocksOf(PanelTab.health), [
+        devices,
+        charts,
+        processes,
+        loadDesk,
+      ]);
       expect(made.blocksOf(PanelTab.source), [worktrees, changes]);
       expect(made.blocksOf(PanelTab.todo), [
         trackerReleases,
@@ -2963,6 +3010,7 @@ void main() {
         charts,
         processes,
         devices,
+        loadDesk,
       ]);
       expect(read.blocksOf(PanelTab.source), [git, worktrees, changes]);
       expect(read.blocksOf(PanelTab.todo), [
@@ -3115,7 +3163,7 @@ void main() {
     test('a block carried onto the tab it stands last in changes nothing', () {
       final layout = WindowLayout.initial;
       expect(
-        identical(layout.carriedToTab(devices, PanelTab.health), layout),
+        identical(layout.carriedToTab(loadDesk, PanelTab.health), layout),
         isTrue,
       );
       expect(
@@ -3148,7 +3196,12 @@ void main() {
     test('a block carried onto another tab leaves its own', () {
       final layout = WindowLayout.initial;
       final last = layout.carriedToTab(charts, PanelTab.todo);
-      expect(last.blocksOf(PanelTab.health), [alerts, processes, devices]);
+      expect(last.blocksOf(PanelTab.health), [
+        alerts,
+        processes,
+        devices,
+        loadDesk,
+      ]);
       expect(last.blocksOf(PanelTab.todo), [
         trackerReleases,
         trackerWorking,

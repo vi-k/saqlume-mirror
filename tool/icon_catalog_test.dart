@@ -129,6 +129,7 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.chart ||
     AgentSign.chip ||
     AgentSign.phone ||
+    AgentSign.weight ||
     AgentSign.checklist ||
     AgentSign.tree ||
     AgentSign.plusMinus ||
@@ -139,6 +140,10 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.swatch ||
     AgentSign.swatchRing => [('', sectionHueColour(SectionHue.green, b), null)],
     AgentSign.padlock => [('', markCalling(b), null)],
+    AgentSign.pause => [
+      ('', grey, null),
+      ('придержана', headingByTheOwner(b), null),
+    ],
     AgentSign.padlockSolid => [
       ('сессии', sessionColour(t), null),
       ('владельца', headingByTheOwner(b), null),
@@ -513,7 +518,7 @@ void main() {
   });
 
   testWidgets('the catalog of the app\'s icons', (tester) async {
-    tester.view.physicalSize = const Size(2200, 6600);
+    tester.view.physicalSize = const Size(2200, 6800);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final key = GlobalKey();

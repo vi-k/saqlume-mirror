@@ -57,6 +57,7 @@ final class PeriodicCommandRunner: Sendable {
         environment["SAQLUME_PERIODIC_RUN"] = order.id
         environment["SAQLUME_PERIODIC_STATE"] = state
         environment["SAQLUME_PERIODIC_RESULT"] = result
+        if let folder = order.folder { environment["SAQLUME_PERIODIC_FOLDER"] = folder }
 
         let logPath = logs + "/\(order.id).log"
         guard let writer = PeriodicLog(path: logPath) else { return nil }
@@ -176,6 +177,9 @@ struct PeriodicCommandOrder: Equatable, Sendable {
     let command: String
     /// The task's memory, which the command gets a copy of.
     var state: Data? = nil
+    /// The task's folder in the tracker, `SAQLUME_PERIODIC_FOLDER`: where
+    /// its script is.
+    var folder: String? = nil
 }
 
 /// A command that started.

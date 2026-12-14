@@ -34,6 +34,7 @@ import 'package:saqlume/panel/blocks/chart_block.dart';
 import 'package:saqlume/panel/blocks/consumers_block.dart';
 import 'package:saqlume/panel/blocks/devices_block.dart';
 import 'package:saqlume/panel/blocks/incidents_block.dart';
+import 'package:saqlume/panel/blocks/load_desk_block.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/session_sections.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
@@ -307,7 +308,7 @@ void main() {
       final signs = {
         for (final kind in CompactBlockKind.values) ?blockSign(kind),
       };
-      expect(signs, hasLength(15));
+      expect(signs, hasLength(16));
       expect(blockSign(CompactBlockKind.agents), isNull);
 
       await open(tester, snapshot: snapshotJson(), side: WindowSide.right);
@@ -4317,6 +4318,7 @@ void main() {
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
+        'loadDesk',
       ]);
     });
 
@@ -4388,6 +4390,7 @@ void main() {
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
+        'loadDesk',
       ]);
     });
 
@@ -4426,6 +4429,7 @@ void main() {
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
+        'loadDesk',
       ]);
     });
 
@@ -4692,6 +4696,7 @@ void main() {
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
+        'loadDesk',
       ]);
     });
   });
@@ -20687,6 +20692,162 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Waiting for the helper'), findsNothing);
+    });
+  });
+
+  /// The runs of the helper's load desk, in Health under the devices (task
+  /// 151): the hold in the heading and the stop on a holder's row go through
+  /// the panel to the helper, each shown at once, the stop after a question.
+  group('load desk', () {
+    Map<String, Object?> holder({bool stopping = false}) => {
+      'token': 't1',
+      'place': 1,
+      'cwd': '/nowhere/saqlume',
+      'label': 'check.sh',
+      'command': ['scripts/check.sh'],
+      'since': '2026-08-20T00:00:00Z',
+      'held_since': '2026-08-20T00:01:00Z',
+      'stopping': stopping,
+    };
+
+    Map<String, Object?> desk({
+      bool held = false,
+      List<Map<String, Object?>> holders = const [],
+    }) => {
+      'held': held,
+      'places': 2,
+      'share': {'cpus': 7, 'memory_mb': 16384},
+      'files': true,
+      'holders': holders,
+      'waiting': <Object?>[],
+      'outside': <Object?>[],
+    };
+
+    Finder loadBlock() => find.ancestor(
+      of: find.text('Runs'),
+      matching: find.byType(LoadDeskBlock),
+    );
+
+    Future<void> press(WidgetTester tester, Key key) async {
+      await tester.ensureVisible(find.byKey(key));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(key));
+      await tester.pumpAndSettle();
+    }
+
+    List<Map<String, Object?>> asked(String type) => [
+      for (final request in helper.requests)
+        if (request.type == type) request.payload,
+    ];
+
+    testWidgets('stands in Health under the devices, named «Runs»', (
+      tester,
+    ) async {
+      await open(tester, snapshot: snapshotJson(loadDesk: desk()));
+      expect(loadBlock(), findsOneWidget);
+      expect(
+        find.descendant(of: loadBlock(), matching: find.text('free: 2 of 2')),
+        findsOneWidget,
+      );
+      // No desk: the one line, and still the block.
+      helper.publish(snapshotJson());
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: loadBlock(),
+          matching: find.text('The helper keeps no queue'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byTooltip(
+          'The helper keeps no queue: saqlume-run starts commands at once, '
+          'checks take the file queue',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the hold: «held» at once, the helper told, and let go the '
+        'same way', (tester) async {
+      helper
+        ..reply('set_load_hold', {'held': true, 'changed': true, 'saved': true})
+        ..hold('set_load_hold');
+      await open(tester, snapshot: snapshotJson(loadDesk: desk()));
+      // A pump, not a settling: the helper thinks while the case looks, and
+      // a settling would wait out the request's limit.
+      await tester.ensureVisible(find.byKey(const Key('load-hold')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('load-hold')));
+      await tester.pump();
+      expect(find.byKey(const Key('load-busy-hold')), findsOneWidget);
+      expect(asked('set_load_hold'), [
+        {'held': true},
+      ]);
+      expect(find.text('held'), findsOneWidget);
+      helper.letGo('set_load_hold');
+      helper.publish(snapshotJson(loadDesk: desk(held: true)));
+      await tester.pumpAndSettle();
+      expect(find.text('held'), findsOneWidget);
+
+      helper.reply('set_load_hold', {
+        'held': false,
+        'changed': true,
+        'saved': true,
+      });
+      await press(tester, const Key('load-hold'));
+      expect(asked('set_load_hold').last, {'held': false});
+      helper.publish(snapshotJson(loadDesk: desk()));
+      await tester.pumpAndSettle();
+      expect(find.text('held'), findsNothing);
+    });
+
+    testWidgets('the stop asks first: «Cancel» sends nothing, «Stop the run» '
+        'sends its token and the row stops at once; the second press kills, '
+        'after its own question', (tester) async {
+      helper.reply('stop_load_run', {
+        'kill': false,
+        'told': true,
+        'signalled': 3,
+      });
+      await open(
+        tester,
+        withCentre: true,
+        snapshot: snapshotJson(loadDesk: desk(holders: [holder()])),
+      );
+      await press(tester, const Key('load-stop-t1'));
+      expect(find.byType(Dialog), findsOneWidget);
+      final cancel = find.widgetWithText(TextButton, 'Cancel');
+      expect(tester.widget<TextButton>(cancel).autofocus, isTrue);
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(asked('stop_load_run'), isEmpty);
+
+      await press(tester, const Key('load-stop-t1'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Stop the run'));
+      await tester.pumpAndSettle();
+      expect(asked('stop_load_run'), [
+        {'token': 't1'},
+      ]);
+      expect(find.text('stopping'), findsOneWidget);
+
+      helper
+        ..reply('stop_load_run', {'kill': true, 'told': true, 'signalled': 3})
+        ..publish(
+          snapshotJson(loadDesk: desk(holders: [holder(stopping: true)])),
+        );
+      await tester.pumpAndSettle();
+      await press(tester, const Key('load-stop-t1'));
+      expect(find.textContaining('saqlume will send KILL'), findsOneWidget);
+      final leave = find.widgetWithText(TextButton, 'Leave them running');
+      expect(tester.widget<TextButton>(leave).autofocus, isTrue);
+      await tester.tap(find.widgetWithText(FilledButton, 'Kill'));
+      await tester.pumpAndSettle();
+      // The helper kills a run it stops a second time: the same request.
+      expect(asked('stop_load_run'), [
+        {'token': 't1'},
+        {'token': 't1'},
+      ]);
     });
   });
 }

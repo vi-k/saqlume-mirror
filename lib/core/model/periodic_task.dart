@@ -200,6 +200,11 @@ final class PeriodicRunLine {
   final bool announced;
 }
 
+/// A periodic task's `login` for the shared login of Claude Code, chosen
+/// as such: a header with none takes the one a new session in its project
+/// is offered first.
+const periodicSharedLogin = 'shared';
+
 /// A periodic task's header as the tracker's list carries it: the row and
 /// the tab draw it.
 final class TrackerPeriodic {
@@ -271,6 +276,10 @@ final class TrackerPeriodic {
 
   /// `claude` or `codex`.
   final String? agent;
+
+  /// The folder of Claude Code's login a run's session starts under,
+  /// [periodicSharedLogin] for the shared one; none for the one a new
+  /// session in the project is offered first.
   final String? login;
   final String? model;
 
@@ -377,6 +386,10 @@ final class PeriodicTaskSummary {
 
   /// A run is going on.
   bool get running => phase != null;
+
+  /// A run is at work: going on, and not waiting for the window to start
+  /// its session, as its pill says RUNNING (review round 3).
+  bool get atWork => running && phase != PeriodicPhase.waiting;
 
   /// Since when it is overdue at [now], or null when it is not: its time
   /// passed [overdueAfter] ago and no run goes, or its run waits for the

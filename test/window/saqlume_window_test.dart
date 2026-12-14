@@ -1855,6 +1855,7 @@ void main() {
         CompactBlockKind.alerts,
         processes,
         devices,
+        CompactBlockKind.loadDesk,
       ]);
       expect(openTab(tester), PanelTab.source);
       expect(blockOn('window-right', charts), findsOneWidget);
@@ -1949,6 +1950,7 @@ void main() {
         CompactBlockKind.alerts,
         charts,
         processes,
+        CompactBlockKind.loadDesk,
       ]);
       expect(blockOn('window-right', devices), findsOneWidget);
       expect(openTab(tester), PanelTab.todo);
@@ -2043,6 +2045,7 @@ void main() {
         devices,
         charts,
         processes,
+        CompactBlockKind.loadDesk,
       ]);
       expect(
         tester.getTopLeft(blockOn('window-right', devices)).dy,

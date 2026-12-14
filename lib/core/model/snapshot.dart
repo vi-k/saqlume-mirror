@@ -3,6 +3,7 @@ import 'agent_session.dart';
 import 'device_lease.dart';
 import 'host_sample.dart';
 import 'incident.dart';
+import 'load_desk.dart';
 import 'periodic_task.dart';
 import 'protocol_values.dart';
 import 'rate_limits.dart';
@@ -287,6 +288,7 @@ class Snapshot {
 
     this.rateLimits = const [],
     this.codexRateLimits,
+    this.loadDesk,
   });
 
   final DateTime capturedAt;
@@ -408,6 +410,11 @@ class Snapshot {
   /// before any codex thread said them, from a helper that predates them,
   /// and when this build cannot read them.
   final LoginRateLimits? codexRateLimits;
+
+  /// The heavy runs' desk: who holds its places, who waits, whether the
+  /// owner holds the queue. None from a helper that keeps no desk, before
+  /// the desk is up, and when this build cannot read it. See [LoadDesk].
+  final LoadDesk? loadDesk;
 
   /// What the block of agents draws: the sessions, and after them the
   /// conversations with no process and the tabs that show conversations, as
@@ -532,6 +539,7 @@ class Snapshot {
       null => null,
       final Object entry => LoginRateLimits.tryFromJson(entry),
     },
+    loadDesk: LoadDesk.tryFromJson(json['load_desk']),
   );
 
   /// The leases the helper sent that this build can read.

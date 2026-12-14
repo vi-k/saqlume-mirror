@@ -122,6 +122,38 @@ final class WaitingAttentionWireTests: XCTestCase {
         XCTAssertNil(try ProtocolCodec.decodeDomain(AgentSession.self, from: older).turnFailure)
     }
 
+    /// The owner's compaction rides with the session: when the one going on
+    /// began, and the last that ended. A snapshot without them, a helper
+    /// before task 318, reads as none.
+    func testTheOwnersCompactionTravelsWithTheSession() throws {
+        let since = Date(timeIntervalSince1970: 1_777_000_400)
+        let compacting = AgentSession(
+            id: "s",
+            vendor: .claude,
+            state: "working",
+            cwdBasename: "saqlume",
+            startedAt: since.addingTimeInterval(-3_600),
+            pid: 42,
+            compactingSince: since,
+            lastCompaction: CompactionSpan(startedAt: since.addingTimeInterval(-90), endedAt: since.addingTimeInterval(-60))
+        )
+
+        let payload = try ProtocolCodec.encodeDomain(compacting)
+        XCTAssertNotNil(payload["compacting_since"])
+        guard case .object(let last)? = payload["last_compaction"] else {
+            return XCTFail("no last compaction: \(String(describing: payload["last_compaction"]))")
+        }
+        XCTAssertEqual(Set(last.keys), ["started_at", "ended_at"])
+        XCTAssertEqual(try ProtocolCodec.decodeDomain(AgentSession.self, from: payload), compacting)
+
+        var older = payload
+        older["compacting_since"] = nil
+        older["last_compaction"] = nil
+        let fromBefore = try ProtocolCodec.decodeDomain(AgentSession.self, from: older)
+        XCTAssertNil(fromBefore.compactingSince)
+        XCTAssertNil(fromBefore.lastCompaction)
+    }
+
     /// The question of permission a session waits on rides with it — its
     /// tool, what it does, when it asked — and a snapshot without it, any
     /// other state or a helper before task 195, reads as none.

@@ -197,9 +197,9 @@ extension LiveHelperDaemon {
         switch change {
         case let .addPeriodic(_, _, settings, _, _):
             guard let number = await desk.lastMade else { return }
-            await periodicDesk()?.saved(project: project, number: number, print: settings.print)
-        case let .periodic(number, .settings(settings)):
-            await periodicDesk()?.saved(project: project, number: number, print: settings.print)
+            await periodicDesk()?.saved(project: project, number: number, settings: settings)
+        case let .periodic(number, .settings(settings, allowing)):
+            await periodicDesk()?.saved(project: project, number: number, settings: settings, allowing: allowing)
         case let .periodic(number, .close):
             await periodicDesk()?.decideNow(project: project, number: number, facts: await periodicTickFacts())
         default:
@@ -220,6 +220,8 @@ extension LiveHelperDaemon {
         see something, stopped when the condition the task waits for has come. The report is one \
         line; the full report goes in details. state is the task's memory for the next run: keep \
         in it what tells this run's findings from the next one's, so that nothing is told twice. \
+        A run its command handed over comes with what the command found (command_report) and its log \
+        (command_log): start from them. \
         Add a task (add_task with periodic) only when the text says to, after checking the tasks \
         its runs added (describe_tracker lists them): never one for a finding already there. \
         Ask the owner nothing: the owner reads the history.
@@ -249,10 +251,24 @@ extension LiveHelperDaemon {
         _ = try await place.desk.apply(.periodic(
             number: number, change: .took(run: run, holder: agent.holder, process: agent.process)))
         await notePeriodicChange(project: place.index.project)
-        return HelperRouteResponse(type: "tracker_taken", payload: [
+        var payload: [String: JSONValue] = [
             "number": .number(Double(number)), "run": .string(run),
             "periodic": .bool(true), "stage_text": .string(Self.periodicRunRules),
-        ])
+        ]
+        // A run its command handed over: what the command found and its
+        // log, for the session to start from.
+        let project = place.index.project
+        let header = project + "/" + TrackerScan.folderName + "/" + item.folder + "/" + PeriodicFormat.file
+        if let text = try? String(contentsOfFile: header, encoding: .utf8),
+            let report = TrackerFormat.parse(text).periodicRunReport
+        {
+            payload["command_report"] = .string(report.report)
+            let path = PeriodicCommandRunner(
+                root: Self.periodicLogs(baseDirectory: baseDirectory), path: trackerState.terminalPath
+            ).log(project: project, number: number, id: run)
+            if FileManager.default.fileExists(atPath: path) { payload["command_log"] = .string(path) }
+        }
+        return HelperRouteResponse(type: "tracker_taken", payload: payload)
     }
 
     /// `finish_run`: the holder of a run ends it.
@@ -276,6 +292,8 @@ extension LiveHelperDaemon {
         let path = runner.log(project: project, number: number, id: run)
         if let details, !details.isEmpty {
             Self.appendDetails(details, to: path)
+            // A session's logs are kept as a command's are, the newest few.
+            PeriodicCommandRunner.prune(runner.folder(project: project, number: number))
         }
         if FileManager.default.fileExists(atPath: path) { log = run }
         let end = PeriodicEnd(

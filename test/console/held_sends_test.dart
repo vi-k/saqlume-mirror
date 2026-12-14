@@ -98,4 +98,84 @@ void main() {
       expect(book.pickerOf('s', 'p1'), isNull);
     });
   });
+
+  group('the owner compaction (task 318)', () {
+    final start = DateTime.utc(2026, 12, 14, 6, 9);
+
+    test('a prompt due while it goes on waits for its end, in order', () {
+      fakeAsync((time) {
+        final book = HeldSends(clock: () => start.add(time.elapsed))
+          ..compacting({'s'})
+          ..hold('s', send('a'))
+          ..hold('s', send('b'))
+          ..hold('s', send('pick', kind: HeldKind.picker))
+          ..hold('t', send('x'));
+        time.elapse(heldSendDelay);
+        expect(said, ['go pick', 'go x'], reason: 'a picker is not held');
+        expect(book.of('s').map((send) => send.text), ['a', 'b']);
+        expect(book.waits('s'), isTrue);
+        time.elapse(const Duration(minutes: 5));
+        expect(said, hasLength(2), reason: 'as long as it goes on');
+        book.compacting({});
+        expect(said, ['go pick', 'go x', 'go a', 'go b']);
+        expect(book.holds('s'), isFalse);
+        expect(book.waits('s'), isFalse);
+      });
+    });
+
+    test('a prompt sent once it ended goes at its time', () {
+      fakeAsync((time) {
+        final book = HeldSends(clock: () => start.add(time.elapsed))
+          ..compacting({'s'})
+          ..hold('s', send('a'))
+          ..compacting({});
+        time.elapse(heldSendDelay);
+        expect(said, ['go a']);
+        expect(book.holds('s'), isFalse);
+      });
+    });
+
+    test('Esc and the window quitting take back a prompt waiting', () {
+      fakeAsync((time) {
+        final book = HeldSends(clock: () => start.add(time.elapsed))
+          ..compacting({'s'})
+          ..hold('s', send('a'))
+          ..hold('s', send('b'));
+        time.elapse(const Duration(seconds: 10));
+        expect(book.undoLast('s'), isTrue);
+        expect(said, ['back b']);
+        book.returnAll();
+        expect(said, ['back b', 'back a']);
+        book.compacting({});
+        expect(said, hasLength(2), reason: 'nothing goes');
+      });
+    });
+
+    test('a prompt gone is found by the compaction it went in, once', () {
+      fakeAsync((time) {
+        final book = HeldSends(clock: () => start.add(time.elapsed))
+          ..hold('s', send('before'));
+        time.elapse(heldSendDelay + const Duration(seconds: 1));
+        final began = start.add(time.elapsed);
+        book.hold('s', send('in'));
+        book.hold('s', send('pick', kind: HeldKind.picker));
+        time.elapse(heldSendDelay);
+        final ended = start.add(time.elapsed);
+        time.elapse(const Duration(seconds: 20));
+        book.hold('s', send('after'));
+        time.elapse(heldSendDelay);
+
+        final gone = book.goneWithin('s', began, ended);
+        expect(gone.map((each) => each.send.text), ['in']);
+        expect(book.goneWithin('s', began, ended), isEmpty, reason: 'once');
+        expect(book.goneWithin('t', began, ended), isEmpty);
+        time.elapse(HeldSends.goneKept + const Duration(seconds: 1));
+        expect(
+          book.goneWithin('s', start, start.add(time.elapsed)),
+          isEmpty,
+          reason: 'kept no longer',
+        );
+      });
+    });
+  });
 }

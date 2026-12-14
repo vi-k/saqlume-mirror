@@ -39,12 +39,15 @@ final class TerminalPathTests: XCTestCase {
         XCTAssertEqual(path.path(), "/opt/fvm/bin:/usr/bin:/bin", "a relative folder is dropped")
     }
 
+    /// The patience covers each question, the login shell's too: a cold
+    /// start of it took 0.27 s, and 0.5 s failed it under the full check's
+    /// load (task 84's check).
     func testAShellHungOnItsProfileIsAskedAsALoginShell() throws {
         let path = TerminalPath(
-            shell: try shell(path: "/login/bin:/usr/bin", interactive: "sleep 30"), patience: 0.5)
+            shell: try shell(path: "/login/bin:/usr/bin", interactive: "sleep 30"), patience: 2)
         let started = Date()
         XCTAssertEqual(path.path(), "/login/bin:/usr/bin")
-        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10, "not the 30 s of the hung profile")
     }
 
     func testAnAnswerWithoutTheMarkIsAskedAgain() {

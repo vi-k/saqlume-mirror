@@ -380,6 +380,176 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertNil(takes.last?.payload["thread"])
     }
 
+    // MARK: - Through the file box
+
+    /// A box of this case's own, in its private folder.
+    private var boxPlace: LoadRunSettings.FileBox {
+        LoadRunSettings.FileBox(parent: root.path, name: "box")
+    }
+
+    /// A sandbox keeps the run off the socket: it asks the box. Its request
+    /// is a `.req` locked by the wrapper from its first line on, which names
+    /// the wrapper's pid and the descriptor of that file; once granted, the
+    /// place's file is locked and the lock reported on the same request. At
+    /// its end the wrapper takes its files away (task 149).
+    func testASandboxedRunTakesItsPlaceThroughTheFileBox() throws {
+        let box = try LoadRunFileBoxDouble(box: root.appendingPathComponent("box"))
+        defer { box.shutdown() }
+        box.reply { request in
+            switch request.type {
+            case "take_load_place": return .payload(Self.granted(place: 1))
+            case "load_place_locked": return .payload(["counted": .bool(true)])
+            default: return .silence
+            }
+        }
+
+        // Which descriptors the command was handed open for writing: the
+        // request's must not be one, or its lock would outlive the wrapper.
+        let fds = work.appendingPathComponent("fds").path
+        let run = start([
+            "--label", "unit", "--", "sh", "-c",
+            "\(dumpEnvironment); n=3; while [ $n -lt 64 ]; do if { : >&$n; } 2>/dev/null; then echo $n >> '\(fds)'; fi; "
+                + "n=$((n+1)); done; exit 0",
+        ], box: boxPlace)
+
+        XCTAssertEqual(run.finish(), 0)
+        let take = try XCTUnwrap(box.requests("take_load_place").first, "no request in the box: \(run.lines)")
+        XCTAssertTrue(take.locked, "the request's file was not locked by the wrapper")
+        XCTAssertEqual(take.payload["peer_pid"], .number(Double(getpid())))
+        if case let .number(fd)? = take.payload["peer_fd"] { XCTAssertGreaterThan(fd, 2) } else {
+            XCTFail("no peer_fd in \(take.payload)")
+        }
+        XCTAssertEqual(take.payload["label"], .string("unit"))
+        XCTAssertEqual(box.requests("load_place_locked").map(\.stem), [take.stem])
+        if case let .number(fd)? = take.payload["peer_fd"] {
+            let handed = (try? String(contentsOfFile: fds, encoding: .utf8)) ?? ""
+            XCTAssertFalse(handed.split(separator: "\n").contains(Substring("\(Int(fd))")), "handed: \(handed)")
+        }
+        XCTAssertEqual(try environment()["SAQLUME_RUN_STATE"], "held")
+        XCTAssertFalse(isLocked(place: 1), "the place's lock outlived the run")
+        XCTAssertEqual(box.files, [], "the request's files outlived the run")
+    }
+
+    /// A helper that does not read the box — one older than it — answers
+    /// nothing: after the patience the run goes at once and says why. With
+    /// no live helper at the box (its lock free) it goes at once.
+    func testAHelperThatDoesNotReadItsFileBoxLetsTheRunGo() throws {
+        let folder = root.appendingPathComponent("box")
+        XCTAssertEqual(mkdir(folder.path, 0o700), 0)
+
+        let silent = start(["--", "true"], patience: 0.3, box: boxPlace)
+        XCTAssertEqual(silent.finish(), 0)
+        let gone = try LoadRunFileBoxDouble(box: folder, alive: false)
+        defer { gone.shutdown() }
+        let unheld = open(folder.appendingPathComponent("helper.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        close(unheld)
+        let dead = start(["--", "true"], patience: 0.3, box: boxPlace)
+        XCTAssertEqual(dead.finish(), 0)
+
+        XCTAssertTrue(
+            silent.lines.contains("saqlume-run: not queued (the helper does not read its file box): running at once"),
+            "\(silent.lines)")
+        XCTAssertTrue(dead.lines.contains { $0.hasPrefix("saqlume-run: not queued (no helper") }, "\(dead.lines)")
+        XCTAssertEqual(gone.files, [], "the request's files outlived the run")
+    }
+
+    /// `/tmp` is a link to a folder of root's that everyone may write in,
+    /// with the sticky bit: the box is taken there. A box anyone else may
+    /// read or write, or a link, is not: the run goes at once.
+    func testTheFileBoxIsTakenOnlyWhereOnlyThisUserCanGetAtIt() throws {
+        let name = "saqlume-load-test-\(UUID().uuidString.prefix(8))"
+        let inTmp = try LoadRunFileBoxDouble(box: URL(fileURLWithPath: "/private/tmp").appendingPathComponent(name))
+        defer {
+            inTmp.shutdown()
+            try? FileManager.default.removeItem(atPath: "/private/tmp/\(name)")
+        }
+        inTmp.reply { request in
+            request.type == "take_load_place" ? .payload(Self.granted(place: 1)) : .payload(["counted": .bool(true)])
+        }
+        let fine = start(["--", "sh", "-c", "\(dumpEnvironment)"], box: LoadRunSettings.FileBox(parent: "/tmp", name: name))
+        XCTAssertEqual(fine.finish(), 0)
+        XCTAssertEqual(try environment()["SAQLUME_RUN_STATE"], "held", "\(fine.lines)")
+
+        let widely = root.appendingPathComponent("open")
+        XCTAssertEqual(mkdir(widely.path, 0o700), 0)
+        chmod(widely.path, 0o755)
+        let hidden = root.appendingPathComponent("private")
+        XCTAssertEqual(mkdir(hidden.path, 0o700), 0)
+        XCTAssertEqual(symlink(hidden.path, root.appendingPathComponent("linked").path), 0)
+        for name in ["open", "linked"] {
+            let run = start(["--", "true"], patience: 0.3, box: LoadRunSettings.FileBox(parent: root.path, name: name))
+            XCTAssertEqual(run.finish(), 0)
+            XCTAssertTrue(run.lines.contains { $0.contains("file box unsafe") }, "\(name): \(run.lines)")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: hidden.path), [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: widely.path), [])
+    }
+
+    /// A new helper took the box over and says so (`hello`): a waiter asks it
+    /// again on the same request with its `since`, a run holding its place
+    /// with `holding`, as after a lost socket.
+    func testANewHelperAtTheFileBoxIsAskedAgainWithSinceOrHolding() throws {
+        let box = try LoadRunFileBoxDouble(box: root.appendingPathComponent("box"))
+        defer { box.shutdown() }
+        let asked = Counter()
+        box.reply { request in
+            guard request.type == "take_load_place" else { return .payload(["counted": .bool(true)]) }
+            return asked.next() == 0 ? .payload(Self.queued(position: 1)) : .payload(Self.granted(place: 1))
+        }
+        let waiter = start(["--", "true"], box: boxPlace)
+        XCTAssertTrue(box.wait { box.requests("take_load_place").count == 1 })
+        let stem = try XCTUnwrap(box.requests.first?.stem)
+        box.hello("1-2", to: stem)
+        XCTAssertEqual(waiter.finish(), 0)
+        let again = box.requests("take_load_place")
+        XCTAssertEqual(again.count, 2)
+        XCTAssertEqual(again.map(\.stem), [stem, stem])
+        XCTAssertNotNil(again.last?.payload["since"])
+        XCTAssertNil(again.last?.payload["holding"])
+
+        let holderBox = try LoadRunFileBoxDouble(box: root.appendingPathComponent("box2"))
+        defer { holderBox.shutdown() }
+        let mark = work.appendingPathComponent("go")
+        holderBox.reply { request in
+            switch request.type {
+            case "take_load_place":
+                return request.payload["holding"] == nil
+                    ? .payload(Self.granted(place: 1)) : .payload(Self.granted(place: 1, outcome: "holding"))
+            default: return .payload(["counted": .bool(true)])
+            }
+        }
+        let holder = start(
+            ["--", "sh", "-c", "while [ ! -e '\(mark.path)' ]; do sleep 0.05; done"],
+            box: LoadRunSettings.FileBox(parent: root.path, name: "box2"))
+        XCTAssertTrue(holderBox.wait { holderBox.requests("load_place_locked").count == 1 })
+        let held = try XCTUnwrap(holderBox.requests.first?.stem)
+        holderBox.hello("3-4", to: held)
+        XCTAssertTrue(holderBox.wait { holderBox.requests("take_load_place").count == 2 })
+        FileManager.default.createFile(atPath: mark.path, contents: nil)
+        XCTAssertEqual(holder.finish(), 0)
+        let back = try XCTUnwrap(holderBox.requests("take_load_place").last)
+        XCTAssertEqual(back.stem, held)
+        XCTAssertEqual(back.payload["holding"], .object(["place": .number(1), "token": .string(Self.token)]))
+    }
+
+    /// The owner's stop comes into the box as it comes into the socket: the
+    /// run ends as stopped, whatever its command's code.
+    func testAStopInTheFileBoxEndsTheRunStopped() throws {
+        let box = try LoadRunFileBoxDouble(box: root.appendingPathComponent("box"))
+        defer { box.shutdown() }
+        box.reply { request in
+            request.type == "take_load_place" ? .payload(Self.granted(place: 1)) : .payload(["counted": .bool(true)])
+        }
+
+        let run = start(["--", "sh", "-c", "sleep 0.5; exit 0"], box: boxPlace)
+        XCTAssertTrue(box.wait { box.requests("load_place_locked").count == 1 })
+        box.send(event: ["outcome": .string("stop"), "by": .string("owner"), "kill": .bool(false)],
+                 to: try XCTUnwrap(box.requests.first?.stem))
+
+        XCTAssertEqual(run.finish(), LoadRunClient.stoppedCode)
+        XCTAssertTrue(run.lines.contains("saqlume-run: stopped by the owner"), "\(run.lines)")
+    }
+
     // MARK: - A holder
 
     /// A holder answers its script in `ready` with the place, its token and
@@ -570,7 +740,8 @@ final class LoadRunClientTests: XCTestCase {
     }
 
     private func start(
-        _ arguments: [String], environment extra: [String: String] = [:], patience: Double = 2
+        _ arguments: [String], environment extra: [String: String] = [:], patience: Double = 2,
+        box: LoadRunSettings.FileBox? = nil
     ) -> Running {
         let options: LoadRunOptions
         do {
@@ -579,13 +750,13 @@ final class LoadRunClientTests: XCTestCase {
             XCTFail(error.message)
             options = LoadRunOptions(label: nil, mode: .run(command: ["true"]))
         }
-        return start(options, environment: extra, patience: patience)
+        return start(options, environment: extra, patience: patience, box: box)
     }
 
     /// The client on a thread of its own, every wait short.
     private func start(
         _ options: LoadRunOptions, environment extra: [String: String] = [:], patience: Double = 2,
-        parentPID: @escaping @Sendable () -> pid_t = { getppid() }
+        parentPID: @escaping @Sendable () -> pid_t = { getppid() }, box: LoadRunSettings.FileBox? = nil
     ) -> Running {
         let running = Running()
         let socket = helper.socketPath
@@ -610,6 +781,12 @@ final class LoadRunClientTests: XCTestCase {
             settings.noteEvery = 0.2
             settings.ownerEvery = 0.05
             settings.parentPID = parentPID
+            // A sandbox's refusal of the socket, as Codex's gives it: the run
+            // goes to the file box.
+            if let box {
+                settings.connect = { _ in throw LoadRunLine.Failure.denied("Operation not permitted") }
+                settings.fileBox = box
+            }
             running.end(LoadRunClient(options: options, settings: settings).run())
         }
         return running

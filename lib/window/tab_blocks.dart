@@ -26,6 +26,7 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
     CompactBlockKind.charts,
     CompactBlockKind.processes,
     CompactBlockKind.devices,
+    CompactBlockKind.loadDesk,
   ],
   PanelTab.explorer: [
     CompactBlockKind.openFiles,

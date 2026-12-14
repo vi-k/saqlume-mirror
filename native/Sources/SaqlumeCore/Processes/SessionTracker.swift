@@ -228,6 +228,18 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
     /// could not name. The owner's task 195.
     let permissionAsk: PermissionAsk?
 
+    /// When the owner's compaction (`/compact`, `PreCompact(manual)`) began,
+    /// while it goes on by the hooks' word: the agent drops what is typed
+    /// meanwhile, and the window holds a prompt of the Conversation until
+    /// it ends (the owner's task 318). Nothing for the agent's own.
+    let compactingSince: Date?
+
+    /// The owner's last compaction of this session that ended, by its
+    /// `PostCompact` or the next word of a turn's end or the owner's: the
+    /// window sends again a prompt it typed in meanwhile that the agent
+    /// dropped, the compaction gone by between two of its snapshots too.
+    let lastCompaction: CompactionSpan?
+
     init(
         id: String,
         agentSessionID: String? = nil,
@@ -255,7 +267,9 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         ancestorTTY: String? = nil,
         parentSessionID: String? = nil,
         turnFailure: String? = nil,
-        permissionAsk: PermissionAsk? = nil
+        permissionAsk: PermissionAsk? = nil,
+        compactingSince: Date? = nil,
+        lastCompaction: CompactionSpan? = nil
     ) {
         self.id = id
         self.agentSessionID = agentSessionID
@@ -284,6 +298,8 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         self.parentSessionID = parentSessionID
         self.turnFailure = turnFailure
         self.permissionAsk = permissionAsk
+        self.compactingSince = compactingSince
+        self.lastCompaction = lastCompaction
     }
 
     /// The same session with its episode marked seen. Nothing else moves: seeing
@@ -316,7 +332,9 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
             ancestorTTY: ancestorTTY,
             parentSessionID: parentSessionID,
             turnFailure: turnFailure,
-            permissionAsk: permissionAsk
+            permissionAsk: permissionAsk,
+            compactingSince: compactingSince,
+            lastCompaction: lastCompaction
         )
     }
 }
@@ -541,6 +559,14 @@ final class SessionTracker: @unchecked Sendable {
         /// until its next word: bookkeeping keeps it, a new question takes
         /// its place, any other word takes it.
         var ask: PermissionAsk? = nil
+
+        /// When the owner's compaction began, until a word ends it
+        /// (`TrackedAgentSession.compactingSince`).
+        var compactingSince: Date? = nil
+
+        /// The owner's last compaction that ended
+        /// (`TrackedAgentSession.lastCompaction`).
+        var lastCompaction: CompactionSpan? = nil
 
         /// The same binding with no failure.
         var withoutFailure: HookBinding {
@@ -2605,7 +2631,11 @@ final class SessionTracker: @unchecked Sendable {
                 // wait is.
                 permissionAsk: state == .waitingPermission && stateSource == .hook
                     && hookBinding?.reportedState == .waitingPermission
-                    ? hookBinding?.ask : nil
+                    ? hookBinding?.ask : nil,
+                // While the hooks' word stands: a compaction whose end never
+                // came holds the window no longer than it (task 318).
+                compactingSince: state.isWorking && stateSource == .hook ? hookBinding?.compactingSince : nil,
+                lastCompaction: hookBinding?.lastCompaction
             )
             entries[process.identity] = Entry(
                 session: session,
@@ -3149,6 +3179,24 @@ final class SessionTracker: @unchecked Sendable {
             let saidAt = keepsTheWord && sameSessionBinding?.reportedState == state
                 ? sameSessionBinding?.saidAt ?? candidate.event.timestamp
                 : candidate.event.timestamp
+            // The owner's compaction, from its start to the word that ends
+            // it: its own end, or a turn's end, an interrupt, a prompt
+            // taken, the session's end — a compaction cut short or failed
+            // says no `PostCompact`. The agent's own (`auto`) begins none:
+            // Claude Code's prepared in the background shuts no input.
+            var compactingSince = sameSessionBinding?.compactingSince
+            var lastCompaction = sameSessionBinding?.lastCompaction
+            switch name {
+            case "precompact" where candidate.event.compaction == "manual":
+                compactingSince = compactingSince ?? candidate.event.timestamp
+            case "postcompact", "stop", "stopfailure", "interrupt", "userpromptsubmit", "sessionend":
+                if let since = compactingSince {
+                    lastCompaction = CompactionSpan(startedAt: since, endedAt: candidate.event.timestamp)
+                    compactingSince = nil
+                }
+            default:
+                break
+            }
             let accepted = HookBinding(
                 sessionID: candidate.event.sessionID,
                 lastAcceptedAt: candidate.event.timestamp,
@@ -3171,7 +3219,9 @@ final class SessionTracker: @unchecked Sendable {
                     ? candidate.event.askedTool.map {
                         PermissionAsk(tool: $0, what: candidate.event.askedWhat, at: candidate.event.timestamp)
                     }
-                    : isBookkeeping ? sameSessionBinding?.ask : nil
+                    : isBookkeeping ? sameSessionBinding?.ask : nil,
+                compactingSince: compactingSince,
+                lastCompaction: lastCompaction
             )
             binding = accepted
             if candidate.state == .ended {

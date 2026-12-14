@@ -161,6 +161,8 @@ class AgentSession {
     this.jobAsksOutLoud = false,
     this.turnFailure,
     this.permissionAsk,
+    this.compactingSince,
+    this.lastCompaction,
     this.own,
     this.attention,
     this.model,
@@ -310,6 +312,16 @@ class AgentSession {
   /// (`ConversationEntryKind.permission`); nothing from a helper too old
   /// to say. The owner's task 195.
   final PermissionAsk? permissionAsk;
+
+  /// When the owner's compaction (`/compact`) began, while it goes on by
+  /// the hooks' word: the agent drops what is typed meanwhile, and the
+  /// Conversation holds a prompt until it ends (the owner's task 318).
+  /// Nothing for the agent's own, and from a helper too old to say.
+  final DateTime? compactingSince;
+
+  /// The owner's last compaction of the session that ended: a prompt the
+  /// window typed in meanwhile, which the agent dropped, goes again.
+  final CompactionSpan? lastCompaction;
 
   /// Whether the session is Saqlume's: launched from its window, made its own
   /// by the owner, or a child of one of those. The helper decides it every
@@ -581,6 +593,8 @@ class AgentSession {
     jobAsksOutLoud: jobAsksOutLoud,
     turnFailure: turnFailure,
     permissionAsk: permissionAsk,
+    compactingSince: compactingSince,
+    lastCompaction: lastCompaction,
     own: own,
     attention: attention,
     model: model,
@@ -687,6 +701,10 @@ class AgentSession {
     jobAsksOutLoud: json['job_asks_out_loud'] == true,
     turnFailure: optionalString(json, 'turn_failure'),
     permissionAsk: PermissionAsk.fromJson(json['permission_ask']),
+    compactingSince: json['compacting_since'] == null
+        ? null
+        : requiredDateTime(json, 'compacting_since'),
+    lastCompaction: CompactionSpan.fromJson(json['last_compaction']),
     own: json['own'] is bool ? json['own']! as bool : null,
     attention: _attention(json['attention']),
     model: optionalString(json, 'model'),
@@ -745,6 +763,8 @@ class AgentSession {
       other.jobAsksOutLoud == jobAsksOutLoud &&
       other.turnFailure == turnFailure &&
       other.permissionAsk == permissionAsk &&
+      other.compactingSince == compactingSince &&
+      other.lastCompaction == lastCompaction &&
       other.own == own &&
       other.attention == attention &&
       other.model == model &&
@@ -798,6 +818,8 @@ class AgentSession {
     jobAsksOutLoud,
     turnFailure,
     permissionAsk,
+    compactingSince,
+    lastCompaction,
     own,
     attention,
     model,
@@ -822,6 +844,38 @@ class AgentSession {
     unloaded,
     viewer,
   ]);
+}
+
+/// One compaction of a session, from its start to the word that ended it,
+/// as the helper says the owner's last (`CompactionSpan` in the native
+/// core).
+@immutable
+final class CompactionSpan {
+  const CompactionSpan({required this.startedAt, required this.endedAt});
+
+  final DateTime startedAt;
+  final DateTime endedAt;
+
+  /// The span the helper sent, or nothing when it is not whole.
+  static CompactionSpan? fromJson(Object? json) => switch (json) {
+    {'started_at': final String started, 'ended_at': final String ended}
+        when DateTime.tryParse(started) != null &&
+            DateTime.tryParse(ended) != null =>
+      CompactionSpan(
+        startedAt: DateTime.parse(started),
+        endedAt: DateTime.parse(ended),
+      ),
+    _ => null,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is CompactionSpan &&
+      other.startedAt == startedAt &&
+      other.endedAt == endedAt;
+
+  @override
+  int get hashCode => Object.hash(startedAt, endedAt);
 }
 
 /// The question of permission a session waits on, as the helper says it

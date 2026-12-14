@@ -17,11 +17,19 @@ final class LoadRunLine {
         case answer(id: String, payload: [String: JSONValue]?, error: ProtocolErrorPayload?)
         /// An event of the desk, `load_place` for this route.
         case event(type: String, payload: [String: JSONValue])
+        /// Another helper took the file box over (`hello`): it is asked
+        /// again on the same line, as a new helper after a lost socket.
+        case renewed
     }
 
     enum Failure: Error, Equatable {
         /// Nothing listens at the socket: no helper runs.
         case noHelper
+        /// The socket may not be reached from here: a sandbox's `EPERM` or
+        /// `EACCES` (task 149). The file box is asked instead.
+        case denied(String)
+        /// The file box is not this user's alone, or not to be found.
+        case unsafeBox(String)
         case unreachable(String)
     }
 
@@ -65,6 +73,7 @@ final class LoadRunLine {
         }
         guard connected == 0 else {
             if errno == ENOENT || errno == ECONNREFUSED { throw .noHelper }
+            if errno == EPERM || errno == EACCES { throw .denied(String(cString: strerror(errno))) }
             throw .unreachable(String(cString: strerror(errno)))
         }
         let flags = fcntl(descriptor, F_GETFL)

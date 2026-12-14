@@ -8,6 +8,7 @@ import 'package:saqlume/console/bottom_terminal.dart';
 import 'package:saqlume/console/console_launch.dart';
 import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/project_history.dart';
+import 'package:saqlume/console/saqlume_run_bin.dart';
 import 'package:saqlume/console/shell_place.dart';
 
 import '../support/fake_console_pty.dart';
@@ -91,6 +92,31 @@ void main() {
       expect(world.spawns, hasLength(2));
       expect(next, isNot(same(pty)));
       terminal.dispose();
+    });
+  });
+
+  /// Decision of task 149, §3: the helper lays its `saqlume-run` out as it
+  /// starts, and that may come after the window.
+  test("the next shell is told the helper's saqlume-run once it is there", () {
+    final home = Directory.systemTemp.createTempSync('saqlume-run-bin');
+    addTearDown(() => home.deleteSync(recursive: true));
+    fakeAsync((async) {
+      world.home = home.path;
+      final runtime = world.runtime();
+      final first = BottomTerminal(job: 'aaaaaaaa', runtime: runtime);
+      final second = BottomTerminal(job: 'bbbbbbbb', runtime: runtime);
+
+      started(async, first);
+      final bin = File(saqlumeRunBinPath(home.path))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('#!/bin/sh\n');
+      Process.runSync('/bin/chmod', ['755', bin.path]);
+      started(async, second);
+
+      expect(world.spawns.first.environment['SAQLUME_RUN_BIN'], isNull);
+      expect(world.spawns.last.environment['SAQLUME_RUN_BIN'], bin.path);
+      first.dispose();
+      second.dispose();
     });
   });
 

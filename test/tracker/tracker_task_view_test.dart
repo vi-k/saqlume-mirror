@@ -39,6 +39,7 @@ import 'package:saqlume/panel/compact_block.dart' show loudIn, tintedGround;
 import 'package:saqlume/shared/app_buttons.dart' show PlainPress;
 import 'package:saqlume/shared/sign_beside.dart';
 import 'package:saqlume/tracker/periodic_rule_choice.dart';
+import 'package:saqlume/tracker/tracker_bar.dart' show TrackerBarButton;
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart'
     show TrackerTaskCard, trackerOwnersStatusesFrom;
@@ -8734,6 +8735,7 @@ void main() {
       String log, {
       Map<String, Object?> more = const {},
       bool commandChanged = false,
+      String? script,
     }) => {
       ...task(entries: const []),
       'item': periodicItem(more),
@@ -8758,19 +8760,27 @@ void main() {
         },
       ],
       'command_changed': commandChanged,
+      'script': ?script,
+      'script_print': ?(script == null ? null : 'print of $script'),
     };
 
     Future<({List<String> opened, TrackerBook book})> pumpPeriodic(
       WidgetTester tester, {
       Map<String, Object?> more = const {},
       bool commandChanged = false,
+      String? script,
     }) {
       final log = '${scratch.path}/13-2.log';
       File(log).writeAsStringSync('one letter\n');
       helper.reply('periodic_run', const {});
       return pumpTab(
         tester,
-        answer: periodicTask(log, more: more, commandChanged: commandChanged),
+        answer: periodicTask(
+          log,
+          more: more,
+          commandChanged: commandChanged,
+          script: script,
+        ),
         list: _list(items: [periodicItem(more)]),
       );
     }
@@ -8914,6 +8924,91 @@ void main() {
       });
     });
 
+    testWidgets('Allow of a task with a script shows the script first: '
+        'leaving the dialog allows nothing (question 20)', (tester) async {
+      await pumpPeriodic(
+        tester,
+        commandChanged: true,
+        script: 'echo checking mail\n',
+      );
+      final sent = changes().length;
+      await tester.tap(_key('tracker-periodic-allow'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SelectableText>(_key('periodic-allow-script-text')).data,
+        'echo checking mail\n',
+      );
+      expect(
+        tester.widget<SelectableText>(_key('periodic-allow-command-text')).data,
+        'tool/mail.sh',
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(changes(), hasLength(sent), reason: 'Cancel allows nothing');
+
+      await tester.tap(_key('tracker-periodic-allow'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('periodic-allow-script'));
+      await tester.pumpAndSettle();
+      expect(changes().last, containsPair('action', 'settings'));
+      // What the owner read is what is allowed: its print goes back.
+      expect(
+        changes().last,
+        containsPair('script_print', 'print of echo checking mail\n'),
+      );
+    });
+
+    testWidgets('settings saved on a task whose script waits for Allow '
+        'show the script first; leaving it saves them allowing no script '
+        '(review round 1)', (tester) async {
+      await pumpPeriodic(
+        tester,
+        commandChanged: true,
+        script: 'echo checking mail\n',
+      );
+      Future<void> save() async {
+        await tester.tap(_key('tracker-periodic-rule'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(_key('periodic-settings-save'));
+        await tester.tap(_key('periodic-settings-save'));
+        await tester.pumpAndSettle();
+      }
+
+      await save();
+      expect(_key('periodic-allow-script-text'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(changes().last, containsPair('action', 'settings'));
+      expect(
+        changes().last.containsKey('script_print'),
+        isFalse,
+        reason: 'a script not read is not allowed',
+      );
+
+      await save();
+      await tester.tap(_key('periodic-allow-script'));
+      await tester.pumpAndSettle();
+      expect(
+        changes().last,
+        containsPair('script_print', 'print of echo checking mail\n'),
+      );
+    });
+
+    testWidgets('settings saved on a task whose script is allowed keep it '
+        'allowed with no dialog', (tester) async {
+      await pumpPeriodic(tester, script: 'echo checking mail\n');
+      await tester.tap(_key('tracker-periodic-rule'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_key('periodic-settings-save'));
+      await tester.tap(_key('periodic-settings-save'));
+      await tester.pumpAndSettle();
+      expect(_key('periodic-allow-script-text'), findsNothing);
+      expect(
+        changes().last,
+        containsPair('script_print', 'print of echo checking mail\n'),
+      );
+    });
+
     testWidgets('the settings\' dialog sends what was chosen: a limit '
         'of its own kept among the choices, a time of day on no day '
         'refused', (tester) async {
@@ -9011,6 +9106,41 @@ void main() {
       });
       form.setChoice(PeriodicRuleChoice.fresh);
       expect(form.draft().toJson().containsKey('zone'), isFalse);
+    });
+
+    testWidgets('a first run going says so in Runs', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Material(
+            child: TrackerPeriodicRuns(
+              runs: const [],
+              count: 1,
+              going: true,
+              style: const TextStyle(),
+              quiet: const Color(0xff888888),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final words = AppLocalizations.of(
+        tester.element(find.byType(TrackerPeriodicRuns)),
+      )!;
+      expect(find.text(words.trackerPeriodicFirstRun), findsOneWidget);
+    });
+
+    testWidgets('a run going on offers no next run once: its end sets '
+        'the next (review round 1)', (tester) async {
+      await pumpPeriodic(
+        tester,
+        more: const {'run': '13-3', 'phase': 'command'},
+      );
+      expect(
+        tester.widget<TrackerBarButton>(_key('tracker-periodic-next')).onTap,
+        isNull,
+        reason: 'the next run is said, and not set',
+      );
     });
 
     testWidgets('the next run is set once, with its reason', (tester) async {

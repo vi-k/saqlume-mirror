@@ -43,6 +43,29 @@ void main() {
     why: why,
   );
 
+  test('a session failing after its command found something keeps what '
+      'the command found beside why (review round 3)', () {
+    final run = ended(
+      PeriodicOutcome.failed,
+      report: '2 letters',
+      why: 'session not started',
+    );
+    final said = periodicOutcomeWords(words, run);
+    expect(said, contains('2 letters'));
+    expect(said, contains(periodicWhyWords(words, 'session not started')));
+    expect(periodicRunOutcomeWords(words, run), said);
+    final untrusted = periodicOutcomeWords(
+      words,
+      ended(
+        PeriodicOutcome.failed,
+        report: '2 letters',
+        why: 'folder not trusted',
+      ),
+    );
+    expect(untrusted, contains('2 letters'));
+    expect(untrusted, contains(words.trackerPeriodicNotTrusted));
+  });
+
   test('the helper\'s codes of why are said in words, an exit as it is, '
       'and a missed run says why too (the trial of task 84)', () {
     expect(

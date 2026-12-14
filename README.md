@@ -565,7 +565,7 @@ waiting for you does not count. The **Periodic** block lists each task with its
 rule, its next run, its last run and a pill: **RUNNING**, **WAITING FOR YOU**,
 **PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. Its tab holds
 the rule, what it runs, the limit and the next run, which a press moves once,
-with a reason; **Run now**, **Pause** and **Resume**, and **Close** as done or
+with a reason, while no run goes; **Run now**, **Pause** and **Resume**, and **Close** as done or
 dropped. **Runs** above the conversation lists the latest runs, each with when,
 how long, its end and its report; a press opens the run's log, or the console
 of its session while it lives. saqlume's helper keeps the schedule, so commands
@@ -607,9 +607,12 @@ whether its project is open in the window or not. What ended while the window
 was closed comes as one banner a task: the most important end, with how many
 more. A session adds a periodic task with `add_task` and its `schedule` when
 your words to it ask for one, which it quotes; its command waits for your
-**Allow**, and a session of an agent runs at its times from the start. A
-session asks for a run with `run_periodic`, and a script or a git hook with
-`saqlume-run-periodic <number>` in
+**Allow**, and a session of an agent runs at its times from the start. It can
+give the task a script of its own: the script goes into the task's folder as
+`run.sh`, and **Allow** shows you the command and the script before it allows
+them. A script changed after waits for your **Allow** again, as a command
+changed outside the window does. A session asks for a run with `run_periodic`,
+and a script or a git hook with `saqlume-run-periodic <number>` in
 `~/Library/Application Support/Saqlume/bin/`, run in the project's folder. It
 says one line and exits with 0 when the run began, 1 when it was refused (no
 such periodic task, or it is paused, stopped or closed), 2 for anything but a
@@ -1259,10 +1262,11 @@ lease** below), the tracker's twenty tools (`describe_tracker`, which reads the
 project's task tracker, and the nineteen that write to it, see **Task tracker**
 above), `set_summary`, the summary under its console, and `ready_to_end`, its
 word that it has wrapped up, and the agent's `/mcp` there shows twenty-five
-tools. To one of saqlume's own it gives a few lines of instructions and thirty
-tools: `capture_screen`, `describe_app`, `run_in_app`, `describe_run` and
-`stop_run`, the three of the lease, the twenty of the tracker, `set_summary`
-and `ready_to_end`. A session you make saqlume's while it runs is told that its
+tools. To one of saqlume's own it gives a few lines of instructions and
+thirty-one tools: `capture_screen`, `describe_app`, `run_in_app`,
+`describe_run`, `stop_run` and `describe_load` (see **Heavy runs** below), the
+three of the lease, the twenty of the tracker, `set_summary` and
+`ready_to_end`. A session you make saqlume's while it runs is told that its
 list of tools changed; an agent that does not follow such a change sees the
 tools once its session restarts.
 
@@ -1388,6 +1392,34 @@ app and the session. It means the guard let the command through, not that the
 app was installed: the command may have failed. Installs from Android Studio,
 Xcode or a terminal with no agent in it are not seen. saqlume keeps the last 20
 for each phone, for seven days.
+
+## Heavy runs
+
+Two sessions that each start a full test suite or a full build at once slow
+each other and the rest of the Mac. saqlume keeps a queue of heavy runs for
+this, with two places. A run takes a place through the wrapper `saqlume-run`,
+which saqlume puts at `~/Library/Application Support/Saqlume/bin/saqlume-run`:
+`saqlume-run --label <name> -- <command>` waits while both places are taken,
+then runs the command. saqlume's sessions, in Claude Code and in Codex, are
+told to start their full suites, model checks and full builds this way, and
+`describe_load` tells such a session who holds the places and who waits, so
+that it can tell you whom it waits behind. A session that is not saqlume's is
+not told, and its runs go at once. A command in Codex's sandbox, which keeps it
+off saqlume's socket, asks through files in `/tmp` instead.
+
+A script of your own project can stand in the queue too. In the Claude Code
+sessions saqlume starts and in the terminals of its window, `SAQLUME_RUN_BIN`
+names the wrapper, and a script that takes the command to run as its arguments
+hands it to the queue with this line:
+
+```
+[ -x "${SAQLUME_RUN_BIN:-}" ] && exec "$SAQLUME_RUN_BIN" -- "$@"
+```
+
+Where the variable is not set, the line does nothing and the script goes on as
+usual. Whether a run waits is the wrapper's to decide: one you start by hand,
+outside saqlume's sessions, goes at once, and one inside a run that already
+holds a place takes no second place.
 
 ## Agent requests
 

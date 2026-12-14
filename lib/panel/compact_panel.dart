@@ -18,6 +18,7 @@ import '../core/model/device_lease.dart';
 import '../core/model/host_series.dart';
 import '../core/model/incident.dart';
 import '../core/model/ios_facts.dart';
+import '../core/model/load_desk.dart';
 import '../core/model/own_rules.dart';
 import '../core/model/settings.dart';
 import '../core/model/snapshot.dart';
@@ -28,6 +29,7 @@ import '../project/worktree_list.dart' show RepoHost, repoPageOf;
 import '../shared/charts/chart_cursor.dart';
 import '../shared/charts/machine_lanes.dart';
 import '../shared/dialogs/busy_dialog.dart';
+import '../shared/dialogs/load_stop_dialog.dart';
 import '../shared/dialogs/show_session_dialog.dart';
 import '../shared/dialogs/stop_dialog.dart';
 import '../shared/whole_commands.dart' show CopiedAsWritten;
@@ -48,6 +50,7 @@ import 'blocks/devices_block.dart';
 import 'blocks/files_block.dart';
 import 'blocks/git_block.dart';
 import 'blocks/incidents_block.dart';
+import 'blocks/load_desk_block.dart';
 import 'blocks/machine_block.dart';
 import 'blocks/open_files_block.dart';
 import 'blocks/todo_block.dart';
@@ -1425,6 +1428,32 @@ class _CompactPanelState extends State<CompactPanel>
     unawaited(runProcessesStopFlow(context, widget.controller, processes));
   }
 
+  /// Stops a run of the load desk, or kills one stopping already, once the
+  /// owner says so: the card goes first, as a process's does, so the
+  /// question is not drawn under it.
+  Future<void> _stopLoadRun(LoadHolder holder, {required bool kill}) async {
+    _closeCard();
+    final words = AppLocalizations.of(context)!;
+    final desk = widget.controller.loadDesk;
+    final row = switch (holder.session) {
+      final id? => _sessionRow(id),
+      null => null,
+    };
+    final agreed = await askLoadStop(
+      context,
+      holder: holder,
+      who: switch (row) {
+        final row? => panelLabel(row),
+        null => holder.sessionName ?? words.loadRunUnknownSession,
+      },
+      places: desk?.places ?? holder.place,
+      kill: kill,
+      now: clock.now(),
+    );
+    if (!agreed || !mounted) return;
+    await widget.controller.stopLoadRun(holder.token, kill: kill);
+  }
+
   /// The side's blocks under a scope of the controller, each built again
   /// only when what it is built from changes ([_dependsOn]).
   ///
@@ -2172,6 +2201,21 @@ class _CompactPanelState extends State<CompactPanel>
         onSetDevicePin: (device, {required pinned}) =>
             unawaited(widget.controller.setDevicePin(device, pinned: pinned)),
       ),
+      CompactBlockKind.loadDesk => LoadDeskBlock(
+        desk: widget.controller.loadDesk,
+        problems: widget.controller.loadDeskProblems,
+        underWay: widget.controller.loadPressUnderWay,
+        beat: widget.controller.loadDeskBeat,
+        sessionOf: _sessionRow,
+        link: _sessionLink,
+        home: Platform.environment['HOME'] ?? '',
+        onHold: (held) => unawaited(widget.controller.setLoadHold(held)),
+        onStop: _stopLoadRun,
+        onDismissProblem: widget.controller.dismissLoadProblem,
+        onHover: _hoverSection,
+        cardFor: _hoveredSection,
+        onCardChanged: _refreshCard,
+      ),
       CompactBlockKind.todo => switch (widget.todo) {
         final todo? => TodoBlock(
           book: todo.book,
@@ -2457,6 +2501,23 @@ class _CompactPanelState extends State<CompactPanel>
           snapshot?.periodicTasks,
           clock.now().minute,
           ...sessions(),
+        ],
+        CompactBlockKind.loadDesk => [
+          controller.loadDesk,
+          controller.loadDeskProblems,
+          controller.loadDeskBeat,
+          controller.loadPressUnderWay(loadDeskHoldKey),
+          // The name and the sign of each run's session, and whether its
+          // stop waits for an answer.
+          for (final run in <LoadRun>[
+            ...?controller.loadDesk?.holders,
+            ...?controller.loadDesk?.waiting,
+          ]) ...[
+            controller.loadPressUnderWay(run.token),
+            if (run.session case final id?)
+              if (_sessionRow(id) case final row?)
+                (panelLabel(row), row.vendor),
+          ],
         ],
         CompactBlockKind.todo ||
         CompactBlockKind.trackerWorking ||

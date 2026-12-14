@@ -72,6 +72,13 @@ struct HookEvent: Codable, Equatable, Sendable {
     /// (`PermissionAsk.what`): a command, a path, an address, its secrets
     /// masked; nothing where the bridge knows none of its input's keys.
     let askedWhat: String?
+    /// Who began the compaction `PreCompact` and `PostCompact` say, as the
+    /// agent spelled it: `manual` for the owner's `/compact`, `auto` for
+    /// the agent's own — Claude Code's prepared in the background after an
+    /// answer among them, which shuts no input. Claude Code and codex both
+    /// drop what is typed while the owner's goes on, and the window holds a
+    /// prompt of the Conversation until it ends (the owner's task 318).
+    let compaction: String?
 
     /// The process of the session the owner typed into, as its bridge found
     /// it above itself (`NoticeReader.session`), on `UserPromptSubmit`: the
@@ -121,7 +128,8 @@ struct HookEvent: Codable, Equatable, Sendable {
         failure: String? = nil,
         failureText: String? = nil,
         askedTool: String? = nil,
-        askedWhat: String? = nil
+        askedWhat: String? = nil,
+        compaction: String? = nil
     ) {
         self.vendor = vendor
         self.event = event
@@ -142,6 +150,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         self.failureText = failureText
         self.askedTool = askedTool
         self.askedWhat = askedWhat
+        self.compaction = compaction
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -164,6 +173,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         case failureText
         case askedTool
         case askedWhat
+        case compaction
         case process
     }
 }
@@ -245,6 +255,9 @@ extension HookEvent.CodingKeys {
         // A helper before task 179 reads the owner's words by the id alone,
         // as it did.
         case .process:
+            .ignorable
+        // A helper before task 318 reads a compaction as work, as it did.
+        case .compaction:
             .ignorable
         }
     }

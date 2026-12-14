@@ -2,7 +2,8 @@ import Foundation
 
 /// The tools the server lists, each one of the helper's agent routes under
 /// the same name, and what an agent is told when one is refused. The five
-/// owner tools go to an own session only; the three lease tools, the twenty
+/// owner tools and `describe_load` go to an own session and Codex's threads
+/// only; the three lease tools, the twenty
 /// tracker tools, `set_summary` and `ready_to_end` go to every session the
 /// helper can place.
 ///
@@ -10,7 +11,9 @@ import Foundation
 /// below aside: the helper checks them and says what is wrong, so the schemas
 /// here only guide the agent and never decide.
 enum SaqlumeTools {
-    static let names: Set<String> = ["capture_screen", "describe_app", "run_in_app", "describe_run", "stop_run"]
+    static let names: Set<String> = [
+        "capture_screen", "describe_app", "run_in_app", "describe_run", "stop_run", "describe_load",
+    ]
 
     /// The phone-lease tools, listed to every session the helper can place in
     /// one, the owner's own or not: the lease needs sessions in every project
@@ -47,7 +50,7 @@ enum SaqlumeTools {
     /// owner reads it in Russian; a session is told to write in the language
     /// the owner writes to it, which is the same thing said for every owner.
     static let summaryInstructions = """
-        Keep the line under your console in Saqlume's window current with set_summary: call \
+        Keep the line under your console current with set_summary: call \
         it when you take up a task and whenever your step changes, and as a turn's last step, \
         when the owner has ways to go on, pass them as suggestions.
         """
@@ -153,21 +156,38 @@ enum SaqlumeTools {
     /// What a session of any standing is told about the lease; an own session
     /// has it after the instructions above, a foreign one has nothing else.
     static let leaseInstructions = """
-        Saqlume leases this Mac's phones, emulators and simulators. Before a command that \
-        touches one (installing, launching, adb shell, flutter run, device logs), call \
-        take_device on its own and read the answer: "held" means someone else has it — do not \
-        touch it: queue with wait at once and tell the owner. Call drop_device as soon as you \
-        are done with it or stop waiting for it (name the phone to leave its queue), and \
-        before you report. A note from Saqlume that the owner took a \
-        phone or wants it back is the owner's word: follow it.
+        Saqlume leases this Mac's phones, emulators and simulators. Before a command \
+        touching one (install, launch, adb, flutter run, logs), call take_device on its own: \
+        "held" means someone else has it — do not touch it; queue with wait at once and tell \
+        the owner. Call drop_device once done or no longer waiting (name the phone to leave \
+        its queue), and before you report. Saqlume's note that the owner took a phone or \
+        wants it back is their word: follow it.
+        """
+
+    /// What an own session and Codex's threads are told about this Mac's
+    /// queue of heavy runs (task 149): a foreign session is not, its runs go
+    /// at once. The details — `SAQLUME_RUN_*`, exit codes, nesting — are in
+    /// `describe_load`'s description and in `saqlume-run`'s usage. The sign of
+    /// a run the owner stopped is its line, not 143: a command killed by TERM
+    /// exits with the same code.
+    static let loadInstructions = """
+        Heavy runs (full suites, model checks, full builds; not one test or analyzer) queue \
+        for this Mac: "$SAQLUME_RUN_BIN" [--label <what>] -- <command>; unset, \
+        ~/Library/Application Support/Saqlume/bin/saqlume-run; missing, as usual. Run it as \
+        a long command: it may wait minutes. While stderr says saqlume-run: waiting, tell \
+        the owner who is ahead (describe_load). If it says "stopped by the owner", rerun \
+        only on their word.
         """
 
     /// Said on `initialize` to an own session. A foreign session is told only
     /// the lease paragraph, so that nothing in its context invites it to try
-    /// the owner's tools.
+    /// the owner's tools. The load rule stands before the lease: these
+    /// instructions end with `foreignInstructions` whole.
     static let instructions = """
         Saqlume is the macOS app this session is one of. \
         \(whatTheToolsDo)
+
+        \(loadInstructions)
 
         \(leaseInstructions)
 
@@ -179,12 +199,13 @@ enum SaqlumeTools {
     /// Said on `initialize` to a server Codex started for its threads, which
     /// cannot know yet which thread it serves: Codex names the thread with
     /// each call and reads the tools once, so they are listed to every thread
-    /// and the helper refuses a call from one that is not the owner's.
+    /// and the helper refuses a call from one that is not the owner's. What a
+    /// thread does then is said with the refusal (`advice(for:)`).
     static let threadInstructions = """
-        Saqlume is a macOS app that watches its owner's agent sessions. \
-        \(whatTheToolsDo) They work only in a Codex session the owner made Saqlume's; \
-        anywhere else they answer foreign_session: then ask the owner to make this session \
-        Saqlume's, and do not try again until they say it is.
+        Saqlume watches its owner's agent sessions. \
+        \(whatTheToolsDo)
+
+        \(loadInstructions)
 
         \(leaseInstructions)
 
@@ -193,10 +214,10 @@ enum SaqlumeTools {
         \(trackerInstructions)
         """
 
+    /// The owner's tools a session is told of up front; the rest it sees
+    /// named and described in the list (task 149: the room for the load rule).
     private static let whatTheToolsDo = """
-        Its tools picture the screen (capture_screen), name the running build \
-        (describe_app) and run a command as the window where your session cannot \
-        (run_in_app, describe_run, stop_run).
+        Its tools: capture_screen (the screen), run_in_app (as the window).
         """
 
     static let list: [JSONValue] = [
@@ -268,6 +289,22 @@ enum SaqlumeTools {
             "Stops a run this session started with run_in_app.",
             properties: ["run_id": runID],
             required: ["run_id"]
+        ),
+        // Listed where `loadInstructions` is told, and loaded by search: the
+        // rule names it (task 149).
+        tool(
+            "describe_load",
+            "Who holds and who waits for this Mac's places for heavy runs (saqlume-run), and where "
+                + "yours stand. holders and waiting give each run's session_name, label, command, cwd "
+                + "and since; yours: true marks your own runs. you says whether your runs queue (runs: "
+                + "queued) or go at once and why, and, for a run of yours that waits, its position and "
+                + "the runs ahead of it: tell the owner whom you wait behind. A run under saqlume-run is "
+                + "told SAQLUME_RUN_STATE (held, nested, outside, unqueued) and, with a place, "
+                + "SAQLUME_RUN_CPUS and SAQLUME_RUN_MEMORY_MB: its share of the Mac, for shards and "
+                + "workers. Its exit code is the command's, 128+n on a signal, 143 when the owner "
+                + "stopped it. saqlume-run inside a run that holds a place takes no second one. "
+                + "saqlume-run with no arguments prints its usage.",
+            properties: [:]
         ),
     ] + leaseTools + trackerTools + [summaryTool, readyTool]
 
@@ -887,7 +924,9 @@ enum SaqlumeTools {
             + "quote (tracker_owner_word), in this project and outside the epics, with no type, tags, "
             + "deferred or periodic (periodic_schedule_alone). A command it runs waits until the owner "
             + "allows it in the task's tab (the answer's awaits_allow); a session of an agent runs at its "
-            + "times from the start. The owner changes its settings in the window; you, never.",
+            + "times from the start. A script given with schedule goes into the task's folder as run.sh, "
+            + "which the command runs; the owner's Allow covers its text, and a script changed after waits "
+            + "for the owner's Allow again. The owner changes its settings in the window; you, never.",
         properties: [
             "epic": .object([
                 "type": .string("integer"),
@@ -967,7 +1006,15 @@ enum SaqlumeTools {
                         "type": .string("string"),
                         "description": .string(
                             "The command, run in the project's folder by the helper, with no local "
-                                + "network: needed with command and command_then_agent."),
+                                + "network: needed with command and command_then_agent, unless script is given."),
+                    ]),
+                    "script": .object([
+                        "type": .string("string"),
+                        "maxLength": .number(Double(PeriodicFormat.scriptLimit)),
+                        "description": .string(
+                            "A shell script for the task, put into its folder as run.sh; with no command, the "
+                                + "command runs it (sh \"$SAQLUME_PERIODIC_FOLDER/run.sh\"). Not with the agent "
+                                + "runner (periodic_script_needs_command)."),
                     ]),
                     "agent": .object([
                         "type": .string("string"),
@@ -977,8 +1024,8 @@ enum SaqlumeTools {
                     "login": .object([
                         "type": .string("string"),
                         "description": .string(
-                            "The folder of Claude Code's login the session starts with; the shared one when "
-                                + "left out."),
+                            "The folder of Claude Code's login the session starts with, shared for the "
+                                + "shared one; left out, the one a new session in the project is offered first."),
                     ]),
                     "model": .object([
                         "type": .string("string"),
@@ -1525,7 +1572,9 @@ enum SaqlumeTools {
     static func advice(for code: String) -> String? {
         switch code {
         case "awaiting_owner": "Tell the owner you are waiting and ask again later."
-        case "foreign_session": "Ask the owner to make this session saqlume's."
+        case "no_load_queue": "Run heavy commands as usual; saqlume-run runs them at once."
+        case "foreign_session":
+            "Ask the owner to make this session saqlume's, and do not try again until they say it is."
         case "screen_recording_needed":
             "The owner has a plaque that opens System Settings › Privacy & Security › "
                 + "Screen & System Audio Recording: ask them to turn saqlume on there, "

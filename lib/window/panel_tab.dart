@@ -46,7 +46,8 @@ enum PanelTab {
     CompactBlockKind.alerts ||
     CompactBlockKind.charts ||
     CompactBlockKind.processes ||
-    CompactBlockKind.devices => health,
+    CompactBlockKind.devices ||
+    CompactBlockKind.loadDesk => health,
     CompactBlockKind.worktrees ||
     CompactBlockKind.changes ||
     CompactBlockKind.git => source,

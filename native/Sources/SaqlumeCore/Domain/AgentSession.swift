@@ -157,6 +157,14 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// `TrackedAgentSession.permissionAsk`.
     let permissionAsk: PermissionAsk?
 
+    /// When the owner's compaction (`/compact`) began, while it goes on:
+    /// on the wire only then. See `TrackedAgentSession.compactingSince`.
+    let compactingSince: Date?
+
+    /// The owner's last compaction of the session that ended. See
+    /// `TrackedAgentSession.lastCompaction`.
+    let lastCompaction: CompactionSpan?
+
     /// Whether the owner has seen that episode, spelled as the tracker spells it
     /// (`SessionAttention`). Nothing while the agent is neither waiting nor
     /// holding a job that has asked for him.
@@ -325,6 +333,8 @@ struct AgentSession: Codable, Equatable, Sendable {
         jobAsksOutLoud: Bool? = nil,
         turnFailure: String? = nil,
         permissionAsk: PermissionAsk? = nil,
+        compactingSince: Date? = nil,
+        lastCompaction: CompactionSpan? = nil,
         attention: String? = nil,
         model: String? = nil,
         modelSource: String? = nil,
@@ -373,6 +383,8 @@ struct AgentSession: Codable, Equatable, Sendable {
         self.jobAsksOutLoud = jobAsksOutLoud
         self.turnFailure = turnFailure
         self.permissionAsk = permissionAsk
+        self.compactingSince = compactingSince
+        self.lastCompaction = lastCompaction
         self.attention = attention
         self.model = model
         self.modelSource = modelSource
@@ -465,6 +477,8 @@ struct AgentSession: Codable, Equatable, Sendable {
             jobAsksOutLoud: jobAsksOutLoud,
             turnFailure: turnFailure,
             permissionAsk: permissionAsk,
+            compactingSince: compactingSince,
+            lastCompaction: lastCompaction,
             attention: attention,
             model: model,
             modelSource: modelSource,
@@ -488,4 +502,11 @@ struct AgentSession: Codable, Equatable, Sendable {
             own: own
         )
     }
+}
+
+/// One compaction of a session, from its start to the word that ended it:
+/// the owner's `/compact` (`TrackedAgentSession.lastCompaction`).
+struct CompactionSpan: Codable, Equatable, Sendable {
+    let startedAt: Date
+    let endedAt: Date
 }

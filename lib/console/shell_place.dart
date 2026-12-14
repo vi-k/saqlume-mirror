@@ -3,6 +3,7 @@ import 'dart:io';
 import '../shared/fnv.dart';
 import 'codex_draft.dart';
 import 'console_launch.dart';
+import 'saqlume_run_bin.dart';
 
 /// The shells whose history the bottom terminal keeps by folder; any other
 /// shares the owner's own.
@@ -90,7 +91,8 @@ final class ShellPlace {
 ///
 /// Each also wraps `codex` in a function that hands it [codexEditorScript]
 /// as its `$VISUAL`, written here to `<root>/shells/codex-editor`, unless the
-/// owner has a `codex` function of his own.
+/// owner has a `codex` function of his own. The function starts codex
+/// without `SAQLUME_RUN_BIN` (`shellEnvironment`).
 ShellPlace prepareShellPlace({
   required String root,
   required String folder,
@@ -189,11 +191,13 @@ zshaddhistory_functions+=(_saqlume_add)
 preexec_functions+=(_saqlume_preexec)
 precmd_functions=(_saqlume_status $precmd_functions _saqlume_prompt)
 # codex hands its draft to Saqlume's editor, which keeps it over a quit and
-# hands on to the owner's; a codex of the owner's own is left alone.
+# hands on to the owner's; a codex of the owner's own is left alone. It goes
+# without SAQLUME_RUN_BIN: a codex started here may start codex's shared
+# server, which would hand it to every thread, of the window or not.
 if [[ -n $_saqlume_drafts ]]; then
   if (( ! $+functions[codex] )); then
     function codex {
-      SAQLUME_VISUAL=${VISUAL-} SAQLUME_DRAFTS=$_saqlume_drafts VISUAL=$_saqlume_visual command codex "$@"
+      SAQLUME_VISUAL=${VISUAL-} SAQLUME_DRAFTS=$_saqlume_drafts VISUAL=$_saqlume_visual /usr/bin/env -u SAQLUME_RUN_BIN codex "$@"
     }
     : > $_saqlume_drafts/codex-editor
   else
@@ -272,11 +276,13 @@ _saqlume_debug() {
 PROMPT_COMMAND="_saqlume_status${PROMPT_COMMAND:+; $PROMPT_COMMAND}; _saqlume_prompt"
 [ -z "$(trap -p DEBUG)" ] && trap _saqlume_debug DEBUG
 # codex hands its draft to Saqlume's editor, which keeps it over a quit and
-# hands on to the owner's; a codex of the owner's own is left alone.
+# hands on to the owner's; a codex of the owner's own is left alone. It goes
+# without SAQLUME_RUN_BIN: a codex started here may start codex's shared
+# server, which would hand it to every thread, of the window or not.
 if [ -n "$_saqlume_drafts" ]; then
   if ! declare -F codex >/dev/null; then
     function codex {
-      SAQLUME_VISUAL=${VISUAL-} SAQLUME_DRAFTS=$_saqlume_drafts VISUAL=$_saqlume_visual command codex "$@"
+      SAQLUME_VISUAL=${VISUAL-} SAQLUME_DRAFTS=$_saqlume_drafts VISUAL=$_saqlume_visual /usr/bin/env -u SAQLUME_RUN_BIN codex "$@"
     }
     : > "$_saqlume_drafts/codex-editor"
   else
@@ -331,11 +337,13 @@ for mode in default insert visual
     bind -M $mode $_saqlume_key _saqlume_report_line
 end
 # codex hands its draft to Saqlume's editor, which keeps it over a quit and
-# hands on to the owner's; a codex of the owner's own is left alone.
+# hands on to the owner's; a codex of the owner's own is left alone. It goes
+# without SAQLUME_RUN_BIN: a codex started here may start codex's shared
+# server, which would hand it to every thread, of the window or not.
 if test -n "$_saqlume_drafts"
     if not functions -q codex
         function codex
-            env SAQLUME_VISUAL="$VISUAL" SAQLUME_DRAFTS=$_saqlume_drafts VISUAL=$_saqlume_visual codex $argv
+            /usr/bin/env -u SAQLUME_RUN_BIN SAQLUME_VISUAL="$VISUAL" SAQLUME_DRAFTS=$_saqlume_drafts VISUAL=$_saqlume_visual codex $argv
         end
         true > $_saqlume_drafts/codex-editor
     else
@@ -346,13 +354,18 @@ end
 
 /// The whole environment of a bottom terminal before its history's variable,
 /// in this order: HOME, USER, LOGNAME, SHELL, PATH, TERM, COLORTERM, LANG,
-/// TMPDIR, and SSH_AUTH_SOCK when launchd has an ssh agent ([sshAgent], from
-/// `launchdSshAgent`).
+/// TMPDIR, SSH_AUTH_SOCK when launchd has an ssh agent ([sshAgent], from
+/// `launchdSshAgent`), and SAQLUME_RUN_BIN when the helper has laid out its
+/// `saqlume-run` ([runBin], from `saqlumeRunBin`).
 ///
 /// What a terminal of the system gives its shell, and nothing the app was
 /// started with: the rest is the owner's login shell's to build, as in any
 /// terminal. The app may have been started by an agent, and that agent's
 /// variables would follow every command typed here.
+///
+/// SAQLUME_RUN_BIN is the one of the window's own: a script typed here
+/// queues its heavy runs through it. The stubs leave it to the shell, and
+/// take it away from `codex` alone.
 Map<String, String> shellEnvironment({
   required String home,
   required String user,
@@ -361,6 +374,7 @@ Map<String, String> shellEnvironment({
   required String language,
   required String temporary,
   String? sshAgent,
+  String? runBin,
 }) => {
   'HOME': home,
   'USER': user,
@@ -372,6 +386,7 @@ Map<String, String> shellEnvironment({
   'LANG': language,
   'TMPDIR': temporary,
   'SSH_AUTH_SOCK': ?sshAgent,
+  saqlumeRunBinVariable: ?runBin,
 };
 
 /// Where a shell keeps the history of its own that ↑ goes through: zsh and

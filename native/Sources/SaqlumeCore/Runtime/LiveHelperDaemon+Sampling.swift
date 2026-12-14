@@ -1395,6 +1395,8 @@ extension LiveHelperDaemon {
                         pending: permissionDesk.question(vendor: $0.vendor, ids: [$0.agentSessionID]),
                         askingSince: $0.askingSince
                     ),
+                    compactingSince: $0.compactingSince,
+                    lastCompaction: $0.lastCompaction,
                     attention: $0.attention?.rawValue,
                     model: $0.model,
                     modelSource: $0.modelSource?.rawValue,

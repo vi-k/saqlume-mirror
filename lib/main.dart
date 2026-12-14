@@ -19,6 +19,7 @@ import 'app/fallback_agents.dart';
 import 'console/bottom_memory.dart';
 import 'console/bottom_terminal.dart';
 import 'console/claude_theme.dart';
+import 'console/compaction_waits.dart';
 import 'console/console_conductor.dart';
 import 'console/console_launch.dart';
 import 'console/console_link.dart';
@@ -26,6 +27,7 @@ import 'console/console_pty.dart';
 import 'console/console_session.dart';
 import 'console/job_removal.dart';
 import 'console/project_history.dart';
+import 'console/saqlume_run_bin.dart';
 import 'console/sent_prompts.dart' show sentPrompts;
 import 'console/shell_place.dart';
 import 'core/ipc/helper_client.dart';
@@ -114,7 +116,9 @@ Future<void> main() async {
     sshAgent: sshAgent,
   );
   // The bottom terminals' shell gets what a terminal of the system gives it,
-  // and builds the rest from the owner's own files.
+  // and builds the rest from the owner's own files. The helper's
+  // saqlume-run is asked for at every shell: the helper lays it out as it
+  // starts, and that may come after the window.
   final ownerShell = environment['SHELL'] ?? '/bin/zsh';
   final shellRoot = '$home/Library/Application Support/Saqlume';
   final fishData = '$home/.local/share/fish';
@@ -122,7 +126,7 @@ Future<void> main() async {
     shell: ownerShell,
     root: shellRoot,
     history: HistoryBook(root: shellRoot, fishData: fishData),
-    environment: shellEnvironment(
+    environment: () => shellEnvironment(
       home: home,
       user: environment['USER'] ?? '',
       shell: ownerShell,
@@ -130,6 +134,7 @@ Future<void> main() async {
       language: consoleVariables['LANG'] ?? '',
       temporary: environment['TMPDIR'] ?? '/tmp/',
       sshAgent: sshAgent,
+      runBin: saqlumeRunBin(home),
     ),
     children: native.shellChildren,
     standsIn: native.shellFolder,
@@ -284,6 +289,13 @@ Future<void> main() async {
     controller.addListener(claudeThemes.follow);
     claudeThemes.observe();
   }
+  // The owner's compaction, from each snapshot: a prompt of the
+  // Conversation waits for its end, and one the agent dropped in it goes
+  // again (task 318).
+  compactionWaits.read = controller.conversation;
+  controller.addListener(
+    () => compactionWaits.saw(controller.snapshot?.agents ?? const []),
+  );
   // Claude Code's global file, asked anew each time: it may move between
   // the older `.config.json` and `.claude.json`.
   String claudeConfig() => claudeGlobalConfigPath(

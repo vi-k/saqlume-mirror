@@ -1644,6 +1644,7 @@ class CompactBlock extends StatelessWidget {
     this.titleFontSize,
     this.titleAction,
     this.titleEnd,
+    this.titleEndHint,
     this.tail,
     this.onEmptyPress,
     this.padding = const EdgeInsets.fromLTRB(
@@ -1666,6 +1667,7 @@ class CompactBlock extends StatelessWidget {
     this.titleFontSize,
     this.titleAction,
     this.titleEnd,
+    this.titleEndHint,
     super.key,
     required this.title,
     required Widget this.body,
@@ -1695,6 +1697,10 @@ class CompactBlock extends StatelessWidget {
   /// «· скрыто M» is one (task 82): at the panel's narrowest a project's name
   /// is what the heading can spare, the count of the hidden is not.
   final String? titleEnd;
+
+  /// What [titleEnd] means, under the pointer: the runs block's count of
+  /// places says the share of the machine a place gives (task 151).
+  final String? titleEndHint;
 
   final String empty;
   final List<CompactEntry> rows;
@@ -1794,9 +1800,22 @@ class CompactBlock extends StatelessWidget {
       children: [
         Flexible(child: words),
         const SizedBox(width: _titleEndGap),
-        Text(end, maxLines: 1, style: style),
+        _titleEndWords(end, style),
       ],
     );
+  }
+
+  /// [titleEnd], under its hint when it has one.
+  Widget _titleEndWords(String end, TextStyle? style) {
+    final words = Text(end, maxLines: 1, style: style);
+    return switch (titleEndHint) {
+      final hint? => Tooltip(
+        message: hint,
+        waitDuration: buttonTooltipWait,
+        child: words,
+      ),
+      null => words,
+    };
   }
 
   @override
@@ -2099,7 +2118,7 @@ class CompactBlock extends StatelessWidget {
                   Text(title, maxLines: 1, style: titleStyle),
                   if (titleEnd case final end?) ...[
                     const SizedBox(width: _titleEndGap),
-                    Text(end, maxLines: 1, style: titleStyle),
+                    _titleEndWords(end, titleStyle),
                   ],
                   const SizedBox(width: _inlineGap),
                   Expanded(child: folded ? const SizedBox.shrink() : body),

@@ -86,7 +86,10 @@ extension HelperRouteKind {
              .rateLimits,
              // The owner's hand on the load desk: a stop sends signals, and
              // the window is built with the helper it answers.
-             .setLoadHold, .stopLoadRun:
+             .setLoadHold, .stopLoadRun,
+             // An agent's read of the queue: a field it cannot name is a
+             // question misread.
+             .describeLoad:
             false
         case .updateSettings, .queryHistory, .queryHostSeries, .queryIncidents,
              .describeHooks, .installHook, .removeHook,
@@ -141,6 +144,8 @@ extension HelperRouteKind {
         // A heavy run of a Codex thread under the shared server is that
         // thread's: `saqlume-run` names it from `CODEX_THREAD_ID` (task 148).
         case .takeLoadPlace: true
+        // And reads the queue its runs stand in (task 149).
+        case .describeLoad: true
         default: false
         }
     }
@@ -562,6 +567,9 @@ extension HelperRouteRequest {
         case .stopLoadRun:
             try requireKeys(payload, kind: kind, required: ["token"])
             return .stopLoadRun(token: try loadToken(payload["token"]))
+        case .describeLoad:
+            try requireEmpty(payload, kind: kind)
+            return .describeLoad
         case .setSummary:
             try requireKeys(
                 payload, kind: kind, required: [], optional: ["overall", "now", "suggestions", "recommended", "drafts"]
@@ -995,6 +1003,14 @@ extension HelperRouteRequest {
                     corrected: try nullable(payload["corrected"], flag) ?? false,
                     noRound: try words("no_round")))
         case .addTask:
+            // The schedule's script is its own key: the window's settings
+            // have none.
+            var schedule = payload["schedule"]
+            var script: String?
+            if case var .object(fields)? = schedule, let given = fields.removeValue(forKey: "script") {
+                script = try nullable(given) { try string($0, maximum: PeriodicFormat.scriptLimit) }
+                schedule = .object(fields)
+            }
             try requireKeys(
                 payload, kind: kind, required: ["title"],
                 optional: [
@@ -1011,7 +1027,8 @@ extension HelperRouteRequest {
                 project: try nullable(payload["project"], anotherProject),
                 quote: try nullable(payload["quote"], skipReason),
                 periodic: try nullable(payload["periodic"], itemNumber),
-                schedule: try nullable(payload["schedule"]) { try periodicSettings($0, kind: kind) }
+                schedule: try nullable(schedule) { try periodicSettings($0, kind: kind) },
+                script: script
             )
         case .finishRun:
             try requireKeys(
@@ -1675,13 +1692,16 @@ extension HelperRouteRequest {
             // owner's; the schedule's are the helper's own.
             try requireKeys(
                 change, kind: kind, required: ["kind", "number", "action"],
-                optional: ["settings", "next", "reason", "status", "delivered"])
+                optional: ["settings", "script_print", "next", "reason", "status", "delivered"])
             let number = try itemNumber(change["number"])
             let action = try string(change["action"], maximum: 16)
             let periodic: PeriodicChange
             switch action {
             case "settings":
-                periodic = .settings(try periodicSettings(change["settings"]))
+                // The print of the script the owner read before Allow.
+                periodic = .settings(
+                    try periodicSettings(change["settings"]),
+                    allowing: try nullable(change["script_print"]) { try string($0, maximum: 64) })
             case "next_once":
                 guard let next = PeriodicFormat.moment(try string(change["next"], maximum: 64)) else {
                     throw HelperRouteValidationError.invalidPayload
@@ -2680,6 +2700,12 @@ extension HelperRouteRequest {
                   HookSanitizer.isSafeToken(tool, maximumByteCount: PermissionAsk.longestTool)
             else { return false }
             if let what = event.askedWhat, PermissionAsk.cut(what) != what { return false }
+        }
+        // As the bridge takes it: from a compaction's own two events, in
+        // the agent's words (task 318).
+        if let compaction = event.compaction {
+            guard HookSanitizer.compactionEvents.contains(event.event),
+                  HookSanitizer.compactionTriggers.contains(compaction) else { return false }
         }
         if let answer = event.answer {
             guard event.event == "Stop",

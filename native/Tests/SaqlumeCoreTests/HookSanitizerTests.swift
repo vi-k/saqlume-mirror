@@ -374,6 +374,48 @@ final class HookSanitizerTests: XCTestCase {
         XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: unsafe))
     }
 
+    /// Who began a compaction, `/compact` (`manual`) or the agent itself
+    /// (`auto`), goes from its two events alone, of claude and codex: the
+    /// window holds a prompt through the owner's compaction, never through
+    /// the one Claude Code prepares in the background (task 318). A word it
+    /// does not know is no event; the helper's door takes it nowhere else.
+    func testWhoBeganACompactionGoesFromItsTwoEventsAlone() throws {
+        func compaction(_ vendor: AgentVendor, _ event: String, _ trigger: String) throws -> String? {
+            try HookSanitizer.sanitize(vendor: vendor, input: Data("""
+            {"session_id": "s-1", "cwd": "/Users/example/work/saqlume", "hook_event_name": "\(event)",
+             "trigger": "\(trigger)"}
+            """.utf8), receivedAt: Date()).compaction
+        }
+        for vendor in [AgentVendor.claude, .codex] {
+            XCTAssertEqual(try compaction(vendor, "PreCompact", "manual"), "manual")
+            XCTAssertEqual(try compaction(vendor, "PreCompact", "auto"), "auto")
+            XCTAssertEqual(try compaction(vendor, "PostCompact", "manual"), "manual")
+            XCTAssertNil(try compaction(vendor, "Stop", "manual"))
+            XCTAssertThrowsError(try compaction(vendor, "PreCompact", "by the moon"))
+        }
+        for vendor in [AgentVendor.claude, .codex] {
+            let event = try HookSanitizer.sanitize(
+                vendor: vendor, input: fixture(vendor: vendor, name: "pre-compact"), receivedAt: receivedAt
+            )
+            XCTAssertEqual(event.compaction, "manual")
+        }
+
+        let wire = try HookEvent(
+            vendor: .claude, event: "PreCompact", sessionID: "s-1", cwdBasename: "saqlume",
+            timestamp: Date(timeIntervalSince1970: 0), compaction: "manual"
+        ).payload()
+        XCTAssertEqual(wire["compaction"], .string("manual"))
+        // A helper built before it reads the compaction as it did.
+        XCTAssertEqual(wire[HookEvent.ignorableKey], .array([.string("compaction")]))
+        XCTAssertNoThrow(try HelperRouteRequest.decode(kind: .hookEvent, payload: wire))
+        var onStop = wire
+        onStop["event"] = .string("Stop")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: onStop))
+        var unknown = wire
+        unknown["compaction"] = .string("by the moon")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: unknown))
+    }
+
     /// What Claude Code wrote of the error goes with `StopFailure` alone,
     /// cut as an answer is, and the helper's door takes it nowhere else.
     func testTheErrorsWordsGoFromStopFailureAlone() throws {

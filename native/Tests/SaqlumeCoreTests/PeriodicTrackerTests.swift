@@ -379,6 +379,7 @@ final class PeriodicTrackerTests: XCTestCase {
         var doc = TrackerFormat.parse(read("1-pochta/periodic.md") ?? "")
         XCTAssertEqual(doc.periodicRun?.phase, .launching)
         XCTAssertEqual(doc.periodicRunReport, report)
+        XCTAssertNil(read("1-pochta/state.json"), "a hand-over with no memory writes none")
         let early = await refusal {
             _ = try await self.change(desk, .took(run: "1-2", holder: "claude a", process: nil))
         }
@@ -407,6 +408,28 @@ final class PeriodicTrackerTests: XCTestCase {
         XCTAssertEqual(doc.periodicNext, now.addingTimeInterval(7200))
         XCTAssertEqual(doc.periodicNextReason, "после релиза")
         XCTAssertTrue(doc.entries.last?.text.contains("после релиза") == true)
+    }
+
+    /// A next run set once stays: settings saved with the same rule keep
+    /// it, a run going on refuses it, as its end would set its own (review
+    /// round 1).
+    func testANextOnceIsNotLostToSettingsOrARun() async throws {
+        let desk = try await deskWithAdded()
+        _ = try await change(desk, .arm(now))
+        let once = now.addingTimeInterval(7200)
+        _ = try await change(desk, .nextOnce(once, reason: nil))
+        let same = PeriodicSettings(rule: "every 30m", runner: .command, command: "tool/mail.sh", limit: 1200)
+        _ = try await change(desk, .settings(same))
+        var doc = TrackerFormat.parse(read("1-pochta/periodic.md") ?? "")
+        XCTAssertEqual(doc.periodicNext, once, "the same rule keeps the next run set once")
+        XCTAssertEqual(doc.periodicLimit, 1200)
+        _ = try await change(desk, .settings(PeriodicSettings(rule: "every 1h", runner: .command, command: "tool/mail.sh")))
+        doc = TrackerFormat.parse(read("1-pochta/periodic.md") ?? "")
+        XCTAssertNil(doc.periodicNext, "a new rule counts from now")
+
+        _ = try await change(desk, .begin(PeriodicBegin(run: run("1-1"), runs: 1, missed: nil), process: nil))
+        let going = await refusal { _ = try await self.change(desk, .nextOnce(once, reason: nil)) }
+        XCTAssertEqual(going, .periodicRunning(1))
     }
 
     func testClosingWaitsForTheRunThenGoesIntoTheArchive() async throws {

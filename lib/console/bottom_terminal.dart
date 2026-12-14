@@ -41,8 +41,10 @@ final class ShellRuntime {
   final HistoryBook history;
 
   /// `shellEnvironment(...)`: the shell's whole environment before its
-  /// history's variable.
-  final Map<String, String> environment;
+  /// history's variable, built anew for every shell: `SAQLUME_RUN_BIN`
+  /// comes once the helper has laid out its `saqlume-run`, which may be
+  /// after the window started.
+  final Map<String, String> Function() environment;
 
   /// `NativeControl.shellChildren`: what the shell under a pid runs, by name.
   final Future<List<String>?> Function(int pid) children;
@@ -561,7 +563,7 @@ final class BottomTerminal extends ChangeNotifier {
         own: _own,
         token: _token = _newToken(),
         home: _runtime.home,
-        base: _shells.environment,
+        base: _shells.environment(),
         columns: terminal.viewWidth,
         rows: terminal.viewHeight,
       );

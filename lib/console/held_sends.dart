@@ -60,11 +60,79 @@ final class HeldSend {
   final Object? offer;
 }
 
+/// A prompt [HeldSends] gave at its time: when, by the window's clock.
+typedef GoneSend = ({HeldSend send, DateTime at});
+
 /// See [heldSends].
 final class HeldSends extends ChangeNotifier {
-  HeldSends({this.delay = heldSendDelay});
+  HeldSends({this.delay = heldSendDelay, DateTime Function()? clock})
+    : clock = clock ?? DateTime.now;
 
   final Duration delay;
+  final DateTime Function() clock;
+
+  /// The sessions in the owner's compaction (`AgentSession.compactingSince`),
+  /// as the window's last snapshot says: their agents drop what is typed
+  /// meanwhile (the owner's task 318).
+  var _compacting = const <String>{};
+
+  /// The prompts whose time came in their session's compaction, the first
+  /// sent first: they stay in the book until it ends ([compacting]).
+  final _waiting = <(HeldSend, Timer)>{};
+
+  /// The prompts given, by session, the first first, for [goneKept]: one
+  /// typed in a compaction the window had not heard of yet the agent
+  /// dropped, and it goes again ([goneWithin]).
+  final _gone = <String, List<GoneSend>>{};
+
+  /// How long [_gone] keeps a prompt given.
+  static const goneKept = Duration(minutes: 10);
+
+  /// Says which sessions are in the owner's compaction now. A prompt of
+  /// one whose compaction ended goes, in the order sent.
+  void compacting(Set<String> sessions) {
+    final ended = _compacting.difference(sessions);
+    _compacting = Set.unmodifiable(sessions);
+    if (ended.isEmpty || _waiting.isEmpty) return;
+    for (final session in ended) {
+      for (final entry in [...?_held[session]]) {
+        if (_waiting.contains(entry)) _due(session, entry);
+      }
+    }
+  }
+
+  /// Whether a prompt of [session] waits for its compaction to end.
+  bool waits(String session) => _held[session]?.any(_waiting.contains) ?? false;
+
+  /// The prompts of [session] given from [from] to [to], both counted,
+  /// the first first; forgotten, each is found once.
+  List<GoneSend> goneWithin(String session, DateTime from, DateTime to) {
+    _forgetOld();
+    final gone = _gone[session];
+    if (gone == null) return const [];
+    final found = [
+      for (final each in gone)
+        if (!each.at.isBefore(from) && !each.at.isAfter(to)) each,
+    ];
+    gone.removeWhere(found.contains);
+    if (gone.isEmpty) _gone.remove(session);
+    return found;
+  }
+
+  /// Keeps [send], given now, among [_gone].
+  void _given(String session, HeldSend send) {
+    _forgetOld();
+    (_gone[session] ??= []).add((send: send, at: clock()));
+  }
+
+  /// Lets go of the prompts given longer than [goneKept] ago.
+  void _forgetOld() {
+    final floor = clock().subtract(goneKept);
+    for (final list in _gone.values) {
+      list.removeWhere((each) => each.at.isBefore(floor));
+    }
+    _gone.removeWhere((_, list) => list.isEmpty);
+  }
 
   /// Each session's sends held, the first sent first, with their timers.
   final _held = <String, List<(HeldSend, Timer)>>{};
@@ -83,9 +151,15 @@ final class HeldSends extends ChangeNotifier {
   /// giving, the page sees the prompt sent where it saw it held, in one
   /// build.
   void _due(String session, (HeldSend, Timer) entry) {
+    final (send, _) = entry;
+    if (send.kind == HeldKind.prompt && _compacting.contains(session)) {
+      if (_waiting.add(entry)) notifyListeners();
+      return;
+    }
     if (!_drop(session, entry)) return;
     try {
-      entry.$1.go();
+      if (send.kind == HeldKind.prompt) _given(session, send);
+      send.go();
     } finally {
       notifyListeners();
     }
@@ -93,6 +167,7 @@ final class HeldSends extends ChangeNotifier {
 
   /// Takes [entry] out of [session]'s; false where it is not there.
   bool _drop(String session, (HeldSend, Timer) entry) {
+    _waiting.remove(entry);
     final held = _held[session];
     if (held == null || !held.remove(entry)) return false;
     if (held.isEmpty) _held.remove(session);
@@ -127,6 +202,7 @@ final class HeldSends extends ChangeNotifier {
         timer.cancel();
         backs.add(send.back);
       }
+      _waiting.clear();
     }
     try {
       for (final back in backs) {
@@ -171,6 +247,9 @@ final class HeldSends extends ChangeNotifier {
       }
     }
     _held.clear();
+    _waiting.clear();
+    _gone.clear();
+    _compacting = const {};
     notifyListeners();
   }
 }

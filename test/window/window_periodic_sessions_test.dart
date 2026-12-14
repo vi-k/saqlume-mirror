@@ -4,6 +4,7 @@ import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/console/console_view.dart';
 import 'package:saqlume/core/ipc/periodic_calls.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/periodic_task.dart';
 import 'package:saqlume/launch/launch_controller.dart';
 import 'package:saqlume/launch/launch_login.dart';
 import 'package:saqlume/launch/launch_memory.dart';
@@ -201,6 +202,12 @@ void main() {
         logins: [work, LaunchLogin(hidden: true)],
       );
       expect(of(null, memory: hidden), same(work));
+    });
+
+    test('shared, chosen as such, is the shared one, whatever a new '
+        'session in the folder is offered (review round 1)', () {
+      final launched = memory.launched(project, work, DateTime.utc(2026));
+      expect(of(periodicSharedLogin, memory: launched), LaunchLogin.shared);
     });
   });
 }

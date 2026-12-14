@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
@@ -13,6 +14,7 @@ import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/console_session.dart';
 import 'package:saqlume/console/job_removal.dart';
+import 'package:saqlume/console/saqlume_run_bin.dart';
 import 'package:saqlume/console/shell_terminal.dart';
 import 'package:saqlume/console/terminal_screen.dart';
 import 'package:saqlume/core/model/agent_session.dart';
@@ -1083,6 +1085,40 @@ void main() {
           ['--bg', '--settings', '{"theme":"custom:saqlume-dark"}'],
           ['--bg', '--settings', '{"theme":"custom:saqlume-light"}'],
         ]);
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
+
+    /// Asked at every launch: the helper lays its `saqlume-run` out as it
+    /// starts, and that may come after the window (decision of task 149).
+    test("a launch names the helper's saqlume-run once it is there", () {
+      final home = Directory.systemTemp.createTempSync('saqlume-run-bin');
+      addTearDown(() => home.deleteSync(recursive: true));
+      fakeAsync((async) {
+        final world = FakeConsoleWorld()..home = home.path;
+        final conductor = _conductor(async, world);
+
+        _launch(async, conductor);
+        final bin = File(saqlumeRunBinPath(home.path))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('#!/bin/sh\n');
+        Process.runSync('/bin/chmod', ['755', bin.path]);
+        _launch(async, conductor);
+
+        expect(world.spawns.map((spawn) => spawn.arguments), [
+          ['--bg'],
+          [
+            '--bg',
+            '--settings',
+            jsonEncode({
+              'env': {'SAQLUME_RUN_BIN': bin.path},
+            }),
+          ],
+        ]);
+        expect(
+          world.spawns.last.environment.containsKey('SAQLUME_RUN_BIN'),
+          isFalse,
+        );
         async.elapse(const Duration(seconds: 3));
       });
     });

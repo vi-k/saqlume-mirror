@@ -28,6 +28,11 @@ actor PeriodicDesk {
     private(set) var pointer: [String: [Int: PeriodicEntry]] = [:]
     /// The commands this helper started and watches, by project and run.
     private var running: [RunKey: RunningCommand] = [:]
+    /// Commands started whose run is still being written: an end that
+    /// comes meanwhile waits in [endedEarly] for the write, or a short
+    /// command would end a run not yet there (review round 1 of task 84).
+    private var beginning: Set<RunKey> = []
+    private var endedEarly: [RunKey: PeriodicCommandResult] = [:]
     /// How long each session run has been busy, in seconds, since this
     /// helper began counting.
     private var busy: [RunKey: Int] = [:]
@@ -118,18 +123,20 @@ actor PeriodicDesk {
         guard let entry = pointer[project]?[number], let doc = header(project, entry),
             let task = PeriodicTask(doc, number: number)
         else { return }
-        let world = world(project: project, number: number, doc: doc, task: task, facts: facts, asleep: asleep)
+        let world = world(
+            project: project, number: number, folder: entry.folder, doc: doc, task: task, facts: facts,
+            asleep: asleep)
         let step = PeriodicBook.tick(task, world)
         await carry(step, project: project, number: number, doc: doc, world: world)
     }
 
     private func world(
-        project: String, number: Int, doc: TrackerDocument, task: PeriodicTask, facts: PeriodicTickFacts,
-        asleep: Bool
+        project: String, number: Int, folder: String, doc: TrackerDocument, task: PeriodicTask,
+        facts: PeriodicTickFacts, asleep: Bool
     ) -> PeriodicWorld {
         var world = PeriodicWorld(
             now: clock(), zone: zone(), windowOpen: facts.windowOpen, asleep: asleep,
-            printMatches: prints.matches(project: project, number: number, print: doc.periodicPrint))
+            printMatches: printMatches(project: project, number: number, folder: folder, doc: doc))
         world.awaitsAllow = prints.awaitsAllow(project: project, number: number)
         if let run = task.run {
             let key = RunKey(project: project, run: run.id)
@@ -173,9 +180,12 @@ actor PeriodicDesk {
         case .command:
             guard let command = doc.periodicCommand else { return }
             let key = RunKey(project: project, run: begin.run.id)
+            beginning.insert(key)
+            defer { beginning.remove(key) }
             let order = PeriodicCommandOrder(
                 project: project, number: number, id: begin.run.id, command: command,
-                state: stateData(project: project, number: number))
+                state: stateData(project: project, number: number),
+                folder: pointer[project]?[number].map { project + "/" + TrackerScan.folderName + "/" + $0.folder })
             guard let started = commands.start(order, ended: { [weak self] result in
                 Task { await self?.commandEnded(key: key, number: number, result: result) }
             }) else {
@@ -185,9 +195,14 @@ actor PeriodicDesk {
                 return
             }
             running[key] = RunningCommand(pid: started.pid, number: number)
-            if await !write(project, number, .begin(begin, process: started.identity)) {
+            let written = await write(project, number, .begin(begin, process: started.identity))
+            beginning.remove(key)
+            let early = endedEarly.removeValue(forKey: key)
+            if !written {
                 commands.kill(started.pid)
                 running[key] = nil
+            } else if let early {
+                await commandEnded(key: key, number: number, result: early)
             }
         case .launching:
             guard await write(project, number, .begin(begin, process: nil)) else { return }
@@ -209,7 +224,9 @@ actor PeriodicDesk {
         guard let entry = pointer[project]?[number], let now = header(project, entry),
             let task = PeriodicTask(now, number: number), task.run?.id == run.id, task.run?.phase == .launching
         else { return }
-        let end = PeriodicEnd(outcome: .failed, report: "", why: why.rawValue, at: clock())
+        let end = PeriodicEnd(
+            outcome: .failed, report: now.periodicRunReport?.report ?? "", why: why.rawValue,
+            log: now.periodicRunReport.map { _ in run.id }, at: clock())
         guard let finish = PeriodicBook.finish(task, end, zone: zone()) else { return }
         await write(project, number, .finish(run: run.id, finish, state: nil, note: Self.note(finish, denied: false)))
     }
@@ -230,6 +247,10 @@ actor PeriodicDesk {
 
     /// A command this helper started ended.
     func commandEnded(key: RunKey, number: Int, result: PeriodicCommandResult) async {
+        if beginning.contains(key) {
+            endedEarly[key] = result
+            return
+        }
         running[key] = nil
         refresh(project: key.project)
         guard let entry = pointer[key.project]?[number], let doc = header(key.project, entry),
@@ -246,7 +267,7 @@ actor PeriodicDesk {
             await write(key.project, number, .finish(
                 run: key.run, finish, state: result.state, note: Self.note(finish, denied: result.denied)))
         case let .handOver(begin, report)?:
-            guard await write(key.project, number, .handOver(begin, report)) else { return }
+            guard await write(key.project, number, .handOver(begin, report, state: result.state)) else { return }
             if begin.run.phase == .launching { await launch(begin.run, project: key.project, number: number, doc: doc) }
         }
     }
@@ -291,6 +312,14 @@ actor PeriodicDesk {
             running[key] = nil
         }
         if failure.endSession, let holder = doc.session {
+            // A Codex turn past its limit only the window stops: with none,
+            // the run waits for it, and the window opening stops the turn
+            // and ends the run (design, «Предел»; review round 1).
+            if failure.why == PeriodicWhy.timeout.rawValue, !world.windowOpen,
+                holder.hasPrefix(AgentVendor.codex.rawValue + " ")
+            {
+                return
+            }
             await window.end(PeriodicSessionEnd(
                 project: project, number: number, run: key.run, holder: holder, process: doc.sessionProcess,
                 idle: false))
@@ -300,12 +329,27 @@ actor PeriodicDesk {
             await failAtOnce(failure.begin, why: failure.why, project: project, number: number, doc: doc)
             return
         }
+        // A run its command handed over keeps what the command found and
+        // its log, though the session failed: the command's memory is
+        // written, and it will not find it again (review round 2).
+        let handed = doc.periodicRunReport
         let end = PeriodicEnd(
-            outcome: .failed, report: "", why: failure.why, session: doc.session,
-            log: task.run?.phase == .command ? key.run : nil, at: world.now)
+            outcome: .failed, report: handed?.report ?? "", why: failure.why, session: doc.session,
+            log: task.run?.phase == .command || handed != nil ? key.run : nil, at: world.now)
         guard let finish = PeriodicBook.finish(task, end, zone: world.zone) else { return }
-        await write(project, number, .finish(run: key.run, finish, state: nil, note: Self.note(finish, denied: false)))
+        var note = Self.note(finish, denied: false)
+        // Neither the window nor the helper stops a Codex turn: closing its
+        // terminal does not, and a thread with none it cannot end. The feed
+        // says so rather than a timeout that looks like a stop (review
+        // round 2; offer 23 of task 84).
+        if failure.why == PeriodicWhy.timeout.rawValue, doc.session?.hasPrefix(AgentVendor.codex.rawValue + " ") == true {
+            note = [note, Self.codexGoesOn].compactMap { $0 }.joined(separator: "\n")
+        }
+        await write(project, number, .finish(run: key.run, finish, state: nil, note: note))
     }
+
+    /// The feed's line on a Codex turn past its limit.
+    static let codexGoesOn = "the Codex turn is not stopped: stop it in its thread's console"
 
     /// A run that fails as it begins: its counter, missed line and failed
     /// line in one commit.
@@ -358,9 +402,33 @@ actor PeriodicDesk {
         prints.matches(project: project, number: number, print: print)
     }
 
-    /// The owner saved [print] as task [number]'s runner and command.
-    func saved(project: String, number: Int, print: String) {
-        prints.set(project: project, number: number, print: print)
+    /// Whether the runner, the command and the script of task [number] in
+    /// [folder], as its header [doc] and its folder have them now, are
+    /// those the owner saved.
+    private func printMatches(project: String, number: Int, folder: String, doc: TrackerDocument) -> Bool {
+        prints.matches(
+            project: project, number: number,
+            print: doc.periodicPrint(script: PeriodicSettings.script(project: project, folder: folder)))
+    }
+
+    /// The owner saved [settings] as task [number]'s runner and command,
+    /// and allowed the script whose print is [allowing]: the one the window
+    /// showed them, never the folder's as it is now, so that a script
+    /// changed past what they read waits for their Allow again. None
+    /// allowed, a script waits for it too.
+    func saved(project: String, number: Int, settings: PeriodicSettings, allowing: String? = nil) {
+        refresh(project: project)
+        // A session's script the owner did not read goes on waiting quietly
+        // for their Allow, rather than failing at each run (review round 2).
+        if allowing == nil, settings.runner != .agent, prints.awaitsAllow(project: project, number: number),
+            let entry = pointer[project]?[number],
+            PeriodicSettings.script(project: project, folder: entry.folder) != nil
+        {
+            return
+        }
+        prints.set(
+            project: project, number: number,
+            print: PeriodicSettings.print(runner: settings.runner, command: settings.command, scriptPrint: allowing))
     }
 
     /// A session added task [number] with a command, which waits for the
@@ -377,7 +445,7 @@ actor PeriodicDesk {
             let task = PeriodicTask(doc, number: number)
         else { return false }
         var world = PeriodicWorld(now: clock(), zone: zone(), windowOpen: windowOpen)
-        world.printMatches = prints.matches(project: project, number: number, print: doc.periodicPrint)
+        world.printMatches = printMatches(project: project, number: number, folder: entry.folder, doc: doc)
         guard let step = PeriodicBook.startNow(task, by: by, world) else { return false }
         await carry(step, project: project, number: number, doc: doc, world: world)
         return true
@@ -404,7 +472,9 @@ actor PeriodicDesk {
                 row.commandChanged = $0.periodic.runner != .agent
                     && !prints.matches(
                         project: project, number: $0.number,
-                        print: PeriodicSettings.print(runner: $0.periodic.runner, command: $0.periodic.command))
+                        print: PeriodicSettings.print(
+                            runner: $0.periodic.runner, command: $0.periodic.command,
+                            script: PeriodicSettings.script(project: project, folder: $0.folder)))
                 return row
             }
         }

@@ -1,0 +1,460 @@
+import 'package:flutter/foundation.dart' show listEquals;
+
+import '../ipc/protocol_codec.dart';
+
+/// The load desk as the helper's snapshot shows it (task 148, R16): who holds
+/// the places of heavy runs, who waits for one, which places runs outside the
+/// desk hold, and whether the owner holds the queue.
+///
+/// Read softly, as the phone leases are: a record this build cannot read is
+/// left out and the rest of the desk stands; a desk without [held] or
+/// [places] is no desk at all, since a window that cannot tell a held queue
+/// must not offer to hold it. See `docs/architecture.md`, «Стол нагрузки».
+final class LoadDesk {
+  const LoadDesk({
+    required this.held,
+    required this.places,
+    this.share,
+    this.files = true,
+    this.holders = const [],
+    this.waiting = const [],
+    this.outside = const [],
+  });
+
+  /// Whether the owner holds the queue: no new run gets a place.
+  final bool held;
+
+  /// How many runs may hold a place at once; more than nought.
+  final int places;
+
+  /// What the wrapper gives the command of each place; one share for all the
+  /// places. Null when the helper sent none this build can read.
+  final LoadShare? share;
+
+  /// Whether the desk sees the file queue's folder. Without it places are
+  /// handed out without files, and runs of the file queue are not counted.
+  final bool files;
+
+  /// The runs given a place, by place.
+  final List<LoadHolder> holders;
+
+  /// The queue, in the order it is served.
+  final List<LoadWaiter> waiting;
+
+  /// The places held outside the desk, by place.
+  final List<LoadOutsideRow> outside;
+
+  /// The places taken, by the desk's runs and by runs outside it.
+  int get taken =>
+      holders.length + outside.where((row) => row.place != null).length;
+
+  /// The places nobody holds.
+  int get free => taken >= places ? 0 : places - taken;
+
+  /// The desk, or nothing for none and for one this build cannot read.
+  static LoadDesk? tryFromJson(Object? json) {
+    if (json is! Map) return null;
+    try {
+      final map = objectMap(json);
+      final held = map['held'];
+      final places = map['places'];
+      if (held is! bool || places is! int || places < 1) return null;
+      return LoadDesk(
+        held: held,
+        places: places,
+        share: LoadShare.tryFromJson(map['share']),
+        files: map['files'] != false,
+        holders: List.unmodifiable([
+          for (final item in _list(map, 'holders'))
+            ?LoadHolder.tryFromJson(item),
+        ]),
+        waiting: List.unmodifiable([
+          for (final item in _list(map, 'waiting'))
+            ?LoadWaiter.tryFromJson(item),
+        ]),
+        outside: List.unmodifiable([
+          for (final item in _list(map, 'outside'))
+            ?LoadOutsideRow.tryFromJson(item),
+        ]),
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static List<Object?> _list(Map<String, Object?> json, String key) =>
+      switch (json[key]) {
+        final List<Object?> list => list,
+        _ => const [],
+      };
+
+  /// The same desk, held or let go as the owner pressed it.
+  LoadDesk withHeld(bool held) => held == this.held
+      ? this
+      : LoadDesk(
+          held: held,
+          places: places,
+          share: share,
+          files: files,
+          holders: holders,
+          waiting: waiting,
+          outside: outside,
+        );
+
+  /// The same desk with the holders of [tokens] stopping, as the owner asked.
+  LoadDesk stopping(Set<String> tokens) {
+    if (!holders.any((h) => !h.stopping && tokens.contains(h.token))) {
+      return this;
+    }
+    return LoadDesk(
+      held: held,
+      places: places,
+      share: share,
+      files: files,
+      holders: List.unmodifiable([
+        for (final holder in holders)
+          tokens.contains(holder.token) ? holder.asStopping() : holder,
+      ]),
+      waiting: waiting,
+      outside: outside,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is LoadDesk &&
+      other.held == held &&
+      other.places == places &&
+      other.share == share &&
+      other.files == files &&
+      listEquals(other.holders, holders) &&
+      listEquals(other.waiting, waiting) &&
+      listEquals(other.outside, outside);
+
+  @override
+  int get hashCode => Object.hash(
+    held,
+    places,
+    share,
+    files,
+    Object.hashAll(holders),
+    Object.hashAll(waiting),
+    Object.hashAll(outside),
+  );
+}
+
+/// The share of the machine one place gives its run: cores, and memory in
+/// MiB (`memory_mb`).
+final class LoadShare {
+  const LoadShare({required this.cpus, required this.memoryMb});
+
+  final int cpus;
+  final int memoryMb;
+
+  static LoadShare? tryFromJson(Object? json) {
+    if (json is! Map) return null;
+    try {
+      final map = objectMap(json);
+      return LoadShare(
+        cpus: requiredInt(map, 'cpus'),
+        memoryMb: requiredInt(map, 'memory_mb'),
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is LoadShare && other.cpus == cpus && other.memoryMb == memoryMb;
+
+  @override
+  int get hashCode => Object.hash(cpus, memoryMb);
+}
+
+/// The key a run's row goes by in the block, waiting or holding: the token
+/// stays the run's when it is given a place (`LoadBook.settle`).
+String loadRunKey(String token) => 'run:$token';
+
+/// The key the owner's press on the hold, and its refusal, go by in the
+/// window; a stop's go by its run's token.
+const loadDeskHoldKey = 'hold';
+
+/// A row of the runs block: a run of the desk, holding or waiting, or a row
+/// outside the queue. Sealed, so that the block's row and its card are chosen
+/// by kind with no default.
+sealed class LoadDeskRow {
+  const LoadDeskRow();
+
+  /// The key the row goes by in the block, unique among its rows.
+  String get key;
+}
+
+/// What a run of the desk says of itself, waiting or holding.
+sealed class LoadRun extends LoadDeskRow {
+  const LoadRun();
+
+  /// What `stop_load_run` takes.
+  String get token;
+
+  /// The session's row id in the snapshot's agents, if the helper knew it.
+  String? get session;
+
+  /// The session's name as the helper's snapshot shows it.
+  String? get sessionName;
+
+  /// The folder the run was started in.
+  String get cwd;
+
+  /// What the run calls itself; the command itself without a `--label`.
+  String get label;
+  List<String> get command;
+
+  /// When the run first stood in the queue.
+  DateTime get since;
+
+  @override
+  String get key => loadRunKey(token);
+}
+
+/// A run given a place.
+final class LoadHolder extends LoadRun {
+  const LoadHolder({
+    required this.token,
+    required this.place,
+    this.session,
+    this.sessionName,
+    required this.cwd,
+    required this.label,
+    required this.command,
+    required this.since,
+    this.heldSince,
+    this.stopping = false,
+  });
+
+  @override
+  final String token;
+
+  /// From 1.
+  final int place;
+  @override
+  final String? session;
+  @override
+  final String? sessionName;
+  @override
+  final String cwd;
+  @override
+  final String label;
+  @override
+  final List<String> command;
+  @override
+  final DateTime since;
+
+  /// When the run said it locked the place's file; null while it takes it.
+  final DateTime? heldSince;
+
+  /// Whether the owner asked it to stop.
+  final bool stopping;
+
+  /// Throws [FormatException] for a holder that cannot be read.
+  factory LoadHolder.fromJson(Map<String, Object?> json) => LoadHolder(
+    token: requiredString(json, 'token'),
+    place: requiredInt(json, 'place'),
+    session: optionalString(json, 'session'),
+    sessionName: optionalString(json, 'session_name'),
+    cwd: requiredString(json, 'cwd'),
+    label: requiredString(json, 'label'),
+    command: _command(json),
+    since: requiredDateTime(json, 'since'),
+    heldSince: json['held_since'] == null
+        ? null
+        : requiredDateTime(json, 'held_since'),
+    stopping: json['stopping'] == true,
+  );
+
+  static LoadHolder? tryFromJson(Object? json) {
+    try {
+      return LoadHolder.fromJson(objectMap(json));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  LoadHolder asStopping() => stopping
+      ? this
+      : LoadHolder(
+          token: token,
+          place: place,
+          session: session,
+          sessionName: sessionName,
+          cwd: cwd,
+          label: label,
+          command: command,
+          since: since,
+          heldSince: heldSince,
+          stopping: true,
+        );
+
+  @override
+  bool operator ==(Object other) =>
+      other is LoadHolder &&
+      other.token == token &&
+      other.place == place &&
+      other.session == session &&
+      other.sessionName == sessionName &&
+      other.cwd == cwd &&
+      other.label == label &&
+      listEquals(other.command, command) &&
+      other.since == since &&
+      other.heldSince == heldSince &&
+      other.stopping == stopping;
+
+  @override
+  int get hashCode => Object.hash(
+    token,
+    place,
+    session,
+    sessionName,
+    cwd,
+    label,
+    Object.hashAll(command),
+    since,
+    heldSince,
+    stopping,
+  );
+}
+
+/// A run in the queue.
+final class LoadWaiter extends LoadRun {
+  const LoadWaiter({
+    required this.token,
+    required this.position,
+    this.session,
+    this.sessionName,
+    required this.cwd,
+    required this.label,
+    required this.command,
+    required this.since,
+  });
+
+  @override
+  final String token;
+
+  /// From 1.
+  final int position;
+  @override
+  final String? session;
+  @override
+  final String? sessionName;
+  @override
+  final String cwd;
+  @override
+  final String label;
+  @override
+  final List<String> command;
+  @override
+  final DateTime since;
+
+  /// Throws [FormatException] for a waiter that cannot be read.
+  factory LoadWaiter.fromJson(Map<String, Object?> json) => LoadWaiter(
+    token: requiredString(json, 'token'),
+    position: requiredInt(json, 'position'),
+    session: optionalString(json, 'session'),
+    sessionName: optionalString(json, 'session_name'),
+    cwd: requiredString(json, 'cwd'),
+    label: requiredString(json, 'label'),
+    command: _command(json),
+    since: requiredDateTime(json, 'since'),
+  );
+
+  static LoadWaiter? tryFromJson(Object? json) {
+    try {
+      return LoadWaiter.fromJson(objectMap(json));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is LoadWaiter &&
+      other.token == token &&
+      other.position == position &&
+      other.session == session &&
+      other.sessionName == sessionName &&
+      other.cwd == cwd &&
+      other.label == label &&
+      listEquals(other.command, command) &&
+      other.since == since;
+
+  @override
+  int get hashCode => Object.hash(
+    token,
+    position,
+    session,
+    sessionName,
+    cwd,
+    label,
+    Object.hashAll(command),
+    since,
+  );
+}
+
+List<String> _command(Map<String, Object?> json) => List.unmodifiable([
+  for (final word in switch (json['command']) {
+    final List<Object?> list => list,
+    _ => throw invalidProtocolMessage(),
+  })
+    word is String ? word : throw invalidProtocolMessage(),
+]);
+
+/// A row of the block's part outside the queue. One kind today, a place a
+/// run of the file queue holds; task 150 adds the process trees of sessions
+/// that hold no place. Sealed, so that the row, its key and its card are
+/// chosen by kind with no default, and a new kind does not build without its
+/// own.
+sealed class LoadOutsideRow extends LoadDeskRow {
+  const LoadOutsideRow();
+
+  /// The place it holds, if it holds one.
+  int? get place;
+
+  /// The row, or nothing for one this build cannot read: a record with a
+  /// `kind` it does not know, which a newer helper sends, is left out.
+  static LoadOutsideRow? tryFromJson(Object? json) {
+    try {
+      final map = objectMap(json);
+      return switch (map['kind']) {
+        null => LoadTakenPlace(
+          place: requiredInt(map, 'place'),
+          label: optionalString(map, 'label'),
+        ),
+        _ => null,
+      };
+    } on FormatException {
+      return null;
+    }
+  }
+}
+
+/// A place whose file a run the desk does not count has locked: a holder of
+/// the file queue — the owner's terminal, an old copy, another project.
+final class LoadTakenPlace extends LoadOutsideRow {
+  const LoadTakenPlace({required this.place, this.label});
+
+  @override
+  final int place;
+
+  /// The first line of the place's file, which its holder writes.
+  final String? label;
+
+  @override
+  String get key => 'outside:$place';
+
+  @override
+  bool operator ==(Object other) =>
+      other is LoadTakenPlace && other.place == place && other.label == label;
+
+  @override
+  int get hashCode => Object.hash(place, label);
+}

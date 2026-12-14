@@ -9,6 +9,7 @@ import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/device_lease.dart';
 import 'package:saqlume/core/model/host_sample.dart';
 import 'package:saqlume/core/model/incident.dart';
+import 'package:saqlume/core/model/load_desk.dart';
 import 'package:saqlume/core/model/rate_limits.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/snapshot.dart';
@@ -45,7 +46,7 @@ void main() {
         .whereType<File>()
         .where((file) => file.path.endsWith('.jsonl'))
         .toList();
-    expect(files.length, 111);
+    expect(files.length, 112);
 
     // A route whose payload has several shapes (`tracker_change`) has a line
     // for each.
@@ -382,6 +383,51 @@ void main() {
     expect(journal.last.what, 'devicectl device uninstall app');
     expect(journal.last.app, isNull);
     expect((journal.last.holder as SessionHolder).live, isFalse);
+    // The heavy runs' desk, held by the owner: a holder of a known session
+    // with its lock, one of none still taking its place and stopping, a
+    // waiter, and two places outside the queue, one with its file's label.
+    // A field no build knows is no hindrance (task 151).
+    final desk = snapshot.loadDesk!;
+    expect(desk.held, isTrue);
+    expect(desk.places, 4);
+    expect(desk.share, const LoadShare(cpus: 3, memoryMb: 8192));
+    expect(desk.files, isFalse);
+    expect(desk.holders, [
+      LoadHolder(
+        token: '0123456789abcdef0123456789abcdef',
+        place: 1,
+        session: snapshot.agents.first.id,
+        sessionName: 'TT-2356 team_logger',
+        cwd: '/Users/me/development/my/saqlume/.claude/worktrees/load-desk',
+        label: 'check.sh --fast',
+        command: const ['scripts/check.sh', '--fast'],
+        since: DateTime.utc(2026, 8, 19, 23, 40),
+        heldSince: DateTime.utc(2026, 8, 19, 23, 48),
+      ),
+      LoadHolder(
+        token: 'fedcba9876543210fedcba9876543210',
+        place: 2,
+        cwd: '/Users/me/development/my/hisbible',
+        label: 'swift test',
+        command: const ['swift', 'test'],
+        since: DateTime.utc(2026, 8, 19, 23, 55),
+        stopping: true,
+      ),
+    ]);
+    expect(desk.waiting, [
+      LoadWaiter(
+        token: '00112233445566778899aabbccddeeff',
+        position: 1,
+        cwd: '/Users/me/development/my/denary',
+        label: 'tlc Queue',
+        command: const ['tlc', 'Queue'],
+        since: DateTime.utc(2026, 8, 19, 23, 58),
+      ),
+    ]);
+    expect(desk.outside, const [
+      LoadTakenPlace(place: 3, label: 'hisbible check.sh'),
+      LoadTakenPlace(place: 4),
+    ]);
     expect(snapshot.incidents.single.ruleId, 'memory_pressure');
     expect(snapshot.incidents.single.severity, IncidentSeverity.warning);
     expect(snapshot.incidents.single.status, IncidentStatus.active);

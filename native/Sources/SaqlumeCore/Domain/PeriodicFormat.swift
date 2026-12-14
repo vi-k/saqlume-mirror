@@ -11,6 +11,13 @@ enum PeriodicFormat {
     static let runsFile = "runs.jsonl"
     /// Its memory, written by its runs alone.
     static let stateFile = "state.json"
+    /// Its script, when a session gave one with `add_task`: the owner's
+    /// Allow covers its text as it covers the command.
+    static let scriptFile = "run.sh"
+    /// The command a script given with no command of its own runs.
+    static let scriptCommand = #"sh "$SAQLUME_PERIODIC_FOLDER/run.sh""#
+    /// How long a script may be, in bytes.
+    static let scriptLimit = 64 * 1024
 
     /// How many lines of history the file keeps; the oldest go.
     static let keptRuns = 500
@@ -347,10 +354,11 @@ extension TrackerDocument {
         nonEmpty("runner").flatMap(PeriodicRunner.init(rawValue:))
     }
     var periodicCommand: String? { nonEmpty("command") }
-    /// What the helper's print of the command is taken over: the runner and
-    /// the command (`PeriodicSettings.print`); nil without a runner.
-    var periodicPrint: String? {
-        periodicRunner.map { PeriodicSettings.print(runner: $0, command: periodicCommand) }
+    /// What the helper's print of the command is taken over: the runner, the
+    /// command and the text of the task's script (`PeriodicSettings.print`);
+    /// nil without a runner.
+    func periodicPrint(script: Data?) -> String? {
+        periodicRunner.map { PeriodicSettings.print(runner: $0, command: periodicCommand, script: script) }
     }
     var periodicAgent: String? { nonEmpty("agent") }
     var periodicLogin: String? { nonEmpty("login") }

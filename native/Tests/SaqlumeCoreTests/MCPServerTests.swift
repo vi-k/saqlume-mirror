@@ -119,6 +119,47 @@ final class MCPServerTests: XCTestCase {
         XCTAssertLessThanOrEqual(SaqlumeTools.maximumLength, 1800)
     }
 
+    /// An own session and Codex's threads are told how a heavy run queues for
+    /// the Mac, one paragraph word for word, before the lease; a foreign
+    /// session is not told it (task 149, R1, R2, R4).
+    func testOwnSessionsAndThreadsAreToldTheLoadRuleBeforeTheLease() throws {
+        func rule(in told: String) -> String? {
+            told.components(separatedBy: "\n\n").first { $0.contains("\"$SAQLUME_RUN_BIN\"") }
+        }
+        let own = try XCTUnwrap(rule(in: SaqlumeTools.instructions))
+        let thread = try XCTUnwrap(rule(in: SaqlumeTools.threadInstructions))
+        XCTAssertEqual(own, thread)
+        for phrase in [
+            "\"$SAQLUME_RUN_BIN\"", "~/Library/Application Support/Saqlume/bin/saqlume-run",
+            "describe_load", "stopped by the owner",
+        ] {
+            XCTAssertTrue(own.contains(phrase), phrase)
+            XCTAssertFalse(SaqlumeTools.foreignInstructions.contains(phrase), phrase)
+        }
+        for told in [SaqlumeTools.instructions, SaqlumeTools.threadInstructions] {
+            let ruled = try XCTUnwrap(told.range(of: own))
+            let lease = try XCTUnwrap(told.range(of: SaqlumeTools.leaseInstructions))
+            XCTAssertLessThan(ruled.lowerBound, lease.lowerBound)
+        }
+    }
+
+    /// `drop_device` with no phone named looks for a lease and leaves a queue
+    /// as it was: every session is told to name the phone (review of #56).
+    func testEverySessionIsToldToNameThePhoneToLeaveItsQueue() {
+        for told in [
+            SaqlumeTools.instructions, SaqlumeTools.threadInstructions, SaqlumeTools.foreignInstructions,
+        ] {
+            XCTAssertTrue(told.contains("name the phone to leave its queue"))
+        }
+    }
+
+    /// What a thread not the owner's does on `foreign_session` is said with
+    /// the refusal, not in every thread's instructions (task 149, R3).
+    func testAForeignSessionRefusalSaysNotToTryAgain() throws {
+        let advice = try XCTUnwrap(SaqlumeTools.advice(for: "foreign_session"))
+        XCTAssertTrue(advice.contains("do not try again"))
+    }
+
     /// The lead's rules come with an open epic from the server that promises
     /// them, so a helper not yet restarted after an update leaves no lead
     /// without them (task 56).
@@ -558,7 +599,7 @@ final class MCPServerTests: XCTestCase {
 
         _ = await initializing.value
         let tools = try resultOf(await listing.value)["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 30)
+        XCTAssertEqual((tools as? [Any])?.count, 31)
     }
 
     func testOwnSessionListsAllTwentyTwo() async throws {
@@ -582,6 +623,7 @@ final class MCPServerTests: XCTestCase {
             "run_in_app": ["argv", "cwd", "reason"],
             "describe_run": ["run_id"],
             "stop_run": ["run_id"],
+            "describe_load": [],
             "take_device": [],
             "drop_device": [],
             "describe_devices": [],
@@ -676,7 +718,7 @@ final class MCPServerTests: XCTestCase {
     /// it is, and the polls slow down to their usual pace.
     func testTheHelpersFirstWordAfterSilenceSetsTheList() async throws {
         let outside = JSONValue.object(["standing": .string("outside")])
-        for (caller, count) in [(ownCaller, 30), (outside, 0)] {
+        for (caller, count) in [(ownCaller, 31), (outside, 0)] {
             let helper = FakeHelperLine()
             let clock = InstantClock()
             let server = MCPServer(helper: helper, clock: clock)
@@ -733,7 +775,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertNil(try changed.map(object).first?["id"])
         XCTAssertTrue(again.isEmpty)
         let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 30)
+        XCTAssertEqual((tools as? [Any])?.count, 31)
     }
 
     /// The owner flipping the session back is a change too.
@@ -769,7 +811,7 @@ final class MCPServerTests: XCTestCase {
 
         XCTAssertTrue(polled.isEmpty)
         let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
-        XCTAssertEqual((tools as? [Any])?.count, 30)
+        XCTAssertEqual((tools as? [Any])?.count, 31)
     }
 
     /// A session the window launched is foreign for a moment after its server
@@ -1257,7 +1299,8 @@ final class MCPServerTests: XCTestCase {
                            + "Tell the owner you are waiting and ask again later.")
         XCTAssertEqual(text(of: foreign),
                        "foreign_session: this session is not saqlume's "
-                           + "Ask the owner to make this session saqlume's.")
+                           + "Ask the owner to make this session saqlume's, and do not try again "
+                           + "until they say it is.")
         XCTAssertEqual(text(of: plain), "unknown_run: no such run")
         XCTAssertEqual(helper.asked.last?.patience, .seconds(10))
     }
@@ -1296,13 +1339,64 @@ final class MCPServerTests: XCTestCase {
 
         let instructions = try XCTUnwrap(initialized["instructions"] as? String)
         XCTAssertEqual(instructions, SaqlumeTools.threadInstructions)
-        XCTAssertTrue(instructions.contains("foreign_session"))
+        // What a thread not the owner's does is said with the refusal.
+        XCTAssertTrue(try XCTUnwrap(SaqlumeTools.advice(for: "foreign_session")).contains("do not try again"))
         XCTAssertTrue(instructions.hasSuffix(SaqlumeTools.foreignInstructions))
-        XCTAssertEqual((tools as? [Any])?.count, 30)
+        XCTAssertEqual((tools as? [Any])?.count, 31)
         XCTAssertEqual(helper.asked.last?.route, "describe_app")
         XCTAssertEqual(helper.asked.last?.arguments, [
             "thread": .string("019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"),
         ])
+    }
+
+    /// The queue of heavy runs is read by the sessions its rule is told to:
+    /// an own session and Codex's threads, not a foreign one (task 149, R7).
+    /// A thread's call names its thread, as every tool of a thread does.
+    func testDescribeLoadIsListedWhereItsRuleIsToldAndNamesTheThread() async throws {
+        var listed: [[String]] = []
+        for caller in [ownCaller, threadsCaller, foreignCaller] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", caller)
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+            let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"] as? [[String: Any]]
+            listed.append((tools ?? []).compactMap { $0["name"] as? String })
+        }
+        XCTAssertEqual(listed.map { $0.contains("describe_load") }, [true, true, false])
+        XCTAssertEqual(listed[1].count, 31)
+
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", threadsCaller)
+        helper.answer("describe_load", .object(["places": .number(2)]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        let read = try await resultOf(server.handle(call(
+            3, "describe_load", [:], meta: ["threadId": "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"]
+        )))
+
+        XCTAssertNil(read["isError"])
+        XCTAssertEqual(helper.asked.last?.route, "describe_load")
+        XCTAssertEqual(helper.asked.last?.arguments, ["thread": .string("019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b")])
+    }
+
+    /// A helper older than the queue does not know the route: the agent reads
+    /// that this saqlume has no queue and runs as usual (R9). Another tool's
+    /// unknown route says what it said before.
+    func testDescribeLoadOfAHelperWithoutTheRouteSaysThereIsNoQueue() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        helper.refuse("describe_load", code: "unknown_request", message: "Unknown saqlume request type")
+        helper.refuse("describe_app", code: "unknown_request", message: "Unknown saqlume request type")
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let old = try await resultOf(server.handle(call(3, "describe_load", [:])))
+        let other = try await resultOf(server.handle(call(4, "describe_app", [:])))
+
+        XCTAssertEqual(old["isError"] as? Bool, true)
+        XCTAssertTrue(text(of: old).hasPrefix("no_load_queue:"), text(of: old))
+        XCTAssertTrue(text(of: old).contains("as usual"), text(of: old))
+        XCTAssertEqual(text(of: other), "unknown_request: Unknown saqlume request type")
     }
 
     /// Only a server the helper says speaks for threads passes a thread on:
@@ -1410,7 +1504,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(names?.contains("set_summary") ?? false)
         XCTAssertEqual(quick, .seconds(1))
         XCTAssertEqual(changed.count, 1)
-        XCTAssertEqual((placed as? [Any])?.count, 30)
+        XCTAssertEqual((placed as? [Any])?.count, 31)
     }
 
     /// The loop's first sleep is taken as the process starts, before

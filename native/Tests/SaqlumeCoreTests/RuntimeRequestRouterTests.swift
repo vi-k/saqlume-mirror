@@ -892,6 +892,23 @@ final class RuntimeRequestRouterTests: XCTestCase {
         XCTAssertEqual(threads, ["019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"])
     }
 
+    /// `describe_load` is a tool of Codex's thread server too: the thread it
+    /// names is the caller's, not a field of the route (task 149).
+    func testDescribeLoadHandsTheThreadItNamesToTheHandler() async {
+        let handler = RecordingHelperRequestHandler()
+        let router = RequestRouter(runtimeHandler: handler)
+
+        let response = await router.handle(RequestEnvelope(
+            requestID: "load-1",
+            type: "describe_load",
+            payload: ["thread": .string("019A1B2C-3D4E-7F60-8A9B-0C1D2E3F4A5B")]
+        ))
+
+        XCTAssertNil(response.error)
+        let threads = await handler.threads()
+        XCTAssertEqual(threads, ["019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"])
+    }
+
     func testRuntimeHandlerFailureReturnsSanitizedErrorWithoutEchoingPayload() async {
         let canary = "SECRET_TOKEN_CANARY"
         let handler = RecordingHelperRequestHandler(error: RouteFixtureError.failed(canary))

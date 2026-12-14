@@ -315,6 +315,13 @@ enum AgentSign {
   /// A triangle, solid: the button that starts the adb server, «8. а».
   play,
 
+  /// Two bars standing side by side, solid, their corners round: the pause of
+  /// a player, [play]'s pair. The button of the runs block that holds the
+  /// queue, the mark «held» beside its heading, and the mark of a waiting run
+  /// that waits for the hold (task 151). Drawn by the agent off the sheet of
+  /// the task's design.
+  pause,
+
   /// A person, head and shoulders, solid, and a round arrow at their foot:
   /// the button that opens the logins to move a conversation of Saqlume's
   /// to. The owner's word of 2026-10-28, «предложи значки для смены
@@ -554,6 +561,11 @@ enum AgentSign {
   /// name of the Devices block.
   phone,
 
+  /// A kettlebell, solid: a wide ring of a handle over a round body with a
+  /// flat foot. Before the name of the Runs block (task 151). A narrower
+  /// handle read as [padlockSolid], and the first draft was redrawn so.
+  weight,
+
   /// Two lines of a list, a tick before each. Before the name of the To Do
   /// block.
   checklist,
@@ -598,6 +610,9 @@ const signsBesideWords = [
   AgentSign.github,
   AgentSign.gitlab,
   AgentSign.info,
+  // «held» in the Runs block's heading and before a waiting run's time
+  // (task 151).
+  AgentSign.pause,
 ];
 
 /// Finder's face on a button that shows a folder in Finder, as the theme of
@@ -1572,6 +1587,34 @@ class _SignPainter extends CustomPainter {
     ..lineTo(110, 180)
     ..close();
 
+  /// The two bars of [AgentSign.pause], as tall as [_play] with its stroke,
+  /// around the middle of the square.
+  static final _pauseBars = [
+    RRect.fromLTRBR(92, 56, 126, 186, const Radius.circular(10)),
+    RRect.fromLTRBR(154, 56, 188, 186, const Radius.circular(10)),
+  ];
+
+  /// The kettlebell of [AgentSign.weight]: the handle a ring of a rounded
+  /// rectangle, the body a round cut flat at its foot; its ink from 48 to
+  /// 194, around the middle of the square.
+  static final _weight = () {
+    final handle = Path.combine(
+      PathOperation.difference,
+      Path()..addRRect(
+        RRect.fromLTRBR(84, 48, 196, 116, const Radius.circular(32)),
+      ),
+      Path()..addRRect(
+        RRect.fromLTRBR(108, 66, 172, 104, const Radius.circular(14)),
+      ),
+    );
+    final body = Path.combine(
+      PathOperation.intersect,
+      Path()..addOval(const Rect.fromLTRB(74, 89, 206, 221)),
+      Path()..addRect(const Rect.fromLTRB(56, 37, 224, 194)),
+    );
+    return Path.combine(PathOperation.union, handle, body);
+  }();
+
   /// The person of [AgentSign.login]: the head, and the shoulders the upper
   /// half of an oval, a gap between them. Left of the middle, to leave room
   /// for the round arrow at the right of their foot, which the person is
@@ -2379,6 +2422,12 @@ class _SignPainter extends CustomPainter {
         canvas
           ..drawPath(_play, _fill)
           ..drawPath(_play, _stroke(16));
+      case AgentSign.pause:
+        for (final bar in _pauseBars) {
+          canvas.drawRRect(bar, _fill);
+        }
+      case AgentSign.weight:
+        canvas.drawPath(_weight, _fill);
       case AgentSign.login:
         final tip = _loginTurn + const Offset(-30, _loginTurnRadius);
         canvas

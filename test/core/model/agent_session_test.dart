@@ -21,6 +21,42 @@ void main() {
     expect(AgentSession.fromJson(payload).startedBy, AgentSessionOrigin.owner);
   });
 
+  /// The owner's compaction, as the helper sends it (task 318): when the
+  /// one going on began, and the last that ended. A helper before it, and
+  /// a span out of shape, say none.
+  test('the owner compaction is read from the row', () {
+    final compacting = AgentSession.fromJson({
+      ...agentSessionJson(state: 'working'),
+      'compacting_since': '2026-12-14T06:09:15.500Z',
+      'last_compaction': {
+        'started_at': '2026-12-14T05:00:00Z',
+        'ended_at': '2026-12-14T05:00:40Z',
+      },
+    });
+    expect(
+      compacting.compactingSince,
+      DateTime.utc(2026, 12, 14, 6, 9, 15, 500),
+    );
+    expect(
+      compacting.lastCompaction,
+      CompactionSpan(
+        startedAt: DateTime.utc(2026, 12, 14, 5),
+        endedAt: DateTime.utc(2026, 12, 14, 5, 0, 40),
+      ),
+    );
+    final before = AgentSession.fromJson(agentSessionJson(state: 'working'));
+    expect(before.compactingSince, isNull);
+    expect(before.lastCompaction, isNull);
+    expect(
+      AgentSession.fromJson({
+        ...agentSessionJson(state: 'working'),
+        'last_compaction': {'started_at': '2026-12-14T05:00:00Z'},
+      }).lastCompaction,
+      isNull,
+    );
+    expect(compacting, isNot(before));
+  });
+
   /// The question of permission the session waits on, as the helper sends
   /// it while it stands (the owner's task 195): its tool, what it does,
   /// when it asked. A question out of shape, and a helper before it, say

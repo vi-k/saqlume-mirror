@@ -413,19 +413,25 @@ extension LiveHelperDaemon {
     /// project, outside the epics, on the owner's words `quote` names, as a
     /// deferred task goes in. A command it runs waits for the owner's Allow
     /// in its tab: only the owner sets what the helper runs (requirement 3);
-    /// a session of an agent runs at its time from the start.
+    /// a session of an agent runs at its time from the start. A [script]
+    /// goes into the task's folder as `run.sh`, the command running it when
+    /// the session names none (question 20).
     func addPeriodicTask(
-        title: String, text: String?, slug: String?, settings: PeriodicSettings, quote: String?,
-        alone: Bool, context: RequestContext
+        title: String, text: String?, slug: String?, settings: PeriodicSettings, script: String? = nil,
+        quote: String?, alone: Bool, context: RequestContext
     ) async throws -> HelperRouteResponse {
         guard alone else { throw TrackerRefusal.badPeriodic("periodic_schedule_alone") }
+        var settings = settings
+        if script != nil, (settings.command ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+            settings.command = PeriodicFormat.scriptCommand
+        }
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         let heard = ownersPrompts(heardBy: agent.holder, process: agent.process)
         let written = try await agentWrite(
             .agentAddPeriodic(
                 title: title, body: text, slug: slug, settings: settings, by: agent, quote: quote,
-                heard: heard),
+                heard: heard, script: script),
             number: nil, place: place)
         if settings.runner != .agent {
             await periodicDesk()?.awaitAllow(project: written.index.project, number: written.item.number)

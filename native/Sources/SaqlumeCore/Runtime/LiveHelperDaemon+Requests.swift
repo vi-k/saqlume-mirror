@@ -578,14 +578,14 @@ extension LiveHelperDaemon {
             return try await setStage(target, stage: stage, skip: skip, rework: rework, context: context)
         case let .postReview(task, review):
             return try await postReview(task: task, review: review, context: context)
-        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .setLoadHold, .stopLoadRun:
+        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .setLoadHold, .stopLoadRun, .describeLoad:
             // `handle` sends these past this actor; a call made here goes the
             // same way.
             return try await loadRoute(request, context: context)
-        case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote, periodic, schedule):
+        case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote, periodic, schedule, script):
             if let schedule {
                 return try await addPeriodicTask(
-                    title: title, text: text, slug: slug, settings: schedule, quote: quote,
+                    title: title, text: text, slug: slug, settings: schedule, script: script, quote: quote,
                     alone: epic == nil && type == nil && tags.isEmpty && !deferred && project == nil
                         && periodic == nil,
                     context: context)

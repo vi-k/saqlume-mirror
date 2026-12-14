@@ -769,6 +769,18 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
               unwritten: _unwritten ? words.pictureUnwritten : null,
             ),
           ),
+        // The agent drops what is typed while the owner's compaction goes
+        // on, and a prompt sent waits for its end (task 318).
+        if (widget.session.compactingSince != null)
+          Padding(
+            padding: EdgeInsets.only(left: lead),
+            child: Text(
+              words.conversationCompacting,
+              key: const ValueKey('conversation-prompt-compacting'),
+              style: quiet,
+              strutStyle: grid.strut,
+            ),
+          ),
         if (_refused != null)
           Padding(
             padding: EdgeInsets.only(left: lead),

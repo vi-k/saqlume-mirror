@@ -407,6 +407,28 @@ void main() {
       );
     });
 
+    testWidgets('the shared login chosen as such is sent as such, and the '
+        'project\'s as none (review round 1)', (tester) async {
+      await periodicTab(tester, logins: const [LaunchLogin.shared, claudeW]);
+      await press(tester, 'periodic-settings-runner-agent');
+      await press(tester, 'periodic-settings-login-$periodicSharedLogin');
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+      expect(lastChange()['settings'], containsPair('login', 'shared'));
+    });
+
+    testWidgets('a login left as a new session\'s here sends none', (
+      tester,
+    ) async {
+      await periodicTab(tester, logins: const [LaunchLogin.shared, claudeW]);
+      await press(tester, 'periodic-settings-runner-agent');
+      await press(tester, 'periodic-settings-login-${claudeW.key}');
+      await press(tester, 'periodic-settings-login-project');
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+      expect((lastChange()['settings'] as Map).containsKey('login'), isFalse);
+    });
+
     testWidgets('one run by codex says its model and no login', (tester) async {
       await periodicTab(tester, logins: const [LaunchLogin.shared, claudeW]);
       await press(tester, 'periodic-settings-runner-agent');

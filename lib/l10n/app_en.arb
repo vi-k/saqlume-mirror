@@ -2685,6 +2685,8 @@
   "@trackerPeriodicOverdueSince": {"description": "The banner of a periodic task overdue half an hour: when it was to run.", "placeholders": {"when": {"type": "String"}}},
   "trackerPeriodicNoRuns": "no runs yet",
   "@trackerPeriodicNoRuns": {"description": "A periodic task that has not run yet, under its rule."},
+  "trackerPeriodicFirstRun": "first run going",
+  "@trackerPeriodicFirstRun": {"description": "A periodic task whose first run is going on, none ended yet, under its rule: said instead of trackerPeriodicNoRuns, which beside its RUNNING pill read as a contradiction."},
   "trackerNewKind": "{kind, select, task{Task} periodic{Periodic} other{?}}",
   "@trackerNewKind": {"description": "The choice over a new task's kind in its tab: a task, or a periodic task that runs again by its rule.", "placeholders": {"kind": {"type": "String"}}},
   "trackerPeriodicBarRule": "Rule: {rule}",
@@ -2713,6 +2715,10 @@
   "@trackerPeriodicAllow": {"description": "The button of a periodic task's tab whose command a session set or the file changed outside the window: it does not run until the owner allows the command."},
   "trackerPeriodicAllowTip": "The command was set or changed outside the window: {command}. It does not run until you allow it.",
   "@trackerPeriodicAllowTip": {"description": "The tip of Allow: the command as the file now has it.", "placeholders": {"command": {"type": "String"}}},
+  "trackerPeriodicAllowScriptTitle": "Allow the command and the script?",
+  "@trackerPeriodicAllowScriptTitle": {"description": "The title of the dialog Allow opens on a periodic task with a script: the command and the script's text over Allow."},
+  "trackerPeriodicAllowScriptText": "The script run.sh from the task's folder. If it is changed, the task waits for your Allow again.",
+  "@trackerPeriodicAllowScriptText": {"description": "Over the script's text in the dialog of Allow."},
   "trackerPeriodicClose": "Close",
   "@trackerPeriodicClose": {"description": "The button of a periodic task's tab that opens the menu of how to close it."},
   "trackerPeriodicCloseAs": "{status, select, done{Done} dropped{Drop} other{Close}}",
@@ -2755,6 +2761,8 @@
   "@trackerPeriodicLimitDefault": {"description": "A periodic task's limit left to its default of two hours."},
   "trackerPeriodicLoginLabel": "Login",
   "@trackerPeriodicLoginLabel": {"description": "The label of the field of the login folder a periodic task's session starts with."},
+  "trackerPeriodicLoginProject": "as a new session here",
+  "@trackerPeriodicLoginProject": {"description": "The choice of a periodic task's login that starts its session under the login a new session in the task's project is offered first, rather than a login chosen as such."},
   "trackerPeriodicModelLabel": "Model",
   "@trackerPeriodicModelLabel": {"description": "The label of the field of the model a periodic task's session starts with."},
   "trackerPeriodicLimitLabel": "Limit",
@@ -7858,6 +7866,10 @@
   "@conversationHeldSend": {
     "description": "In place of the time of a prompt held a few seconds before it goes, on the picker's card and under the offer whose decision is held, and in the upper rule of History's own prompt while anything of the session is held: Esc puts it back as before the press."
   },
+  "conversationCompacting": "Compacting the context — a prompt goes once it ends",
+  "@conversationCompacting": {
+    "description": "Over the Conversation's prompt field while the owner's /compact of the session goes on: the agent drops what is typed meanwhile, and a prompt sent waits for the end (task 318)."
+  },
   "conversationPromptRefused": "Not sent: the session did not take it",
   "@conversationPromptRefused": {
     "description": "Over History's own prompt, in the console's red, once the session refused what was sent from it or never typed it: the text stays in the field, or comes back into it, until it is written again."
@@ -10105,5 +10117,326 @@
         "type": "String"
       }
     }
+  },
+  "blockLoadDesk": "Runs",
+  "@blockLoadDesk": {
+    "description": "The name of the block of heavy runs: who holds the load desk's places and who waits for one."
+  },
+  "loadDeskFree": "free: {free} of {places}",
+  "@loadDeskFree": {
+    "description": "By the runs block's name when no run holds a place and none waits.",
+    "placeholders": {
+      "free": {
+        "type": "int"
+      },
+      "places": {
+        "type": "int"
+      }
+    }
+  },
+  "loadDeskTaken": "{taken} of {places}",
+  "@loadDeskTaken": {
+    "description": "By the runs block's name: how many places runs hold, of all the places.",
+    "placeholders": {
+      "taken": {
+        "type": "int"
+      },
+      "places": {
+        "type": "int"
+      }
+    }
+  },
+  "loadDeskWaiting": " · {count} waiting",
+  "@loadDeskWaiting": {
+    "description": "After the count of places taken in the runs block's heading: how many runs wait for a place.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "loadDeskHeld": "held",
+  "@loadDeskHeld": {
+    "description": "In the runs block's heading beside a pause sign: the owner holds the queue."
+  },
+  "loadDeskHeldHint": "You hold the queue: new runs get no place, running ones finish. The hold survives a restart of the helper and the window.",
+  "@loadDeskHeldHint": {
+    "description": "Hint over «held» in the runs block's heading."
+  },
+  "loadDeskShareHint": "Places: {places}. Each: cores {cpus}, memory {memory}.",
+  "@loadDeskShareHint": {
+    "description": "Hint over the count in the runs block's heading: the share of the machine a place gives its run.",
+    "placeholders": {
+      "places": {
+        "type": "int"
+      },
+      "cpus": {
+        "type": "int"
+      },
+      "memory": {
+        "type": "String"
+      }
+    }
+  },
+  "rowActionHoldQueue": "Hold the queue: new runs get no place, running ones finish",
+  "@rowActionHoldQueue": {
+    "description": "Hint of the pause button in the runs block's heading."
+  },
+  "rowActionReleaseQueue": "Let the queue go: the first waiting run gets the free place",
+  "@rowActionReleaseQueue": {
+    "description": "Hint of the play button in the runs block's heading, while the owner holds the queue."
+  },
+  "rowActionStopRun": "Stop the run",
+  "@rowActionStopRun": {
+    "description": "Hint of the power button of a run that holds a place."
+  },
+  "rowActionKillRun": "Kill the run: KILL to each of its processes",
+  "@rowActionKillRun": {
+    "description": "Hint of the power button of a run that is stopping already."
+  },
+  "loadDeskNoDesk": "The helper keeps no queue: saqlume-run starts commands at once, checks take the file queue",
+  "@loadDeskNoDesk": {
+    "description": "The whole sentence over the runs block's only line when the snapshot has no load desk: a hint on loadDeskNoDeskShort."
+  },
+  "loadDeskNoDeskShort": "The helper keeps no queue",
+  "@loadDeskNoDeskShort": {
+    "description": "The runs block's only line when the snapshot has no load desk: one line in a panel 260 points wide, at most 25 characters; loadDeskNoDesk says the rest over it."
+  },
+  "loadDeskNoFiles": "The desk does not see the file queue: places are handed out without files, and runs outside the desk are not counted",
+  "@loadDeskNoFiles": {
+    "description": "A quiet line atop the runs block when the desk cannot see the file queue's folder."
+  },
+  "loadDeskWaitingGroup": "waiting",
+  "@loadDeskWaitingGroup": {
+    "description": "The line over the runs that wait for a place."
+  },
+  "loadDeskOutsideGroup": "outside the queue",
+  "@loadDeskOutsideGroup": {
+    "description": "The line over the places runs of the file queue hold."
+  },
+  "loadRunWhat": "{label} · {where}",
+  "@loadRunWhat": {
+    "description": "A run's row: its label, then where it runs.",
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "where": {
+        "type": "String"
+      }
+    }
+  },
+  "loadRunWhere": "{project} · {copy}",
+  "@loadRunWhere": {
+    "description": "Where a run runs: the project, and the checkout when it is a worktree.",
+    "placeholders": {
+      "project": {
+        "type": "String"
+      },
+      "copy": {
+        "type": "String"
+      }
+    }
+  },
+  "loadRunUnknownSession": "unknown session",
+  "@loadRunUnknownSession": {
+    "description": "In place of a session's name in a run's row when the helper does not know whose run it is."
+  },
+  "loadRunTaking": "taking a place",
+  "@loadRunTaking": {
+    "description": "At the end of a run's row: it is given a place and has not locked it yet."
+  },
+  "loadRunStopping": "stopping",
+  "@loadRunStopping": {
+    "description": "At the end of a run's row, in red: the owner stopped it, and its wrapper has not exited yet."
+  },
+  "loadRunEnded": "ended",
+  "@loadRunEnded": {
+    "description": "At the end of a run's row held under the pointer: the run has left its place."
+  },
+  "loadRunLeft": "left the queue",
+  "@loadRunLeft": {
+    "description": "At the end of a waiting run's row held under the pointer: the run is no longer in the queue."
+  },
+  "loadRunWaitsForHold": "Waits for the hold: a place is free",
+  "@loadRunWaitsForHold": {
+    "description": "Hint over the pause sign of a waiting run while the owner holds the queue and a place is free."
+  },
+  "loadOutsideUnlabelled": "taken outside the queue",
+  "@loadOutsideUnlabelled": {
+    "description": "A place's row outside the queue when its file says nothing."
+  },
+  "loadCardSession": "Session: {who}",
+  "@loadCardSession": {
+    "description": "On a run's card: whose run it is. The name is a link.",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "loadCardRunning": "Place {place} of {places} · running {length}, since {time}",
+  "@loadCardRunning": {
+    "description": "On a holder's card: its place, how long it runs, and since when.",
+    "placeholders": {
+      "place": {
+        "type": "int"
+      },
+      "places": {
+        "type": "int"
+      },
+      "length": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "loadCardTaking": "Place {place} of {places} · taking it",
+  "@loadCardTaking": {
+    "description": "On the card of a holder that has not locked its place yet.",
+    "placeholders": {
+      "place": {
+        "type": "int"
+      },
+      "places": {
+        "type": "int"
+      }
+    }
+  },
+  "loadCardStopping": "Stopped by you; the place holds until the wrapper exits",
+  "@loadCardStopping": {
+    "description": "On the card of a holder the owner stopped."
+  },
+  "loadCardQueued": "No. {position} in the queue · waiting {length}, since {time}",
+  "@loadCardQueued": {
+    "description": "On a waiting run's card: where it stands, how long it waits, and since when.",
+    "placeholders": {
+      "position": {
+        "type": "int"
+      },
+      "length": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "loadCardShare": "Share of a place: cores {cpus}, memory {memory}",
+  "@loadCardShare": {
+    "description": "On a holder's card: what its place gives it.",
+    "placeholders": {
+      "cpus": {
+        "type": "int"
+      },
+      "memory": {
+        "type": "String"
+      }
+    }
+  },
+  "loadCardShareNote": "What the wrapper gives the command; what it really uses, the Processes block shows",
+  "@loadCardShareNote": {
+    "description": "Quiet line under the share on a holder's card."
+  },
+  "loadCardOutside": "Place {place} is taken outside the queue",
+  "@loadCardOutside": {
+    "description": "On the card of a place outside the queue.",
+    "placeholders": {
+      "place": {
+        "type": "int"
+      }
+    }
+  },
+  "loadCardOutsideNote": "A run of the file queue: a terminal, an old copy or another project. It cannot be stopped from here.",
+  "@loadCardOutsideNote": {
+    "description": "Under the place on the card of a place outside the queue."
+  },
+  "failureLoadOwnerOnly": "Only saqlume's window may change the queue, and the helper did not recognise this one",
+  "@failureLoadOwnerOnly": {
+    "description": "In the runs block after a press the helper refused as not the owner's window's."
+  },
+  "failureLoadHoldNotSaved": "Held, but not written down: it holds until the helper restarts",
+  "@failureLoadHoldNotSaved": {
+    "description": "Under the runs block's heading after «Hold»: the helper holds the queue but could not write it to its file. Not a refusal."
+  },
+  "failureLoadReleaseNotSaved": "Let go, but not written down: after the helper restarts the queue is held again",
+  "@failureLoadReleaseNotSaved": {
+    "description": "Under the runs block's heading after «Let go»: the helper let the queue go but could not write it to its file. Not a refusal."
+  },
+  "failureLoadRunEnded": "The run has already ended",
+  "@failureLoadRunEnded": {
+    "description": "After «Stop the run»: the helper has no run under its token any more."
+  },
+  "failureLoadNothingSignalled": "No process to signal: the run's processes have exited, and the wrapper lets the place go",
+  "@failureLoadNothingSignalled": {
+    "description": "After «Stop the run» when the helper signalled no process while the run still holds its place."
+  },
+  "loadStopTitle": "Stop the run?",
+  "@loadStopTitle": {
+    "description": "Title of the question before a run is stopped."
+  },
+  "loadStopWho": "{who} · {label}",
+  "@loadStopWho": {
+    "description": "First line of the stop question: whose run and its label.",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "loadStopFacts": "{command} · place {place} of {places} · running {length}",
+  "@loadStopFacts": {
+    "description": "Quiet line of the stop question: the whole command, its place and how long it runs.",
+    "placeholders": {
+      "command": {
+        "type": "String"
+      },
+      "place": {
+        "type": "int"
+      },
+      "places": {
+        "type": "int"
+      },
+      "length": {
+        "type": "String"
+      }
+    }
+  },
+  "loadStopStepTell": "Tell the wrapper that you stopped the run.",
+  "@loadStopStepTell": {
+    "description": "A step of the stop question after «saqlume will do the following:»."
+  },
+  "loadStopStepTerm": "Send TERM to the run's command and all its processes.",
+  "@loadStopStepTerm": {
+    "description": "A step of the stop question."
+  },
+  "loadStopStepPlace": "The place frees once the wrapper exits.",
+  "@loadStopStepPlace": {
+    "description": "A step of the stop question."
+  },
+  "loadStopSessionStays": "The session is not stopped: its command ends with code 143, and the session sees that the owner stopped the run.",
+  "@loadStopSessionStays": {
+    "description": "Last line of the stop question."
+  },
+  "loadKillTitle": "Kill the run?",
+  "@loadKillTitle": {
+    "description": "Title of the question before a stopping run is killed."
+  },
+  "loadKillBody": "The run did not exit after TERM. saqlume will send KILL to each process of the run.",
+  "@loadKillBody": {
+    "description": "The kill question: what is done."
+  },
+  "loadKillWarning": "KILL cannot be caught or put off. Whatever the run's processes have not written yet is lost.",
+  "@loadKillWarning": {
+    "description": "The kill question: the warning."
+  },
+  "loadKillConfirm": "Kill",
+  "@loadKillConfirm": {
+    "description": "The red button of the kill question."
   }
 }

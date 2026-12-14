@@ -512,7 +512,7 @@ git, Java, jar TLC или файла — мир идёт. Переменные J
   (`lib/panel/compact_panel.dart`) при этом молча рисует пустоту. Компилятор
   молчит про оба. Заодно три набора держат полный список блоков зашитым
   (`test/panel/block_arrangement_test.dart`,
-  `test/panel/compact_panel_test.dart`, `test/dashboard/settings_test.dart`),
+  `test/panel/compact_panel_test.dart`, `test/window/window_layout_test.dart`),
   а новый блок виден по умолчанию — значит меняются и эталоны панели.
 
 ## Отклик на нажатие

@@ -366,6 +366,37 @@ final class ProtocolCodecTests: XCTestCase {
                 )
             ),
         ])
+        // The heavy runs' desk, held by the owner: a holder of a known
+        // session with its lock, one of none still taking its place and
+        // stopping, a waiter, and two places outside the queue. A field no
+        // build knows is no hindrance (task 151).
+        XCTAssertEqual(decodedSnapshot.loadDesk, LoadDeskState(
+            held: true,
+            places: 4,
+            share: LoadShare(cpus: 3, memoryMB: 8192),
+            files: false,
+            holders: [
+                LoadDeskHolder(
+                    token: "0123456789abcdef0123456789abcdef", place: 1, session: "codex-42-1755648000",
+                    cwd: "/Users/me/development/my/saqlume/.claude/worktrees/load-desk",
+                    label: "check.sh --fast", command: ["scripts/check.sh", "--fast"],
+                    since: Date(timeIntervalSince1970: 1_787_182_800),
+                    heldSince: Date(timeIntervalSince1970: 1_787_183_280),
+                    stopping: false, sessionName: "TT-2356 team_logger"
+                ),
+                LoadDeskHolder(
+                    token: "fedcba9876543210fedcba9876543210", place: 2, session: nil,
+                    cwd: "/Users/me/development/my/hisbible", label: "swift test", command: ["swift", "test"],
+                    since: Date(timeIntervalSince1970: 1_787_183_700), heldSince: nil, stopping: true
+                ),
+            ],
+            waiting: [LoadDeskWaiter(
+                token: "00112233445566778899aabbccddeeff", position: 1, session: nil,
+                cwd: "/Users/me/development/my/denary", label: "tlc Queue", command: ["tlc", "Queue"],
+                since: Date(timeIntervalSince1970: 1_787_183_880)
+            )],
+            outside: [LoadTakenPlace(place: 3, label: "hisbible check.sh"), LoadTakenPlace(place: 4, label: nil)]
+        ))
         // The limits of two logins: the shared one heard only the week, and
         // `c1` both windows. A window sits under its own key, and the shared
         // login has no `account_slot`.

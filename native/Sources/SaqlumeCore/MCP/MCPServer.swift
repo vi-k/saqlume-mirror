@@ -239,6 +239,12 @@ public actor MCPServer {
             if tool == "capture_screen" { return picture(answer) }
             return text(prettyJSON(Self.withLead(answer, tool: tool, arguments: arguments)))
         } catch let refusal as HelperRefusal {
+            // A helper older than the queue of heavy runs does not know its
+            // route: to the agent that is a saqlume with no queue (task 149,
+            // R9). Another tool's unknown route stays what it was.
+            if tool == "describe_load", refusal.code == "unknown_request" {
+                return failure("no_load_queue", "this saqlume has no queue of heavy runs")
+            }
             return failure(refusal.code, refusal.message)
         } catch let trouble as HelperLineError {
             return failure(trouble.code, trouble.message)

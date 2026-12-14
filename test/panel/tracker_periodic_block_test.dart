@@ -312,6 +312,20 @@ void main() {
     expect(find.text(words.trackerPeriodicNoRuns), findsNWidgets(2));
   });
 
+  blockTest('a first run going is said so, not as no runs yet beside its '
+      'RUNNING pill (the owner\'s word, 2026-12-14)', (tester) async {
+    await shown(tester, [periodic(84, 'Mail', phase: PeriodicPhase.agent)]);
+    expect(find.text(words.trackerPeriodicFirstRun), findsOneWidget);
+    expect(find.text(words.trackerPeriodicNoRuns), findsNothing);
+  });
+
+  blockTest('a first run waiting for the window is no run going: it has '
+      'had none yet (review round 3)', (tester) async {
+    await shown(tester, [periodic(84, 'Mail', phase: PeriodicPhase.waiting)]);
+    expect(find.text(words.trackerPeriodicNoRuns), findsOneWidget);
+    expect(find.text(words.trackerPeriodicFirstRun), findsNothing);
+  });
+
   blockTest('a press opens the task\'s tab', (tester) async {
     final tabs = <String>[];
     await shown(tester, [periodic(84, 'Mail')], links: linksTo(tabs));

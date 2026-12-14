@@ -174,9 +174,13 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
                       ],
                     ),
                     Text(
-                      last == null
-                          ? words.trackerPeriodicNoRuns
-                          : periodicRunWords(words, last, now: now),
+                      switch (last) {
+                        final last? => periodicRunWords(words, last, now: now),
+                        // The first run going is no run «not yet» (the
+                        // owner's word, 2026-12-14).
+                        null when task.atWork => words.trackerPeriodicFirstRun,
+                        null => words.trackerPeriodicNoRuns,
+                      },
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: quiet,

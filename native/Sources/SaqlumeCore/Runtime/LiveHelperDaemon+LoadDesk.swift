@@ -1,9 +1,10 @@
 import Darwin
 import Foundation
 
-/// The five routes of the load desk (task 148): `saqlume-run` asks for a
+/// The six routes of the load desk (task 148): `saqlume-run` asks for a
 /// place, says it locked the file or could not, and the owner's window holds
 /// the queue or stops a run. The design is task 148's, «Маршрут» and «Книга».
+/// An agent reads the queue with `describe_load` (task 149).
 ///
 /// The rules are `LoadBook`'s and the order of calls the desk's
 /// (`LoadDesk`); what is here is who the caller is, which process is the
@@ -40,6 +41,21 @@ extension LiveHelperDaemon {
                 await self.showLoadDesk(state)
             }
         }
+    }
+
+    /// Takes the file box (task 149), for the runs a sandbox keeps off the
+    /// socket. A box this helper cannot take — another helper holds it, or it
+    /// is not this user's alone — is left be: those runs go at once.
+    func startLoadMailbox(_ router: RequestRouter) async {
+        guard loadMailbox == nil, let place = dependencies.loadFileBox else { return }
+        let mailbox = LoadMailbox(parent: place.parent, name: place.name, router: router)
+        guard await mailbox.start() else { return }
+        loadMailbox = mailbox
+    }
+
+    func stopLoadMailbox() async {
+        await loadMailbox?.stop()
+        loadMailbox = nil
     }
 
     func stopLoadDesk() {
@@ -110,6 +126,8 @@ extension LiveHelperDaemon {
             return try await setLoadHold(held, context: context)
         case let .stopLoadRun(token):
             return try await stopLoadRun(token, context: context)
+        case .describeLoad:
+            return try await describeLoad(context: context)
         default:
             throw LiveHelperDaemonError.stageUnavailable
         }
@@ -207,11 +225,43 @@ extension LiveHelperDaemon {
     /// its name, else its vendor and process (`claude 3744`) — the id being
     /// a long key nobody reads. Nil for a session the snapshot has no row of.
     private nonisolated func sessionName(_ session: JSONValue) -> String? {
-        guard let id = Self.sessionID(session),
-              let row = shared.snapshot()?.agents.first(where: { $0.id == id })
-        else { return nil }
+        Self.sessionID(session).flatMap { Self.rowName($0, in: shared.snapshot()?.agents ?? []) }
+    }
+
+    private nonisolated static func rowName(_ id: String, in rows: [AgentSession]) -> String? {
+        guard let row = rows.first(where: { $0.id == id }) else { return nil }
         if let name = row.name, !name.isEmpty { return name }
         return row.pid.map { "\(row.vendor.rawValue) \($0)" }
+    }
+
+    /// The queue as an agent reads it, and where the caller's runs stand
+    /// (task 149). The caller is placed as a wrapper's first request is
+    /// (`placeTake`): by the session of the MCP server's process, or of the
+    /// thread Codex names. Where the helper cannot place it yet — before its
+    /// first cycle, or in a session the last cycle did not see — the queue
+    /// is read all the same, and the answer says the caller is not known yet.
+    ///
+    /// A run is the caller's when its session is the caller's: a subagent of
+    /// Claude lives in its session's process, and a Codex run sits on its
+    /// thread's session as the call does.
+    private nonisolated func describeLoad(context: RequestContext) async throws -> HelperRouteResponse {
+        guard let desk = loadDeskWiring.desk else { throw LoadDeskRefusal.noDesk }
+        var runs = LoadDeskReading.Runs.notKnownYet
+        var session: JSONValue?
+        if !shared.settings().monitoringEnabled {
+            runs = .atOnce(.monitoringOff)
+        } else if case let (kind, found)? = try? await standing(of: context) {
+            runs = kind == .own && found != nil ? .queued : .atOnce(.notOwn)
+            if kind != .outside { session = found }
+        }
+        let state = await desk.state()
+        let rows = shared.snapshot()?.agents ?? []
+        let mine = session.flatMap(Self.sessionID)
+        let payload = LoadDeskReading.payload(
+            state, runs: runs, mine: mine, myName: mine.flatMap { Self.rowName($0, in: rows) },
+            name: { Self.rowName($0, in: rows) },
+            home: FileManager.default.homeDirectoryForCurrentUser.path)
+        return HelperRouteResponse(type: LoadDeskReading.type, payload: payload)
     }
 
     private nonisolated static func sessionID(_ session: JSONValue) -> String? {
@@ -486,6 +536,9 @@ enum LoadDeskRefusal: Error, Equatable, Sendable {
     /// A request with no connection of the socket, or one whose connection
     /// has ended.
     case noConnection
+    /// This helper keeps no load desk: an agent runs its heavy commands as
+    /// usual (task 149, R9).
+    case noDesk
 }
 
 extension LoadDeskRefusal: HelperRouteFailure, DiagnosticallyNameable {
@@ -495,6 +548,7 @@ extension LoadDeskRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .unknownRun: "unknown_load_run"
         case .notTheOwner: "not_the_owner"
         case .noConnection: "no_connection"
+        case .noDesk: "no_load_queue"
         }
     }
 
@@ -504,6 +558,7 @@ extension LoadDeskRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .unknownRun: "no run holds a place under that token"
         case .notTheOwner: "the owner named is not the caller's parent"
         case .noConnection: "a place is asked over a connection of its own, which this request has not"
+        case .noDesk: "this saqlume has no queue of heavy runs"
         }
     }
 
@@ -514,7 +569,7 @@ extension HelperRouteRequest {
     /// The load desk's routes, which the daemon answers outside its actor.
     var isTheLoadDesks: Bool {
         switch self {
-        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .setLoadHold, .stopLoadRun: true
+        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .setLoadHold, .stopLoadRun, .describeLoad: true
         default: false
         }
     }

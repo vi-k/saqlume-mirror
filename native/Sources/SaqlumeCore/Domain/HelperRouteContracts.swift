@@ -112,6 +112,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case stopLoadRun = "stop_load_run"
     case finishRun = "finish_run"
     case runPeriodic = "run_periodic"
+    case describeLoad = "describe_load"
 
     /// Whether the answer waits on a daemon that is not Saqlume's — the adb
     /// server or `usbmuxd` — and so is given outside the connection's line.
@@ -168,7 +169,10 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // The owner's stop reads the process table for the run's tree
              // and waits for the wrapper's line to be written before the
              // signals (`LiveHelperDaemon+LoadDesk.swift`).
-             .stopLoadRun:
+             .stopLoadRun,
+             // An agent's read of the queue: it finds its caller in the
+             // process table, as the lease does (task 149).
+             .describeLoad:
             true
         // The wrapper's own connection carries nothing but its request, its
         // word about the lock and its events, in that order: they keep the
@@ -717,11 +721,12 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// that project's tracker, deferred (task 93). `quote`, with deferred or
     /// `project`, is the owner's words to the session that ask for it (task
     /// 167). `schedule` makes it a periodic task with those settings, on
-    /// the owner's words `quote` names (task 84).
+    /// the owner's words `quote` names (task 84); `script`, the schedule's
+    /// own, is the task's `run.sh`, which the owner's Allow covers too.
     case addTask(
         epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil,
-        periodic: Int? = nil, schedule: PeriodicSettings? = nil)
+        periodic: Int? = nil, schedule: PeriodicSettings? = nil, script: String? = nil)
     /// A session of a periodic task's run ends it (task 84): `finish_run`.
     case finishRun(
         task: Int, outcome: PeriodicOutcome, report: String, details: String?, state: Data?, next: Date?,
@@ -789,6 +794,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     case setLoadHold(held: Bool)
     /// The owner stops the run holding the place of `token`.
     case stopLoadRun(token: String)
+    /// An agent reads the queue, and where its own runs stand in it
+    /// (`describe_load`, task 149).
+    case describeLoad
 
     var kind: HelperRouteKind {
         switch self {
@@ -903,6 +911,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .loadPlaceMissed: .loadPlaceMissed
         case .setLoadHold: .setLoadHold
         case .stopLoadRun: .stopLoadRun
+        case .describeLoad: .describeLoad
         }
     }
 }

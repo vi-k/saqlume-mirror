@@ -6,6 +6,7 @@ import 'dart:ui' show Locale;
 
 import 'console_link.dart' show mainFolderOf;
 import 'project_files.dart' show checkoutOf;
+import 'saqlume_run_bin.dart';
 
 /// A job name Claude Code gives a background conversation: eight hex digits,
 /// as `claude agents` shows it and `claude attach` takes it.
@@ -610,18 +611,28 @@ final class LaunchRequest {
 }
 
 /// `claude --bg` in [request]'s folder, `--name=<name>` after it when the
-/// request has a name, `--settings {"theme":<theme>}` when there is a
-/// [theme] and `--model <model>` when the request names one: [environment] plus the login's variable, empty for the shared
-/// login. Throws ArgumentError for a folder or storage that is
-/// not an absolute path (storage may be empty) and for a name
-/// [isSessionName] refuses.
+/// request has a name, `--settings` when there is a [theme] or a [runBin]
+/// (`saqlumeRunBin`): the theme as `theme` and the path as
+/// `env.SAQLUME_RUN_BIN` of one JSON object, either left out when not there,
+/// and `--model <model>` when the request names one. The environment is
+/// [environment] without `SAQLUME_RUN_BIN`, plus the login's variable, empty
+/// for the shared login. Throws ArgumentError for a folder or storage that is
+/// not an absolute path (storage may be empty) and for a name [isSessionName]
+/// refuses.
 ///
 /// The name is one argument after `=`: one starting with `-` is no flag.
 /// A prompt is the last argument, one piece after `--`, so a line break,
 /// quotes or a leading `-` in it stay its text.
 ///
-/// The variable is set even when empty, so a login the app itself was
-/// started under does not reach the launch.
+/// The login's variable is set even when empty, so a login the app itself
+/// was started under does not reach the launch.
+///
+/// `SAQLUME_RUN_BIN` goes by the settings and never by the environment:
+/// Claude Code puts `env` of its settings in this job's process alone, and
+/// the flag lies in the job's `respawnFlags`, so it lives through a respawn.
+/// A `claude --bg` that starts the shared daemon hands the daemon its
+/// environment, and the daemon every job of its own, of the window or not
+/// (decision of task 149, р1.8).
 ConsoleSpawn launchSpawn({
   required String claude,
   required LaunchRequest request,
@@ -629,6 +640,7 @@ ConsoleSpawn launchSpawn({
   required int columns,
   required int rows,
   String? theme,
+  String? runBin,
 }) {
   if (!request.folder.startsWith('/')) {
     throw ArgumentError.value(request.folder, 'folder', 'not a path');
@@ -641,21 +653,23 @@ ConsoleSpawn launchSpawn({
   if (name != null && !isSessionName(name)) {
     throw ArgumentError.value(name, 'name', 'not a session name');
   }
+  final settings = {
+    'theme': ?theme,
+    if (runBin != null) 'env': {saqlumeRunBinVariable: runBin},
+  };
   return ConsoleSpawn(
     executable: claude,
     arguments: List.unmodifiable([
       '--bg',
       if (name != null) '--name=$name',
-      if (theme != null) ...[
-        '--settings',
-        jsonEncode({'theme': theme}),
-      ],
+      if (settings.isNotEmpty) ...['--settings', jsonEncode(settings)],
       if (request.model case final model?) ...['--model', model],
       if (request.prompt case final prompt?) ...['--', prompt],
     ]),
     workingDirectory: request.folder,
     environment: Map.unmodifiable({
-      ...environment,
+      for (final MapEntry(:key, :value) in environment.entries)
+        if (key != saqlumeRunBinVariable) key: value,
       'CLAUDE_SECURESTORAGE_CONFIG_DIR': storage,
     }),
     columns: columns,

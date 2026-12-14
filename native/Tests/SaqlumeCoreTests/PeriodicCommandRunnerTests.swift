@@ -27,12 +27,13 @@ final class PeriodicCommandRunnerTests: XCTestCase {
     }
 
     private func run(
-        _ command: String, id: String = "84-1", state: Data? = nil, timeout: TimeInterval = 10
+        _ command: String, id: String = "84-1", state: Data? = nil, folder: String? = nil,
+        timeout: TimeInterval = 10
     ) throws -> (PeriodicCommandStart, PeriodicCommandResult) {
         let done = expectation(description: "ended")
         let box = OSAllocatedUnfairLock<PeriodicCommandResult?>(initialState: nil)
         let start = try XCTUnwrap(runner.start(
-            PeriodicCommandOrder(project: project, number: 84, id: id, command: command, state: state)
+            PeriodicCommandOrder(project: project, number: 84, id: id, command: command, state: state, folder: folder)
         ) { result in
             box.withLock { $0 = result }
             done.fulfill()
@@ -51,6 +52,17 @@ final class PeriodicCommandRunnerTests: XCTestCase {
         let log = try String(contentsOfFile: start.log, encoding: .utf8)
         XCTAssertTrue(log.hasPrefix("first\n"))
         XCTAssertEqual(start.identity?.pid, start.pid)
+    }
+
+    /// A session's script (question 20 of task 84): `SAQLUME_PERIODIC_FOLDER`
+    /// names the task's folder, and the script's command runs `run.sh` there.
+    func testTheScriptsCommandRunsTheScriptInTheTasksFolder() throws {
+        let task = folder + "/project/.tracker/84-mail"
+        try FileManager.default.createDirectory(atPath: task, withIntermediateDirectories: true)
+        try "echo \"script in $SAQLUME_PERIODIC_FOLDER\"\n".write(
+            toFile: task + "/run.sh", atomically: false, encoding: .utf8)
+        let (_, result) = try run(PeriodicFormat.scriptCommand, folder: task)
+        XCTAssertEqual(result.report, "script in " + task)
     }
 
     func testRunsInTheProjectWithItsVariablesAndTheTerminalsPath() throws {

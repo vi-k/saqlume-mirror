@@ -1499,6 +1499,8 @@ final class TrackerTask {
     this.nearAccepts = const [],
     this.runs = const [],
     this.commandChanged = false,
+    this.script,
+    this.scriptPrint,
   });
 
   factory TrackerTask.fromJson(Map<String, Object?> json) {
@@ -1561,8 +1563,18 @@ final class TrackerTask {
           ?PeriodicRunLine.tryFromJson(line),
       ]),
       commandChanged: json['command_changed'] == true,
+      script: json['script'] as String?,
+      scriptPrint: json['script_print'] as String?,
     );
   }
+
+  /// A periodic task's script, `run.sh` in its folder, for the owner to read
+  /// before Allow (question 20 of task 84); none when it has none.
+  final String? script;
+
+  /// The print of [script] as the helper read it, which Allow sends back:
+  /// what the owner read is what is allowed.
+  final String? scriptPrint;
 
   /// A periodic task's runner and command are not those the owner saved:
   /// it runs no more until the owner allows them (task 84).
@@ -2544,15 +2556,23 @@ final class TrackerPeriodicSettings extends TrackerPeriodicChange {
   const TrackerPeriodicSettings({
     required super.number,
     required this.settings,
+    this.scriptPrint,
   });
 
   final PeriodicSettingsDraft settings;
+
+  /// The print of the task's script the owner read and allowed; none when
+  /// they read none, and the script then waits for their Allow.
+  final String? scriptPrint;
 
   @override
   String get action => 'settings';
 
   @override
-  Map<String, Object?> get fields => {'settings': settings.toJson()};
+  Map<String, Object?> get fields => {
+    'settings': settings.toJson(),
+    'script_print': ?scriptPrint,
+  };
 }
 
 /// The next run once at [next], for [reason], instead of the rule's.

@@ -305,9 +305,18 @@ extension LiveHelperDaemon {
             // A command edited past the window waits for the owner's Allow
             // (`command_changed`), as the snapshot's summary says it.
             if let periodic = view.item.periodic, periodic.runner != .agent, let desk = periodicDesk() {
-                let print = PeriodicSettings.print(runner: periodic.runner, command: periodic.command)
+                let script = PeriodicSettings.script(project: index.project, folder: view.item.folder)
+                let print = PeriodicSettings.print(runner: periodic.runner, command: periodic.command, script: script)
                 let matches = await desk.printMatches(project: index.project, number: number, print: print)
                 payload["command_changed"] = .bool(!matches)
+                // The task's script, for the owner to read before Allow
+                // (question 20 of task 84).
+                // Its print goes back with Allow: what the owner read is
+                // what is allowed (task 84, review round 1).
+                if let script {
+                    payload["script"] = .string(String(decoding: script, as: UTF8.self))
+                    payload["script_print"] = .string(PeriodicSettings.scriptPrint(script))
+                }
             }
             // Where each run's log is, for the tab to open it as a file;
             // none for a log gone.

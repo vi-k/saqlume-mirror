@@ -77,11 +77,11 @@ final class WindowPeriodicSessions implements PeriodicCalls {
 }
 
 /// The login a periodic run's Claude Code session in [folder] starts
-/// under: the one whose folder [typed] names, `~` for the home, as the
-/// owner keeps it, or that folder itself when the list has it not; with
-/// none typed, the one a new session there is offered first
-/// ([preselectedLogin]), else the shared one while it is shown, else the
-/// first shown.
+/// under: the shared one for [periodicSharedLogin]; the one whose folder
+/// [typed] names, `~` for the home, as the owner keeps it, or that folder
+/// itself when the list has it not; with none typed, the one a new session
+/// there is offered first ([preselectedLogin]), else the shared one while
+/// it is shown, else the first shown.
 LaunchLogin periodicLogin(
   LaunchMemory memory,
   String folder,
@@ -89,6 +89,7 @@ LaunchLogin periodicLogin(
   List<AgentSession> sessions, {
   required String home,
 }) {
+  if (typed?.trim() == periodicSharedLogin) return LaunchLogin.shared;
   if (typed != null && typed.trim().isNotEmpty) {
     var path = typed.trim();
     if (path == '~') {

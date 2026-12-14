@@ -11,6 +11,7 @@ import 'console_title.dart';
 import 'job_removal.dart';
 import 'launch_reader.dart';
 import 'pasted_paths.dart';
+import 'saqlume_run_bin.dart';
 import 'sent_prompts.dart';
 
 sealed class ConsoleState {
@@ -471,6 +472,9 @@ final class ConsoleSession extends ChangeNotifier {
         columns: terminal.viewWidth,
         rows: terminal.viewHeight,
         theme: theme,
+        // Asked at every launch: the helper lays it out as it starts, and
+        // that may come after the window.
+        runBin: saqlumeRunBin(_runtime.home),
       ),
       command: '$claude --bg',
       named: name,

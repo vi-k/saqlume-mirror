@@ -22,13 +22,14 @@ void main() {
   String lastLine(String text) =>
       text.split('\n').where((line) => line.trim().isNotEmpty).last;
 
-  Map<String, String> base() => shellEnvironment(
+  Map<String, String> base({String? runBin}) => shellEnvironment(
     home: '/Users/owner',
     user: 'owner',
     shell: '/bin/zsh',
     path: '/usr/bin:/bin',
     language: 'ru_RU.UTF-8',
     temporary: '/var/folders/xy/T/',
+    runBin: runBin,
   );
 
   test("the key is sixteen hex digits of the folder's FNV-1a", () {
@@ -106,7 +107,11 @@ void main() {
     expect(read('${fish.directory}/saqlume.fish'), contains('fish_preexec'));
   });
 
-  ConsoleSpawnFor spawnOf(ShellKind kind, {String shell = '/bin/zsh'}) {
+  ConsoleSpawnFor spawnOf(
+    ShellKind kind, {
+    String shell = '/bin/zsh',
+    String? runBin,
+  }) {
     final folder = Directory('${temporary.path}/project')
       ..createSync(recursive: true);
     final place = prepareShellPlace(
@@ -122,7 +127,7 @@ void main() {
         own: jobShellHistory(root, _job),
         token: _token,
         home: '/Users/owner',
-        base: base(),
+        base: base(runBin: runBin),
         columns: 100,
         rows: 20,
       ),
@@ -200,6 +205,27 @@ void main() {
     );
     expect(withAgent.keys, [..._nine, 'SSH_AUTH_SOCK']);
     expect(withAgent['SSH_AUTH_SOCK'], '/var/run/x/Listeners');
+  });
+
+  /// Decision of task 149, §3: a command typed in a terminal of the window
+  /// finds the helper's `saqlume-run` by the variable.
+  test("the helper's saqlume-run comes along when it is there", () {
+    final withRun = shellEnvironment(
+      home: '/Users/owner',
+      user: 'owner',
+      shell: '/bin/zsh',
+      path: '/usr/bin:/bin',
+      language: 'ru_RU.UTF-8',
+      temporary: '/var/folders/xy/T/',
+      runBin:
+          '/Users/owner/Library/Application Support/Saqlume/bin/saqlume-run',
+    );
+    expect(withRun.keys, [..._nine, 'SAQLUME_RUN_BIN']);
+    expect(
+      withRun['SAQLUME_RUN_BIN'],
+      '/Users/owner/Library/Application Support/Saqlume/bin/saqlume-run',
+    );
+    expect(base().containsKey('SAQLUME_RUN_BIN'), isFalse);
   });
 
   test("the shell's environment is the nine variables and its history's", () {
@@ -444,19 +470,22 @@ void main() {
         'printf "args=%s\\n" "\$*"\n'
         'printf "VISUAL=%s\\n" "\$VISUAL"\n'
         'printf "SAQLUME_VISUAL=%s\\n" "\${SAQLUME_VISUAL-unset}"\n'
-        'printf "SAQLUME_DRAFTS=%s\\n" "\$SAQLUME_DRAFTS"\n',
+        'printf "SAQLUME_DRAFTS=%s\\n" "\$SAQLUME_DRAFTS"\n'
+        'printf "SAQLUME_RUN_BIN=%s\\n" "\${SAQLUME_RUN_BIN-unset}"\n',
       );
       Process.runSync('/bin/chmod', ['+x', '$bin/codex']);
     });
 
-    /// `codex resume x` in [kind]'s shell, started as the bottom terminal
-    /// starts it, with [owner] for its home: what codex was given, by name.
-    Future<Map<String, String>> codexIn(
+    /// What [line] prints in [kind]'s shell, started as the bottom terminal
+    /// starts it, with [owner] for its home and [runBin] in its base.
+    Future<String> shellSays(
       ShellKind kind,
-      String shell, {
+      String shell,
+      String line, {
       String? visual,
+      String? runBin,
     }) async {
-      final (:place, :spawn) = spawnOf(kind, shell: shell);
+      final (:place, :spawn) = spawnOf(kind, shell: shell, runBin: runBin);
       final environment = {
         ...spawn.environment,
         'HOME': owner,
@@ -468,16 +497,16 @@ void main() {
       // `path_helper` puts the system's folders before it, and with them a
       // codex installed there.
       final arguments = switch (kind) {
-        ShellKind.zsh => ['-i', '-c', r'PATH=$FAKE:$PATH; codex resume x'],
+        ShellKind.zsh => ['-i', '-c', 'PATH=\$FAKE:\$PATH; $line'],
         ShellKind.bash => [
           ...spawn.arguments,
           '-c',
-          r'PATH=$FAKE:$PATH; codex resume x',
+          'PATH=\$FAKE:\$PATH; $line',
         ],
         ShellKind.fish => [
           ...spawn.arguments,
           '-c',
-          r'set PATH $FAKE $PATH; codex resume x',
+          'set PATH \$FAKE \$PATH; $line',
         ],
         ShellKind.other => throw ArgumentError(kind),
       };
@@ -488,8 +517,25 @@ void main() {
         includeParentEnvironment: false,
         workingDirectory: place.folder,
       );
+      return '${result.stdout}';
+    }
+
+    /// `codex resume x` in [kind]'s shell: what codex was given, by name.
+    Future<Map<String, String>> codexIn(
+      ShellKind kind,
+      String shell, {
+      String? visual,
+      String? runBin,
+    }) async {
+      final said = await shellSays(
+        kind,
+        shell,
+        'codex resume x',
+        visual: visual,
+        runBin: runBin,
+      );
       return {
-        for (final line in '${result.stdout}'.split('\n'))
+        for (final line in said.split('\n'))
           if (line.indexOf('=') case final at when at > 0)
             line.substring(0, at): line.substring(at + 1),
       };
@@ -520,6 +566,49 @@ void main() {
             File(codexEditorPath(root)).readAsStringSync(),
             codexEditorScript,
           );
+        },
+        skip: File(shell).existsSync() ? false : 'no $shell here',
+        tags: 'macos',
+      );
+    }
+
+    // The real one's path has a space in it.
+    const runBin = '/Users/owner/Library/Application Support/Saqlume/bin/run';
+
+    for (final (kind, shell) in [
+      (ShellKind.zsh, '/bin/zsh'),
+      (ShellKind.bash, '/bin/bash'),
+      (ShellKind.fish, '/opt/homebrew/bin/fish'),
+    ]) {
+      /// Decision of task 149, §3: the stubs take away their own variables
+      /// by name, and this one is not theirs.
+      test(
+        "${kind.name}: a command typed there finds the helper's saqlume-run",
+        () async {
+          final said = await shellSays(
+            kind,
+            shell,
+            'printenv SAQLUME_RUN_BIN',
+            runBin: runBin,
+          );
+
+          expect(said.trim(), runBin);
+        },
+        skip: File(shell).existsSync() ? false : 'no $shell here',
+        tags: 'macos',
+      );
+
+      /// Decision of task 149, р1.8: a codex started here may start codex's
+      /// shared server, and the server would hand the variable to every
+      /// thread, of the window or not.
+      test(
+        '${kind.name}: codex is started without the variable',
+        () async {
+          final given = await codexIn(kind, shell, runBin: runBin);
+
+          expect(given['args'], 'resume x');
+          expect(given['SAQLUME_DRAFTS'], jobShellHistory(root, own).directory);
+          expect(given['SAQLUME_RUN_BIN'], 'unset');
         },
         skip: File(shell).existsSync() ? false : 'no $shell here',
         tags: 'macos',

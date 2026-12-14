@@ -104,8 +104,14 @@ String periodicOutcomeWords(AppLocalizations words, PeriodicRunLine run) =>
     switch (run.outcome) {
       // `folder not trusted`: what to do about it (task 84).
       PeriodicOutcome.failed when run.why == 'folder not trusted' =>
-        words.trackerPeriodicNotTrusted,
+        run.report.isEmpty
+            ? words.trackerPeriodicNotTrusted
+            : '${run.report} · ${words.trackerPeriodicNotTrusted}',
+      // A session failing after its command found something keeps what
+      // the command found beside why (review round 3).
       PeriodicOutcome.failed => words.trackerPeriodicFailed(switch (run.why) {
+        final String why when run.report.isNotEmpty =>
+          '${run.report} (${periodicWhyWords(words, why)})',
         final String why => periodicWhyWords(words, why),
         null => run.report.isEmpty ? '?' : run.report,
       }),

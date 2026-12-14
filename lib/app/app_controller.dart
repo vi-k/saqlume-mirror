@@ -29,6 +29,7 @@ import '../core/model/host_series.dart';
 import '../core/model/incident.dart';
 import '../core/model/ios_facts.dart';
 import '../core/model/lid_display_state.dart';
+import '../core/model/load_desk.dart';
 import '../core/model/own_rules.dart';
 import '../core/model/pending_picker.dart';
 import '../core/model/release_status.dart';
@@ -3276,6 +3277,223 @@ final class AppController extends ChangeNotifier {
     _leasePressesAnswered.clear();
   }
 
+  // --- The load desk (task 151) ---------------------------------------------
+
+  /// The key the hold's press, and its refusal, go by; a stop's go by its
+  /// run's token.
+  static const loadHoldKey = loadDeskHoldKey;
+
+  /// How often the runs' time moves on screen with no new snapshot (R14).
+  static const loadDeskBeatPeriod = Duration(seconds: 30);
+
+  /// The hold the owner pressed, until the snapshot shows it, the answer says
+  /// it changed nothing, it was refused, or [leaseSnapshotLimit] passed since
+  /// the answer.
+  ({bool held, bool answered})? _loadHoldAsked;
+
+  /// The stops the owner pressed, by token. A soft one is taken off by the
+  /// snapshot that shows its run stopping or gone; a kill by its answer, the
+  /// snapshot having nothing to show of it.
+  final Map<String, ({bool kill, bool answered})> _loadStopsAsked = {};
+
+  /// What the last press of each key could not do: [loadHoldKey] or a run's
+  /// token. It stands until the owner takes it away or presses the same again
+  /// — not until its row goes, as a phone's does: «the run has already
+  /// ended» comes exactly when the row is gone.
+  final Map<String, String> _loadProblems = {};
+
+  /// The answered presses waiting for their snapshot, by key, each with the
+  /// way to stop its limit.
+  final Map<String, void Function()> _loadPressesAnswered = {};
+
+  var _loadDeskBeat = 0;
+  void Function()? _stopLoadDeskBeat;
+
+  /// The desk as the screen shows it: the snapshot's, with the owner's
+  /// presses laid over it — the hold he pressed, and the runs he stopped
+  /// shown stopping at once. Null when the helper keeps no desk.
+  LoadDesk? get loadDesk {
+    final desk = _snapshot?.loadDesk;
+    if (desk == null) return null;
+    final hold = _loadHoldAsked;
+    final shown = hold == null ? desk : desk.withHeld(hold.held);
+    return _loadStopsAsked.isEmpty
+        ? shown
+        : shown.stopping(_loadStopsAsked.keys.toSet());
+  }
+
+  /// Whether the press of [key] — [loadHoldKey] or a run's token — waits for
+  /// its answer: its button stands still until then.
+  bool loadPressUnderWay(String key) => key == loadHoldKey
+      ? _loadHoldAsked?.answered == false
+      : _loadStopsAsked[key]?.answered == false;
+
+  /// What the presses on the desk could not do, by key: see [_loadProblems].
+  Map<String, String> get loadDeskProblems => Map.unmodifiable(_loadProblems);
+
+  /// Moves every [loadDeskBeatPeriod] while runs hold or wait, so that the
+  /// block their time is drawn in is drawn again with no new snapshot.
+  int get loadDeskBeat => _loadDeskBeat;
+
+  void dismissLoadProblem(String key) {
+    if (_loadProblems.remove(key) != null) _notify();
+  }
+
+  /// Holds the queue, or lets it go: shown at once, then `set_load_hold`.
+  Future<void> setLoadHold(bool held) async {
+    _loadProblems.remove(loadHoldKey);
+    _loadPressesAnswered.remove(loadHoldKey)?.call();
+    final asked = (held: held, answered: false);
+    _loadHoldAsked = asked;
+    _notify();
+    final words = lookupAppLocalizations(resolvedLocale);
+    try {
+      final answer = await _client.request<Map<String, Object?>>(
+        type: 'set_load_hold',
+        payload: {'held': held},
+      );
+      if (answer['saved'] == false) {
+        _loadProblems[loadHoldKey] = held
+            ? words.failureLoadHoldNotSaved
+            : words.failureLoadReleaseNotSaved;
+      }
+      if (identical(_loadHoldAsked, asked)) {
+        // The desk was so already: no snapshot will bring a change, and the
+        // one that showed it may be in.
+        if (answer['changed'] == false || _snapshot?.loadDesk?.held == held) {
+          _loadHoldAsked = null;
+        } else {
+          _loadHoldAsked = (held: held, answered: true);
+          _waitForLoadSnapshot(loadHoldKey);
+        }
+      }
+    } catch (error) {
+      if (identical(_loadHoldAsked, asked)) _loadHoldAsked = null;
+      _loadProblems[loadHoldKey] = _describeLoad(error);
+    }
+    _notify();
+  }
+
+  /// Stops the run of [token]: shown stopping at once, then `stop_load_run`,
+  /// which a second time over sends KILL ([kill]).
+  Future<void> stopLoadRun(String token, {required bool kill}) async {
+    _loadProblems.remove(token);
+    _loadPressesAnswered.remove(token)?.call();
+    final asked = (kill: kill, answered: false);
+    _loadStopsAsked[token] = asked;
+    _notify();
+    try {
+      final answer = await _client.request<Map<String, Object?>>(
+        type: 'stop_load_run',
+        payload: {'token': token},
+      );
+      final holds = _holdsAPlace(token);
+      // Signals went to nobody while the run holds its place: its processes
+      // are out and its wrapper about to let the place go. Said only of a
+      // run that is still there; one gone has nothing to explain.
+      if (answer['signalled'] == 0 && holds) {
+        _loadProblems[token] = lookupAppLocalizations(resolvedLocale)
+            .failureLoadNothingSignalled;
+      }
+      if (identical(_loadStopsAsked[token], asked)) {
+        final shown = _snapshot?.loadDesk?.holders
+            .where((holder) => holder.token == token)
+            .firstOrNull;
+        if (kill || answer['kill'] == true || shown == null || shown.stopping) {
+          _loadStopsAsked.remove(token);
+        } else {
+          _loadStopsAsked[token] = (kill: kill, answered: true);
+          _waitForLoadSnapshot(token);
+        }
+      }
+    } catch (error) {
+      if (identical(_loadStopsAsked[token], asked)) {
+        _loadStopsAsked.remove(token);
+      }
+      _loadProblems[token] = _describeLoad(error);
+    }
+    _notify();
+  }
+
+  bool _holdsAPlace(String token) =>
+      _snapshot?.loadDesk?.holders.any((holder) => holder.token == token) ??
+      false;
+
+  /// An answered press waits [leaseSnapshotLimit] for the snapshot that
+  /// shows it, as a lease's does: a helper gone between the answer and the
+  /// publishing must not leave the mark standing for good.
+  void _waitForLoadSnapshot(String key) {
+    _loadPressesAnswered.remove(key)?.call();
+    _loadPressesAnswered[key] = _ticker(
+      leaseSnapshotLimit,
+      () => _endLoadWait(key),
+    );
+  }
+
+  void _endLoadWait(String key) {
+    _loadPressesAnswered.remove(key)?.call();
+    if (key == loadHoldKey) {
+      if (_loadHoldAsked?.answered ?? false) _loadHoldAsked = null;
+    } else if (_loadStopsAsked[key]?.answered ?? false) {
+      _loadStopsAsked.remove(key);
+    }
+    _notify();
+  }
+
+  /// Takes off the marks [desk] shows, or that cannot be shown any more, and
+  /// keeps the beat while runs hold or wait.
+  void _acceptLoadDesk(LoadDesk? desk) {
+    if (_loadHoldAsked case (:final held, answered: _)
+        when desk == null || desk.held == held) {
+      _loadHoldAsked = null;
+      _loadPressesAnswered.remove(loadHoldKey)?.call();
+    }
+    _loadStopsAsked.removeWhere((token, asked) {
+      final holder = desk?.holders
+          .where((holder) => holder.token == token)
+          .firstOrNull;
+      final done = holder == null || (!asked.kill && holder.stopping);
+      if (done) _loadPressesAnswered.remove(token)?.call();
+      return done;
+    });
+    final moving =
+        desk != null && (desk.holders.isNotEmpty || desk.waiting.isNotEmpty);
+    if (moving && _stopLoadDeskBeat == null) {
+      _stopLoadDeskBeat = _ticker(loadDeskBeatPeriod, () {
+        _loadDeskBeat += 1;
+        _notify();
+      });
+    } else if (!moving) {
+      _stopLoadDeskBeat?.call();
+      _stopLoadDeskBeat = null;
+    }
+  }
+
+  void _endLoadWaits() {
+    for (final stop in _loadPressesAnswered.values) {
+      stop();
+    }
+    _loadPressesAnswered.clear();
+    _stopLoadDeskBeat?.call();
+    _stopLoadDeskBeat = null;
+  }
+
+  /// The desk's refusals in the owner's words; the rest as [_describe] says
+  /// them.
+  String _describeLoad(Object error) {
+    final words = lookupAppLocalizations(resolvedLocale);
+    return switch (error) {
+      HelperProtocolException(:final code) => switch (code) {
+        'owner_only' => words.failureLoadOwnerOnly,
+        // The helper is up and its desk is not, yet.
+        'runtime_stage_unavailable' => words.failureRuntimeUnavailable,
+        'unknown_load_run' => words.failureLoadRunEnded,
+        _ => _describe(error),
+      },
+      _ => _describe(error),
+    };
+  }
+
   /// Brings the window of the emulator running [avd] forward, or starts it
   /// when none runs — the press on an emulator's card, by the owner's word of
   /// 2026-11-05: «нужна кнопка, чтобы показать окно эмулятора». See
@@ -4090,6 +4308,7 @@ final class AppController extends ChangeNotifier {
     _stopCountingSilence = null;
     _endLeaseWaits();
     _endEmulatorWaits();
+    _endLoadWaits();
     _fallback?.removeListener(_notify);
     _fallback?.dispose();
     final cancellations = [
@@ -4282,6 +4501,7 @@ final class AppController extends ChangeNotifier {
     // the lease on those rows is drawn as it now stands, so their presses
     // stand again.
     if (_leasePressesAnswered.isNotEmpty) _endLeaseWaits();
+    _acceptLoadDesk(snapshot.loadDesk);
     _heardFromHelper(snapshot);
     if (_sectionsAsked.isNotEmpty) {
       // Answered: the helper says the same, or has written it and says what

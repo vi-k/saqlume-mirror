@@ -3809,7 +3809,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       look: look,
       commandChanged: task.commandChanged,
       onSettings: changes ? () => unawaited(_periodicSettings(task)) : null,
-      onNextOnce: open ? () => unawaited(_periodicNext(task)) : null,
+      // A run going on sets the next run as it ends.
+      onNextOnce: idle ? () => unawaited(_periodicNext(task)) : null,
       onRunNow: idle && !task.commandChanged
           ? () => unawaited(_runPeriodicNow(number))
           : null,
@@ -3822,22 +3823,54 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   status == PeriodicStatus.stopped)
           ? () => unawaited(_change(TrackerPeriodicResume(number: number)))
           : null,
-      onAllow: changes
-          ? () => unawaited(
-              _change(
-                TrackerPeriodicSettings(
-                  number: number,
-                  settings: PeriodicSettingsDraft.of(periodic),
-                ),
-              ),
-            )
-          : null,
+      onAllow: changes ? () => unawaited(_allowPeriodic(task, periodic)) : null,
       onClose: changes
           ? (closed) => unawaited(
               _change(TrackerPeriodicClose(number: number, status: closed)),
             )
           : null,
     );
+  }
+
+  /// Allow of periodic task [task]: its settings saved as they are, after
+  /// the owner read its script when it has one.
+  Future<void> _allowPeriodic(
+    TrackerTask task,
+    TrackerPeriodic periodic,
+  ) async {
+    final settings = PeriodicSettingsDraft.of(periodic);
+    final allowing = await _allowScript(task, settings);
+    if (allowing == null || !mounted) return;
+    await _change(
+      TrackerPeriodicSettings(
+        number: task.item.number,
+        settings: settings,
+        scriptPrint: allowing.print,
+      ),
+    );
+  }
+
+  /// The script of periodic task [task] the owner allows with [settings]:
+  /// its print, after they read it when it waits for their Allow; one
+  /// already allowed goes as it is. Null print: there is none to allow,
+  /// or a runner that runs none. Null: they cancelled.
+  Future<({String? print})?> _allowScript(
+    TrackerTask task,
+    PeriodicSettingsDraft settings,
+  ) async {
+    final script = task.script;
+    if (script == null || settings.runner == PeriodicRunner.agent) {
+      return (print: null);
+    }
+    // The helper says whether the script as the tab read it is allowed:
+    // the owner read it then, and its print goes back as it was.
+    if (!task.commandChanged) return (print: task.scriptPrint);
+    final allowed = await trackerAskAllowScript(
+      context,
+      command: settings.command ?? '',
+      script: script,
+    );
+    return allowed ? (print: task.scriptPrint) : null;
   }
 
   /// The runs of a periodic task over its feed ([TrackerPeriodicRuns]), on
@@ -3859,6 +3892,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       child: TrackerPeriodicRuns(
         runs: task.runs,
         count: periodic.runs,
+        going:
+            periodic.phase != null && periodic.phase != PeriodicPhase.waiting,
         style: trackerPlateType(theme, 12).copyWith(color: look.loud),
         quiet: look.quiet,
         onOpenLog: widget.onOpenFile,
@@ -3884,8 +3919,16 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       choices: widget.book.periodicChoices(widget.project),
     );
     if (settings == null || !mounted) return;
+    // Settings that keep a script waiting for Allow show it first: a save
+    // allows only the script the owner read.
+    final allowing = await _allowScript(task, settings);
+    if (!mounted) return;
     await _change(
-      TrackerPeriodicSettings(number: task.item.number, settings: settings),
+      TrackerPeriodicSettings(
+        number: task.item.number,
+        settings: settings,
+        scriptPrint: allowing?.print,
+      ),
     );
   }
 

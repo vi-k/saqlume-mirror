@@ -96,6 +96,12 @@ enum HookSanitizer {
             in: object,
             maximumByteCount: event == "StopFailure" ? maximumFailureByteCount : nil
         )
+        // Who began a compaction, from its own two events alone.
+        let compaction = try projectedEnum(
+            "trigger",
+            in: object,
+            allowedValues: compactionEvents.contains(event) ? compactionTriggers : nil
+        )
         let timestamp = try parsedTimestamp(in: object) ?? receivedAt
         let basename = try cwdBasename(cwd)
         let prompt: String? = switch (vendor, event) {
@@ -149,9 +155,17 @@ enum HookSanitizer {
             failure: failure,
             failureText: failureText,
             askedTool: asked?.tool,
-            askedWhat: asked?.what
+            askedWhat: asked?.what,
+            compaction: compaction
         )
     }
+
+    /// The events that say a compaction and who began it.
+    static let compactionEvents: Set<String> = ["PreCompact", "PostCompact"]
+
+    /// Who may begin a compaction, as claude and codex spell it
+    /// (`HookEvent.compaction`).
+    static let compactionTriggers: Set<String> = ["manual", "auto"]
 
     /// The longest kind of an API error taken: Claude Code's are a word or
     /// three.

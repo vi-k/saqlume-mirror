@@ -144,6 +144,7 @@ AgentSign? blockSign(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.trackerDeferred => AgentSign.pauseRing,
   CompactBlockKind.trackerArchive => AgentSign.tickRing,
   CompactBlockKind.mainFiles => AgentSign.folder,
+  CompactBlockKind.loadDesk => AgentSign.weight,
   _ => null,
 };
 
@@ -230,7 +231,12 @@ enum CompactBlockKind {
 
   /// The closed tasks of the console's project, archived or not yet, under
   /// the Deferred in the To Do tab (task 125).
-  trackerArchive();
+  trackerArchive(),
+
+  /// The heavy runs the helper's load desk hands places to, under the
+  /// devices in Health (task 151): who holds a place, who waits, the hold
+  /// and the stop. No page in the big window.
+  loadDesk();
 
   const CompactBlockKind([this.section]);
   final DashboardSection? section;
@@ -267,6 +273,7 @@ enum CompactBlockKind {
     CompactBlockKind.trackerDeferred => words.trackerShelfBlock('deferred'),
     CompactBlockKind.trackerArchive => words.trackerShelfBlock('archive'),
     CompactBlockKind.mainFiles => words.blockMainFiles,
+    CompactBlockKind.loadDesk => words.blockLoadDesk,
     _ => words.compactChartsRow(chartRowNumber!),
   };
 }

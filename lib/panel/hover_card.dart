@@ -15,12 +15,14 @@ import '../core/model/device_lease.dart';
 import '../core/model/hook_state.dart';
 import '../core/model/incident.dart';
 import '../core/model/ios_facts.dart';
+import '../core/model/load_desk.dart';
 import '../core/model/snapshot.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import 'blocks/agent_marks.dart';
 import 'blocks/agents_block.dart';
+import 'blocks/load_desk_block.dart' show loadShareMemory;
 import 'blocks/session_sections.dart' show sessionNameColour;
 import 'blocks/vendor_mark.dart';
 import 'compact_block.dart';
@@ -2686,6 +2688,138 @@ final class _SaidFrame extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Everything the runs block knows of one of its rows (task 151): a holder's
+/// label and whole command, whose it is, where and how long, the share of
+/// the machine its place gives; a waiter's place in the queue; what a place
+/// outside the queue is. The stop stands along the card's edge, handed by
+/// the block ([RowCardActions]).
+class LoadRunHoverCard extends StatelessWidget {
+  const LoadRunHoverCard({
+    super.key,
+    required this.row,
+    required this.alive,
+    required this.places,
+    this.share,
+    this.waitsForHold = false,
+    this.who,
+    this.session,
+    this.link,
+    this.home = '',
+    required this.now,
+  });
+
+  final LoadDeskRow row;
+
+  /// Whether the desk still has the row: a card stays on a row gone under it.
+  final bool alive;
+  final int places;
+  final LoadShare? share;
+
+  /// Whether a waiter waits for the owner's hold while a place is free.
+  final bool waitsForHold;
+
+  /// The session's name as the window calls it.
+  final String? who;
+
+  /// The session's row id, when the panel has its row: the name is a link.
+  final String? session;
+  final SessionRowLink? link;
+  final String home;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final plain = theme.textTheme.bodySmall;
+    final quiet = plain?.copyWith(color: cardQuietColour(theme));
+    const gap = SizedBox(height: 6);
+    Widget line(String says, {TextStyle? style}) =>
+        Text(says, style: style ?? plain);
+    return HoverCardSurface(
+      children: switch (row) {
+        final LoadRun run => [
+          Text(run.label, style: theme.textTheme.titleSmall),
+          Text(run.command.join(' '), style: cardPathStyle(theme)),
+          gap,
+          Text.rich(
+            sentenceAround(
+              words.loadCardSession,
+              who ?? words.loadRunUnknownSession,
+              valueSpan: who == null
+                  ? null
+                  : sessionNameSpan(
+                      context,
+                      name: who!,
+                      id: session,
+                      link: link,
+                      style: plain,
+                      key: 'load-session',
+                    ),
+            ),
+            style: plain,
+          ),
+          line(formatHomePath(run.cwd, home: home), style: quiet),
+          gap,
+          ...switch (run) {
+            LoadHolder(:final place, :final heldSince, :final stopping) => [
+              line(
+                heldSince == null
+                    ? words.loadCardTaking(place, places)
+                    : words.loadCardRunning(
+                        place,
+                        places,
+                        formatDuration(words, now.difference(heldSince)),
+                        formatClockTime(words, heldSince),
+                      ),
+              ),
+              if (!alive)
+                line(words.loadRunEnded, style: quiet)
+              else if (stopping)
+                line(
+                  words.loadCardStopping,
+                  style: plain?.copyWith(color: theme.colorScheme.error),
+                ),
+              if (share case final share?) ...[
+                gap,
+                line(
+                  words.loadCardShare(
+                    share.cpus,
+                    loadShareMemory(words, share),
+                  ),
+                ),
+                line(words.loadCardShareNote, style: quiet),
+              ],
+            ],
+            LoadWaiter(:final position, :final since) => [
+              line(
+                words.loadCardQueued(
+                  position,
+                  formatDuration(words, now.difference(since)),
+                  formatClockTime(words, since),
+                ),
+              ),
+              if (!alive)
+                line(words.loadRunLeft, style: quiet)
+              else if (waitsForHold)
+                line(words.loadRunWaitsForHold),
+            ],
+          },
+        ],
+        LoadTakenPlace(:final place, :final label) => [
+          Text(
+            label ?? words.loadOutsideUnlabelled,
+            style: theme.textTheme.titleSmall,
+          ),
+          gap,
+          line(words.loadCardOutside(place)),
+          line(words.loadCardOutsideNote, style: quiet),
+        ],
+      },
     );
   }
 }

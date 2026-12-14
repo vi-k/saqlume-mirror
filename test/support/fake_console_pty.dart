@@ -9,6 +9,7 @@ import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/console_session.dart';
 import 'package:saqlume/console/job_removal.dart';
 import 'package:saqlume/console/project_history.dart';
+import 'package:saqlume/console/saqlume_run_bin.dart';
 import 'package:saqlume/console/sent_prompts.dart';
 import 'package:saqlume/console/shell_place.dart';
 
@@ -273,13 +274,14 @@ final class FakeConsoleWorld {
       shell: shell,
       root: shellRoot,
       history: HistoryBook(root: shellRoot),
-      environment: shellEnvironment(
+      environment: () => shellEnvironment(
         home: '/Users/owner',
         user: 'owner',
         shell: '/bin/zsh',
         path: '/usr/bin:/bin',
         language: 'en_US.UTF-8',
         temporary: '/var/folders/xy/T/',
+        runBin: saqlumeRunBin(home),
       ),
       children: (pid) async {
         askedChildren.add(pid);

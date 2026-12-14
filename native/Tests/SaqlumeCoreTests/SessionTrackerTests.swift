@@ -144,6 +144,77 @@ final class SessionTrackerTests: XCTestCase {
         XCTAssertEqual(done.waitingSince, base.addingTimeInterval(141))
     }
 
+    /// The owner's `/compact` is said apart from the rest of work: the
+    /// window holds a prompt of the Conversation until it ends, and sends
+    /// again one the agent dropped meanwhile (the owner's task 318). The
+    /// compaction Claude Code prepares in the background after an answer
+    /// (`PreCompact(auto)` with no pair) shuts no input, and is not said.
+    func testTheOwnersCompactionIsSaidFromItsStartToItsEnd() throws {
+        let tracker = makeTracker()
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        func tick(_ second: TimeInterval, _ name: String? = nil, _ compaction: String? = nil) throws
+            -> TrackedAgentSession {
+            let now = base.addingTimeInterval(second)
+            return try XCTUnwrap(tracker.reconcile(
+                processes: [agentSnapshot()],
+                events: name.map {
+                    [HookEvent(vendor: .codex, event: $0, sessionID: "s", cwdBasename: "project",
+                               timestamp: now, compaction: compaction)]
+                } ?? [],
+                now: now
+            ).sessions.first)
+        }
+        _ = try tick(0, "UserPromptSubmit")
+        let prepared = try tick(10, "PreCompact", "auto")
+        XCTAssertNil(prepared.compactingSince, "the agent's own, in the background")
+        _ = try tick(11, "Stop")
+        XCTAssertNil(try tick(30).compactingSince)
+        XCTAssertNil(try tick(30).lastCompaction)
+
+        let compacting = try tick(34, "PreCompact", "manual")
+        XCTAssertEqual(compacting.compactingSince, base.addingTimeInterval(34))
+        XCTAssertEqual(try tick(40, "SessionStart").compactingSince, base.addingTimeInterval(34),
+                       "Claude Code starts the session again inside it")
+        XCTAssertEqual(try tick(60).compactingSince, base.addingTimeInterval(34))
+
+        let done = try tick(61, "PostCompact", "manual")
+        XCTAssertNil(done.compactingSince)
+        XCTAssertEqual(done.lastCompaction,
+                       CompactionSpan(startedAt: base.addingTimeInterval(34), endedAt: base.addingTimeInterval(61)))
+        XCTAssertEqual(try tick(100, "UserPromptSubmit").lastCompaction?.endedAt, base.addingTimeInterval(61),
+                       "the last one stays said")
+    }
+
+    /// A compaction whose `PostCompact` never comes — cut short, failed —
+    /// ends with the next word of the turn's end or the owner's, and the
+    /// word of its start lasts no longer than any word of the hooks: the
+    /// window does not hold a prompt for ever (task 318, requirement 6).
+    func testTheOwnersCompactionWithNoEndEndsWithTheNextWordOrItsFreshness() throws {
+        let tracker = makeTracker()
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        func tick(_ second: TimeInterval, _ name: String? = nil, _ compaction: String? = nil) throws
+            -> TrackedAgentSession {
+            let now = base.addingTimeInterval(second)
+            return try XCTUnwrap(tracker.reconcile(
+                processes: [agentSnapshot()],
+                events: name.map {
+                    [HookEvent(vendor: .codex, event: $0, sessionID: "s", cwdBasename: "project",
+                               timestamp: now, compaction: compaction)]
+                } ?? [],
+                now: now
+            ).sessions.first)
+        }
+        _ = try tick(0, "PreCompact", "manual")
+        let interrupted = try tick(5, "Interrupt")
+        XCTAssertNil(interrupted.compactingSince)
+        XCTAssertEqual(interrupted.lastCompaction,
+                       CompactionSpan(startedAt: base, endedAt: base.addingTimeInterval(5)))
+
+        _ = try tick(100, "PreCompact", "manual")
+        XCTAssertEqual(try tick(300).compactingSince, base.addingTimeInterval(100))
+        XCTAssertNil(try tick(100 + 601).compactingSince, "no longer than the hooks' word")
+    }
+
     /// Codex also compacts on its own inside a turn, and then the pair is two
     /// words in the middle of work: the turn goes on after it, and a row that
     /// read `PostCompact` as the end of anything would call the owner over an

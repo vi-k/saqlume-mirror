@@ -44,6 +44,7 @@ void main() {
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
+        'loadDesk',
       ]);
       expect(ids(arrangedChartRows(rows)), [
         'charts1',
@@ -85,6 +86,7 @@ void main() {
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
+        'loadDesk',
       ]);
       expect(arrangedRows(rows), rows);
     },

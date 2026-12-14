@@ -1,0 +1,382 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/core/ipc/helper_client.dart';
+
+import '../support/fake_helper.dart';
+import '../support/snapshot_fixtures.dart';
+
+/// The beats the controller asked for, in a case's hand: by period, so the
+/// five seconds an answered press waits for its snapshot and the half minute
+/// the runs' time moves by can be told apart.
+final class _HandBeats {
+  final List<({Duration period, void Function() tick})> _live = [];
+
+  void Function() call(Duration period, void Function() tick) {
+    final beat = (period: period, tick: tick);
+    _live.add(beat);
+    return () => _live.remove(beat);
+  }
+
+  int live(Duration period) =>
+      _live.where((beat) => beat.period == period).length;
+
+  void fire(Duration period) {
+    for (final beat in [..._live]) {
+      if (beat.period == period) beat.tick();
+    }
+  }
+}
+
+const _limit = AppController.leaseSnapshotLimit;
+const _halfMinute = AppController.loadDeskBeatPeriod;
+
+/// The owner's presses on the load desk (task 151, R10–R13): the window
+/// shows what it expects at once, the helper's answer and snapshot confirm it
+/// or take it back, and a refusal is said where he pressed.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late FakeHelper helper;
+  late _HandBeats beats;
+
+  setUp(() {
+    helper = FakeHelper();
+    beats = _HandBeats();
+  });
+
+  Map<String, Object?> holder({
+    String token = 't1',
+    int place = 1,
+    bool stopping = false,
+  }) => {
+    'token': token,
+    'place': place,
+    'cwd': '/Users/me/development/my/saqlume',
+    'label': 'check.sh',
+    'command': ['scripts/check.sh'],
+    'since': '2026-08-20T00:00:00Z',
+    'held_since': '2026-08-20T00:01:00Z',
+    'stopping': stopping,
+  };
+
+  Map<String, Object?> desk({
+    bool held = false,
+    List<Map<String, Object?>> holders = const [],
+    List<Map<String, Object?>> waiting = const [],
+  }) => {
+    'held': held,
+    'places': 2,
+    'share': {'cpus': 7, 'memory_mb': 16384},
+    'files': true,
+    'holders': holders,
+    'waiting': waiting,
+    'outside': <Object?>[],
+  };
+
+  Future<AppController> connected(
+    Map<String, Object?>? shown, {
+    bool disposedByTheCase = false,
+  }) async {
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => DateTime.parse(fixedCapturedAt),
+      ticker: beats.call,
+    );
+    if (!disposedByTheCase) addTearDown(controller.dispose);
+    await controller.start();
+    await pumpEventQueue();
+    helper.publish(snapshotJson(loadDesk: shown));
+    await pumpEventQueue();
+    return controller;
+  }
+
+  Future<void> show(Map<String, Object?>? shown) async {
+    helper.publish(snapshotJson(loadDesk: shown));
+    await pumpEventQueue();
+  }
+
+  group('holding the queue', () {
+    test('is shown at once, and the snapshot confirms it', () async {
+      helper
+        ..reply('set_load_hold', {'held': true, 'changed': true, 'saved': true})
+        ..hold('set_load_hold');
+      final controller = await connected(desk());
+
+      final pressed = controller.setLoadHold(true);
+      expect(controller.loadDesk!.held, isTrue);
+      expect(controller.loadPressUnderWay('hold'), isTrue);
+      expect(helper.requests.last.type, 'set_load_hold');
+      expect(helper.requests.last.payload, {'held': true});
+
+      helper.letGo('set_load_hold');
+      await pressed;
+      expect(controller.loadPressUnderWay('hold'), isFalse);
+      // Answered, and the snapshot not in yet: still held on screen.
+      expect(controller.loadDesk!.held, isTrue);
+      expect(beats.live(_limit), 1);
+
+      await show(desk(held: true));
+      expect(controller.loadDesk!.held, isTrue);
+      expect(beats.live(_limit), 0);
+      // The snapshot speaks for itself now.
+      await show(desk());
+      expect(controller.loadDesk!.held, isFalse);
+      expect(controller.loadDeskProblems, isEmpty);
+    });
+
+    test('a refusal takes the mark back at once and says so', () async {
+      helper.refuse(
+        'set_load_hold',
+        code: 'owner_only',
+        message: 'only the owner',
+      );
+      final controller = await connected(desk());
+
+      await controller.setLoadHold(true);
+      expect(controller.loadDesk!.held, isFalse);
+      expect(controller.loadPressUnderWay('hold'), isFalse);
+      expect(controller.loadDeskProblems, {
+        'hold':
+            'Only saqlume\'s window may change the queue, and the helper did '
+            'not recognise this one',
+      });
+
+      // The next press takes the sentence away.
+      helper.stopRefusing('set_load_hold');
+      helper.reply('set_load_hold', {
+        'held': true,
+        'changed': true,
+        'saved': true,
+      });
+      await controller.setLoadHold(true);
+      expect(controller.loadDeskProblems, isEmpty);
+    });
+
+    test('a hold not written down is said under the heading', () async {
+      helper.reply('set_load_hold', {
+        'held': true,
+        'changed': true,
+        'saved': false,
+      });
+      final controller = await connected(desk());
+
+      await controller.setLoadHold(true);
+      expect(controller.loadDesk!.held, isTrue);
+      expect(controller.loadDeskProblems['hold'], startsWith('Held, but not'));
+      controller.dismissLoadProblem('hold');
+      expect(controller.loadDeskProblems, isEmpty);
+    });
+
+    test('letting go not written down says so too', () async {
+      helper.reply('set_load_hold', {
+        'held': false,
+        'changed': true,
+        'saved': false,
+      });
+      final controller = await connected(desk(held: true));
+
+      await controller.setLoadHold(false);
+      expect(controller.loadDesk!.held, isFalse);
+      expect(
+        controller.loadDeskProblems['hold'],
+        startsWith('Let go, but not'),
+      );
+    });
+
+    test('a hold that changed nothing is taken off by the answer', () async {
+      // The desk was held already, by a press of an older snapshot: no
+      // snapshot will bring a change.
+      helper.reply('set_load_hold', {
+        'held': true,
+        'changed': false,
+        'saved': true,
+      });
+      final controller = await connected(desk());
+
+      await controller.setLoadHold(true);
+      expect(beats.live(_limit), 0);
+      expect(controller.loadDesk!.held, isFalse);
+    });
+
+    test('letting go is shown at once and taken back by a refusal', () async {
+      helper
+        ..refuse(
+          'set_load_hold',
+          code: 'runtime_stage_unavailable',
+          message: 'no desk',
+        )
+        ..hold('set_load_hold');
+      final controller = await connected(desk(held: true));
+
+      final pressed = controller.setLoadHold(false);
+      expect(controller.loadDesk!.held, isFalse);
+      helper.letGo('set_load_hold');
+      await pressed;
+      expect(controller.loadDesk!.held, isTrue);
+      expect(controller.loadDeskProblems.keys, ['hold']);
+    });
+
+    test('an answer whose snapshot never comes lets the mark go in five '
+        'seconds', () async {
+      helper.reply('set_load_hold', {
+        'held': true,
+        'changed': true,
+        'saved': true,
+      });
+      final controller = await connected(desk());
+
+      await controller.setLoadHold(true);
+      expect(controller.loadDesk!.held, isTrue);
+      beats.fire(_limit);
+      expect(controller.loadDesk!.held, isFalse);
+      expect(beats.live(_limit), 0);
+    });
+  });
+
+  group('stopping a run', () {
+    test('is stopping at once, and the snapshot confirms it', () async {
+      helper
+        ..reply('stop_load_run', {'kill': false, 'told': true, 'signalled': 3})
+        ..hold('stop_load_run');
+      final controller = await connected(desk(holders: [holder()]));
+
+      final pressed = controller.stopLoadRun('t1', kill: false);
+      expect(controller.loadDesk!.holders.single.stopping, isTrue);
+      expect(controller.loadPressUnderWay('t1'), isTrue);
+      expect(helper.requests.last.payload, {'token': 't1'});
+
+      helper.letGo('stop_load_run');
+      await pressed;
+      expect(controller.loadPressUnderWay('t1'), isFalse);
+      expect(controller.loadDesk!.holders.single.stopping, isTrue);
+
+      await show(desk(holders: [holder(stopping: true)]));
+      expect(beats.live(_limit), 0);
+      expect(controller.loadDeskProblems, isEmpty);
+    });
+
+    test('a kill is taken off by its answer', () async {
+      helper
+        ..reply('stop_load_run', {'kill': true, 'told': true, 'signalled': 2})
+        ..hold('stop_load_run');
+      final controller = await connected(
+        desk(holders: [holder(stopping: true)]),
+      );
+
+      final pressed = controller.stopLoadRun('t1', kill: true);
+      expect(controller.loadPressUnderWay('t1'), isTrue);
+      helper.letGo('stop_load_run');
+      await pressed;
+      expect(controller.loadPressUnderWay('t1'), isFalse);
+      expect(beats.live(_limit), 0);
+    });
+
+    test('a run that ended meanwhile is said, and the sentence outlives its '
+        'row', () async {
+      helper.refuse(
+        'stop_load_run',
+        code: 'unknown_load_run',
+        message: 'no run',
+      );
+      final controller = await connected(desk(holders: [holder()]));
+
+      await controller.stopLoadRun('t1', kill: false);
+      expect(controller.loadDesk!.holders.single.stopping, isFalse);
+      expect(controller.loadDeskProblems, {'t1': 'The run has already ended'});
+
+      await show(desk());
+      expect(controller.loadDeskProblems, {'t1': 'The run has already ended'});
+      controller.dismissLoadProblem('t1');
+      expect(controller.loadDeskProblems, isEmpty);
+    });
+
+    test('nothing signalled while the run holds its place is said', () async {
+      helper.reply('stop_load_run', {
+        'kill': false,
+        'told': true,
+        'signalled': 0,
+      });
+      final controller = await connected(desk(holders: [holder()]));
+
+      await controller.stopLoadRun('t1', kill: false);
+      expect(
+        controller.loadDeskProblems['t1'],
+        startsWith('No process to signal'),
+      );
+    });
+
+    test('nothing signalled for a run gone already is not', () async {
+      helper
+        ..reply('stop_load_run', {'kill': false, 'told': true, 'signalled': 0})
+        ..hold('stop_load_run');
+      final controller = await connected(desk(holders: [holder()]));
+
+      final pressed = controller.stopLoadRun('t1', kill: false);
+      await show(desk());
+      helper.letGo('stop_load_run');
+      await pressed;
+      expect(controller.loadDeskProblems, isEmpty);
+      expect(beats.live(_limit), 0);
+    });
+
+    test('an answer whose snapshot never comes lets the mark go in five '
+        'seconds', () async {
+      helper.reply('stop_load_run', {
+        'kill': false,
+        'told': true,
+        'signalled': 1,
+      });
+      final controller = await connected(desk(holders: [holder()]));
+
+      await controller.stopLoadRun('t1', kill: false);
+      expect(controller.loadDesk!.holders.single.stopping, isTrue);
+      beats.fire(_limit);
+      expect(controller.loadDesk!.holders.single.stopping, isFalse);
+    });
+  });
+
+  group('the beat', () {
+    test('moves while runs hold or wait, with no snapshot', () async {
+      final controller = await connected(desk(holders: [holder()]));
+      expect(beats.live(_halfMinute), 1);
+      final before = controller.loadDeskBeat;
+      var told = 0;
+      controller.addListener(() => told++);
+
+      beats.fire(_halfMinute);
+      expect(controller.loadDeskBeat, before + 1);
+      expect(told, 1);
+
+      // Nobody holds or waits: no time to move.
+      await show(desk());
+      expect(beats.live(_halfMinute), 0);
+      await show(null);
+      expect(beats.live(_halfMinute), 0);
+    });
+
+    test('starts with the first run and stops with the window', () async {
+      final controller = await connected(desk(), disposedByTheCase: true);
+      expect(beats.live(_halfMinute), 0);
+      await show(
+        desk(
+          waiting: [
+            {
+              'token': 'w1',
+              'position': 1,
+              'cwd': '/tmp',
+              'label': 'tlc',
+              'command': ['tlc'],
+              'since': '2026-08-20T00:00:00Z',
+            },
+          ],
+        ),
+      );
+      expect(beats.live(_halfMinute), 1);
+      controller.dispose();
+      expect(beats.live(_halfMinute), 0);
+    });
+  });
+}

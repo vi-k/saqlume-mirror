@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A periodic task's settings, as the owner sets them in the window (task
@@ -48,11 +49,40 @@ struct PeriodicSettings: Equatable, Sendable {
         return nil
     }
 
-    /// The print of what a run executes: the runner and the command.
-    var print: String { PeriodicSettings.print(runner: runner, command: command) }
+    /// The print of what a run executes: the runner, the command and the
+    /// text of the task's script, `run.sh` in its folder, when it has one: a
+    /// script changed past the window is a command changed (task 84, the
+    /// owner's answer to question 20).
+    static func print(runner: PeriodicRunner, command: String?, script: Data?) -> String {
+        print(runner: runner, command: command, scriptPrint: script.map(scriptPrint))
+    }
 
-    static func print(runner: PeriodicRunner, command: String?) -> String {
-        runner.rawValue + "\n" + (command ?? "")
+    /// The print as [print]'s with the script's own print [scriptPrint]
+    /// (`scriptPrint(_:)`), as the window sends the one it showed.
+    static func print(runner: PeriodicRunner, command: String?, scriptPrint: String?) -> String {
+        runner.rawValue + "\n" + (command ?? "") + (scriptPrint.map { "\nscript " + $0 } ?? "")
+    }
+
+    /// The print of the text of a script: its SHA-256, in hex.
+    static func scriptPrint(_ script: Data) -> String {
+        SHA256.hash(data: script).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The script of the task in [folder] of [project], nil when it has none.
+    static func script(project: String, folder: String) -> Data? {
+        FileManager.default.contents(
+            atPath: project + "/" + TrackerScan.folderName + "/" + folder + "/" + PeriodicFormat.scriptFile)
+    }
+
+    /// What is wrong with [script] a session gives with these settings, nil
+    /// when nothing is.
+    func scriptRefusal(_ script: String) -> String? {
+        if runner == .agent { return "periodic_script_needs_command" }
+        if script.utf8.count > PeriodicFormat.scriptLimit { return "periodic_script_too_long" }
+        if script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || script.contains("\0") {
+            return "periodic_bad_value"
+        }
+        return nil
     }
 }
 
@@ -60,7 +90,10 @@ struct PeriodicSettings: Equatable, Sendable {
 /// from the window, the helper's from its schedule. Each is one commit.
 enum PeriodicChange: Equatable, Sendable {
     // The owner's.
-    case settings(PeriodicSettings)
+    /// The owner's settings; [allowing] is the print of the task's script
+    /// the owner read and allowed (`PeriodicSettings.scriptPrint`), nil when
+    /// they read none, and the script then waits for their Allow.
+    case settings(PeriodicSettings, allowing: String? = nil)
     /// The next run once, and why.
     case nextOnce(Date, reason: String?)
     case pause
@@ -74,8 +107,9 @@ enum PeriodicChange: Equatable, Sendable {
     case arm(Date)
     /// A run begins, or enters another phase of its own.
     case begin(PeriodicBegin, process: ProcessIdentity?)
-    /// A command of `command_then_agent` found something.
-    case handOver(PeriodicBegin, PeriodicCommandReport)
+    /// A command of `command_then_agent` found something: its report, and
+    /// the memory it leaves for the session ([state]).
+    case handOver(PeriodicBegin, PeriodicCommandReport, state: Data? = nil)
     /// The session [holder] took run [run] (`take_task` in `launching`).
     case took(run: String, holder: String, process: ProcessIdentity?)
     /// Run [run] ended: its line, the header, the memory and a feed entry.
@@ -99,7 +133,7 @@ extension PeriodicChange {
         case let .close(status): "is \(status.rawValue)"
         case .arm: "next run set"
         case let .begin(begin, _): "run \(begin.run.id) \(begin.run.phase.rawValue)"
-        case let .handOver(begin, _): "run \(begin.run.id) handed to a session"
+        case let .handOver(begin, _, _): "run \(begin.run.id) handed to a session"
         case let .took(run, _, _): "run \(run) taken"
         case let .finish(run, finish, _, _, _): "run \(run) \(finish.line.outcome.rawValue)"
         case .announced: "runs announced"
@@ -124,9 +158,10 @@ extension TrackerDesk {
     /// session's. No stage mark: it goes by no stages.
     func addPeriodic(
         title: String, body: String?, settings: PeriodicSettings, after: Int?, slug: String?,
-        firstNote: String? = nil
+        firstNote: String? = nil, script: String? = nil
     ) throws {
         if let refusal = settings.refusal { throw TrackerRefusal.badPeriodic(refusal) }
+        if let script, let refusal = settings.scriptRefusal(script) { throw TrackerRefusal.badPeriodic(refusal) }
         let number = try freshNumber()
         let place = try placement(in: siblings(epic: nil), after: after, atEnd: true)
         try renumber(place.renumber)
@@ -138,6 +173,7 @@ extension TrackerDesk {
             number: number, title: title, body: body, parent: "", order: place.order, kind: .periodic,
             firstNote: firstNote ?? "created", slug: slug, fields: fields)
         try commit("", file: folder + "/" + PeriodicFormat.runsFile, folder: folder)
+        if let script { try commit(script, file: folder + "/" + PeriodicFormat.scriptFile, folder: folder) }
     }
 
     private static func settingFields(_ settings: PeriodicSettings) -> [(String, String?)] {
@@ -163,17 +199,23 @@ extension TrackerDesk {
         var archive = false
 
         switch change {
-        case let .settings(settings):
+        case let .settings(settings, _):
             guard !status.isClosed else { throw TrackerRefusal.periodicClosed(number) }
             if let refusal = settings.refusal { throw TrackerRefusal.badPeriodic(refusal) }
+            let before = (doc.nonEmpty("rule"), doc.nonEmpty("zone"))
             for (key, value) in Self.settingFields(settings) { doc.set(key, value) }
             // A new rule counts the next run from now, unless the owner set
-            // one once.
-            if status == .open, doc.periodicRun == nil, doc.periodicNextReason == nil {
+            // one once; the same rule keeps the next run, one set once with
+            // no reason too (review round 1).
+            let ruleChanged = before != (doc.nonEmpty("rule"), doc.nonEmpty("zone"))
+            if ruleChanged, status == .open, doc.periodicRun == nil, doc.periodicNextReason == nil {
                 doc.set("next", nil)
             }
         case let .nextOnce(next, reason):
             guard status == .open else { throw TrackerRefusal.periodicNotOpen(number) }
+            // A run going on sets the next run as it ends: one set once now
+            // would be lost.
+            guard doc.periodicRun == nil else { throw TrackerRefusal.periodicRunning(number) }
             guard PeriodicRule.shiftAllowed(next, now: now) else { throw TrackerRefusal.badPeriodic("periodic_shift_out_of_range") }
             let said = reason.map { PeriodicFormat.line($0, limit: PeriodicFormat.reasonLimit) }
             doc.set("next", PeriodicFormat.stamp(next, zone: zone))
@@ -218,13 +260,18 @@ extension TrackerDesk {
             doc.set("next_reason", nil)
             if begin.run.phase == .command { doc.set("run_process", process?.written) }
             if let missed = begin.missed { try appendRun(missed, item: item) }
-        case let .handOver(begin, report):
+        case let .handOver(begin, report, state):
             guard let going = doc.periodicRun, going.id == begin.run.id, going.phase == .command else {
                 throw TrackerRefusal.periodicNotRunning(number)
             }
             doc.set("run", begin.run.written(zone: zone))
             doc.set("run_process", nil)
             doc.set("run_report", report.written)
+            // The command's memory is the task's as at a run's end: the
+            // session reads it, and what it finds is not found again.
+            if let state, PeriodicFormat.isState(state) {
+                try commit(String(decoding: state, as: UTF8.self), file: item.folder + "/" + PeriodicFormat.stateFile, folder: item.folder)
+            }
         case let .took(run, holder, process):
             guard let going = doc.periodicRun, going.id == run, going.phase == .launching else {
                 throw TrackerRefusal.periodicNotRunning(number)

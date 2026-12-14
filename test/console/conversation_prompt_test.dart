@@ -34,7 +34,11 @@ void main() {
     conversationPromptDrafts.clear();
   });
 
-  Future<void> pump(WidgetTester tester, {double width = 600}) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    double width = 600,
+    AgentSession? shown,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         locale: const Locale('en'),
@@ -45,7 +49,10 @@ void main() {
             alignment: Alignment.topLeft,
             child: SizedBox(
               width: width,
-              child: ConversationPrompt(session: session, focusNode: keys),
+              child: ConversationPrompt(
+                session: shown ?? session,
+                focusNode: keys,
+              ),
             ),
           ),
         ),
@@ -131,6 +138,37 @@ void main() {
       closeTo(tester.getTopLeft(field).dx, 0.01),
       reason: 'two cells in, as the words',
     );
+  });
+
+  // «можем ли мы показывать, что идёт компакт» (the owner's task 318).
+  testWidgets('the owner compaction is said over the field while it goes on', (
+    tester,
+  ) async {
+    final compacting = find.byKey(
+      const ValueKey('conversation-prompt-compacting'),
+    );
+    await pump(tester);
+    expect(compacting, findsNothing);
+
+    await pump(
+      tester,
+      shown: AgentSession.fromJson({
+        ...agentSessionJson(id: 'p1', vendor: 'claude', conversationId: 'abc'),
+        'conversation': {'key': 'claude:abc', 'length': 1},
+        'compacting_since': '2026-12-14T06:09:15Z',
+      }),
+    );
+    expect(compacting, findsOneWidget);
+    expect(
+      tester.widget<Text>(compacting).data,
+      'Compacting the context — a prompt goes once it ends',
+    );
+    final line = tester.getRect(compacting);
+    expect(line.top, greaterThanOrEqualTo(tester.getRect(rules.first).bottom));
+    expect(line.bottom, lessThanOrEqualTo(tester.getRect(field).top + 0.01));
+
+    await pump(tester);
+    expect(compacting, findsNothing, reason: 'gone once it ends');
   });
 
   testWidgets('a narrow page wraps the hint, a line of words stands one '
