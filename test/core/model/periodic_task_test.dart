@@ -56,7 +56,16 @@ void main() {
     expect(links.status, PeriodicStatus.paused);
     expect(links.runner, PeriodicRunner.command);
     expect(links.next, isNull);
-    expect(links.last, isNull);
+    // Task 152: the condition, the phase waiting for the owner to be away,
+    // when it fell due, and the run interrupted three in a row.
+    expect(links.when, 'away');
+    expect(links.whenAway, isTrue);
+    expect(links.phase, PeriodicPhase.away);
+    expect(links.awaitingAway, isTrue);
+    expect(links.running, isFalse);
+    expect(links.due, DateTime.utc(2026, 12, 14, 4));
+    expect(links.last?.why, 'owner back');
+    expect(links.last?.interrupted, 3);
     expect(links.commandChanged, isTrue);
     expect(links.editsOpen, 0);
   });
@@ -110,6 +119,24 @@ void main() {
       expect(
         at(task(phase: PeriodicPhase.launching), Duration.zero),
         PeriodicRowState.running,
+      );
+    });
+
+    test('a run waiting for the owner to be away waits for nobody and is '
+        'never overdue (task 152)', () {
+      final waiting = task(phase: PeriodicPhase.away);
+      expect(waiting.running, isFalse);
+      expect(waiting.overdueSince(due.add(const Duration(hours: 3))), isNull);
+      expect(
+        at(waiting, const Duration(hours: 3)),
+        PeriodicRowState.awaitingAway,
+      );
+      expect(
+        at(
+          task(phase: PeriodicPhase.away, status: PeriodicStatus.paused),
+          Duration.zero,
+        ),
+        PeriodicRowState.paused,
       );
     });
 

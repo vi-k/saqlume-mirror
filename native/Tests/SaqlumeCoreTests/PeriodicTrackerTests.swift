@@ -449,6 +449,66 @@ final class PeriodicTrackerTests: XCTestCase {
         XCTAssertTrue(archivedText(index, 1, "runs.jsonl").contains("closed by owner"))
     }
 
+    // MARK: - Runs for while the owner is away (task 152)
+
+    private func interruptedFinish(then: PeriodicBegin?) -> PeriodicFinish {
+        let line = PeriodicRunLine(
+            id: "1-1", started: "s", ended: "e", by: .schedule, outcome: .nothing, report: "",
+            why: "owner back", interrupted: 1)
+        return PeriodicFinish(
+            line: line, status: .open, next: nil, nextReason: nil, lapsedShift: false, noted: false, then: then)
+    }
+
+    func testAWaitingRunTakesTheNextOffAndAnInterruptionOpensTheNextInTheSameCommit() async throws {
+        let desk = try await deskWithAdded()
+        _ = try await change(desk, .arm(now))
+        _ = try await change(desk, .begin(PeriodicBegin(run: run("1-1", phase: .away), runs: 1, missed: nil), process: nil))
+        var doc = TrackerFormat.parse(read("1-pochta/periodic.md") ?? "")
+        XCTAssertEqual(doc.periodicRun?.phase, .away)
+        XCTAssertNil(doc.periodicNext, "the due moment lives in the run")
+        _ = try await change(desk, .begin(PeriodicBegin(run: run("1-1"), runs: 1, missed: nil), process: nil))
+        let then = PeriodicBegin(run: run("1-2", phase: .away), runs: 2, missed: nil)
+        _ = try await change(desk, .finish(run: "1-1", interruptedFinish(then: then), state: nil, note: nil))
+        doc = TrackerFormat.parse(read("1-pochta/periodic.md") ?? "")
+        XCTAssertEqual(doc.periodicRun, then.run)
+        XCTAssertEqual(doc.periodicRuns, 2)
+        XCTAssertNil(doc.periodicNext)
+        XCTAssertEqual(PeriodicFormat.runs(in: read("1-pochta/runs.jsonl") ?? "").last?.interrupted, 1)
+    }
+
+    func testAPauseDuringTheStopWinsOverTheNextWait() async throws {
+        let desk = try await deskWithAdded()
+        _ = try await change(desk, .begin(PeriodicBegin(run: run("1-1"), runs: 1, missed: nil), process: nil))
+        _ = try await change(desk, .pause)
+        let then = PeriodicBegin(run: run("1-2", phase: .away), runs: 2, missed: nil)
+        _ = try await change(desk, .finish(run: "1-1", interruptedFinish(then: then), state: nil, note: nil))
+        let doc = TrackerFormat.parse(read("1-pochta/periodic.md") ?? "")
+        XCTAssertNil(doc.periodicRun)
+        XCTAssertEqual(doc.periodicStatus, .paused)
+        XCTAssertEqual(doc.periodicRuns, 1)
+    }
+
+    func testAPauseOrACloseWhileWaitingWritesNoLine() async throws {
+        var desk = try await deskWithAdded()
+        _ = try await change(desk, .begin(PeriodicBegin(run: run("1-1", phase: .away), runs: 1, missed: nil), process: nil))
+        _ = try await change(desk, .pause)
+        var doc = TrackerFormat.parse(read("1-pochta/periodic.md") ?? "")
+        XCTAssertNil(doc.periodicRun, "nothing ran")
+        XCTAssertEqual(doc.periodicStatus, .paused)
+        XCTAssertEqual(read("1-pochta/runs.jsonl"), "")
+
+        try? fm.removeItem(atPath: project)
+        try fm.createDirectory(atPath: project, withIntermediateDirectories: true)
+        desk = try await deskWithAdded()
+        _ = try await change(desk, .begin(PeriodicBegin(run: run("1-1", phase: .away), runs: 1, missed: nil), process: nil))
+        let index = try await change(desk, .close(.done))
+        XCTAssertNil(index.item(1), "into the archive at once")
+        XCTAssertFalse(archivedText(index, 1, "runs.jsonl").contains("closed by owner"))
+        XCTAssertNotEqual(archivedText(index, 1, "periodic.md"), "<missing>")
+        doc = TrackerFormat.parse(archivedText(index, 1, "periodic.md"))
+        XCTAssertNil(doc.periodicRun)
+    }
+
     func testClosingWithNoRunArchivesAtOnce() async throws {
         let desk = try await deskWithAdded()
         let index = try await change(desk, .close(.dropped))

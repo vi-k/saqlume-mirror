@@ -230,9 +230,60 @@ sealed class LoadRun extends LoadDeskRow {
   /// When the run first stood in the queue.
   DateTime get since;
 
+  /// A run of the idle class (task 152): it is given a place only when no
+  /// other run waits, and gives its place up to one that does.
+  bool get idle;
+
+  /// The periodic task whose run it is, if it is one.
+  LoadRunPeriodic? get periodic;
+
   @override
   String get key => loadRunKey(token);
 }
+
+/// The periodic task a run of the desk is of (task 152).
+final class LoadRunPeriodic {
+  const LoadRunPeriodic({
+    required this.project,
+    required this.number,
+    required this.title,
+    this.run,
+  });
+
+  /// None for a field this build cannot read.
+  static LoadRunPeriodic? tryFromJson(Object? json) => switch (json) {
+    {'number': final num number, 'title': final String title} =>
+      LoadRunPeriodic(
+        project: json['project'] as String? ?? '',
+        number: number.toInt(),
+        title: title,
+        run: json['run'] as String?,
+      ),
+    _ => null,
+  };
+
+  final String project;
+  final int number;
+  final String title;
+
+  /// The run's id, `152-19`.
+  final String? run;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LoadRunPeriodic &&
+      other.project == project &&
+      other.number == number &&
+      other.title == title &&
+      other.run == run;
+
+  @override
+  int get hashCode => Object.hash(project, number, title, run);
+}
+
+/// Whether the wire's `class` is the idle one; a class this build does not
+/// know is the default.
+bool _idle(Map<String, Object?> json) => json['class'] == 'idle';
 
 /// A run given a place.
 final class LoadHolder extends LoadRun {
@@ -248,6 +299,9 @@ final class LoadHolder extends LoadRun {
     this.heldSince,
     this.stopping = false,
     this.cores,
+    this.idle = false,
+    this.periodic,
+    this.stoppingBy,
   });
 
   @override
@@ -255,6 +309,17 @@ final class LoadHolder extends LoadRun {
 
   /// From 1.
   final int place;
+  @override
+  final bool idle;
+  @override
+  final LoadRunPeriodic? periodic;
+
+  /// Why it was told to stop: `owner`, or `yield` for a run of the idle
+  /// class giving its place up, `owner_back`, `on_battery`, `hot`.
+  final String? stoppingBy;
+
+  /// It gives its place up to a run that cannot wait.
+  bool get yielding => stopping && stoppingBy == 'yield';
   @override
   final String? session;
   @override
@@ -296,6 +361,9 @@ final class LoadHolder extends LoadRun {
       final num cores when cores >= 0 => cores.toDouble(),
       _ => null,
     },
+    idle: _idle(json),
+    periodic: LoadRunPeriodic.tryFromJson(json['periodic']),
+    stoppingBy: optionalString(json, 'stopping_by'),
   );
 
   static LoadHolder? tryFromJson(Object? json) {
@@ -320,6 +388,9 @@ final class LoadHolder extends LoadRun {
           heldSince: heldSince,
           stopping: true,
           cores: cores,
+          idle: idle,
+          periodic: periodic,
+          stoppingBy: stoppingBy ?? 'owner',
         );
 
   @override
@@ -335,7 +406,10 @@ final class LoadHolder extends LoadRun {
       other.since == since &&
       other.heldSince == heldSince &&
       other.stopping == stopping &&
-      other.cores == cores;
+      other.cores == cores &&
+      other.idle == idle &&
+      other.periodic == periodic &&
+      other.stoppingBy == stoppingBy;
 
   @override
   int get hashCode => Object.hash(
@@ -350,6 +424,9 @@ final class LoadHolder extends LoadRun {
     heldSince,
     stopping,
     cores,
+    idle,
+    periodic,
+    stoppingBy,
   );
 }
 
@@ -364,6 +441,8 @@ final class LoadWaiter extends LoadRun {
     required this.label,
     required this.command,
     required this.since,
+    this.idle = false,
+    this.periodic,
   });
 
   @override
@@ -371,6 +450,10 @@ final class LoadWaiter extends LoadRun {
 
   /// From 1.
   final int position;
+  @override
+  final bool idle;
+  @override
+  final LoadRunPeriodic? periodic;
   @override
   final String? session;
   @override
@@ -394,6 +477,8 @@ final class LoadWaiter extends LoadRun {
     label: requiredString(json, 'label'),
     command: _command(json),
     since: requiredDateTime(json, 'since'),
+    idle: _idle(json),
+    periodic: LoadRunPeriodic.tryFromJson(json['periodic']),
   );
 
   static LoadWaiter? tryFromJson(Object? json) {
@@ -414,7 +499,9 @@ final class LoadWaiter extends LoadRun {
       other.cwd == cwd &&
       other.label == label &&
       listEquals(other.command, command) &&
-      other.since == since;
+      other.since == since &&
+      other.idle == idle &&
+      other.periodic == periodic;
 
   @override
   int get hashCode => Object.hash(
@@ -426,6 +513,8 @@ final class LoadWaiter extends LoadRun {
     label,
     Object.hashAll(command),
     since,
+    idle,
+    periodic,
   );
 }
 

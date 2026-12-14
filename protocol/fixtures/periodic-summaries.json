@@ -44,6 +44,21 @@
     "title": "Check the links",
     "status": "paused",
     "runner": "command",
+    "phase": "away",
+    "when": "away",
+    "due": "2026-12-14T09:00:00+05:00",
+    "last": {
+      "id": "3-4",
+      "started": "2026-12-14T08:30:00+05:00",
+      "ended": "2026-12-14T08:40:00+05:00",
+      "by": "schedule",
+      "outcome": "nothing",
+      "report": "",
+      "why": "owner back",
+      "interrupted": 3,
+      "log": "3-4",
+      "announced": false
+    },
     "unannounced_others": 0,
     "command_changed": true,
     "edits_open": 0

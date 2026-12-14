@@ -12,20 +12,30 @@ struct LoadConnection: Hashable, Sendable, CustomStringConvertible {
     var description: String { "connection \(raw)" }
 }
 
-/// The order a request stands in. One class today, by arrival; task 152 adds
-/// priorities, and a request naming one this build does not know reads as
-/// `default`, so a newer wrapper is never refused by an older helper.
+/// The order a request stands in: by class, then by arrival. A request
+/// naming a class this build does not know reads as `default`, so a newer
+/// wrapper is never refused by an older helper.
 enum LoadClass: String, Codable, Sendable, CaseIterable {
     case `default`
+    /// A run that can wait (task 152): it is given a place only when no
+    /// `default` request waits, and gives its place up to one that does.
+    case idle
 
     init(wire: String?) {
         self = wire.flatMap(LoadClass.init(rawValue:)) ?? .default
+    }
+
+    /// A class a newer helper adds reads as `default`, so a snapshot or a
+    /// saved book never fails on one.
+    init(from decoder: any Decoder) throws {
+        self.init(wire: try decoder.singleValueContainer().decode(String.self))
     }
 
     /// Lower goes first.
     var rank: Int {
         switch self {
         case .default: 0
+        case .idle: 1
         }
     }
 }
@@ -74,10 +84,14 @@ struct LoadAsk: Equatable, Sendable {
     /// owner's stop is sent to its tree.
     var root: ProcessIdentity?
     var loadClass: LoadClass
+    /// The run of a periodic task whose command the request is of (task
+    /// 152): the route finds it among the caller's ancestors.
+    var periodic: LoadPeriodic?
 
     init(
         label: String, command: [String] = [], cwd: String = "", session: String? = nil,
-        sessionName: String? = nil, root: ProcessIdentity? = nil, loadClass: LoadClass = .default
+        sessionName: String? = nil, root: ProcessIdentity? = nil, loadClass: LoadClass = .default,
+        periodic: LoadPeriodic? = nil
     ) {
         self.label = label
         self.command = command
@@ -86,6 +100,37 @@ struct LoadAsk: Equatable, Sendable {
         self.sessionName = sessionName
         self.root = root
         self.loadClass = loadClass
+        self.periodic = periodic
+    }
+}
+
+/// A periodic task's run, as a request of its command names it.
+struct LoadPeriodic: Equatable, Sendable, Codable {
+    let project: String
+    let number: Int
+    let title: String
+    let run: String
+}
+
+/// Why a run is told to stop, as the `stop` event's `by` says it: the
+/// wrapper writes its own line for each, and one it does not know is the
+/// helper's.
+enum LoadStopBy: String, Equatable, Sendable, Codable {
+    case owner
+    /// Its place goes to a run that cannot wait (task 152).
+    case yield
+    case ownerBack = "owner_back"
+    case onBattery = "on_battery"
+    case hot
+
+    /// A periodic run's interruption as its requests hear it.
+    init(_ why: PeriodicInterruption) {
+        switch why {
+        case .ownerBack: self = .ownerBack
+        case .yielded: self = .yield
+        case .onBattery: self = .onBattery
+        case .hot: self = .hot
+        }
     }
 }
 
@@ -117,6 +162,12 @@ struct LoadEntry: Equatable, Sendable {
     /// How many times the owner asked to stop the run: the first is TERM, any
     /// later one KILL.
     var stops: Int = 0
+    /// Why the last stop was asked.
+    var stopBy: LoadStopBy? = nil
+    /// Since when this `idle` run gives its place up; KILL follows after
+    /// `LoadBook.yieldPatience`.
+    var yieldingSince: Date? = nil
+    var yieldKilled = false
 
     /// The place the book counts as this request's, granted or held.
     var place: Int? {
@@ -149,6 +200,15 @@ struct LoadGrant: Equatable, Sendable {
 enum LoadStop: Equatable, Sendable {
     case term
     case kill
+}
+
+/// A stop the book decided on its own: a run of the idle class gives its
+/// place up.
+struct LoadYield: Equatable, Sendable {
+    let token: String
+    let connection: LoadConnection
+    let stop: LoadStop
+    let by: LoadStopBy
 }
 
 /// Token names: 128 random bits, written as 32 hex digits. A wrapper shows
@@ -213,6 +273,9 @@ struct LoadBook: Equatable, Sendable {
     /// nothing: the wrappers of the helper before reconnect once a second for
     /// up to a minute, and the first ones are back within a few.
     static let grace: TimeInterval = 10
+    /// How long a run giving its place up has before KILL, as the owner's
+    /// second press.
+    static let yieldPatience: TimeInterval = 30
 
     let places: Int
     private(set) var entries: [String: LoadEntry] = [:]
@@ -385,11 +448,46 @@ struct LoadBook: Equatable, Sendable {
     /// every time after. Only a run given a place is stopped; a waiter or an
     /// unknown token is nil. The place stays the run's until its connection
     /// goes: the wrapper waits for its command, the holder for its owner.
-    mutating func stop(_ token: String) -> LoadStop? {
+    mutating func stop(_ token: String, by: LoadStopBy = .owner) -> LoadStop? {
         guard var entry = entries[token], !entry.isWaiting else { return nil }
         entry.stops += 1
+        entry.stopBy = by
         entries[token] = entry
         return entry.stops == 1 ? .term : .kill
+    }
+
+    /// Which runs of the idle class give their places up, called after
+    /// `settle` (task 152): as many as the `default` requests that wait
+    /// past the free places, less those already giving theirs up; the ones
+    /// that came latest first, losing least. None while the book hands out
+    /// nothing — held or within the grace — since a place given up would go
+    /// to nobody. A run giving up for `yieldPatience` and still there is
+    /// stopped again, KILL.
+    mutating func yields(now: Date, freePlaces: [Int]) -> [LoadYield] {
+        var out: [LoadYield] = []
+        for entry in entries.values.sorted(by: { $0.seq < $1.seq })
+        where !entry.yieldKilled && entry.yieldingSince.map({ now.timeIntervalSince($0) >= Self.yieldPatience }) == true {
+            entries[entry.token]?.yieldKilled = true
+            entries[entry.token]?.stops += 1
+            out.append(LoadYield(token: entry.token, connection: entry.connection, stop: .kill, by: .yield))
+        }
+        guard mayGrant(now: now) else { return out }
+        let taken = counted
+        let free = Set(freePlaces).filter { (1...places).contains($0) && !taken.contains($0) }.count
+        let waiting = entries.values.filter { $0.isWaiting && $0.ask.loadClass == .default }.count
+        let yielding = entries.values.filter { $0.yieldingSince != nil }.count
+        let need = max(0, waiting - free) - yielding
+        guard need > 0 else { return out }
+        let idle = entries.values
+            .filter { !$0.isWaiting && $0.ask.loadClass == .idle && $0.yieldingSince == nil }
+            .sorted { (placeSince($0), $0.seq) > (placeSince($1), $1.seq) }
+        for entry in idle.prefix(need) {
+            entries[entry.token]?.yieldingSince = now
+            entries[entry.token]?.stops += 1
+            entries[entry.token]?.stopBy = .yield
+            out.append(LoadYield(token: entry.token, connection: entry.connection, stop: .term, by: .yield))
+        }
+        return out
     }
 
     /// Hands out places to the first waiters, in order, one place each.
@@ -426,6 +524,15 @@ struct LoadBook: Equatable, Sendable {
     }
 
     // MARK: - Internals
+
+    /// When the entry was given its place, granted or held.
+    private func placeSince(_ entry: LoadEntry) -> Date {
+        switch entry.state {
+        case .waiting: entry.since
+        case .granted(_, let at): at
+        case .holding(_, let since): since
+        }
+    }
 
     private func heldSince(_ entry: LoadEntry) -> Date? {
         if case .holding(_, let since) = entry.state { return since }

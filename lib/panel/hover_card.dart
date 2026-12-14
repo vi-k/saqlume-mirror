@@ -2736,13 +2736,32 @@ class LoadRunHoverCard extends StatelessWidget {
       ),
       style: plain,
     );
+    // What the idle class means (task 152).
+    final idle = switch (row) {
+      LoadRun(idle: true) => [
+        gap,
+        line(words.loadCardIdle),
+        line(words.loadCardIdleNote, style: quiet),
+      ],
+      _ => const <Widget>[],
+    };
     return HoverCardSurface(
       children: switch (row) {
         final LoadRun run => [
           Text(run.label, style: theme.textTheme.titleSmall),
           Text(run.command.join(' '), style: cardPathStyle(theme)),
           gap,
-          whose(run.session, null),
+          // A periodic task's run is the task's, not a session's (task 152).
+          switch (run.periodic) {
+            final periodic? => line(
+              words.loadCardPeriodic(
+                periodic.number,
+                periodic.title,
+                periodic.run ?? '',
+              ),
+            ),
+            null => whose(run.session, null),
+          },
           line(formatHomePath(run.cwd, home: home), style: quiet),
           gap,
           ...switch (run) {
@@ -2763,11 +2782,22 @@ class LoadRunHoverCard extends StatelessWidget {
                           formatClockTime(words, heldSince),
                         ),
                 ),
+                if (heldSince != null && run.idle)
+                  line(
+                    words.loadCardWaited(
+                      formatDuration(words, heldSince.difference(run.since)),
+                    ),
+                  ),
                 if (stopping)
                   line(
-                    words.loadCardStopping,
+                    run.yielding
+                        ? words.loadRunYielding
+                        : words.loadCardStopping,
                     style: plain?.copyWith(color: theme.colorScheme.error),
                   ),
+                // What the idle class means (task 152), before what the run
+                // uses, as the mock-up has it.
+                ...idle,
                 // What the tree uses and the share of its place are one
                 // group, apart from the place and its time.
                 if (uses(cores) != null || share != null) gap,
@@ -2791,6 +2821,7 @@ class LoadRunHoverCard extends StatelessWidget {
                 ),
               ),
               if (waitsForHold) line(words.loadRunWaitsForHold),
+              ...idle,
             ],
           },
         ],

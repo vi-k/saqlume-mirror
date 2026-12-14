@@ -13,14 +13,19 @@ enum ConversationEntryKind: String, Codable, Equatable, Sendable {
     case prompt
     case answer
     /// A text of the agent's written before a tool call of its turn, long
-    /// enough to be an answer ([SessionSummary.isAside] false): «давай
-    /// показывать весь текст хода» (the owner's task 340, 2026-12-14). A
+    /// enough to be an answer: the book's word for it on 2026-12-14 only,
+    /// read still; the helper writes each such text an [aside] since, and
+    /// the window tells which to show as an answer (`turnTextsInPlace`). A
     /// window built before it passes it over, as a helper built before it
     /// drops it from the book's file.
     case interim
-    /// A short line of the agent's between its tool calls, «Читаю…»
-    /// ([SessionSummary.isAside]), which History shows quietly: «Тише,
-    /// серым, как отработанные подсказки» (the owner's answer on task 340).
+    /// A text of the agent's written before a tool call of its turn,
+    /// «Читаю…»: «давай показывать весь текст хода» (the owner's task 340,
+    /// 2026-12-14). History shows it quietly, «Тише, серым, как
+    /// отработанные подсказки» (the owner's answer on task 340), but for
+    /// the one right before the turn's answer that is the longer of the
+    /// two: «если перед ним ответ больше его по длине, то тоже белый» (the
+    /// owner on its trial).
     case aside
     case question
     case task

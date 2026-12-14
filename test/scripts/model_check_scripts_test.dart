@@ -84,10 +84,14 @@ echo 'Model checking completed. No error has been found.'
     await Process.run('chmod', ['+x', '${root.path}/.bin/java']);
   });
 
-  Future<ProcessResult> run(String name, List<String> worlds) => Process.run(
+  Future<ProcessResult> run(
+    String name,
+    List<String> worlds, [
+    Map<String, String> environment = const {},
+  ]) => Process.run(
     'bash',
     ['$tool/${name}_model/check.sh', '--no-queue', '--fresh', ...worlds],
-    environment: base,
+    environment: {...base, ...environment},
   );
 
   // Task 183: TLC unpacks its standard modules into Java's temporary
@@ -175,6 +179,74 @@ echo 'Model checking completed. No error has been found.'
         final idle = await run(name, [world]);
         expect(idle.exitCode, 1, reason: '${idle.stdout}${idle.stderr}');
         expect(idle.stdout, contains('$world: never fires: ${actions.first} '));
+      });
+    }
+  });
+
+  // Task 152: the night run of the models reads each model's file of
+  // results, not its words: a world that holds is `ran`, one TLC broke is
+  // `failed` with the property TLC named, whichever way the model runs its
+  // worlds.
+  group('each model writes its file of results:', () {
+    const worlds = {
+      'delivery': 'fixed',
+      'event': 'fixed',
+      'lease': 'no_restart',
+      'lease_store': 'code',
+      'notice': 'files',
+      'picker': 'fixed',
+      'sleep': 'code',
+      'tracker': 'claude_restart',
+    };
+    for (final MapEntry(key: name, value: world) in worlds.entries) {
+      test(name, () async {
+        final actions = switch (name) {
+          'tracker' =>
+            RegExp(r'^\\\* actions: (.*)$', multiLine: true)
+                .firstMatch(
+                  File('$tool/tracker_model/MC.tla').readAsStringSync(),
+                )![1]!
+                .split(' '),
+          'sleep' => ['Renew', 'Held'],
+          _ => ['Moved', 'Held'],
+        };
+        final out = File('${root.path}/.tlc-out')
+          ..writeAsStringSync(
+            [
+              'Model checking completed. No error has been found.',
+              for (final action in actions)
+                '<$action line 3, col 1 to line 4, col 2 of module M>: 3:4',
+              '100 states generated, 42 distinct states found, 0 states '
+                  'left on queue.',
+            ].join('\n'),
+          );
+        final results = File('${root.path}/.results-$name');
+        final held = await run(name, [world], {'MODEL_RESULTS': results.path});
+        expect(held.exitCode, 0, reason: '${held.stdout}${held.stderr}');
+        var lines = results.readAsLinesSync();
+        expect(lines.first, '# model results 1');
+        expect(lines.skip(1).map((line) => line.split('\t').take(2)), [
+          [world, 'ran'],
+        ]);
+
+        out.writeAsStringSync(
+          'Error: Invariant NoStrandedThing is violated.\n'
+          'The behavior up to this point is:\n',
+        );
+        results.deleteSync();
+        final broken = await run(
+          name,
+          [world],
+          {'MODEL_RESULTS': results.path},
+        );
+        expect(broken.exitCode, 1, reason: '${broken.stdout}');
+        lines = results.readAsLinesSync();
+        final line = lines.last.split('\t');
+        expect(
+          [line[0], line[1], line[3]],
+          [world, 'failed', 'NoStrandedThing'],
+        );
+        expect(Directory(line[2]).existsSync(), isTrue, reason: line[2]);
       });
     }
   });

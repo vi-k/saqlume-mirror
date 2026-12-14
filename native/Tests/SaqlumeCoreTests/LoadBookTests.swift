@@ -43,7 +43,8 @@ final class LoadBookTests: XCTestCase {
 
     func testAnUnknownClassReadsAsDefault() {
         XCTAssertEqual(LoadClass(wire: "default"), .default)
-        XCTAssertEqual(LoadClass(wire: "idle"), .default)
+        XCTAssertEqual(LoadClass(wire: "x"), .default)
+        XCTAssertEqual(LoadClass(wire: "idle"), .idle)
         XCTAssertEqual(LoadClass(wire: nil), .default)
     }
 
@@ -332,5 +333,102 @@ final class LoadBookTests: XCTestCase {
             place: 2, token: String(repeating: "e", count: 32), ask: ask("b"), connection: two,
             now: now, token: Tokens().next)
         XCTAssertFalse(book.nests(inside: rootless, ancestry: [root]), "no root, no nesting")
+    }
+
+    // MARK: - The idle class (task 152)
+
+    private func idle(_ label: String) -> LoadAsk {
+        LoadAsk(label: label, command: ["models"], cwd: "/w", session: nil, loadClass: .idle)
+    }
+
+    func testAnIdleRequestDoesNotOvertakeADefaultOne() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let lazy = book.arrive(idle("idle"), connection: one, now: start, token: tokens.next)
+        let busy = book.arrive(ask("busy"), connection: two, now: now, token: tokens.next)
+        XCTAssertEqual(book.queue.map(\.token), [busy, lazy])
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), [busy])
+        XCTAssertNil(book.entries[lazy]?.place)
+    }
+
+    func testTwoIdleRequestsGoBySince() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let late = book.arrive(idle("late"), connection: one, since: start.addingTimeInterval(5), now: now, token: tokens.next)
+        let early = book.arrive(idle("early"), connection: two, since: start, now: now, token: tokens.next)
+        XCTAssertEqual(book.queue.map(\.token), [early, late])
+    }
+
+    /// R4: two places, an idle run and a default one hold them, a second
+    /// default one comes: the idle run is told to stop, its place goes to
+    /// the newcomer once it lets go.
+    func testAnIdleRunGivesItsPlaceUpToADefaultOne() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        let lazy = book.arrive(idle("idle"), connection: one, now: now, token: tokens.next)
+        let busy = book.arrive(ask("busy"), connection: two, now: now, token: tokens.next)
+        _ = book.settle(now: now, freePlaces: [1, 2])
+        book.locked(lazy, by: one, now: now)
+        book.locked(busy, by: two, now: now)
+        XCTAssertTrue(book.yields(now: now, freePlaces: []).isEmpty, "nobody waits")
+        let newcomer = book.arrive(ask("new"), connection: three, now: now, token: tokens.next)
+        XCTAssertTrue(book.settle(now: now, freePlaces: []).isEmpty)
+        let yielded = book.yields(now: now, freePlaces: [])
+        XCTAssertEqual(yielded, [LoadYield(token: lazy, connection: one, stop: .term, by: .yield)])
+        XCTAssertEqual(book.entries[lazy]?.stopBy, .yield)
+        XCTAssertTrue(book.yields(now: now.addingTimeInterval(1), freePlaces: []).isEmpty, "told once")
+        let place = book.entries[lazy]?.place
+        _ = book.leave(one)
+        XCTAssertEqual(book.settle(now: now.addingTimeInterval(2), freePlaces: [place!]).map(\.token), [newcomer])
+    }
+
+    func testAnIdleRunStillHoldingAfterThirtySecondsIsKilled() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let lazy = book.arrive(idle("idle"), connection: one, now: now, token: tokens.next)
+        _ = book.settle(now: now, freePlaces: [1])
+        book.locked(lazy, by: one, now: now)
+        _ = book.arrive(ask("busy"), connection: two, now: now, token: tokens.next)
+        XCTAssertEqual(book.yields(now: now, freePlaces: []).map(\.stop), [.term])
+        XCTAssertTrue(book.yields(now: now.addingTimeInterval(29), freePlaces: []).isEmpty)
+        XCTAssertEqual(
+            book.yields(now: now.addingTimeInterval(30), freePlaces: []),
+            [LoadYield(token: lazy, connection: one, stop: .kill, by: .yield)])
+        XCTAssertTrue(book.yields(now: now.addingTimeInterval(60), freePlaces: []).isEmpty)
+    }
+
+    func testNobodyGivesUpWhileTheDeskHandsNothingOutOrAPlaceIsFree() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        let lazy = book.arrive(idle("idle"), connection: one, now: now, token: tokens.next)
+        _ = book.settle(now: now, freePlaces: [1, 2])
+        book.locked(lazy, by: one, now: now)
+        _ = book.arrive(ask("busy"), connection: two, now: now, token: tokens.next)
+        // A default run waits with a free place (a run outside took it a
+        // moment ago and the probe saw it free): it needs no one's place.
+        XCTAssertTrue(book.yields(now: now, freePlaces: [2]).isEmpty)
+        book.hold()
+        XCTAssertTrue(book.yields(now: now, freePlaces: []).isEmpty, "held")
+        book.release()
+        var fresh = LoadBook(places: 1)
+        fresh.cycled(now: start)
+        let held = fresh.reclaim(place: 1, token: Tokens.name(9), ask: idle("idle"), connection: one, now: start, token: tokens.next)
+        _ = fresh.arrive(ask("busy"), connection: two, now: start, token: tokens.next)
+        XCTAssertTrue(fresh.yields(now: start.addingTimeInterval(1), freePlaces: []).isEmpty, "in the grace")
+        XCTAssertEqual(fresh.yields(now: start.addingTimeInterval(LoadBook.grace), freePlaces: []).map(\.token), [held])
+    }
+
+    func testTheIdleRunThatCameLatestGivesUpFirst() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        let first = book.arrive(idle("first"), connection: one, now: now, token: tokens.next)
+        _ = book.settle(now: now, freePlaces: [1, 2])
+        book.locked(first, by: one, now: now)
+        let later = now.addingTimeInterval(60)
+        let second = book.arrive(idle("second"), connection: two, now: later, token: tokens.next)
+        _ = book.settle(now: later, freePlaces: [2])
+        book.locked(second, by: two, now: later)
+        _ = book.arrive(ask("busy"), connection: three, now: later, token: tokens.next)
+        XCTAssertEqual(book.yields(now: later, freePlaces: []).map(\.token), [second])
     }
 }

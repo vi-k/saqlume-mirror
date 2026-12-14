@@ -39,7 +39,7 @@ enum LoadPlaceWire {
         switch event {
         case let .queued(line): encoded(Queued(line))
         case let .granted(given): encoded(Granted(outcome: "granted", given))
-        case let .stop(kill): encoded(Stop(kill: kill))
+        case let .stop(kill, by): encoded(Stop(by: by.rawValue, kill: kill))
         }
     }
 
@@ -109,7 +109,9 @@ enum LoadPlaceWire {
 
     private struct Stop: Encodable {
         let outcome = "stop"
-        let by = "owner"
+        /// `owner`, or since task 152 `yield`, `owner_back`, `on_battery`,
+        /// `hot`; an older wrapper says «stopped by the owner» for any.
+        let by: String
         let kill: Bool
     }
 

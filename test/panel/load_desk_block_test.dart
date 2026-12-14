@@ -35,6 +35,9 @@ void main() {
     DateTime? heldSince,
     bool taking = false,
     bool stopping = false,
+    bool idle = false,
+    LoadRunPeriodic? periodic,
+    String? stoppingBy,
   }) => LoadHolder(
     token: token,
     place: place,
@@ -46,6 +49,9 @@ void main() {
     since: DateTime.utc(2026, 8, 19, 23, 58),
     heldSince: taking ? null : heldSince ?? DateTime.utc(2026, 8, 20),
     stopping: stopping,
+    idle: idle,
+    periodic: periodic,
+    stoppingBy: stoppingBy,
   );
 
   LoadWaiter waiter({
@@ -54,6 +60,8 @@ void main() {
     String? session,
     String? sessionName = 'denary',
     String label = 'tlc Queue',
+    bool idle = false,
+    LoadRunPeriodic? periodic,
   }) => LoadWaiter(
     token: token,
     position: position,
@@ -63,6 +71,8 @@ void main() {
     label: label,
     command: const ['tlc', 'Queue'],
     since: DateTime.utc(2026, 8, 20, 0, 7),
+    idle: idle,
+    periodic: periodic,
   );
 
   LoadSessionRun bypass({
@@ -154,6 +164,8 @@ void main() {
                     onHold: (held) => pressed.add('hold $held'),
                     onStop: (holder, {required kill}) =>
                         pressed.add('stop ${holder.token} kill $kill'),
+                    onOpenTask: (project, number) =>
+                        pressed.add('task $project #$number'),
                     onDismissProblem: (key) => pressed.add('dismiss $key'),
                     onHover: onHover,
                     cardFor: cardFor,
@@ -780,6 +792,138 @@ void main() {
       ]);
       await tester.tap(find.byKey(const Key('load-card-stop-t2')));
       expect(pressed, ['stop t2 kill false']);
+    });
+  });
+
+  group('the idle class and periodic runs (task 152)', () {
+    const models = LoadRunPeriodic(
+      project: '/nowhere/saqlume',
+      number: 152,
+      title: 'Полный уровень моделей',
+      run: '152-19',
+    );
+
+    testWidgets('a periodic run is named by its task, tagged idle, and a '
+        'run giving its place up says so in red', (tester) async {
+      await pump(
+        tester,
+        desk(
+          holders: [
+            holder(
+              session: null,
+              sessionName: '#152 Полный уровень моделей',
+              label: 'models full',
+              command: const ['scripts/models_full.sh'],
+              idle: true,
+              periodic: models,
+              stopping: true,
+              stoppingBy: 'yield',
+            ),
+            holder(token: 't2', place: 2),
+          ],
+        ),
+      );
+      final night = _row(tester, 'run:t1');
+      expect(night.lead, '#152');
+      expect(night.tag, 'простой');
+      expect(night.label, startsWith('Полный уровень моделей · models full'));
+      expect(night.nameMark, isA<AgentMark>());
+      expect(find.text('уступает место'), findsOneWidget);
+      expect(find.text('останавливается'), findsNothing);
+      expect(_row(tester, 'run:t2').tag, isNull);
+    });
+
+    testWidgets('a press on a periodic run\'s row opens its task\'s tab, '
+        'waiting or holding', (tester) async {
+      await pump(
+        tester,
+        desk(
+          holders: [holder(session: null, idle: true, periodic: models)],
+          waiting: [waiter(idle: true, periodic: models)],
+        ),
+      );
+      await tester.tap(row('run:t1'));
+      await tester.tap(row('run:w1'));
+      await tester.pump();
+      expect(pressed, [
+        'task /nowhere/saqlume #152',
+        'task /nowhere/saqlume #152',
+      ]);
+    });
+
+    testWidgets('the idle class waits under its own line after the others', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        desk(
+          holders: [
+            holder(),
+            holder(token: 't2', place: 2),
+          ],
+          waiting: [
+            waiter(),
+            waiter(token: 'w2', position: 2, idle: true, periodic: models),
+          ],
+        ),
+      );
+      final rows = _rows(tester);
+      expect(rows.map((each) => each.groupLabel), [
+        null,
+        null,
+        'ждут',
+        'в простое · после обычных',
+      ]);
+      // The line says the class: the waiting row wears no tag of it, and
+      // its title keeps the room (task 152, scene 8).
+      expect(rows[3].tag, isNull);
+    });
+
+    testWidgets('the card of a periodic run of the idle class: its task and '
+        'run, how long it waited, what the class means', (tester) async {
+      await pump(
+        tester,
+        desk(
+          holders: [
+            holder(
+              session: null,
+              label: 'models full',
+              idle: true,
+              periodic: models,
+            ),
+          ],
+        ),
+      );
+      await mouseOn(tester, row('run:t1'));
+      final card = find.byType(LoadRunHoverCard);
+      Finder inCard(String text) =>
+          find.descendant(of: card, matching: find.text(text));
+      expect(
+        inCard(
+          'Периодическая задача: #152 «Полный уровень моделей», '
+          'запуск 152-19',
+        ),
+        findsOneWidget,
+      );
+      expect(inCard('Ждал места 2 мин'), findsOneWidget);
+      expect(
+        inCard('В простое: место — когда обычные прогоны не ждут.'),
+        findsOneWidget,
+      );
+      // What idle means stands before what the run uses and its share, as
+      // the mock-up has it (scene 9).
+      expect(
+        tester
+            .getTopLeft(
+              inCard('В простое: место — когда обычные прогоны не ждут.'),
+            )
+            .dy,
+        lessThan(
+          tester
+              .getTopLeft(inCard('Доля места: ядер — 7, памяти — 16\u00a0ГБ'))
+              .dy,
+        ),
+      );
     });
   });
 

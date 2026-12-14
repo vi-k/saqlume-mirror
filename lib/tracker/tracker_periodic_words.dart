@@ -40,12 +40,31 @@ String periodicRuleWords(AppLocalizations words, String? rule) {
 
 /// The quiet line under a periodic task's title: its rule and, while it is
 /// open, has one and no run goes, its next time.
+///
+/// A task that runs only while the owner is away says so after its rule
+/// (task 152); while its time has come and it waits for that, it says when
+/// that was — or, when [awayHold] says the Mac is on battery or hot, that
+/// instead: then the owner's absence alone would not start it.
 String periodicRuleLine(
   AppLocalizations words,
   PeriodicTaskSummary task, {
   required DateTime now,
+  String? awayHold,
 }) {
-  final rule = periodicRuleWords(words, task.rule);
+  var rule = periodicRuleWords(words, task.rule);
+  if (task.whenAway) rule = '$rule · ${words.trackerPeriodicWhenAway}';
+  if (task.awaitingAway) {
+    final hold = switch (awayHold) {
+      'on battery' => words.trackerPeriodicHold('onBattery'),
+      'hot' => words.trackerPeriodicHold('hot'),
+      _ => null,
+    };
+    if (hold != null) return '$rule · $hold';
+    final due = task.due;
+    return due == null
+        ? rule
+        : '$rule · ${periodicNextWords(words, due, now: now)}';
+  }
   final next = task.next;
   if (next == null || task.status != PeriodicStatus.open) return rule;
   // A run going: its time has passed and its pill says it goes.
@@ -83,6 +102,10 @@ String periodicWhyWords(AppLocalizations words, String why) {
     'agent limit' => 'agentLimit',
     'turn failed' => 'turnFailed',
     'bad result' => 'badResult',
+    'owner back' => 'ownerBack',
+    'yielded' => 'yielded',
+    'on battery' => 'onBattery',
+    'hot' => 'hot',
     _ => null,
   };
   return code == null ? why : words.trackerPeriodicWhy(code);
@@ -117,6 +140,17 @@ String periodicOutcomeWords(AppLocalizations words, PeriodicRunLine run) =>
       }),
       PeriodicOutcome.missed when run.why != null =>
         words.trackerPeriodicMissed(periodicWhyWords(words, run.why!)),
+      // Interrupted while the owner was away (task 152): why, and how many
+      // runs in a row were.
+      PeriodicOutcome.nothing when run.interrupted != null && run.why != null =>
+        run.interrupted! > 1
+            ? words.trackerPeriodicInterruptedTimes(
+                periodicWhyWords(words, run.why!),
+                run.interrupted!,
+              )
+            : words.trackerPeriodicInterrupted(
+                periodicWhyWords(words, run.why!),
+              ),
       _ when run.report.isNotEmpty => run.report,
       final outcome => words.trackerPeriodicOutcome(outcome.name),
     };
@@ -128,6 +162,8 @@ String periodicRunOutcomeWords(AppLocalizations words, PeriodicRunLine run) =>
     switch (run.outcome) {
       PeriodicOutcome.failed ||
       PeriodicOutcome.missed => periodicOutcomeWords(words, run),
+      PeriodicOutcome.nothing when run.interrupted != null && run.why != null =>
+        periodicOutcomeWords(words, run),
       final outcome when run.report.isNotEmpty => words.trackerPeriodicSaid(
         words.trackerPeriodicOutcome(outcome.name),
         run.report,

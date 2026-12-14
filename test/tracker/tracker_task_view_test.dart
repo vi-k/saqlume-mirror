@@ -9172,6 +9172,46 @@ void main() {
       expect((changes().last['settings']! as Map)['rule'], 'at 09:00 workdays');
     });
 
+    testWidgets('the condition is ticked under When and is taken away only '
+        'by unticking it (task 152)', (tester) async {
+      await pumpPeriodic(tester);
+      expect(_key('tracker-periodic-away'), findsNothing);
+      await tester.tap(_key('tracker-periodic-rule'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_key('periodic-settings-away'));
+      await tester.tap(_key('periodic-settings-away'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('periodic-settings-save'));
+      await tester.pumpAndSettle();
+      expect((changes().last['settings']! as Map)['when'], 'away');
+
+      final away = PeriodicSettingsForm(
+        from: const TrackerPeriodic(
+          status: PeriodicStatus.open,
+          runner: PeriodicRunner.command,
+          rule: 'every 2h',
+          command: 'scripts/models_full.sh',
+          when: 'away',
+        ),
+      );
+      addTearDown(away.dispose);
+      expect(away.draft().toJson()['when'], 'away');
+      away.setAway(false);
+      final unticked = away.draft().toJson();
+      expect(unticked.containsKey('when'), isTrue);
+      expect(unticked['when'], isNull);
+      final none = PeriodicSettingsForm(
+        from: const TrackerPeriodic(
+          status: PeriodicStatus.open,
+          runner: PeriodicRunner.command,
+          rule: 'every 2h',
+          command: 'x',
+        ),
+      );
+      addTearDown(none.dispose);
+      expect(none.draft().toJson().containsKey('when'), isFalse);
+    });
+
     test('a time of day keeps the zone its header has, and another rule '
         'says none', () {
       final form = PeriodicSettingsForm(

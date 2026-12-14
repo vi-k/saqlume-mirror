@@ -113,7 +113,8 @@ final class ClaudeTranscriptConversationTests: XCTestCase {
     /// A text with no call that another answer of the model follows is the
     /// answer of a `Stop` the guard sent back, the ways to go on under it;
     /// a text before a call, of the same answer though written on lines of
-    /// its own, is the turn's, a long one shown as an answer (`interim`).
+    /// its own, is the turn's, quiet in the book (`aside`): the page tells
+    /// which to show as an answer.
     func testATurnTheGuardSentBackHasTwoAnswers() {
         let long = Array(repeating: "Развёрнутый ответ.", count: 10).joined(separator: " ")
         let got = entries([
@@ -125,8 +126,27 @@ final class ClaudeTranscriptConversationTests: XCTestCase {
             user([text("Stop hook feedback: строка не обновлена")], ["isMeta": true]),
             assistant([text("Обновил.")], id: "c"),
         ])
-        XCTAssertEqual(got.map(\.0), [.prompt, .interim, .answer, .suggestions, .answer, .suggestions])
+        XCTAssertEqual(got.map(\.0), [.prompt, .aside, .answer, .suggestions, .answer, .suggestions])
         XCTAssertEqual(got.map(\.1), ["сделай", long, "Сделал.", "да", "Обновил.", "да"])
+    }
+
+    /// A turn that ended right after a call has its last text before the
+    /// call for its answer, as its `Stop` brings it, once the owner's next
+    /// message closes it; the file's end closes nothing, for the turn may
+    /// be at work («последний всегда белый», the owner on the trial of task
+    /// 340).
+    func testATurnThatEndedOnACallHasItsLastTextForItsAnswer() {
+        let lines: [String] = [
+            user("сделай"),
+            assistant([text("Сделал, вот итог.")], id: "a"),
+            assistant([tool("mcp__saqlume__set_summary", ["suggestions": ["да"]])], id: "a"),
+            result(),
+        ]
+        let open = entries(lines)
+        XCTAssertEqual(open.map(\.0), [.prompt, .aside])
+        let closed = entries(lines + [user("дальше")])
+        XCTAssertEqual(closed.map(\.0), [.prompt, .aside, .answer, .suggestions, .prompt])
+        XCTAssertEqual(closed.map(\.1), ["сделай", "Сделал, вот итог.", "Сделал, вот итог.", "да", "дальше"])
     }
 
     /// What is not the owner's is no prompt: a command, a background task's

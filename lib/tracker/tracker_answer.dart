@@ -52,7 +52,12 @@ typedef TrackerAnswered = void Function(int? option, String said);
 /// The answers to press under [question], numbered [number], and the field
 /// for the owner's own, as [trackerQuestionPresses] lays them out [columns]
 /// cells wide.
-class TrackerQuestionAnswers extends StatelessWidget {
+///
+/// An answer pressed with Command held does not go: its words go into the
+/// field in place of the words there, to be corrected and sent (the owner's
+/// task 345, «по нажатию Cmd-click вставлять текст ответа в поле своего
+/// ответа»).
+class TrackerQuestionAnswers extends StatefulWidget {
   const TrackerQuestionAnswers({
     super.key,
     required this.number,
@@ -66,6 +71,7 @@ class TrackerQuestionAnswers extends StatelessWidget {
     this.onUp,
     this.onEscape,
     this.onTapOutside,
+    this.onPut,
   });
 
   final int number;
@@ -94,14 +100,45 @@ class TrackerQuestionAnswers extends StatelessWidget {
   /// go.
   final VoidCallback? onTapOutside;
 
+  /// An answer's words put into the field by a press with Command held: the
+  /// feed brings the field into sight, which the field taking the keys does
+  /// not there — its layer stands beside the feed's scroll, not in it (the
+  /// codex review of task 345, round 1, finding 1).
+  final VoidCallback? onPut;
+
+  @override
+  State<TrackerQuestionAnswers> createState() => _QuestionAnswersState();
+}
+
+class _QuestionAnswersState extends State<TrackerQuestionAnswers> {
+  final _field = GlobalKey<_TrackerAnswerFieldState>();
+
+  /// Whether Command was held as the button went down on an answer: the
+  /// press goes as it comes up, and Command let go a moment before it
+  /// would send what the owner meant to correct (the review of the design
+  /// of task 345, finding 1).
+  var _command = false;
+
+  void _press(int option, String said) {
+    if (!_command) {
+      widget.onAnswer(option, said);
+      return;
+    }
+    _command = false;
+    _field.currentState?.put(said);
+    widget.onPut?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
     final grid = TrackerGrid.of(ConsoleFont.of(context));
-    final laid = trackerQuestionPresses(question, columns);
+    final question = widget.question;
+    final number = widget.number;
+    final laid = trackerQuestionPresses(question, widget.columns);
     final options = question?.options ?? const <String>[];
     return SizedBox(
-      width: grid.across(math.max(1, columns)),
+      width: grid.across(math.max(1, widget.columns)),
       height: laid.lines * grid.cell.height,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -109,29 +146,36 @@ class TrackerQuestionAnswers extends StatelessWidget {
           for (final press in laid.presses)
             SizedBox(
               height: press.lines.length * grid.cell.height,
-              child: trackerOfferTipped(
-                trackerQuestionPressTip(words, question, press.option),
-                TrackerActionWord(
-                  key: ValueKey('tracker-question-$number-${press.option}'),
-                  word: press.lines.join('\n'),
-                  lines: press.lines.length,
-                  judged: question?.verdict != null,
-                  lit: lit == press.option,
-                  onPressed: answering
-                      ? null
-                      : () => onAnswer(press.option, options[press.option - 1]),
+              child: Listener(
+                onPointerDown: (_) =>
+                    _command = HardwareKeyboard.instance.isMetaPressed,
+                child: trackerOfferTipped(
+                  trackerQuestionPressTip(words, question, press.option),
+                  TrackerActionWord(
+                    key: ValueKey('tracker-question-$number-${press.option}'),
+                    word: press.lines.join('\n'),
+                    lines: press.lines.length,
+                    judged: question?.verdict != null,
+                    lit: widget.lit == press.option,
+                    onPressed: widget.answering
+                        ? null
+                        : () => _press(press.option, options[press.option - 1]),
+                  ),
                 ),
               ),
             ),
-          TrackerAnswerField(
+          KeyedSubtree(
             key: ValueKey('tracker-question-$number-own'),
-            typed: typed,
-            answering: answering,
-            focusNode: focusNode,
-            onSend: (said) => onAnswer(null, said),
-            onUp: onUp,
-            onEscape: onEscape,
-            onTapOutside: onTapOutside,
+            child: TrackerAnswerField(
+              key: _field,
+              typed: widget.typed,
+              answering: widget.answering,
+              focusNode: widget.focusNode,
+              onSend: (said) => widget.onAnswer(null, said),
+              onUp: widget.onUp,
+              onEscape: widget.onEscape,
+              onTapOutside: widget.onTapOutside,
+            ),
           ),
         ],
       ),
@@ -200,6 +244,20 @@ class _TrackerAnswerFieldState extends State<TrackerAnswerField> {
   void _typedElsewhere() {
     final text = widget.typed.read();
     if (text != _text.text) _text.text = text;
+  }
+
+  /// [text] in place of the words there, the caret at its end and the keys
+  /// here: an answer to correct (task 345). Kept as typed, the question's
+  /// field elsewhere shows it too. Taking the keys, the field brings itself
+  /// into sight in the Conversation's scroll; in the feed's,
+  /// [TrackerQuestionAnswers.onPut] does.
+  void put(String text) {
+    _text.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    widget.typed.keep(text);
+    _focus.requestFocus();
   }
 
   void _send() {

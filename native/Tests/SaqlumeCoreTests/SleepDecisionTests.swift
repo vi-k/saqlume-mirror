@@ -38,6 +38,23 @@ final class SleepDecisionTests: XCTestCase {
 
     /// Waiting is right for a lull between agents and wrong for every other
     /// release, and the controller is told which one this is.
+    /// A run for while the owner is away keeps the agents-only mode's idle
+    /// hold as a working agent does, and its end may wait as theirs (task
+    /// 152, choice 1A); the other modes are as they were, and the lid is
+    /// held only as the owner allowed.
+    func testARunForWhileTheOwnerIsAwayHoldsIdleSleepInTheAgentsOnlyMode() {
+        let wants = SleepDecision.decide(
+            SleepInputs(mode: .agentsOnly, activeAgentCount: 0, lidHoldEnabled: false, awayRunWants: true),
+            previous: .none)
+        XCTAssertTrue(wants.holdIdle)
+        XCTAssertFalse(wants.holdLid)
+        XCTAssertFalse(wants.releaseMayWait)
+        XCTAssertFalse(SleepDecision.decide(
+            SleepInputs(mode: .off, activeAgentCount: 0, lidHoldEnabled: false, awayRunWants: true),
+            previous: .none).holdIdle)
+        XCTAssertFalse(decide(mode: .agentsOnly, agents: 0).holdIdle)
+    }
+
     func testOnlyAgentsRunningOutMayWait() {
         XCTAssertTrue(decide(mode: .agentsOnly, agents: 0).releaseMayWait)
         XCTAssertFalse(decide(mode: .off, agents: 0).releaseMayWait)

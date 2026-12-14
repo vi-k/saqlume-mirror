@@ -1754,6 +1754,8 @@ final class TrackerTask {
       session: item.session,
       commandChanged: commandChanged,
       editsOpen: periodic.editOpen == null ? 0 : 1,
+      when: periodic.when,
+      due: periodic.due,
     );
   }
 
@@ -2636,7 +2638,8 @@ enum TrackerStageAdvice {
 
 /// The fields of a new periodic task's settings as typed, kept in its
 /// tab's draft (task 84): the runner and agent chosen, the words of the
-/// rule, the command, the login, the model and the limit in minutes.
+/// rule, the command, the login, the model, the limit in minutes, and
+/// whether it runs only while the owner is away (task 152).
 typedef PeriodicFormText = ({
   PeriodicRunner runner,
   String agent,
@@ -2645,6 +2648,7 @@ typedef PeriodicFormText = ({
   String login,
   String model,
   String limit,
+  bool away,
 });
 
 /// A periodic task's settings as the owner sets them (task 84): its rule
@@ -2660,6 +2664,7 @@ final class PeriodicSettingsDraft {
     this.login,
     this.model,
     this.limit,
+    this.away,
   });
 
   /// The settings [periodic]'s header has, to change one of them.
@@ -2673,6 +2678,7 @@ final class PeriodicSettingsDraft {
         login: periodic.login,
         model: periodic.model,
         limit: periodic.limit == 0 ? null : periodic.limit,
+        away: periodic.whenAway ? true : null,
       );
 
   final PeriodicRunner runner;
@@ -2688,6 +2694,11 @@ final class PeriodicSettingsDraft {
   /// The limit of a run, seconds.
   final int? limit;
 
+  /// It runs only while the owner is away from the Mac (task 152): true
+  /// sets the condition, false takes it away, null leaves it as the header
+  /// has it — the helper keeps it for a save that does not name it.
+  final bool? away;
+
   Map<String, Object?> toJson() => {
     'rule': ?rule,
     'zone': ?zone,
@@ -2697,6 +2708,7 @@ final class PeriodicSettingsDraft {
     'login': ?login,
     'model': ?model,
     'limit': ?limit,
+    if (away case final away?) 'when': away ? 'away' : null,
   };
 }
 

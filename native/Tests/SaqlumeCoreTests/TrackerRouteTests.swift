@@ -14506,6 +14506,74 @@ extension TrackerRouteTests {
         }
     }
 
+    /// The condition over the rule (task 152): written with the settings,
+    /// kept by a save that does not name it — an older window's — taken
+    /// away by an explicit null, and one the helper does not know refused.
+    /// While a task waits for the owner to be away, the snapshot shows his
+    /// presence and the task's condition; the gate decides on what the
+    /// system says each cycle.
+    func testTheConditionIsWrittenKeptAndTakenAwayAndShowsPresence() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        func settings(_ when: JSONValue?) -> JSONValue {
+            guard case var .object(fields) = Self.periodicSettings("tool/mail.sh") else { return .null }
+            if let when { fields["when"] = when }
+            return .object(fields)
+        }
+        let path = project + "/.tracker/2-mail/periodic.md"
+        func header() throws -> TrackerDocument {
+            TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
+        }
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("add_periodic"), "title": .string("Mail"), "settings": settings(.string("away")),
+        ]), context: Self.windowCaller)
+        XCTAssertEqual(try header().periodicWhen, .away)
+
+        fixture.presence.set(PresenceFacts(
+            locked: true, onConsole: true, lidClosed: false, externalDisplay: false, idleSeconds: 5, threshold: 600))
+        await running.daemon.runSamplingCycle()
+        let seen = await running.daemon.shared.snapshot()
+        let snapshot = try XCTUnwrap(seen)
+        XCTAssertEqual(snapshot.presence?.away, true)
+        XCTAssertEqual(snapshot.presence?.why, .locked)
+        XCTAssertNil(snapshot.presence?.hold, "away, on the wall and cool: the gate is open")
+        XCTAssertEqual(snapshot.periodicTasks?.first?.when, "away")
+        let payload = try ProtocolCodec.encodeDomain(snapshot)
+        guard case let .object(presence)? = payload["presence"] else { return XCTFail("no presence") }
+        XCTAssertEqual(presence["away"], .bool(true))
+        XCTAssertEqual(presence["why"], .string("locked"))
+        guard case let .array(tasks)? = payload["periodic_tasks"], case let .object(task)? = tasks.first else {
+            return XCTFail("no periodic_tasks")
+        }
+        XCTAssertEqual(task["when"], .string("away"))
+        fixture.battery.set(BatteryReading(percent: 80, isCharging: false, isOnWallPower: false))
+        await running.daemon.runSamplingCycle()
+        let onBattery = await running.daemon.shared.snapshot()?.presence?.hold
+        XCTAssertEqual(onBattery, .onBattery)
+
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("periodic"), "number": .number(2), "action": .string("settings"),
+            "settings": settings(nil),
+        ]), context: Self.windowCaller)
+        XCTAssertEqual(try header().periodicWhen, .away, "a save without the key keeps the condition")
+        let bad = await Self.periodicRefusal(try Self.change(project, [
+            "kind": .string("periodic"), "number": .number(2), "action": .string("settings"),
+            "settings": settings(.string("later")),
+        ]), running)
+        XCTAssertEqual(bad, .badPeriodic("periodic_bad_value"))
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("periodic"), "number": .number(2), "action": .string("settings"),
+            "settings": settings(.null),
+        ]), context: Self.windowCaller)
+        XCTAssertNil(try header().periodicWhen, "null takes the condition away")
+        await running.daemon.runSamplingCycle()
+        let gone = await running.daemon.shared.snapshot()
+        XCTAssertNil(gone?.presence, "no task waits for the owner to be away")
+    }
+
     /// The owner's settings keep their print in the helper; an edit of the
     /// file past the window does not.
     func testTheOwnersSettingsKeepTheirPrintAndAnEditPastTheWindowDoesNot() async throws {

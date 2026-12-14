@@ -32,6 +32,7 @@ extension LiveHelperDaemon {
             clock: dependencies.clock
         )
         let changes = await desk.changes()
+        let yields = await desk.yieldings()
         loadDeskShown = await desk.state()
         loadDeskWiring.set(desk: desk)
         loadDeskWatch = Task { [weak self] in
@@ -41,11 +42,19 @@ extension LiveHelperDaemon {
                 await self.showLoadDesk(state)
             }
         }
+        loadYieldWatch = Task { [weak self] in
+            for await stopping in yields {
+                guard let self else { return }
+                await self.giveUpPlace(stopping)
+            }
+        }
     }
 
     func stopLoadDesk() {
         loadDeskWatch?.cancel()
         loadDeskWatch = nil
+        loadYieldWatch?.cancel()
+        loadYieldWatch = nil
         loadDeskWiring.set(desk: nil)
         clearLoadRuns()
     }
@@ -177,8 +186,18 @@ extension LiveHelperDaemon {
         _ place: LoadPlaceRequest, context: RequestContext
     ) async throws -> PlaceTake {
         guard let caller = context.callerIdentity else { return .outside(.notOwn) }
+        // A periodic command's run is the helper's own, watched or not
+        // (task 152, R5): its requests are found by the command's tree.
+        var processes: [ProcessSnapshot] = []
+        var periodic: PeriodicRunOwner?
+        if let wired = loadDeskWiring.periodic, await wired.runs() {
+            processes = try await processScans.fresh()
+            periodic = await wired.owning([caller] + Self.ancestry(of: caller, in: processes))
+        }
         var found: JSONValue?
-        if place.holding == nil, place.since == nil {
+        if periodic != nil {
+            found = nil
+        } else if place.holding == nil, place.since == nil {
             guard shared.settings().monitoringEnabled else { return .outside(.monitoringOff) }
             // `stageUnavailable` before the first cycle and `sessionUnsettled`
             // for an agent the last cycle did not see are thrown: the wrapper
@@ -188,7 +207,9 @@ extension LiveHelperDaemon {
         } else if case let (kind, known?)? = try? await standing(of: context), kind != .outside {
             found = known
         }
-        let processes = place.owner != nil || place.inside != nil ? try await processScans.fresh() : []
+        if processes.isEmpty, place.owner != nil || place.inside != nil {
+            processes = try await processScans.fresh()
+        }
         var root = caller
         if let owner = place.owner {
             guard let parent = Self.parent(of: caller, in: processes), parent.pid == owner else {
@@ -199,12 +220,25 @@ extension LiveHelperDaemon {
         return .take(LoadTake(
             ask: LoadAsk(
                 label: place.label, command: place.command, cwd: place.cwd,
-                session: found.flatMap(Self.sessionID), sessionName: found.flatMap(sessionName),
-                root: root, loadClass: place.loadClass),
+                session: found.flatMap(Self.sessionID),
+                sessionName: periodic.map { "#\($0.number) \($0.title)" } ?? found.flatMap(sessionName),
+                root: root, loadClass: Self.loadClass(asked: place.loadClass, periodic: periodic),
+                periodic: periodic.map {
+                    LoadPeriodic(project: $0.project, number: $0.number, title: $0.title, run: $0.run)
+                }),
             since: place.since,
             holding: place.holding,
             inside: place.inside,
             ancestry: place.inside == nil ? [] : Self.ancestry(of: caller, in: processes)))
+    }
+
+    /// The class of a request (task 152): a periodic run started by the
+    /// owner's word goes first whatever its wrapper asked, one for while the
+    /// owner is away goes last; any other run names its own.
+    nonisolated static func loadClass(asked: LoadClass, periodic: PeriodicRunOwner?) -> LoadClass {
+        guard let periodic else { return asked }
+        if periodic.by == .owner || periodic.by == .trigger { return .default }
+        return periodic.isAway ? .idle : asked
     }
 
     /// The name a waiter reads: the session's row as the window draws it —
@@ -302,6 +336,16 @@ extension LiveHelperDaemon {
         guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
         guard let desk = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
         guard let stopping = await desk.stopping(token) else { throw LoadDeskRefusal.unknownRun }
+        let (told, signalled) = try await signalStop(stopping)
+        return HelperRouteResponse(type: "load_run_stopped", payload: [
+            "kill": .bool(stopping.stop == .kill), "told": .bool(told), "signalled": .number(Double(signalled)),
+        ])
+    }
+
+    /// The signals of a stop the desk told: the line first, then TERM or
+    /// KILL to the run's tree but its keeper. Whether the line was written
+    /// in time, and how many processes were signalled.
+    private nonisolated func signalStop(_ stopping: LoadStopping) async throws -> (told: Bool, signalled: Int) {
         let connection = stopping.connection.raw
         let told = await loadDeskWiring.waitForStop(
             connection, number: loadDeskWiring.toldStop(connection), timeout: Self.loadStopTold)
@@ -314,9 +358,27 @@ extension LiveHelperDaemon {
                 if dependencies.stopSignals.send(signal, to: .process(process)) == .sent { signalled += 1 }
             }
         }
-        return HelperRouteResponse(type: "load_run_stopped", payload: [
-            "kill": .bool(stopping.stop == .kill), "told": .bool(told), "signalled": .number(Double(signalled)),
-        ])
+        return (told, signalled)
+    }
+
+    /// A run of the idle class gives its place up to one that cannot wait
+    /// (task 152). A periodic run is interrupted by its desk, which stops
+    /// its command's whole tree and writes why; any other run's tree is
+    /// signalled as the owner's stop does it.
+    nonisolated func giveUpPlace(_ stopping: LoadStopping) async {
+        if let run = stopping.periodic, let periodic = loadDeskWiring.periodic,
+            await periodic.interrupt(RunKey(project: run.project, run: run.run))
+        {
+            // The desk's line is in the stream already: counted, so the
+            // owner's stop later waits for its own line.
+            _ = loadDeskWiring.toldStop(stopping.connection.raw)
+            return
+        }
+        do {
+            _ = try await signalStop(stopping)
+        } catch {
+            await logFailure(component: "load_desk", operation: "yield", error: error)
+        }
     }
 
     // MARK: - Process tree
@@ -409,8 +471,16 @@ final class LoadDeskWiring: @unchecked Sendable {
     private var stopsWritten: [UInt64: Int] = [:]
     private var waiters: [UInt64: [UInt64: (number: Int, resume: CheckedContinuation<Bool, Never>)]] = [:]
     private var nextWaiter: UInt64 = 0
+    private var heldPeriodic: PeriodicOnLoadDesk?
 
     var desk: LoadDesk? { lock.withLock { heldDesk } }
+
+    /// The desk of periodic tasks as the load desk's routes ask it.
+    var periodic: PeriodicOnLoadDesk? { lock.withLock { heldPeriodic } }
+
+    func set(periodic: PeriodicOnLoadDesk?) {
+        lock.withLock { heldPeriodic = periodic }
+    }
 
     func set(desk: LoadDesk?) {
         lock.withLock { heldDesk = desk }
@@ -509,6 +579,18 @@ final class LoadDeskWiring: @unchecked Sendable {
             }
         }
     }
+}
+
+/// What the load desk's routes ask the desk of periodic tasks (task 152);
+/// a case puts its own here.
+struct PeriodicOnLoadDesk: Sendable {
+    /// Whether a command of a run goes now.
+    var runs: @Sendable () async -> Bool
+    /// The run whose command is among the caller and its ancestors.
+    var owning: @Sendable ([ProcessIdentity]) async -> PeriodicRunOwner?
+    /// Interrupts the run so another may have its place; false when its
+    /// command is not the helper's.
+    var interrupt: @Sendable (RunKey) async -> Bool
 }
 
 /// A load route refused.

@@ -1,0 +1,110 @@
+import Darwin
+import Foundation
+import XCTest
+import os
+@testable import SaqlumeCore
+
+/// One way a command's tree goes out: TERM to the whole tree by a fresh
+/// table, KILL to what still lives after the grace. A kill of the command's
+/// group alone did not reach a child with a group of its own — the worlds of
+/// a model checker run under `set -m` — and left it on every core.
+final class RunTreeStopTests: XCTestCase {
+    private var folder: String!
+    private var runner: PeriodicCommandRunner!
+    private var strays: [pid_t] = []
+
+    override func setUpWithError() throws {
+        folder = NSTemporaryDirectory() + "run-tree-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: folder + "/project", withIntermediateDirectories: true)
+        let path = TerminalPath(shell: "/bin/sh", patience: 1) { _, _, _ in TerminalPath.mark + "/usr/bin:/bin" }
+        runner = PeriodicCommandRunner(root: folder + "/logs", path: path, shell: "/bin/sh")
+    }
+
+    override func tearDownWithError() throws {
+        for pid in strays { Darwin.kill(pid, SIGKILL) }
+        try? FileManager.default.removeItem(atPath: folder)
+    }
+
+    private func alive(_ pid: pid_t) -> Bool { ProcessIdentity.current(pid) != nil }
+
+    private func waitFor(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if condition() { return true }
+            usleep(50_000)
+        }
+        return condition()
+    }
+
+    func testAChildWithAGroupOfItsOwnGoesOutWithTheCommand() throws {
+        let note = folder + "/child"
+        let ended = expectation(description: "ended")
+        let command = "set -m; (trap '' TERM; exec sleep 300) & echo $! > '\(note)'; wait"
+        let start = try XCTUnwrap(runner.start(
+            PeriodicCommandOrder(project: folder + "/project", number: 1, id: "1-1", command: command)
+        ) { _ in ended.fulfill() })
+        XCTAssertTrue(waitFor(5) { (try? String(contentsOfFile: note, encoding: .utf8))?.isEmpty == false })
+        let child = try XCTUnwrap(pid_t(String(contentsOfFile: note, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        strays.append(child)
+        XCTAssertTrue(alive(child))
+        XCTAssertNotEqual(getpgid(child), start.pid, "the child has a group of its own")
+
+        // The old kill of the command's group left this child alive and
+        // holding the log's pipe: the run never ended.
+        runner.stop(try XCTUnwrap(start.identity), grace: 1)
+        usleep(300_000)
+        XCTAssertTrue(alive(child), "the child ignores TERM and lives through the grace")
+        wait(for: [ended], timeout: 5)
+        XCTAssertTrue(waitFor(5) { !alive(child) }, "KILL after the grace reaches it")
+    }
+
+    // MARK: - The decision, over a table
+
+    private func process(_ pid: Int32, parent: Int32, start: UInt64 = 10, group: Int32? = nil) -> ProcessSnapshot {
+        ProcessSnapshot(
+            identity: ProcessIdentity(pid: pid, startTime: start, uid: 501), parentPID: parent,
+            resolvedExecutablePath: nil, cwd: nil, cpuPercent: MachineCPUShare(percent: 0), residentBytes: 0,
+            basename: "x", processGroupID: group)
+    }
+
+    private final class Recorder: @unchecked Sendable {
+        let lock = NSLock()
+        var signals: [(Int32, Int32)] = []
+        var table: [ProcessSnapshot] = []
+        var later: [@Sendable () -> Void] = []
+    }
+
+    private func stop(_ recorder: Recorder) -> RunTreeStop {
+        RunTreeStop(
+            table: { recorder.lock.withLock { recorder.table } },
+            signal: { identity, signal in recorder.lock.withLock { recorder.signals.append((identity.pid, signal)) } },
+            later: { _, work in recorder.lock.withLock { recorder.later.append(work) } })
+    }
+
+    func testTermGoesToTheWholeTreeAndKillOnlyToWhatLives() {
+        let recorder = Recorder()
+        let root = process(100, parent: 1, group: 100)
+        recorder.table = [
+            root, process(101, parent: 100, group: 100), process(102, parent: 101, group: 102),
+            process(103, parent: 1, group: 100), process(200, parent: 1, group: 200),
+        ]
+        stop(recorder).stop(root.identity)
+        XCTAssertEqual(Set(recorder.signals.map(\.0)), [100, 101, 102, 103], "the group's orphan too")
+        XCTAssertTrue(recorder.signals.allSatisfy { $0.1 == SIGTERM })
+        XCTAssertEqual(recorder.signals.first?.0, 102, "the deepest first")
+        // After the grace: 101 and 100 went, 102 lives with a child of its own.
+        recorder.signals = []
+        recorder.table = [process(102, parent: 1, group: 102), process(104, parent: 102, group: 102), process(200, parent: 1)]
+        recorder.later.first?()
+        XCTAssertEqual(Set(recorder.signals.map(\.0)), [102, 104])
+        XCTAssertTrue(recorder.signals.allSatisfy { $0.1 == SIGKILL })
+    }
+
+    func testARootNoLongerThereStopsNothing() {
+        let recorder = Recorder()
+        recorder.table = [process(200, parent: 1)]
+        stop(recorder).stop(ProcessIdentity(pid: 100, startTime: 10, uid: 501))
+        XCTAssertTrue(recorder.signals.isEmpty)
+    }
+}

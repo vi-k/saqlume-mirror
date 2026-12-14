@@ -39,6 +39,7 @@ extension LiveHelperDaemon {
             clock: dependencies.clock, monotonic: dependencies.monotonicClock,
             zone: dependencies.timeZone)
         trackerState.periodic = desk
+        wirePeriodicToLoadDesk(desk)
         return desk
     }
 
@@ -89,13 +90,41 @@ extension LiveHelperDaemon {
                 return ("\(session.vendor.rawValue) \(id.lowercased())", failure)
             },
             uniquingKeysWith: { one, _ in one })
-        return PeriodicTickFacts(windowOpen: await periodicWindowOpen()) { value in
-            guard let holder = Self.trackerHolder(value) else { return (false, false, nil) }
-            let alive = Self.isLive(holder, in: registry, rows: rows)
-                || Self.asleep(holder, among: unloaded, in: registry)
-            let key = value.lowercased()
-            return (alive, busy.contains(key), failures[key])
+        let waiting = await loadDeskWiring.desk?.waitingRuns() ?? []
+        return PeriodicTickFacts(
+            windowOpen: await periodicWindowOpen(),
+            session: { value in
+                guard let holder = Self.trackerHolder(value) else { return (false, false, nil) }
+                let alive = Self.isLive(holder, in: registry, rows: rows)
+                    || Self.asleep(holder, among: unloaded, in: registry)
+                let key = value.lowercased()
+                return (alive, busy.contains(key), failures[key])
+            },
+            waitsForPlace: { waiting.contains($0) })
+    }
+
+    /// The gate of runs for while the owner is away, every cycle on the heat
+    /// and the battery the sleep decision read (task 152): the owner's
+    /// presence is read only while a task waits for it. What the gate says
+    /// the Mac may be kept awake for, the next sleep decision takes.
+    func gateAwayRuns() async {
+        guard let desk = trackerState.periodic, await desk.hasAwayTasks, let reader = dependencies.presenceFacts
+        else {
+            lastPresence = nil
+            lastAwayGate = nil
+            lastAwayRunWants = false
+            return
         }
+        let battery = lastSleepBattery
+        let facts = reader.read(onWallPower: battery?.isOnWallPower)
+        let presence = Presence.next(facts, previous: lastPresence, now: dependencies.clock())
+        lastPresence = presence
+        let gate = AwayGate.verdict(presence, thermal: lastSleepThermal, battery: battery, previous: lastAwayGate)
+        lastAwayGate = gate
+        let mayHold = AwayGate.mayHold(gate, battery: battery)
+        let wants = await desk.gate(gate.hold, mayHold: mayHold, facts: await periodicTickFacts())
+        lastAwayRunWants = wants
+        await notePeriodicSummary()
     }
 
     /// Keeps the desk's summary for the snapshot and publishes it when it
@@ -171,7 +200,7 @@ extension LiveHelperDaemon {
         guard let state = item.periodic else { throw TrackerRefusal.notPeriodic(number) }
         guard let periodic = periodicDesk() else { throw LiveHelperDaemonError.stageUnavailable }
         await periodic.refresh(project: key)
-        guard state.run == nil else { throw TrackerRefusal.periodicRunning(number) }
+        guard !state.isRunning else { throw TrackerRefusal.periodicRunning(number) }
         guard owner || state.status == .open else { throw TrackerRefusal.periodicNotOpen(number) }
         guard await periodic.startNow(
             project: key, number: number, by: owner ? .owner : .trigger, windowOpen: await periodicWindowOpen())
@@ -347,7 +376,7 @@ extension LiveHelperDaemon {
         let place = try await agentTrackerDesk(context)
         guard let item = place.index.item(number) else { throw TrackerRefusal.noSuchItem(number) }
         guard let periodic = item.periodic else { throw TrackerRefusal.notPeriodic(number) }
-        guard periodic.run == nil else { throw TrackerRefusal.periodicRunning(number) }
+        guard !periodic.isRunning else { throw TrackerRefusal.periodicRunning(number) }
         guard periodic.status == .open else { throw TrackerRefusal.periodicNotOpen(number) }
         guard let desk = periodicDesk() else { throw LiveHelperDaemonError.stageUnavailable }
         let project = place.index.project
@@ -440,5 +469,29 @@ extension LiveHelperDaemon {
         if let script = view.scriptAfter { fields["script_after"] = .string(script) }
         if let script = view.scriptWas { fields["script_was"] = .string(script) }
         return .object(fields)
+    }
+}
+
+// MARK: - Periodic runs on the load desk (task 152)
+
+extension LiveHelperDaemon {
+    /// The desk of periodic tasks and the load desk know each other: a run's
+    /// requests are found by its command's tree, an interruption tells
+    /// them why, and the command finds the wrapper this helper published.
+    func wirePeriodicToLoadDesk(_ desk: PeriodicDesk) {
+        let wiring = loadDeskWiring
+        wiring.set(periodic: PeriodicOnLoadDesk(
+            runs: { await desk.runsCommands },
+            owning: { await desk.runOwning(ancestry: $0) },
+            interrupt: { await desk.interrupt($0, why: .yielded) }))
+        Task {
+            await desk.setLoadStop { key, why in
+                guard let load = wiring.desk else { return }
+                for told in await load.stop(project: key.project, run: key.run, by: LoadStopBy(why)) {
+                    _ = wiring.toldStop(told.connection.raw)
+                }
+            }
+            await desk.setRunBinary(self.foundation?.hookManager.runURL.path)
+        }
     }
 }

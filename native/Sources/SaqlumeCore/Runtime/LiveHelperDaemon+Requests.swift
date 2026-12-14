@@ -207,20 +207,18 @@ extension LiveHelperDaemon {
                 forgetTurnAnswer(vendor: event.vendor, sessionID: event.sessionID)
             }
             if let answer = event.answer {
-                // The texts of the turn before its last, read just now: the
-                // summary's answer is the whole turn's (task 340).
+                // The text right before the turn's last, read just now, is
+                // the summary's answer with it when it is the longer, as the
+                // page shows it: «последний всегда белый. если перед ним
+                // ответ больше его по длине, то тоже белый» (the owner on
+                // the trial of task 340). The answer stands in the book
+                // even when it is that text, said before a call: the page
+                // shows it once, as the turn's end (`turnTextsInPlace`).
                 let turnSoFar = sessionConversations.turnSoFar(vendor: event.vendor, sessionID: event.sessionID)
-                let texts = turnSoFar.filter { $0.kind == .interim }.map(\.text)
-                // An answer that is a text the turn already said before a
-                // call is not said again: the turn ended right after it.
-                let said = SessionSummary.answerText(answer).map { answer in
-                    turnSoFar.contains { ($0.kind == .interim || $0.kind == .aside) && $0.text == answer }
-                } ?? false
-                if !said {
-                    sessionConversations.add(
-                        .answer, text: answer, vendor: event.vendor, sessionID: event.sessionID, at: moment
-                    )
-                }
+                let texts = Self.textsBefore(answer, in: turnSoFar)
+                sessionConversations.add(
+                    .answer, text: answer, vendor: event.vendor, sessionID: event.sessionID, at: moment
+                )
                 // The ways to go on under it, as the field shows them under
                 // the answer: «добавь подсказки в историю» (the owner,
                 // 2026-11-26). Under each answer they still go with: over
@@ -234,7 +232,7 @@ extension LiveHelperDaemon {
                     )
                 }
                 await noteAgentsAnswer(
-                    answer, texts: said ? texts.filter { $0 != SessionSummary.answerText(answer) } : texts,
+                    answer, texts: texts,
                     stoppedAt: event.timestamp, vendor: event.vendor, sessionID: event.sessionID
                 )
             }

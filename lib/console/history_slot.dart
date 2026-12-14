@@ -1,10 +1,6 @@
-import 'dart:math' as math;
-
 import 'package:flutter/widgets.dart';
 
 import '../markdown/md_grid_view.dart' show MdGridChosen;
-import 'console_font.dart';
-import 'console_metrics.dart' show consoleCell;
 import 'conversation_offers.dart' show ConversationOffers;
 import 'conversation_view.dart' show ConversationShow, WindowWays;
 import 'held_view.dart';
@@ -36,10 +32,6 @@ final class HistorySlot extends InheritedWidget {
     required this.ground,
     required super.child,
   });
-
-  /// How many lines of the console's type the agent keeps at the least
-  /// under what stands under it ([roomOf]).
-  static const consoleLeast = 3;
 
   /// Whether its tab is shown: History over the whole agent, its console
   /// unseen under it: «нужна возможность быстрого открытия истории на всю
@@ -122,13 +114,6 @@ final class HistorySlot extends InheritedWidget {
 
   static HistorySlot? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<HistorySlot>();
-
-  /// How high what stands under the agent may be in [height], the agent's
-  /// part of the frame: all but [consoleLeast] lines of it.
-  static double roomOf(BuildContext context, double height) {
-    final line = consoleCell(style: ConsoleFont.of(context)).height;
-    return math.max(0.0, height - consoleLeast * line);
-  }
 
   @override
   bool updateShouldNotify(HistorySlot old) => true;

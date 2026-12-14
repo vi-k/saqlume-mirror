@@ -30,6 +30,7 @@ final class LoadBookChainTests: XCTestCase {
         "held: a waiter and a free file", "grace: a waiter and a free file",
         "two grants in one settle", "stop: term", "stop: kill",
         "a waiter while every file is taken", "outside holds a file",
+        "idle granted", "yield: term", "yield: kill",
     ]
 
     func testRandomChainsKeepTheBooksPromises() {
@@ -366,8 +367,11 @@ private struct LoadWorld {
         return LoadConnection(nextConnection)
     }
 
+    /// Every third client is a run of the idle class (task 152).
     private func ask(_ id: Int) -> LoadAsk {
-        LoadAsk(label: "client \(id)", command: ["check"], cwd: "/w/\(id)", session: "s\(id)")
+        LoadAsk(
+            label: "client \(id)", command: ["check"], cwd: "/w/\(id)", session: "s\(id)",
+            loadClass: id % 3 == 0 ? .idle : .default)
     }
 
     /// A wrapper ends: its lock goes with its process, its connection closes.
@@ -418,6 +422,22 @@ private struct LoadWorld {
             if !book.queue.isEmpty && !left.isEmpty { broken = "a waiter and free file \(left) left" }
         }
         if given.count > 1 { counts["two grants in one settle", default: 0] += 1 }
+        // The idle class: granted only with no default request left waiting.
+        if given.contains(where: { book.entries[$0.token]?.ask.loadClass == .idle }) {
+            counts["idle granted", default: 0] += 1
+            if book.queue.contains(where: { $0.ask.loadClass == .default }) {
+                broken = "an idle run granted a place while a default one waits"
+            }
+        }
+        let yielded = book.yields(now: now, freePlaces: unlocked.filter { !book.counted.contains($0) })
+        for one in yielded {
+            guard book.entries[one.token]?.ask.loadClass == .idle else {
+                broken = "a default run told to give its place up"
+                continue
+            }
+            counts[one.stop == .kill ? "yield: kill" : "yield: term", default: 0] += 1
+        }
+        if let broken = yieldBroken(mayGrant: mayGrant) { self.broken = broken }
         if mayGrant && !book.queue.isEmpty && free.isEmpty {
             counts["a waiter while every file is taken", default: 0] += 1
         }
@@ -431,7 +451,37 @@ private struct LoadWorld {
             clients[id]?.phase = .granted(grant.place)
             counts["grant", default: 0] += 1
         }
-        return given.isEmpty ? "settled" : "granted \(given.map { "\($0.place)" }.joined(separator: ","))"
+        var said = given.isEmpty ? "settled" : "granted \(given.map { "\($0.place)" }.joined(separator: ","))"
+        // A KILL nobody ignores: the wrapper ends.
+        for one in yielded where one.stop == .kill {
+            if let client = clients.first(where: { $0.value.token == one.token })?.value {
+                said += "; killed client \(client.id): " + end(client, counts: &counts)
+            }
+        }
+        if !yielded.isEmpty { said += "; yield \(yielded.map { "\($0.stop)" })" }
+        return said
+    }
+
+    /// Promises of the idle class after a settle and its yields: enough
+    /// idle runs give their places up for the default ones that wait past
+    /// the free places, and none gives up for longer than its patience
+    /// without its KILL.
+    private func yieldBroken(mayGrant: Bool) -> String? {
+        for entry in book.entries.values
+        where entry.yieldingSince.map({ now.timeIntervalSince($0) >= LoadBook.yieldPatience }) == true && !entry.yieldKilled {
+            return "\(entry.token) gives its place up past its patience without a KILL"
+        }
+        guard mayGrant else { return nil }
+        let free = unlocked.filter { !book.counted.contains($0) }.count
+        let waiting = book.queue.filter { $0.ask.loadClass == .default }.count
+        let yielding = book.entries.values.filter { $0.yieldingSince != nil }.count
+        let idle = book.entries.values.filter {
+            !$0.isWaiting && $0.ask.loadClass == .idle && $0.yieldingSince == nil
+        }.count
+        if waiting - free > yielding && idle > 0 {
+            return "\(waiting) default runs wait past \(free) free places, \(yielding) give up, \(idle) idle hold on"
+        }
+        return nil
     }
 
     /// What must hold after every step.

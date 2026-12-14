@@ -91,6 +91,82 @@ void main() {
     expect(read, Settings.fromJson(const {'sleep_mode': 'off'}));
   });
 
+  // «последний всегда белый. если перед ним ответ больше его по длине, то
+  // тоже белый» (the owner on the trial of task 340, 2026-12-14): of each
+  // turn's texts the answer and the one right before it when longer are
+  // shown as answers, the rest quiet; a text before the answer that says
+  // the same is shown once; a turn at work has its texts all quiet.
+  test("a turn's last text is white, the one before it too when longer", () {
+    DateTime at(int second) => DateTime.utc(2026, 12, 14, 18, 0, second);
+    ConversationEntry entry(ConversationEntryKind kind, String text, int s) =>
+        ConversationEntry(kind: kind, text: text, at: at(s));
+    const long = 'Сделал оба варианта и сравнил: второй вдвое быстрее.';
+    final read = [
+      entry(ConversationEntryKind.prompt, 'сравни', 0),
+      entry(ConversationEntryKind.aside, 'Читаю код.', 1),
+      entry(ConversationEntryKind.aside, long, 2),
+      entry(ConversationEntryKind.now, 'жду', 3),
+      entry(ConversationEntryKind.answer, 'Жду решения.', 4),
+      entry(ConversationEntryKind.suggestions, 'да', 4),
+      entry(ConversationEntryKind.prompt, 'дальше', 5),
+      // A day's book: longer, it was written as an answer.
+      entry(ConversationEntryKind.interim, long, 6),
+      entry(ConversationEntryKind.aside, 'Правлю.', 7),
+      entry(ConversationEntryKind.answer, 'Поправил первый файл.', 8),
+      entry(ConversationEntryKind.prompt, 'итог?', 9),
+      entry(ConversationEntryKind.aside, long, 10),
+      entry(ConversationEntryKind.answer, long, 11),
+      entry(ConversationEntryKind.prompt, 'ещё', 12),
+      entry(ConversationEntryKind.aside, long, 13),
+      entry(ConversationEntryKind.question, 'Как?', 14),
+      entry(ConversationEntryKind.answer, 'Ок.', 15),
+      entry(ConversationEntryKind.prompt, 'и ещё', 16),
+      entry(ConversationEntryKind.aside, long, 17),
+    ];
+    final shown = turnTextsInPlace(read);
+    expect(
+      [for (final each in shown) (each.kind, each.at.second)],
+      [
+        (ConversationEntryKind.prompt, 0),
+        (ConversationEntryKind.aside, 1),
+        (ConversationEntryKind.interim, 2),
+        (ConversationEntryKind.now, 3),
+        (ConversationEntryKind.answer, 4),
+        (ConversationEntryKind.suggestions, 4),
+        (ConversationEntryKind.prompt, 5),
+        (ConversationEntryKind.aside, 6),
+        (ConversationEntryKind.aside, 7),
+        (ConversationEntryKind.answer, 8),
+        (ConversationEntryKind.prompt, 9),
+        (ConversationEntryKind.answer, 11),
+        (ConversationEntryKind.prompt, 12),
+        (ConversationEntryKind.aside, 13),
+        (ConversationEntryKind.question, 14),
+        (ConversationEntryKind.answer, 15),
+        (ConversationEntryKind.prompt, 16),
+        (ConversationEntryKind.aside, 17),
+      ],
+    );
+    expect(shown[2].text, long);
+    expect(ConversationShow.answers.indexIn(shown.sublist(0, 6)), 2);
+    final plain = [read[0], read[1], read[4]];
+    expect(identical(turnTextsInPlace(plain), plain), isTrue);
+  });
+
+  // «время у серых ставь» (the owner on the trial of task 340): a quiet
+  // text has its time, as an answer has.
+  test('a quiet text of a turn has its time', () {
+    final page = conversationPage([
+      ConversationEntry(
+        kind: ConversationEntryKind.aside,
+        text: 'Читаю код.',
+        at: DateTime.utc(2026, 12, 14, 18, 7),
+      ),
+    ], time: (at) => '${at.minute}');
+    expect(page.frames.single.aside, '7');
+    expect(page.frames.single.mark, '⏺');
+  });
+
   /// One page of markdown, each entry in a frame of its own: the owner's
   /// words behind Claude Code's pointer on no ground, his lines
   /// as he wrote them; the answer behind its dot, a fence it left open

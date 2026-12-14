@@ -400,6 +400,85 @@ final class LoadDeskTests: XCTestCase {
         XCTAssertEqual(seen, [.stop(kill: false), .stop(kill: true)])
     }
 
+    // MARK: - The idle class (task 152)
+
+    /// Both places held by runs of the idle class and a `default` run comes:
+    /// the later of the two hears it gives its place up, the daemon hears it
+    /// to signal, the snapshot shows why; after the patience, KILL.
+    func testAnIdleHolderGivesItsPlaceUpToADefaultWaiterTermThenKill() async throws {
+        let sleeper = self.sleeper!
+        let desk = await readyDesk()
+        let yields = await desk.yieldings()
+        var yielded = yields.makeAsyncIterator()
+        var idle = ask("a")
+        idle.loadClass = .idle
+        let (_, early) = await desk.take(LoadTake(ask: idle), connection: one)
+        await desk.locked(HandTokens.name(1), connection: one)
+        clock.advance(1)
+        idle.label = "b"
+        let (_, late) = await desk.take(LoadTake(ask: idle), connection: two)
+        await desk.locked(HandTokens.name(2), connection: two)
+        let (answer, _) = await desk.take(LoadTake(ask: ask("c")), connection: three)
+        guard case .queued = answer else { return XCTFail("\(answer)") }
+
+        let first = await yielded.next()
+        XCTAssertEqual(first?.stop, .term)
+        XCTAssertEqual(first?.by, .yield)
+        XCTAssertEqual(first?.connection, two)
+        let shown = await desk.state()
+        let b = shown.holders.first { $0.token == HandTokens.name(2) }
+        XCTAssertEqual(b?.class, .idle)
+        XCTAssertEqual(b?.stoppingBy, .yield)
+        XCTAssertNil(shown.holders.first { $0.token == HandTokens.name(1) }?.stoppingBy)
+
+        clock.advance(LoadBook.yieldPatience + 1)
+        try await waitUntil { await sleeper.sleeping }
+        await sleeper.releaseAll()
+        let second = await yielded.next()
+        XCTAssertEqual(second?.stop, .kill)
+        XCTAssertEqual(second?.connection, two)
+        let heardLate = await told(desk, two, late)
+        XCTAssertEqual(heardLate, [.stop(kill: false, by: .yield), .stop(kill: true, by: .yield)])
+        let heardEarly = await told(desk, one, early)
+        XCTAssertEqual(heardEarly, [])
+    }
+
+    /// An interrupted periodic run: each of its requests, holding or waiting,
+    /// hears why once; another run's are not told, and a second stop tells
+    /// nobody. Its waiting request is what `waitingRuns` names.
+    func testAPeriodicRunsStopTellsEachOfItsRequestsOnce() async {
+        let desk = await readyDesk()
+        let run = LoadPeriodic(project: "/p", number: 152, title: "Models", run: "152-3")
+        var mine = ask("p1")
+        mine.periodic = run
+        mine.loadClass = .idle
+        mine.sessionName = "#152 Models"
+        let (_, other) = await desk.take(LoadTake(ask: ask("x")), connection: one)
+        let (_, holding) = await desk.take(LoadTake(ask: mine), connection: two)
+        mine.label = "p2"
+        let (_, waiting) = await desk.take(LoadTake(ask: mine), connection: three)
+        let runs = await desk.waitingRuns()
+        XCTAssertEqual(runs, [RunKey(project: "/p", run: "152-3")])
+        let shown = await desk.state()
+        XCTAssertEqual(shown.waiting.first?.periodic, run)
+        XCTAssertEqual(shown.waiting.first?.class, .idle)
+        XCTAssertEqual(shown.holders.first { $0.token == HandTokens.name(2) }?.periodic, run)
+        XCTAssertNil(shown.holders.first { $0.token == HandTokens.name(1) }?.class)
+
+        let stopped = await desk.stop(project: "/p", run: "152-3", by: .ownerBack)
+        let again = await desk.stop(project: "/p", run: "152-3", by: .ownerBack)
+
+        XCTAssertEqual(stopped.map(\.connection), [two, three])
+        XCTAssertEqual(stopped.map(\.by), [.ownerBack, .ownerBack])
+        XCTAssertEqual(again, [])
+        let heardHolding = await told(desk, two, holding)
+        XCTAssertEqual(heardHolding, [.stop(kill: false, by: .ownerBack)])
+        let heardWaiting = await told(desk, three, waiting)
+        XCTAssertEqual(heardWaiting.filter { if case .stop = $0 { true } else { false } }, [.stop(kill: false, by: .ownerBack)])
+        let heardOther = await told(desk, one, other)
+        XCTAssertEqual(heardOther, [])
+    }
+
     // MARK: - Streams and changes
 
     /// The route writes the first answer after `take` returns; what happens

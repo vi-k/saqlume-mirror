@@ -158,7 +158,6 @@ void main() {
     HeldTasks? held,
     HeldView heldView = HeldView.full,
     ValueChanged<HeldView>? onHeldView,
-    bool blank = false,
     MdFrameInks? inks,
   }) => Column(
     mainAxisSize: MainAxisSize.min,
@@ -171,7 +170,6 @@ void main() {
         held: held,
         heldView: heldView,
         onHeldView: onHeldView,
-        blank: blank,
         inks: inks,
       ),
       SessionStatusLine(session: session, watch: watch),
@@ -190,7 +188,6 @@ void main() {
     HeldTasks? held,
     HeldView heldView = HeldView.full,
     ValueChanged<HeldView>? onHeldView,
-    bool blank = false,
     Locale locale = const Locale('en'),
     MdFrameInks? inks,
     Brightness brightness = Brightness.dark,
@@ -209,7 +206,6 @@ void main() {
           held: held,
           heldView: heldView,
           onHeldView: onHeldView,
-          blank: blank,
           inks: inks,
         ),
       ),
@@ -1059,7 +1055,9 @@ void main() {
   /// The name went to the line of state (the owner, 2026-11-09), and the
   /// line that parted it from the lines under it went with it: the field
   /// is what was said, and nothing when nothing was.
-  testWidgets('the field is there only when something is said', (tester) async {
+  testWidgets('the field stands whether anything is said or not', (
+    tester,
+  ) async {
     final field = find.byKey(const ValueKey('session-words'));
     await pump(
       tester,
@@ -1074,32 +1072,25 @@ void main() {
       tester.getBottomLeft(field).dy,
       tester.getTopLeft(find.byType(SessionStatusLine)).dy,
     );
-    // On the side panels' ground under a line of its double rule, in the
-    // text's colour, as wide as the field: «разделительную полосу не рисуй,
-    // а сделай её из псевдографики - двойной горизонтальной черты» (the
-    // owner, 2026-11-11), «цвет фона сводки - как у панелей» (2026-11-13).
+    // On the side panels' ground: «цвет фона сводки - как у панелей»
+    // (2026-11-13).
     final console = consoleTheme(Brightness.dark);
     final outer =
         tester.widget<DecoratedBox>(field).decoration as BoxDecoration;
     expect(outer.color, panelGround(Brightness.dark));
     expect(outer.color, isNot(console.background));
     expect(outer.border, isNull, reason: 'no line drawn');
-    final rule = find.byKey(const ValueKey('session-words-rule'));
-    final ruled = tester.widget<Text>(rule);
-    // One line, not two: «разделительная полоса почему-то очень яркая.
-    // там такой же цвет как у текста в консоли? если да, то сделай
-    // одинарную черту» (the owner, 2026-11-11).
-    // Double again, in the console's grey: «сделай её серым консольным»,
-    // «сделай двойную черту. цвет оставь» (the owner, 2026-11-12).
-    expect(ruled.data, matches(RegExp(r'^═+$')));
-    expect(ruled.style?.color, console.brightBlack);
-    expect(ruled.style?.fontFamily, consoleTextStyle.fontFamily);
-    expect(ruled.maxLines, 1);
-    expect(tester.getTopLeft(rule).dy, tester.getTopLeft(field).dy);
-    expect(tester.getSize(rule).width, tester.getSize(field).width);
+    expect(
+      find.byKey(const ValueKey('session-words-rule')),
+      findsNothing,
+      reason: "History's line stands over it, not a rule of its own",
+    );
 
+    // Nothing said, it stands all the same, saying so: «чтобы она
+    // показывалась даже, если пустая» (the owner, 2026-11-28).
     await pump(tester, session(project));
-    expect(field, findsNothing, reason: 'nothing said');
+    expect(field, findsOneWidget, reason: 'nothing said');
+    expect(find.byKey(const ValueKey('session-words-blank')), findsOneWidget);
     expect(find.byKey(const ValueKey('session-status')), findsOneWidget);
   });
 
@@ -1505,7 +1496,7 @@ void main() {
     await said(task: now, asked: asked);
     expect(order(), ['overall', 'ask'], reason: 'said after the message');
 
-    // A step alone: nothing to show.
+    // A step alone: nothing to show but the field saying so.
     await pump(
       tester,
       session(
@@ -1513,7 +1504,7 @@ void main() {
         summary: SessionSummary(now: 'writing the field test', at: now),
       ),
     );
-    expect(find.byKey(const ValueKey('session-words')), findsNothing);
+    expect(find.byKey(const ValueKey('session-words-blank')), findsOneWidget);
   });
 
   /// A picker answer of two in the field, with [inks] for its colours: its
@@ -3181,12 +3172,11 @@ void main() {
           'two between it and the lines', (tester) async {
         await show(tester, epicOfSix());
         final field = tester.getRect(key('session-words'));
-        final rule = tester.getRect(key('session-words-rule'));
         final header = tester.getRect(key('held-header'));
         final overall = tester.getRect(key('session-words-overall'));
         expect(header.left - field.left, 4);
         expect(field.right - header.right, 4);
-        expect(header.top - rule.bottom, 4);
+        expect(header.top - field.top, 4);
         expect(overall.top - header.bottom, 2);
       });
 
@@ -4571,13 +4561,9 @@ void main() {
         'as the session lets it go', (tester) async {
       final tasks = _Held([held(80, 'the header')]);
       addTearDown(tasks.dispose);
-      await pump(tester, session(project), held: tasks, blank: true);
-      expect(words(tester, 'held-80'), 'the header');
-      expect(key('session-words-blank'), findsNothing);
-
-      // Not blank: the field stands for the task alone too.
       await pump(tester, session(project), held: tasks);
       expect(words(tester, 'held-80'), 'the header');
+      expect(key('session-words-blank'), findsNothing);
 
       tasks.tasks = [held(80, 'the header, renamed')];
       await tester.pump();
@@ -4585,8 +4571,6 @@ void main() {
 
       tasks.tasks = [];
       await tester.pump();
-      expect(key('session-words'), findsNothing);
-      await pump(tester, session(project), held: tasks, blank: true);
       expect(key('session-words-blank'), findsOneWidget);
     });
 
@@ -5030,7 +5014,7 @@ void main() {
     ) async {
       final held = _Held(const []);
       addTearDown(held.dispose);
-      await pump(tester, session(project), held: held, blank: true);
+      await pump(tester, session(project), held: held);
       expect(find.byKey(const ValueKey('session-words-closed')), findsNothing);
       expect(find.byKey(const ValueKey('session-words-blank')), findsOneWidget);
 
@@ -5038,10 +5022,6 @@ void main() {
       await tester.pump();
       expect(task(89), findsOneWidget);
       expect(find.byKey(const ValueKey('session-words-blank')), findsNothing);
-
-      // Not blank: the field stands for them alone too.
-      await pump(tester, session(project), held: held);
-      expect(task(89), findsOneWidget);
     });
   });
 

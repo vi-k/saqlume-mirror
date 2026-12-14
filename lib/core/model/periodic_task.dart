@@ -62,13 +62,18 @@ enum PeriodicPhase {
 
   /// The window was asked to start its session; none took it yet.
   launching,
-  agent;
+  agent,
+
+  /// Its time came, and it waits for the owner to be away (task 152): no
+  /// run has begun.
+  away;
 
   static PeriodicPhase? fromWire(Object? value) => switch (value) {
     'command' => command,
     'waiting' => waiting,
     'launching' => launching,
     'agent' => agent,
+    'away' => away,
     _ => null,
   };
 }
@@ -129,6 +134,7 @@ final class PeriodicRunLine {
     this.next,
     this.nextReason,
     this.announced = false,
+    this.interrupted,
   });
 
   /// One the helper wrote, or null for a line this build cannot read.
@@ -164,6 +170,7 @@ final class PeriodicRunLine {
         },
         nextReason: text('next_reason'),
         announced: json['announced'] == true,
+        interrupted: (json['interrupted'] as num?)?.toInt(),
       );
     }
     return null;
@@ -198,6 +205,11 @@ final class PeriodicRunLine {
 
   /// Whether the window has announced it.
   final bool announced;
+
+  /// How many runs in a row were interrupted, this one the last (task 152):
+  /// the owner came back, another run needed the place, the Mac went on
+  /// battery or got hot.
+  final int? interrupted;
 }
 
 /// A periodic task's `login` for the shared login of Claude Code, chosen
@@ -226,6 +238,8 @@ final class TrackerPeriodic {
     this.phaseStarted,
     this.runs = 0,
     this.editOpen,
+    this.when,
+    this.due,
   });
 
   /// None for a header this build cannot read.
@@ -259,6 +273,8 @@ final class TrackerPeriodic {
       runStarted: moment('run_started'),
       phaseStarted: moment('phase_started'),
       runs: (json['runs'] as num?)?.toInt() ?? 0,
+      when: text('when'),
+      due: moment('due'),
       editOpen: switch (json['edit_open']) {
         {'number': final num number} && final Map<String, Object?> open => (
           number: number.toInt(),
@@ -310,6 +326,16 @@ final class TrackerPeriodic {
   /// The edit a session proposed that waits for the owner (task 334): its
   /// number, the session that proposed it (`claude <id>`) and its reason.
   final PeriodicEditOpen? editOpen;
+
+  /// The condition over the rule (task 152): `away` runs it only while
+  /// the owner is not at the Mac; none for none.
+  final String? when;
+
+  /// It runs only while the owner is away.
+  bool get whenAway => when == 'away';
+
+  /// When the run waiting for the owner to be away fell due.
+  final DateTime? due;
 }
 
 /// A periodic task's edit waiting for the owner, as the list carries it.
@@ -336,6 +362,8 @@ final class PeriodicTaskSummary {
     this.session,
     this.commandChanged = false,
     this.editsOpen = 0,
+    this.when,
+    this.due,
   });
 
   /// One the helper wrote, or null for an entry this build cannot read.
@@ -369,6 +397,11 @@ final class PeriodicTaskSummary {
         session: text('session'),
         commandChanged: json['command_changed'] == true,
         editsOpen: (json['edits_open'] as num?)?.toInt() ?? 0,
+        when: text('when'),
+        due: switch (text('due')) {
+          final String value => DateTime.tryParse(value),
+          null => null,
+        },
       );
     }
     return null;
@@ -409,8 +442,20 @@ final class PeriodicTaskSummary {
   /// row says it waits for them, as for an Allow.
   final int editsOpen;
 
+  /// The condition over the rule (task 152): `away`, none for none.
+  final String? when;
+
+  /// When the run waiting for the owner to be away fell due.
+  final DateTime? due;
+
+  /// It runs only while the owner is away.
+  bool get whenAway => when == 'away';
+
+  /// Its time came and it waits for the owner to be away: no run is going.
+  bool get awaitingAway => phase == PeriodicPhase.away;
+
   /// A run is going on.
-  bool get running => phase != null;
+  bool get running => phase != null && phase != PeriodicPhase.away;
 
   /// A run is at work: going on, and not waiting for the window to start
   /// its session, as its pill says RUNNING (review round 3).
@@ -423,6 +468,7 @@ final class PeriodicTaskSummary {
     if (status != PeriodicStatus.open || commandChanged) return null;
     final next = this.next;
     if (next == null) return null;
+    // Waiting for the owner to be away is no lateness (task 152).
     final waiting = phase == null || phase == PeriodicPhase.waiting;
     if (!waiting || now.difference(next) < overdueAfter) return null;
     return next;
@@ -451,6 +497,10 @@ enum PeriodicRowState {
   /// Allow.
   commandChanged,
   overdue,
+
+  /// Its time came and it waits for the owner to be away (task 152): it
+  /// waits for no one's press.
+  awaitingAway,
 
   /// None of these: the row says only its rule and next time.
   idle;
@@ -482,7 +532,39 @@ enum PeriodicRowState {
     if (task.commandChanged) return commandChanged;
     // A session's edit waits for the owner's press (task 334).
     if (task.editsOpen > 0) return waitingForYou;
+    if (task.awaitingAway && task.status == PeriodicStatus.open) {
+      return awaitingAway;
+    }
     if (task.overdueSince(now) != null) return overdue;
     return idle;
   }
+}
+
+/// Whether the owner is at the Mac, as the helper last read it (task 152),
+/// and why runs for while he is away do not go: `owner here`, `on battery`,
+/// `hot`; none when they may. The snapshot carries it only while an open
+/// task waits for the owner to be away.
+final class OwnerPresence {
+  const OwnerPresence({required this.away, this.why, this.since, this.hold});
+
+  /// None for a field this build cannot read.
+  static OwnerPresence? tryFromJson(Object? json) => switch (json) {
+    {'away': final bool away} => OwnerPresence(
+      away: away,
+      why: json['why'] as String?,
+      since: switch (json['since']) {
+        final String value => DateTime.tryParse(value),
+        _ => null,
+      },
+      hold: json['hold'] as String?,
+    ),
+    _ => null,
+  };
+
+  final bool away;
+
+  /// `locked`, `console`, `lid` or `idle`.
+  final String? why;
+  final DateTime? since;
+  final String? hold;
 }

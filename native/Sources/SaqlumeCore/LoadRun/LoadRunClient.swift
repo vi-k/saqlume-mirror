@@ -100,6 +100,8 @@ final class LoadRunClient {
     private var since: Date?
     private var firstAsked: Date?
     private var stopped = false
+    /// Why the run was stopped, as its log says it.
+    private var stopWords = "stopped by the owner"
     private var readyWritten = false
     private let startedAt = loadRunNow()
 
@@ -208,7 +210,7 @@ final class LoadRunClient {
                 return 1
             }
             readyWritten = true
-            if stopped { note("stopped by the owner") }
+            if stopped { note(stopWords) }
             var ownerAt = loadRunNow()
             keep(given) { wakes in
                 if wakes.contains(.signal(SIGUSR1)) { return true }
@@ -575,7 +577,23 @@ final class LoadRunClient {
               payload["outcome"] == .string("stop"), !stopped
         else { return }
         stopped = true
-        note("stopped by the owner")
+        stopWords = Self.stopWords(payload["by"])
+        note(stopWords)
+    }
+
+    /// The words of a stop by its `by` (task 152): a reason a newer helper
+    /// adds is the helper's, never the owner's.
+    static func stopWords(_ by: JSONValue?) -> String {
+        switch by {
+        case .string("owner"): "stopped by the owner"
+        case .string("yield"): "stopped to make room for a run that cannot wait"
+        case .string("owner_back"): "stopped: the owner is back"
+        case .string("on_battery"): "stopped: the Mac is on battery"
+        case .string("hot"): "stopped: the Mac is too hot"
+        // The first helpers sent no reason with the owner's stop.
+        case nil: "stopped by the owner"
+        default: "stopped by the helper"
+        }
     }
 
     /// A run that waits ends on INT, TERM or HUP as its command would; a
@@ -612,6 +630,9 @@ final class LoadRunClient {
             payload["inside"] = .string(outerToken)
         }
         if case let .hold(hold) = options.mode { payload["owner"] = .number(Double(hold.owner)) }
+        if let asked = options.loadClass ?? settings.environment["SAQLUME_RUN_CLASS"], !asked.isEmpty {
+            payload["class"] = .string(String(asked.prefix(64)))
+        }
         return payload
     }
 

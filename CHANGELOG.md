@@ -11,11 +11,12 @@ and this project uses
 ### Added
 
 - **The whole turn in the Conversation.** A text the agent wrote before
-  calling a tool no longer disappears: a long one stands in the Conversation
-  as an answer, with its time, and a short line between calls, such as
-  «Reading the tracker.», in quiet ink without a time. The answers counted
-  under the console count turns, and a turn the stop guard sent back is one
-  answer.
+  calling a tool no longer disappears: it stands in the Conversation in quiet
+  ink, with its time. The turn's last text is white, and so is the one right
+  before it when that one is longer: an answer written before a last call no
+  longer hides behind a short closing line. The answers counted in the
+  Conversation's header count turns, and a turn the stop guard sent back is
+  one answer.
 - **How long a send from a Conversation waits.** A prompt, a picker's answer
   or a decision on an offer sent from a Conversation waits before it goes, and
   Esc takes it back meanwhile, the first Esc in the open offers too, before it

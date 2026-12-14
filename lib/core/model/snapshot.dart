@@ -289,6 +289,7 @@ class Snapshot {
     this.rateLimits = const [],
     this.codexRateLimits,
     this.loadDesk,
+    this.presence,
   });
 
   final DateTime capturedAt;
@@ -416,6 +417,11 @@ class Snapshot {
   /// the desk is up, and when this build cannot read it. See [LoadDesk].
   final LoadDesk? loadDesk;
 
+  /// Whether the owner is at the Mac and why runs for while he is away do
+  /// not go (task 152); none while no task waits for that, and from a
+  /// helper that predates it.
+  final OwnerPresence? presence;
+
   /// What the block of agents draws: the sessions, and after them the
   /// conversations with no process and the tabs that show conversations, as
   /// rows of their own. Only the block and its card read them; nothing that
@@ -540,6 +546,7 @@ class Snapshot {
       final Object entry => LoginRateLimits.tryFromJson(entry),
     },
     loadDesk: LoadDesk.tryFromJson(json['load_desk']),
+    presence: OwnerPresence.tryFromJson(json['presence']),
   );
 
   /// The leases the helper sent that this build can read.

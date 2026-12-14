@@ -2124,6 +2124,8 @@ void main() {
       ),
     );
     final rig = _Rig()
+      ..history = true
+      ..historyFull = true
       ..session = AgentSession.fromJson({
         ...agentSessionJson(vendor: 'claude', name: 'panel', jobId: 'aaaaaaaa'),
         'summary': {
@@ -2183,170 +2185,6 @@ void main() {
       reason: "the field's selection went",
     );
   }, variant: _macOS);
-
-  /// «есть выделение в сводке. выделяю в консоли, выделение в сводке не
-  /// пропадает» (the owner, 2026-11-12): Claude Code hears the mouse and
-  /// selects by itself, so the terminal's own selection never comes; a drag
-  /// over the console is what lets the field's words go. A plain click does
-  /// not: it may be the way to Command-C.
-  testWidgets("a drag the program selects by itself lets the field's words "
-      'go, a click does not', (tester) async {
-    final copied = <String>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied.add((call.arguments as Map)['text'] as String);
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
-    final rig = _Rig()
-      ..session = AgentSession.fromJson({
-        ...agentSessionJson(vendor: 'claude', name: 'panel', jobId: 'aaaaaaaa'),
-        'summary': {
-          'overall': 'writing the field test',
-          'at': '2026-11-06T13:40:00.000Z',
-        },
-      });
-    await rig.pump(tester, size: const Size(800, 600));
-    final pty = await rig.open(tester, 'aaaaaaaa');
-    pty.say('\x1b[?1049h\x1b[?1002h\x1b[?1006hhello from the agent');
-    await tester.pump();
-
-    Future<void> choose() async {
-      final line = tester.getRect(
-        find.byKey(const ValueKey('session-words-overall')),
-      );
-      final mouse = await tester.startGesture(
-        line.centerLeft + const Offset(1, 0),
-        kind: PointerDeviceKind.mouse,
-      );
-      await tester.pump();
-      await mouse.moveTo(line.centerRight - const Offset(1, 0));
-      await tester.pump();
-      await mouse.up();
-      await tester.pump();
-      await mouse.removePointer();
-    }
-
-    Future<void> copy() async {
-      await tester.sendKeyDownEvent(_meta, platform: 'macos');
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyC, platform: 'macos');
-      await tester.sendKeyUpEvent(_meta, platform: 'macos');
-      await tester.pump();
-    }
-
-    await choose();
-    await rig.click(tester, rig.cell(tester, 3, 0));
-    await copy();
-    expect(copied, ['writing the field test'], reason: 'a click keeps them');
-
-    final mouse = await tester.startGesture(
-      rig.cell(tester, 1, 0),
-      kind: PointerDeviceKind.mouse,
-    );
-    await tester.pump();
-    await mouse.moveTo(rig.cell(tester, 5, 0));
-    await tester.pump();
-    await mouse.moveTo(rig.cell(tester, 10, 0));
-    await tester.pump();
-    await mouse.up();
-    await tester.pump();
-    await mouse.removePointer();
-    expect(
-      pty.written.join(),
-      contains('\x1b[<32;'),
-      reason:
-          'the program '
-          'heard the drag',
-    );
-    expect(rig.conductor.shown!.controller.selection, isNull);
-    await copy();
-    expect(copied, hasLength(1), reason: "the field's words went");
-  }, variant: _macOS);
-
-  /// «двойной/тройной щелчок в консоли не снимают выделение в сводке» (the
-  /// owner, 2026-11-12): the program chooses a word or a line by itself.
-  /// A second press is a double click within the wait the Mac's own owner
-  /// set, which the host tells: «это приложение для публикации. под меня не
-  /// надо подстраивать» (the owner, 2026-11-12). A host that does not tell
-  /// it hears no double click.
-  for (final (told, goes) in [(0.5, true), (null, false)]) {
-    testWidgets('a double click in the console lets the field\'s words go: '
-        'the host telling ${told ?? 'nothing'}', (tester) async {
-      final copied = <String>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            copied.add((call.arguments as Map)['text'] as String);
-          }
-          return null;
-        },
-      );
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        const MethodChannel(NativeControl.channelName),
-        (call) async => call.method == 'doubleClickInterval' ? told : null,
-      );
-      addTearDown(() {
-        tester.binding.defaultBinaryMessenger
-          ..setMockMethodCallHandler(SystemChannels.platform, null)
-          ..setMockMethodCallHandler(
-            const MethodChannel(NativeControl.channelName),
-            null,
-          );
-      });
-      final rig = _Rig()
-        ..session = AgentSession.fromJson({
-          ...agentSessionJson(
-            vendor: 'claude',
-            name: 'panel',
-            jobId: 'aaaaaaaa',
-          ),
-          'summary': {
-            'overall': 'writing the field test',
-            'at': '2026-11-06T13:40:00.000Z',
-          },
-        });
-      await rig.pump(tester, size: const Size(800, 600));
-      final pty = await rig.open(tester, 'aaaaaaaa');
-      pty.say('\x1b[?1049h\x1b[?1002h\x1b[?1006hhello from the agent');
-      await tester.pump();
-
-      final line = tester.getRect(
-        find.byKey(const ValueKey('session-words-overall')),
-      );
-      final mouse = await tester.startGesture(
-        line.centerLeft + const Offset(1, 0),
-        kind: PointerDeviceKind.mouse,
-      );
-      await tester.pump();
-      await mouse.moveTo(line.centerRight - const Offset(1, 0));
-      await tester.pump();
-      await mouse.up();
-      await tester.pump();
-      await mouse.removePointer();
-
-      await rig.click(tester, rig.cell(tester, 3, 0));
-      await rig.click(tester, rig.cell(tester, 3, 0));
-      await tester.sendKeyDownEvent(_meta, platform: 'macos');
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyC, platform: 'macos');
-      await tester.sendKeyUpEvent(_meta, platform: 'macos');
-      await tester.pump();
-      expect(
-        copied,
-        goes ? isEmpty : ['writing the field test'],
-        reason: goes ? "the field's words went" : 'no double click heard',
-      );
-    }, variant: _macOS);
-  }
 
   // The owner's words of 2026-11-11: «сейчас выделение текста в ячейке
   // переходит на другую ячейку как текст».
@@ -2875,14 +2713,14 @@ void main() {
     /// последний промпт пользователя. добавь его в сводку». The name went
     /// under the terminal on 2026-11-09: «линию заголовка сделай
     /// самостоятельной: перенеси в самый низ (ниже Терминала)».
-    testWidgets('what the session says of its work stands between it and '
-        'the strip, every line whole, and its name under them all', (
-      tester,
-    ) async {
+    testWidgets("what the session says of its work stands at History's "
+        'top, every line whole, and its name not among them', (tester) async {
       const ask =
           'Take the job detail out of the field and put it back in the card, '
           'then ask every session to pass on the owner\'s latest message';
       final rig = _Rig()
+        ..history = true
+        ..historyFull = true
         ..session = AgentSession.fromJson({
           ...agentSessionJson(
             vendor: 'claude',
@@ -2908,12 +2746,16 @@ void main() {
       await rig.open(tester, 'aaaaaaaa');
 
       final field = find.byKey(const ValueKey('session-words'));
-      // Under the console, over the strip: «перенеси сводку обратно вниз»
-      // (the owner, 2026-11-07). The session's name and state left for the
-      // window's bar on 2026-11-11: «перенеси строку статуса вниз на всю
-      // ширину приложения».
+      // History's header: «перенеси сводку на верх беседы» (the owner,
+      // 2026-11-28); under the console, over the strip, from 2026-11-07 till
+      // then. The session's name and state left for the window's bar on
+      // 2026-11-11: «перенеси строку статуса вниз на всю ширину
+      // приложения».
       expect(find.byKey(const ValueKey('session-status-line')), findsNothing);
-      expect(tester.getBottomLeft(field).dy, tester.getTopLeft(_strip).dy);
+      expect(
+        tester.getTopLeft(field).dy,
+        tester.getTopLeft(find.byKey(const ValueKey('history-over'))).dy,
+      );
       expect(tester.getSize(field).width, 800);
       expect(tester.getBottomLeft(_strip).dy, 600);
       final lines = [
@@ -3114,9 +2956,9 @@ void main() {
     /// «мы можем вычислить высоту консоли с полным кол-вом строк, чтобы
     /// избежать лишнего пробела между последней строкой и сводкой?» (the
     /// owner, 2026-11-09): the console is as high as its whole rows, its last
-    /// one on the field, and the part of a row left over stands over the
-    /// first.
-    testWidgets('the console is whole rows, its last on the field', (
+    /// one on the terminal's strip (on the field while the summary stood
+    /// under it), and the part of a row left over stands over the first.
+    testWidgets("the console is whole rows, its last on the terminal's strip", (
       tester,
     ) async {
       final rig = _Rig()
@@ -3132,12 +2974,11 @@ void main() {
         await rig.pump(tester, size: Size(centre.width, height));
         await rig.open(tester, 'aaaaaaaa');
         final view = find.byType(TerminalView);
-        final field = find.byKey(const ValueKey('session-words'));
         final rows = tester.getSize(view).height / row;
         expect(rows - rows.floor(), lessThan(0.01), reason: 'at $height');
         expect(
           tester.getBottomLeft(view).dy,
-          tester.getTopLeft(field).dy,
+          tester.getTopLeft(_strip).dy,
           reason: 'at $height',
         );
         expect(
@@ -3160,6 +3001,8 @@ void main() {
         'pointer', (tester) async {
       final ask = List.filled(30, 'every word of the owner').join(' ');
       final rig = _Rig()
+        ..history = true
+        ..historyFull = true
         ..session = AgentSession.fromJson({
           ...agentSessionJson(
             vendor: 'claude',

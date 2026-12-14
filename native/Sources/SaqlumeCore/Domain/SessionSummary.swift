@@ -234,23 +234,6 @@ struct SessionSummary: Codable, Equatable, Sendable {
         return whole.prefix(longestAnswer - 1).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
     }
 
-    /// The most characters of a short line between the agent's tool calls
-    /// ([isAside]).
-    static let longestAside = 150
-
-    /// Whether a text the agent wrote before a tool call of its turn is a
-    /// short line between its calls, «Читаю…», which History shows quietly:
-    /// one line of at most [longestAside] characters, its edges' white space
-    /// left out. Longer, or of two lines, it is a text of the turn History
-    /// shows as an answer. «Тише, серым, как отработанные подсказки» (the
-    /// owner's answer on task 340, 2026-12-14); a line break alone was no
-    /// bound, for one line in 25 of such texts is a paragraph of an answer
-    /// of up to 530 characters (the judge's measure of 4537 of them).
-    static func isAside(_ text: String) -> Bool {
-        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !line.isEmpty && line.count <= longestAside && !line.contains(where: \.isNewline)
-    }
-
     /// With [keepingQuestions], the marks of a picker's questions stay
     /// (`questionStart`, `questionEnd`): the helper's own, in the message it
     /// makes of a picker answer, and no other control character.

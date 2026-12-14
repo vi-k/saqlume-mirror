@@ -265,6 +265,12 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// nil before the desk is up, and from a helper that predates it.
     private(set) var loadDesk: LoadDeskState?
 
+    /// Whether the owner is at the Mac and why the gate of runs for while
+    /// he is away is shut (task 152). Set where the snapshot is published,
+    /// only while an open task waits for the owner to be away; nil else,
+    /// and from a helper that predates it.
+    private(set) var presence: SnapshotPresence?
+
     init(
         capturedAt: Date,
         host: HostSample,
@@ -338,6 +344,13 @@ struct Snapshot: Codable, Equatable, Sendable {
         return shown
     }
 
+    /// The same snapshot showing the owner's presence; nil shows none.
+    func showing(presence: SnapshotPresence?) -> Snapshot {
+        var shown = self
+        shown.presence = presence
+        return shown
+    }
+
     /// The same snapshot naming [live] as the sessions the helper calls live,
     /// and [sleeping] as those asleep: none is written as no field.
     func naming(
@@ -378,6 +391,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         case rateLimits
         case codexRateLimits
         case loadDesk
+        case presence
     }
 
     init(from decoder: any Decoder) throws {
@@ -438,7 +452,18 @@ struct Snapshot: Codable, Equatable, Sendable {
         rateLimits = try container.decodeIfPresent([LoginRateLimits].self, forKey: .rateLimits) ?? []
         codexRateLimits = try container.decodeIfPresent(LoginRateLimits.self, forKey: .codexRateLimits)
         loadDesk = try container.decodeIfPresent(LoadDeskState.self, forKey: .loadDesk)
+        presence = try? container.decodeIfPresent(SnapshotPresence.self, forKey: .presence)
     }
+}
+
+/// The owner's presence as the snapshot shows it (task 152): away or not,
+/// the first reason, since when, and why the gate is shut — `owner here`,
+/// `on battery`, `hot` — nil when it is open.
+struct SnapshotPresence: Codable, Equatable, Sendable {
+    let away: Bool
+    let why: PresenceWhy?
+    let since: Date
+    let hold: AwayHold?
 }
 
 /// A holder asleep the window is to wake (task 277): `holder` as a task's

@@ -1688,7 +1688,7 @@ extension HelperRouteRequest {
         guard case let .object(fields)? = value else { throw HelperRouteValidationError.invalidPayload }
         try requireKeys(
             fields, kind: kind, required: ["rule", "runner"],
-            optional: ["zone", "command", "agent", "login", "model", "limit"])
+            optional: ["zone", "command", "agent", "login", "model", "limit", "when"])
         guard let runner = PeriodicRunner(rawValue: try string(fields["runner"], maximum: 32)) else {
             throw HelperRouteValidationError.invalidPayload
         }
@@ -1699,7 +1699,8 @@ extension HelperRouteRequest {
             rule: try string(fields["rule"], maximum: 256), zone: try text("zone", 64), runner: runner,
             command: try text("command", 16 * 1_024), agent: try text("agent", 32),
             login: try text("login", 4_096), model: try text("model", 128),
-            limit: try nullable(fields["limit"], integer) ?? PeriodicFormat.defaultLimit)
+            limit: try nullable(fields["limit"], integer) ?? PeriodicFormat.defaultLimit,
+            when: try text("when", 32), setsWhen: fields["when"] != nil)
     }
 
     private static func trackerChange(_ change: [String: JSONValue]) throws -> TrackerChange {

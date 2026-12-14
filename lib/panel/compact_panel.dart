@@ -2201,6 +2201,8 @@ class _CompactPanelState extends State<CompactPanel>
         home: Platform.environment['HOME'] ?? '',
         onHold: (held) => unawaited(widget.controller.setLoadHold(held)),
         onStop: _stopLoadRun,
+        onOpenTask: (project, number) =>
+            widget.todo?.links?.pressItem?.call(project, number),
         onDismissProblem: widget.controller.dismissLoadProblem,
         onHover: _hoverSection,
         cardFor: _hoveredSection,
@@ -2260,6 +2262,7 @@ class _CompactPanelState extends State<CompactPanel>
         final todo? => TrackerPeriodicBlock(
           book: todo.book,
           tasks: widget.controller.snapshot?.periodicTasks ?? const [],
+          awayHold: widget.controller.snapshot?.presence?.hold,
           links: todo.links,
           tracker: todo.tracker,
           window: todo.window,

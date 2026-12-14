@@ -228,15 +228,17 @@ buttons, and **Fix it here** among them keeps the task open for its session.
 answers, each on a line of its own. A fresh judge has looked at the question
 first: what it found stands in yellow over the session's words, and the answer
 it recommends wears a yellow ★, with the reason on hover. Only whether to show
-a change in the window comes unjudged, in saqlume's own words. Press an
-answer, or type your own in the field under them and press Enter; what you type is kept until you send it. Until you answer, the
-session does not go on to the next stage and the stage is not accepted:
-**Accept** is quiet, and **Answer first: question 2** over it takes you to the
-question. Words in the session's console answer too: the session closes the
-question with them, quoting you. A question marked **no need to answer** holds
-nothing, and accepting the stage takes it off; that is how a session asks
-whether to show you the work on Trial. Closing the task yourself takes its
-questions off as well.
+a change in the window comes unjudged, in saqlume's own words. Press an answer,
+or type your own in the field under them and press Enter; what you type is kept
+until you send it. ⌘-click an answer to put its words into the field instead,
+to correct them before you send. Until you answer, the session does not go on
+to the next stage and the stage is not accepted: **Accept** is quiet, and
+**Answer first: question 2** over it takes you to the question. Words in the
+session's console answer too: the session closes the question with them,
+quoting you. A question marked **no need to answer** holds nothing, and
+accepting the stage takes it off; that is how a session asks whether to show
+you the work on Trial. Closing the task yourself takes its questions off as
+well.
 
 All that waits on the tasks a session holds, and on every task of the epic it
 leads, also stands in one list at the foot of its Conversation, under the
@@ -565,27 +567,28 @@ when it runs, what it runs and its limit, each picked from what the form
 offers; a press on them in its tab changes them later. It runs every so many
 minutes, hours or days, the next run counted from the end of the last and at
 least 5 minutes after it, or at a time of day on the days you mark, in the time
-zone it was made in. It runs a command, typed or a file picked with **Choose
-file…**, an agent's session with the agent, login and model you pick, or a
-command and then a session with what the command found. A run longer than its
-limit, 2 hours unless you pick another, is stopped and fails; a session's time
-waiting for you does not count. The **Periodic** block lists each task with its
-rule, its next run, its last run and a pill: **RUNNING**, **WAITING FOR YOU**,
-**PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. The tasks whose
-pill says **PAUSED** stand last, under **Paused · N**, folded until you press
-it; one paused while its run goes keeps its place and the run's pill until the
-run ends. A task's tab holds the rule, what it runs, the limit and the next run,
-which a press moves once, with a reason, while no run goes; **Run now**,
-**Pause** and **Resume**, and **Close** as done or dropped. **Runs** above the
-conversation lists the latest runs, each with when, how long, its end and its
-report; a press opens the run's log, or the console of its session while it
-lives.
-saqlume's helper keeps the schedule, so commands run while the window is
-closed, and a session waits until the window is open.
-Runs missed while the Mac slept or saqlume did not run make one line,
-**missed**, and one run that catches up. The task's folder holds `periodic.md`,
-`runs.jsonl` with the last 500 runs and `state.json`, the task's memory that
-its runs read and write; the logs, the last 30 a task, lie in
+zone it was made in. With **Only when you're away from the Mac** ticked under
+**When**, a run that comes due waits until you are away (**Heavy runs**,
+below). It runs a command, typed or a file picked with **Choose file…**, an
+agent's session with the agent, login and model you pick, or a command and then
+a session with what the command found. A run longer than its limit, 2 hours
+unless you pick another, is stopped and fails; a session's time waiting for you
+does not count. The **Periodic** block lists each task with its rule, its next
+run, its last run and a pill: **RUNNING**, **WAITING FOR YOU**, **WAITING FOR
+IDLE**, **PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. The
+tasks whose pill says **PAUSED** stand last, under **Paused · N**, folded until
+you press it; one paused while its run goes keeps its place and the run's pill
+until the run ends. A task's tab holds the rule, what it runs, the limit and
+the next run, which a press moves once, with a reason, while no run goes; **Run
+now**, **Pause** and **Resume**, and **Close** as done or dropped. **Runs**
+above the conversation lists the latest runs, each with when, how long, its end
+and its report; a press opens the run's log, or the console of its session
+while it lives. saqlume's helper keeps the schedule, so commands run while the
+window is closed, and a session waits until the window is open. Runs missed
+while the Mac slept or saqlume did not run make one line, **missed**, and one
+run that catches up. The task's folder holds `periodic.md`, `runs.jsonl` with
+the last 500 runs and `state.json`, the task's memory that its runs read and
+write; the logs, the last 30 a task, lie in
 `~/Library/Application Support/Saqlume/periodic/`.
 
 A command runs in the project's folder through your shell, with the PATH your
@@ -718,9 +721,8 @@ the folder its shell stands in.
 Beside a session's **Console** stands its **Conversation**: your prompts and
 the agent's answers one after another, with the goal and the steps the session
 reports about itself (see the summary below). A text the agent writes before
-calling a tool stands there too: a long one as an answer, and a short line
-between calls, such as «Reading the tracker.», in quiet ink without a time. It
-is a tab of its own over the centre, always there for an agent's session, with
+calling a tool stands there too, in quiet ink: the turn's last text is white,
+and so is the one right before it when that one is longer. It is a tab of its own over the centre, always there for an agent's session, with
 no close. The **Console** tab
 is indigo, the **Conversation** tab orange, and a task's tab wears the colour
 of the block its task stands in, In Progress, Backlog, Deferred, Releases or
@@ -1498,6 +1500,27 @@ and the cores it uses, and the session is left one note about it, which it
 reads with its next command. saqlume neither stops such a run nor lowers its
 priority; it can be stopped in the Processes block or by stopping the session.
 Beside a run that holds a place, the block shows the cores its whole tree uses.
+
+**While you are away.** A heavy run that can wait, such as the full check of
+models at night, should neither take the Mac from under you nor keep your own
+runs waiting. Two things serve any project for this. A periodic task with
+**Only when you're away from the Mac** ticked runs only while you are away: the
+screen is locked, your user is not the one at the console, the lid is closed
+with no external display, or there has been no input for longer than the Mac's
+own idle time, the shorter of display sleep and the screen saver. It also waits
+while the Mac is on battery or hot. A run that is due shows **WAITING FOR
+IDLE** and when it came due. When you come back, the power goes or the Mac
+heats up, saqlume stops the run's whole tree quietly, says "interrupted" in its
+last run, and the run waits for the next time you are away. While such a run
+goes or waits on the mains and cool, saqlume keeps the Mac from idle sleep in
+the modes that keep it awake for agents. Second, a run can stand in the queue
+as idle: `saqlume-run --class idle -- <command>`, or `SAQLUME_RUN_CLASS=idle`.
+An idle run waits behind every other run, and when another run waits with no
+place free, the idle one is stopped to make room, killed if it is still there
+30 seconds later. The Runs block tags it "idle", lists idle runs that wait
+under their own line and says "making room" beside one that gives its place up.
+A periodic task's command stands in the queue as its task, `#N`: its away runs
+are idle, **Run now** is not.
 
 ## Agent requests
 

@@ -555,6 +555,25 @@ void main() {
       expect(book.newDraft(path)?.periodic?.rule, 'every 2h');
       expect(_key('periodic-settings-agent'), findsOneWidget);
     });
+
+    testWidgets('its condition survives switching tabs (task 152)', (
+      tester,
+    ) async {
+      final (:book, :path, made: _) = await periodicTab(tester);
+      await tester.ensureVisible(_key('periodic-settings-away'));
+      await press(tester, 'periodic-settings-away');
+      expect(book.newDraft(path)?.periodic?.away, isTrue);
+
+      await tester.pumpWidget(
+        app(book, path, instead: const SizedBox.shrink()),
+      );
+      await tester.pumpWidget(app(book, path));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Checkbox>(_key('periodic-settings-away')).value,
+        isTrue,
+      );
+    });
   });
 
   testWidgets('creates with title and body and becomes the task\'s tab', (

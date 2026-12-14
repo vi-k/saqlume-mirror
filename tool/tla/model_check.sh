@@ -735,6 +735,66 @@ _model_copy() {
   return 0
 }
 
+# The file of the worlds' results (task 152): with MODEL_RESULTS set, a run
+# adds a line on each world it checked, tab-separated after the header
+# `# model results 1`: the world, how it ended (ran, cached, failed, died,
+# refused), the folder of its output or -, and the property it broke or -.
+# A job writes its line to MODEL_RESULT_TO, which the run adds when it
+# prints the job. Without either nothing is written.
+_model_results_wanted() { [[ -n "${MODEL_RESULT_TO:-}${MODEL_RESULTS:-}" ]]; }
+
+# Adds the line of world $1 ended as $2, its output $3 and property $4.
+_model_result() {
+  if [[ -n "${MODEL_RESULT_TO:-}" ]]; then
+    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "${3:--}" "${4:--}" >"${MODEL_RESULT_TO}"
+  elif [[ -n "${MODEL_RESULTS:-}" ]]; then
+    _model_results_line "$(printf '%s\t%s\t%s\t%s' "$1" "$2" "${3:--}" "${4:--}")"
+  fi
+  return 0
+}
+
+# Adds `line` to MODEL_RESULTS, under its header when the file has none.
+_model_results_line() {
+  [[ -s "${MODEL_RESULTS}" ]] || printf '# model results 1\n' >>"${MODEL_RESULTS}"
+  printf '%s\n' "$1" >>"${MODEL_RESULTS}"
+}
+
+# The property a failed world broke, from what its check printed and what
+# TLC wrote (the files named): a world that should have found a violation
+# says `expected <property> to be violated`, which comes first; then TLC's
+# own error. `temporal` for a temporal property, - when none is said.
+_model_property() {
+  local files=() file name=""
+  for file in "$@"; do [[ -f "${file}" ]] && files+=("${file}"); done
+  if ((${#files[@]})); then
+    name="$(grep -h -o -E 'expected [^ ]+ to be violated' "${files[@]}" 2>/dev/null |
+      head -1 | awk '{print $2}')"
+    [[ -n "${name}" ]] ||
+      name="$(grep -h -o -E '^Error: Invariant [^ ]+ is violated' "${files[@]}" 2>/dev/null |
+        head -1 | awk '{print $3}')"
+    [[ -n "${name}" ]] ||
+      name="$(grep -h -o -E '^Error: Action property [^ ]+' "${files[@]}" 2>/dev/null |
+        head -1 | awk '{print $4}')"
+    [[ -n "${name}" ]] || ! grep -q -h '^Error: Temporal properties were violated' "${files[@]}" 2>/dev/null ||
+      name=temporal
+  fi
+  printf '%s\n' "${name:--}"
+}
+
+# The result line of a world checked into MODEL_LOG: ran, or failed with the
+# property from `said`, what it printed, and the files of its output.
+_model_result_of() {
+  local world="$1" passed="$2" said="$3" out=- property=-
+  [[ -d "${MODEL_LOG}" ]] && out="${MODEL_LOG}"
+  if ((passed)); then
+    _model_result "${world}" ran "${out}" -
+  else
+    [[ "${out}" != - ]] && property="$(_model_property "${said}" "${out}"/*)" ||
+      property="$(_model_property "${said}")"
+    _model_result "${world}" failed "${out}" "${property}"
+  fi
+}
+
 # One world, whole: a copy of its files at `copy`, its fingerprint, the run
 # that passed it or its check, and the pass written down. MODEL_SCRATCH,
 # `copy`.scratch, is the world's own room for what it makes besides build/,
@@ -762,6 +822,7 @@ _model_world() {
     earlier="$(_model_passed "${world}" "${fingerprint}")"
     if [[ -n "${earlier}" ]]; then
       printf '%s: passed before on the same code, not run: %s\n' "${world}" "${earlier}"
+      _model_result "${world}" cached - -
       rm -rf "${copy}" "${copy}.jar" "${MODEL_SCRATCH}"
       return 0
     fi
@@ -770,12 +831,21 @@ _model_world() {
   if cd "${MODEL_DIR}"; then
     JAR="${MODEL_JAR}"
     BUILD="${MODEL_LOG}"
-    check_world "${world}" && passed=1
+    # With results wanted, what the check prints is kept to find the
+    # property it broke, and printed after it, whole.
+    if _model_results_wanted; then
+      check_world "${world}" >"${MODEL_LOG}.said" && passed=1
+      cat "${MODEL_LOG}.said" 2>/dev/null
+    else
+      check_world "${world}" && passed=1
+    fi
     BUILD="${MODEL_BUILD}"
     JAR="${jar}"
     cd "${MODEL_HERE}" || passed=0
   fi
   _model_publish "${MODEL_LOG}"
+  _model_results_wanted && _model_result_of "${world}" "${passed}" "${MODEL_LOG}.said"
+  rm -f "${MODEL_LOG}.said"
   if ((passed)) && [[ -n "${fingerprint}" ]]; then
     if [[ "$(model_fingerprint "${world}" ${inputs[@]+"${inputs[@]}"})" == "${fingerprint}" ]]; then
       # A job of model_run_worlds_jobs hands it to the run, which writes it
@@ -804,7 +874,7 @@ _model_world() {
 # fingerprint. Returns 1 when the world failed.
 _model_world_apart() {
   local copy="$1" world="$2" file="$3" dir="${MODEL_HERE}" jar="${JAR}" passed="" code=0
-  local pass_to="${MODEL_PASS_TO:-}" settings=() name
+  local pass_to="${MODEL_PASS_TO:-}" settings=() name said="" cached=""
   _model_log "${world}"
   MODEL_SCRATCH="${copy}.scratch"
   if ((MODEL_RECORD)) && [[ -n "${MODEL_PASSED_FILE}" ]] && _model_copy "${copy}"; then
@@ -824,18 +894,43 @@ _model_world_apart() {
   else
     settings+=("MODEL_WORKERS=${MODEL_WORKERS}" "MODEL_TLC_HEAP=${MODEL_TLC_HEAP:-}")
   fi
-  (cd "${dir}" && exec env -i ${settings[@]+"${settings[@]}"} \
-    MODEL_NAME="${MODEL_NAME}" MODEL_PASSED_FILE="${passed}" MODEL_WHERE="${MODEL_WHERE}" \
-    MODEL_FRESH="${MODEL_FRESH}" MODEL_RECORD="${MODEL_RECORD}" MODEL_PASS_TO="${pass_to}" \
-    MODEL_SCRATCH="${MODEL_SCRATCH}" JAR="${jar}" BUILD="${MODEL_LOG}" \
-    "${BASH}" "${MODEL_LIB}" --world "${world}") || code=$?
+  if _model_results_wanted; then
+    said="${MODEL_LOG}.said"
+    cached="${copy}.cached"
+    rm -f "${cached}"
+  fi
+  if [[ -n "${cached}" ]]; then
+    _model_apart_process >"${said}" || code=$?
+  else
+    _model_apart_process || code=$?
+  fi
   _model_publish "${MODEL_LOG}"
+  if [[ -n "${cached}" ]]; then
+    cat "${said}" 2>/dev/null
+    if ((code == 0)) && [[ -e "${cached}" ]]; then
+      _model_result "${world}" cached - -
+    else
+      _model_result_of "${world}" "$((code == 0))" "${said}"
+    fi
+    rm -f "${said}" "${cached}"
+  fi
   if ((code == 0)) && [[ -z "${MODEL_PASS_TO:-}" && -s "${pass_to}" ]]; then
     _model_record "${world}" "$(cat "${pass_to}")"
   fi
   [[ -n "${MODEL_PASS_TO:-}" ]] || rm -f "${pass_to}"
   rm -rf "${copy}" "${copy}.jar" "${MODEL_SCRATCH}"
   return "${code}"
+}
+
+# The process of _model_world_apart, started with its locals: dir,
+# settings, passed, pass_to, jar, world and cached.
+_model_apart_process() {
+  (cd "${dir}" && exec env -i ${settings[@]+"${settings[@]}"} \
+    MODEL_NAME="${MODEL_NAME}" MODEL_PASSED_FILE="${passed}" MODEL_WHERE="${MODEL_WHERE}" \
+    MODEL_FRESH="${MODEL_FRESH}" MODEL_RECORD="${MODEL_RECORD}" MODEL_PASS_TO="${pass_to}" \
+    MODEL_SCRATCH="${MODEL_SCRATCH}" JAR="${jar}" BUILD="${MODEL_LOG}" \
+    MODEL_CACHED_TO="${cached}" \
+    "${BASH}" "${MODEL_LIB}" --world "${world}")
 }
 
 # The fingerprint of `world` in the process of _model_world_apart, nothing
@@ -875,6 +970,7 @@ _model_world_process() {
     earlier="$(_model_passed "${world}" "${fingerprint}")"
     if [[ -n "${earlier}" ]]; then
       printf '%s: passed before on the same code, not run: %s\n' "${world}" "${earlier}"
+      [[ -n "${MODEL_CACHED_TO:-}" ]] && : >"${MODEL_CACHED_TO}"
       return 0
     fi
   fi
@@ -1061,6 +1157,30 @@ _model_stop_jobs() {
   return 0
 }
 
+# The result line of job `base` of `world` ended with `code`: the job's own
+# line, the property its print says first, died when the job died, failed
+# when it said nothing.
+_model_job_result() {
+  local world="$1" code="$2" base="$3" line="" name status out property said
+  if [[ "${code}" == died ]]; then
+    printf '%s\tdied\t-\t-\n' "${world}"
+    return 0
+  fi
+  [[ -s "${base}.result" ]] && line="$(head -1 "${base}.result")"
+  IFS=$'\t' read -r name status out property <<<"${line}"
+  if [[ "${name}" != "${world}" || -z "${status}" ]]; then
+    status=failed
+    ((code == 0)) && status=ran
+    out=-
+    property=-
+  fi
+  if [[ "${status}" == failed ]]; then
+    said="$(_model_property "${base}.log")"
+    [[ "${said}" != - ]] && property="${said}"
+  fi
+  printf '%s\t%s\t%s\t%s\n' "${world}" "${status}" "${out:--}" "${property:--}"
+}
+
 # Called by a job once the code of its world ($1) is written; nothing here.
 # The cases hold a job there to kill it after its code.
 _model_job_done() { return 0; }
@@ -1096,6 +1216,9 @@ _model_run_jobs() {
     # it, not this, says how the run ended.
     echo "cannot make a folder for the run in ${BUILD}" >&2
     MODEL_FAILED=("$@")
+    if [[ -n "${MODEL_RESULTS:-}" ]]; then
+      for i in "$@"; do _model_results_line "$(printf '%s\trefused\t-\t-' "${i}")"; done
+    fi
     return 1
   fi
   base="${run}/world"
@@ -1133,6 +1256,7 @@ _model_run_jobs() {
         # Operation not permitted").
         set +m
         MODEL_PASS_TO="${base}.${started}.pass"
+        [[ -n "${MODEL_RESULTS:-}" ]] && MODEL_RESULT_TO="${base}.${started}.result"
         _model_world "${base}.${started}" "${worlds[started]}" \
           >"${base}.${started}.log" 2>"${base}.${started}.err"
         echo $? >"${base}.${started}.code"
@@ -1169,6 +1293,8 @@ _model_run_jobs() {
       cat "${base}.${printed}.log" 2>/dev/null
       cat "${base}.${printed}.err" >&2 2>/dev/null
       [[ "${code}" == died ]] && echo "${worlds[printed]}: its run died"
+      [[ -n "${MODEL_RESULTS:-}" ]] &&
+        _model_results_line "$(_model_job_result "${worlds[printed]}" "${code}" "${base}.${printed}")"
       if [[ "${code}" == 0 ]]; then
         [[ -s "${base}.${printed}.pass" ]] &&
           _model_record "${worlds[printed]}" "$(cat "${base}.${printed}.pass")"

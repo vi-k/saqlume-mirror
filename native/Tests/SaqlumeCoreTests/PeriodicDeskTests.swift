@@ -84,7 +84,7 @@ final class PeriodicDeskTests: XCTestCase {
             }
         }
 
-        func kill(_ pid: pid_t) { lock.withLock { killed.append(pid) } }
+        func stop(_ identity: ProcessIdentity) { lock.withLock { killed.append(identity.pid) } }
         func running(_ identity: ProcessIdentity) -> Bool { lock.withLock { alive.contains(identity.pid) } }
 
         /// Ends run [id] as its runner's thread would.
@@ -581,5 +581,119 @@ final class PeriodicSummaryFixtureTests: XCTestCase {
         let written = try JSONSerialization.jsonObject(with: try encoder.encode(read)) as? NSArray
         let fixture = try JSONSerialization.jsonObject(with: data) as? NSArray
         XCTAssertEqual(written, fixture)
+    }
+}
+
+// MARK: - While the owner is away (task 152)
+
+extension PeriodicDeskTests {
+    private func awayTask(next: Date) -> [String] {
+        ["status: open", "rule: every 30m", "runner: command", "command: tool/mail.sh",
+         "next: \(stamp(next))", "limit: 10m", "runs: 0", "when: away"]
+    }
+
+    func testAShutGateInterruptsTheAwayRunAndItEndsQuietlyWithTheNextWaiting() async throws {
+        let due = start.addingTimeInterval(-30)
+        let desk = try await makeTask(awayTask(next: due))
+        await desk.gate(nil, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
+        XCTAssertEqual(commands.orders.first?.idle, true, "a run for while away asks for the idle class")
+        let wants = await desk.gate(.ownerHere, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(wants)
+        XCTAssertEqual(commands.killed, [5001])
+        // Shut again: no second stop.
+        await desk.gate(.ownerHere, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(commands.killed, [5001])
+        commands.end("1-1", PeriodicCommandResult(outcome: .failed, report: "", why: "signal 15", log: "1-1"))
+        await eventually { !self.runs().isEmpty }
+        let line = try XCTUnwrap(runs().last)
+        XCTAssertEqual(line.outcome, .nothing, "not failed exit 143")
+        XCTAssertEqual(line.why, "owner back")
+        XCTAssertEqual(line.interrupted, 1)
+        await eventually { self.header().periodicRun?.id == "1-2" }
+        XCTAssertEqual(header().periodicRun?.phase, .away)
+        XCTAssertEqual(header().periodicRun?.due.timeIntervalSince1970 ?? 0, due.timeIntervalSince1970, accuracy: 1)
+        XCTAssertFalse(header().entries.contains { $0.text.contains("run 1-1") }, "no feed")
+    }
+
+    func testDueWhileTheOwnerIsHereWaitsAndTheGateOpeningStartsItAtOnce() async throws {
+        let desk = try await makeTask(awayTask(next: start.addingTimeInterval(-30)))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(commands.orders.isEmpty)
+        XCTAssertEqual(header().periodicRun?.phase, .away)
+        XCTAssertNil(header().periodicNext)
+        let wants = await desk.gate(.ownerHere, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(wants, "a run waiting for the owner to go keeps the Mac from idle sleep")
+        let onBattery = await desk.gate(.ownerHere, mayHold: false, facts: PeriodicTickFacts(windowOpen: false))
+        XCTAssertFalse(onBattery)
+        await desk.gate(nil, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(commands.orders.map(\.id), ["1-1"], "not a minute later")
+        XCTAssertEqual(header().periodicRun?.phase, .command)
+    }
+
+    func testRunNowGoesForAWaitingRunWithoutTheIdleClass() async throws {
+        let desk = try await makeTask(awayTask(next: start.addingTimeInterval(-30)))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        let started = await desk.startNow(project: project, number: 1, by: .owner, windowOpen: false)
+        XCTAssertTrue(started)
+        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
+        XCTAssertEqual(commands.orders.first?.idle, false)
+        await desk.gate(.ownerHere, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(commands.killed.isEmpty, "the owner's word is not interrupted")
+    }
+
+    func testWorkingTimeDoesNotGrowWhileARequestWaitsForAPlace() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
+        let waiting = PeriodicTickFacts(windowOpen: false, waitsForPlace: { _ in true })
+        await desk.tick(waiting)
+        for _ in 0..<15 {
+            clock.pass(60)
+            await desk.tick(waiting)
+        }
+        XCTAssertTrue(commands.killed.isEmpty, "fifteen minutes in the queue are no timeout")
+        clock.sleep(3600)
+        clock.pass(60)
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(commands.killed.isEmpty, "an hour asleep is no work")
+        for _ in 0..<10 {
+            clock.pass(60)
+            await desk.tick(PeriodicTickFacts(windowOpen: false))
+        }
+        XCTAssertEqual(commands.killed, [5001])
+        XCTAssertEqual(runs().map(\.why), ["timeout"])
+    }
+
+    func testTheRunOwningACallerIsFoundAmongItsAncestors() async throws {
+        let desk = try await makeTask(awayTask(next: start.addingTimeInterval(-30)))
+        await desk.gate(nil, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        let root = ProcessIdentity(pid: 5001, startTime: 1, uid: 501)
+        let other = ProcessIdentity(pid: 77, startTime: 1, uid: 501)
+        let owner = await desk.runOwning(ancestry: [other, root])
+        XCTAssertEqual(owner, PeriodicRunOwner(
+            project: project, number: 1, title: "Почта", run: "1-1", by: .schedule, whenAway: true))
+        XCTAssertEqual(owner?.isAway, true)
+        let none = await desk.runOwning(ancestry: [other])
+        XCTAssertNil(none)
+    }
+
+    func testAWaitingRunIsNoRunGoingForTheGuards() {
+        let doc = TrackerFormat.parse("""
+            ---
+            status: open
+            runner: command
+            when: away
+            run: 1-1 schedule 2026-12-14T14:00:00+05:00 2026-12-14T14:00:40+05:00 away 2026-12-14T14:00:40+05:00
+            ---
+            """)
+        let periodic = TrackerItemPeriodic(doc)
+        XCTAssertEqual(periodic?.isRunning, false)
+        XCTAssertEqual(periodic?.when, .away)
+        XCTAssertNotNil(periodic?.due)
+        var going = doc
+        going.set("run", "1-1 schedule 2026-12-14T14:00:00+05:00 2026-12-14T14:00:40+05:00 command 2026-12-14T14:00:40+05:00")
+        XCTAssertEqual(TrackerItemPeriodic(going)?.isRunning, true)
+        XCTAssertNil(TrackerItemPeriodic(going)?.due)
     }
 }

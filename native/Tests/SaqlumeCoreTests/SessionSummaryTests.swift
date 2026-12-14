@@ -35,20 +35,39 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertEqual(SessionSummary.answerText(String(repeating: "я", count: 20_000))?.count, 20_000)
     }
 
-    /// A short line between the agent's tool calls is one paragraph of at
-    /// most 150 characters, its edges' spaces left out; anything longer, or
-    /// of two lines, is a text of the turn shown as an answer (task 340: the
-    /// judge's measure of 4537 one-line texts, of which 170 past 150 were
-    /// paragraphs of answers).
-    func testAShortLineIsOneLineOfAtMost150Characters() {
-        let line150 = String(repeating: "я", count: 150)
-        XCTAssertTrue(SessionSummary.isAside("Читаю трекер."))
-        XCTAssertTrue(SessionSummary.isAside(line150))
-        XCTAssertTrue(SessionSummary.isAside("  \n" + line150 + "\n  "))
-        XCTAssertFalse(SessionSummary.isAside(line150 + "я"))
-        XCTAssertFalse(SessionSummary.isAside("Читаю.\nДальше."))
-        XCTAssertFalse(SessionSummary.isAside("Читаю.\r\nДальше."))
-        XCTAssertFalse(SessionSummary.isAside("   "))
+    /// The summary's answer takes the text right before the turn's last
+    /// when it is the longer, as the page shows it white: «последний всегда
+    /// белый. если перед ним ответ больше его по длине, то тоже белый» (the
+    /// owner on the trial of task 340). Not when it says the same, is the
+    /// shorter, or a question or an error stands after it; only the last
+    /// text before the answer, whatever came before it.
+    func testTheTextBeforeTheAnswerIsTakenWhenItIsTheLonger() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        func entry(_ kind: ConversationEntryKind, _ text: String) -> ConversationEntry {
+            ConversationEntry(kind: kind, text: text, at: at)
+        }
+        let long = "Сделал оба варианта и сравнил: второй вдвое быстрее."
+        XCTAssertEqual(
+            LiveHelperDaemon.textsBefore("Жду решения.", in: [entry(.aside, "Читаю."), entry(.aside, long)]),
+            [long]
+        )
+        XCTAssertEqual(
+            LiveHelperDaemon.textsBefore(
+                "Жду решения.", in: [entry(.aside, long), entry(.aside, "Читаю."), entry(.now, "жду")]
+            ),
+            [],
+            "the shorter last text before it"
+        )
+        XCTAssertEqual(LiveHelperDaemon.textsBefore("Жду.", in: [entry(.interim, long)]), [long])
+        XCTAssertEqual(LiveHelperDaemon.textsBefore(long, in: [entry(.aside, long)]), [], "the same")
+        XCTAssertEqual(LiveHelperDaemon.textsBefore(long, in: [entry(.aside, "Читаю.")]), [], "shorter")
+        XCTAssertEqual(
+            LiveHelperDaemon.textsBefore("Жду.", in: [entry(.aside, long), entry(.question, "Как?")]), []
+        )
+        XCTAssertEqual(
+            LiveHelperDaemon.textsBefore("Жду.", in: [entry(.aside, long), entry(.failure, "API Error")]), []
+        )
+        XCTAssertEqual(LiveHelperDaemon.textsBefore("Жду.", in: []), [])
     }
 
     func testTheOwnersMessageIsStillFolded() {
@@ -807,11 +826,12 @@ final class SessionSummaryTests: XCTestCase {
     }
 
     /// The texts the agent wrote before the calls of its turn stand in the
-    /// conversation at the moments of its file, read at the turn's events:
-    /// a short line between calls quiet (`aside`), a longer text as an
-    /// answer (`interim`). The summary's answer is the whole turn's text, its
-    /// short lines left out. «давай показывать весь текст хода» (the owner's
-    /// task 340).
+    /// conversation at the moments of its file, read at the turn's events,
+    /// each an `aside`: the window tells which to show as an answer. The
+    /// summary's answer takes the one right before the turn's last when it
+    /// is the longer. «давай показывать весь текст хода» (the owner's task
+    /// 340). An answer that is the text said right before a call still
+    /// stands as the turn's end; the summary takes it once.
     func testTheTextsOfATurnStandBeforeItsAnswer() async throws {
         let fixture = try Self.fixture()
         defer { fixture.remove() }
@@ -839,11 +859,26 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertEqual(entries, [
             [.string("prompt"), .string("сколько задач?")],
             [.string("aside"), .string("Читаю трекер.")],
-            [.string("interim"), .string(long)],
+            [.string("aside"), .string(long)],
             [.string("answer"), .string("Жду решения.")],
         ])
         XCTAssertEqual(fixture.ownerCommands.turns.suffix(4), [.answered, .going, .going, .answered])
         XCTAssertEqual(answers(running), [long + "\n\nЖду решения."])
+
+        // A turn that ended right after a call: its answer the text before it.
+        try await hook("UserPromptSubmit", prompt: "а сколько открыто?", at: 4)
+        fixture.ownerCommands.wrote(
+            .between, long, at: Self.now.addingTimeInterval(5), vendor: .claude, sessionID: Self.sessionA
+        )
+        try await hook("PreToolUse", at: 5)
+        try await hook("Stop", answer: long, at: 6)
+        let again = try await said(running)
+        XCTAssertEqual(Array(again.suffix(3)), [
+            [.string("prompt"), .string("а сколько открыто?")],
+            [.string("aside"), .string(long)],
+            [.string("answer"), .string(long)],
+        ])
+        XCTAssertEqual(answers(running), [long])
         await running.runtime.shutdown()
     }
 
@@ -909,12 +944,12 @@ final class SessionSummaryTests: XCTestCase {
             try await hook("Stop", answer: "Сделал.", at: 2)
             if !wordFirst { try await hook(HookEvent.stopSentBack, at: 2) }
             fixture.ownerCommands.wrote(
-                .between, "Обновляю строку.", at: Self.now.addingTimeInterval(3), vendor: .claude,
+                .between, "Пишу.", at: Self.now.addingTimeInterval(3), vendor: .claude,
                 sessionID: Self.sessionA
             )
             try await hook("PreToolUse", at: 3)
             try await hook("Stop", answer: "Готово.", at: 4)
-            // The short line between calls is not in it.
+            // The text between calls, shorter than the last, is not in it.
             XCTAssertEqual(answers(running), ["Сделал.\n\nГотово."], "word first: \(wordFirst)")
             // The next turn's answer is its own.
             try await hook("UserPromptSubmit", prompt: "дальше", at: 5)

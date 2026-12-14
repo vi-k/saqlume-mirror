@@ -14,6 +14,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Control/StopCoordinator.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Control/StopPlan.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Control/StopValidator.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AdbFacts.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AwayGate.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/IosFacts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AgentSample.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AgentSession.swift
@@ -47,6 +48,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PeriodicFormat.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PeriodicRule.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PhoneSpelling.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PickerQuestion.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Presence.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RateLimits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ReleaseStatus.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RememberedAdbAddress.swift
@@ -137,7 +139,9 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/HostMetricsProvider.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/LidDisplayMonitor.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/MachHostMetricsProvider.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/NameServiceMonitor.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/PresenceFacts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/PtyPoolGauge.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/SystemPresenceSources.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Metrics/ThermalMonitor.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/AdbAddressRepository.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/IosNameRepository.swift
@@ -277,6 +281,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetSleepDisableCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProcessStart.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/QuestionDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RuntimeSupervisor.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RunTreeStop.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SleepController.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SleepDecision.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SpawnedProcess.swift

@@ -475,8 +475,9 @@ enum SaqlumeTools {
                 "type": .string("object"),
                 "description": .string(
                     "The settings that change, by the keys of the task's periodic: rule, zone, runner "
-                        + "(agent, command or command_then_agent), command, agent, login, model and limit (as "
-                        + "90m or 2h); null takes one away. What is not named stays."),
+                        + "(agent, command or command_then_agent), command, agent, login, model, limit (as "
+                        + "90m or 2h) and when (away: only while the owner is not at the Mac); null takes one "
+                        + "away. What is not named stays."),
             ]),
             "script": .object([
                 "type": .string("string"),
@@ -1181,6 +1182,13 @@ enum SaqlumeTools {
                         "minimum": .number(60),
                         "maximum": .number(86_400),
                         "description": .string("The longest a run may take, in seconds; 2 hours when left out."),
+                    ]),
+                    "when": .object([
+                        "type": .string("string"),
+                        "enum": .array([.string("away")]),
+                        "description": .string(
+                            "away runs it only while the owner is not at the Mac, on the wall and cool: a run "
+                                + "falling due waits, and one going is stopped when the owner comes back."),
                     ]),
                 ]),
                 "required": .array([.string("rule"), .string("runner")]),

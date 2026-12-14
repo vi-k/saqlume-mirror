@@ -3969,7 +3969,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         pill = TrackerPill(
           words: words.trackerPeriodicPill(state.name),
           colour: periodicPillColour(theme, state),
-          outlined: state == PeriodicRowState.paused,
+          outlined:
+              state == PeriodicRowState.paused ||
+              state == PeriodicRowState.awaitingAway,
         );
     }
     return Padding(
@@ -3993,6 +3995,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final changes = _writable && !status.isClosed;
     final open = changes && status == PeriodicStatus.open;
     final idle = open && periodic.run == null;
+    // A run waiting for the owner to be away has not begun: it may be run
+    // now (task 152).
+    final awaiting = open && periodic.phase == PeriodicPhase.away;
     return TrackerPeriodicBar(
       periodic: periodic,
       look: look,
@@ -4000,7 +4005,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       onSettings: changes ? () => unawaited(_periodicSettings(task)) : null,
       // A run going on sets the next run as it ends.
       onNextOnce: idle ? () => unawaited(_periodicNext(task)) : null,
-      onRunNow: idle && !task.commandChanged
+      onRunNow: (idle || awaiting) && !task.commandChanged
           ? () => unawaited(_runPeriodicNow(number))
           : null,
       onPause: open
@@ -4082,7 +4087,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         runs: task.runs,
         count: periodic.runs,
         going:
-            periodic.phase != null && periodic.phase != PeriodicPhase.waiting,
+            periodic.phase != null &&
+            periodic.phase != PeriodicPhase.waiting &&
+            periodic.phase != PeriodicPhase.away,
         style: trackerPlateType(theme, 12).copyWith(color: look.loud),
         quiet: look.quiet,
         onOpenLog: widget.onOpenFile,

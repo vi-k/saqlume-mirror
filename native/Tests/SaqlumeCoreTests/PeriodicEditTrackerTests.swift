@@ -187,6 +187,25 @@ final class PeriodicEditTrackerTests: XCTestCase {
         XCTAssertEqual(again, .offerDecided(1, 1))
     }
 
+    /// An edit sets the condition (task 152) and takes it away; one the
+    /// helper does not know is refused.
+    func testAnEditSetsTheConditionAndTakesItAway() async throws {
+        let desk = try await makeDesk()
+        let bad = await refusal { _ = try await self.propose(desk, self.proposal(settings: ["when": "later"])) }
+        XCTAssertEqual(bad, .badPeriodic("periodic_bad_value"))
+
+        _ = try await propose(desk, proposal(settings: ["when": "away"]))
+        let first = try XCTUnwrap(edit(1))
+        XCTAssertEqual(first.settings["when"], PeriodicEditChange(was: nil, now: "away"))
+        _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: first.base))
+        XCTAssertEqual(doc.periodicWhen, .away)
+
+        _ = try await propose(desk, proposal(settings: ["when": nil]))
+        let second = try XCTUnwrap(edit(2))
+        _ = try await desk.apply(.decideEdit(number: 1, edit: 2, decision: .accept, base: second.base))
+        XCTAssertNil(doc.periodicWhen)
+    }
+
     func testANewRuleCountsTheNextRunAgain() async throws {
         let desk = try await makeDesk()
         _ = try await desk.apply(.periodic(number: 1, change: .arm(now.addingTimeInterval(600))))

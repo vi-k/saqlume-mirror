@@ -143,6 +143,12 @@ struct LoadDeskHolder: Codable, Equatable, Sendable {
     /// Cores the holder's tree used on average over the last 30 s, the runs
     /// nested in it included (task 150); nil with no measure.
     var cores: Double? = nil
+    /// The class when it is not `default` (task 152): nil on the wire else.
+    var `class`: LoadClass? = nil
+    /// The periodic task whose run it is.
+    var periodic: LoadPeriodic? = nil
+    /// Why it was told to stop, when it was.
+    var stoppingBy: LoadStopBy? = nil
 }
 
 /// A request in the queue.
@@ -157,6 +163,10 @@ struct LoadDeskWaiter: Codable, Equatable, Sendable {
     let since: Date
     /// The session's name as the window shows it.
     var sessionName: String? = nil
+    /// The class when it is not `default` (task 152).
+    var `class`: LoadClass? = nil
+    /// The periodic task whose run it is.
+    var periodic: LoadPeriodic? = nil
 }
 
 /// A place whose file is locked by a run the desk does not count: a perl

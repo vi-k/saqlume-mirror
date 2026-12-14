@@ -6,21 +6,26 @@ import Foundation
 /// `docs/records/2026-12-13-periodic-tasks-design.md`): `$SHELL -c` with
 /// the terminal's `PATH`, in the project's folder, its own process group,
 /// stdin from `/dev/null`, its output into the run's log; the end read by
-/// its exit and its result file. The limit is the desk's: it kills the
-/// group by `kill`.
+/// its exit and its result file. The limit is the desk's: it stops the
+/// command's tree by `stop`.
 final class PeriodicCommandRunner: Sendable {
     /// Where the logs of every project's periodic tasks lie:
     /// `<root>/<hash of the project>/<number>/<run id>.log`.
     let root: String
     private let path: TerminalPath
     private let shell: String
+    private let stopper: RunTreeStop
     /// The logs a task keeps; the oldest go after each run.
     static let keptLogs = 30
 
-    init(root: String, path: TerminalPath, shell: String = TerminalPath.ownersShell()) {
+    init(
+        root: String, path: TerminalPath, shell: String = TerminalPath.ownersShell(),
+        stopper: RunTreeStop = .live
+    ) {
         self.root = root
         self.path = path
         self.shell = shell
+        self.stopper = stopper
     }
 
     /// The folder of task [number]'s logs in [project].
@@ -58,6 +63,11 @@ final class PeriodicCommandRunner: Sendable {
         environment["SAQLUME_PERIODIC_STATE"] = state
         environment["SAQLUME_PERIODIC_RESULT"] = result
         if let folder = order.folder { environment["SAQLUME_PERIODIC_FOLDER"] = folder }
+        // A run for while the owner is away asks the load desk for the idle
+        // class, and so do the scripts it starts that ask for none; any
+        // other run asks for what it says (task 152).
+        if order.idle { environment["SAQLUME_RUN_CLASS"] = "idle" } else { environment["SAQLUME_RUN_CLASS"] = nil }
+        if let bin = order.runBinary { environment["SAQLUME_RUN_BIN"] = bin }
 
         let logPath = logs + "/\(order.id).log"
         guard let writer = PeriodicLog(path: logPath) else { return nil }
@@ -93,9 +103,10 @@ final class PeriodicCommandRunner: Sendable {
         return PeriodicCommandStart(pid: pid, identity: identity, log: logPath)
     }
 
-    /// Kills the process group of [pid]: the command and what it started.
-    static func kill(_ pid: pid_t) {
-        killpg(pid, SIGKILL)
+    /// Stops the command [identity] and everything below it: TERM to the
+    /// tree, KILL after [grace] (`RunTreeStop`).
+    func stop(_ identity: ProcessIdentity, grace: TimeInterval = RunTreeStop.grace) {
+        stopper.stop(identity, grace: grace)
     }
 
     /// Whether [identity] is a process that still runs: its pid lives and
@@ -180,6 +191,10 @@ struct PeriodicCommandOrder: Equatable, Sendable {
     /// The task's folder in the tracker, `SAQLUME_PERIODIC_FOLDER`: where
     /// its script is.
     var folder: String? = nil
+    /// A run for while the owner is away: `SAQLUME_RUN_CLASS=idle`.
+    var idle = false
+    /// The wrapper the helper published, `SAQLUME_RUN_BIN`.
+    var runBinary: String? = nil
 }
 
 /// A command that started.

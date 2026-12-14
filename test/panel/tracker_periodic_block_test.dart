@@ -218,6 +218,8 @@ void main() {
     bool commandChanged = false,
     PeriodicRunLine? last,
     int editsOpen = 0,
+    String? when,
+    DateTime? due,
   }) => PeriodicTaskSummary(
     project: of ?? project,
     number: number,
@@ -230,6 +232,8 @@ void main() {
     commandChanged: commandChanged,
     last: last,
     editsOpen: editsOpen,
+    when: when,
+    due: due,
   );
 
   CompactBlock head(WidgetTester tester) =>
@@ -303,6 +307,48 @@ void main() {
     expect(pill(tester, 4), words.trackerPeriodicPill('conditionMet'));
     expect(pill(tester, 5), words.trackerPeriodicPill('commandChanged'));
     expect(pill(tester, 6), words.trackerPeriodicPill('overdue'));
+  });
+
+  blockTest('a task waiting for the owner to be away: a quiet outlined pill, '
+      'its condition and due time, its interruption (task 152)', (
+    tester,
+  ) async {
+    await withClock(Clock.fixed(now), () async {
+      await shown(tester, [
+        periodic(
+          152,
+          'Models',
+          rule: 'every 2h',
+          when: 'away',
+          phase: PeriodicPhase.away,
+          due: now.subtract(const Duration(minutes: 40)),
+          last: PeriodicRunLine(
+            id: '152-3',
+            started: now.subtract(const Duration(hours: 1)),
+            ended: now.subtract(const Duration(minutes: 50)),
+            outcome: PeriodicOutcome.nothing,
+            why: 'owner back',
+            interrupted: 3,
+          ),
+        ),
+      ]);
+    });
+    expect(pill(tester, 152), words.trackerPeriodicPill('awaitingAway'));
+    expect(
+      tester.widget<TrackerPill>(key('tracker-periodic-pill-152')).outlined,
+      isTrue,
+    );
+    expect(find.textContaining(words.trackerPeriodicWhenAway), findsOneWidget);
+    expect(find.textContaining(words.trackerPeriodicDue('')), findsOneWidget);
+    expect(
+      find.textContaining(
+        words.trackerPeriodicInterruptedTimes(
+          words.trackerPeriodicWhy('ownerBack'),
+          3,
+        ),
+      ),
+      findsOneWidget,
+    );
   });
 
   blockTest('a row says its rule, next time and last run', (tester) async {

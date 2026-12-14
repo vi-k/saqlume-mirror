@@ -241,6 +241,11 @@ check_world() {
     fi
     echo "end $1" >>"${HERE}/../.journal"
   fi
+  # .say-<world>: what its check prints besides; .tlc-<world>: what its
+  # TLC wrote, as <world>.out in its output (task 152).
+  [[ -f "${HERE}/../.say-${1//\//-}" ]] && cat "${HERE}/../.say-${1//\//-}"
+  [[ -f "${HERE}/../.tlc-${1//\//-}" ]] &&
+    cp "${HERE}/../.tlc-${1//\//-}" "${BUILD}/${1//\//-}.out"
   [[ -f "${JAR}" ]] || return 1
   cat ./*.tla >/dev/null || return 1
   if [[ "$1" == fixed ]]; then

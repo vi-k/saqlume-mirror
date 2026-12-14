@@ -1356,6 +1356,118 @@ void main() {
       ]);
     });
 
+    // «в предложениях по нажатию Cmd-click вставлять текст ответа в поле
+    // своего ответа, для редактирования» (the owner's task 345).
+    group('Command-click on an answer', () {
+      const key = (project: _project, item: 267, offer: 2);
+      EditableText editable(WidgetTester tester) =>
+          tester.widget<EditableText>(field());
+
+      testWidgets('puts its words into the field in place of the words '
+          'there, the keys and the caret at their end, and sends nothing', (
+        tester,
+      ) async {
+        await show(tester, [_asked(267, 2)], start: open);
+        offers.typed(_asked(267, 2)).keep('my draft');
+        await tester.pump();
+        expect(editable(tester).controller.text, 'my draft');
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tap(_key('tracker-question-2-2'));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+
+        expect(offers.answered, isEmpty);
+        expect(editable(tester).controller.text, 'One long list');
+        expect(
+          editable(tester).controller.selection,
+          const TextSelection.collapsed(offset: 'One long list'.length),
+        );
+        expect(editable(tester).focusNode.hasFocus, isTrue);
+        expect(offers.answers[key], 'One long list', reason: 'the draft');
+
+        // Corrected there, Enter sends the words as the owner's own.
+        await tester.enterText(field(), 'One long list, folded');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump();
+        expect(offers.answered, [(key, null, 'One long list, folded')]);
+      });
+
+      testWidgets('an answer the same as the words there still takes the '
+          'keys and puts the caret at their end', (tester) async {
+        await show(tester, [_asked(267, 2)], start: open);
+        offers.typed(_asked(267, 2)).keep('Tabs');
+        await tester.pump();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tap(_key('tracker-question-2-1'));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(offers.answered, isEmpty);
+        expect(editable(tester).focusNode.hasFocus, isTrue);
+        expect(
+          editable(tester).controller.selection,
+          const TextSelection.collapsed(offset: 'Tabs'.length),
+        );
+      });
+
+      // The review of the design of task 345, finding 1: the press goes as
+      // the button comes up, Command read then would send the answer.
+      testWidgets('Command let go before the button still puts the answer '
+          'into the field; Command pressed after the button went down '
+          'sends it', (tester) async {
+        await show(tester, [_asked(267, 2)], start: open);
+        final answer = tester.getCenter(_key('tracker-question-2-1'));
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        final early = await tester.startGesture(answer);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await early.up();
+        await tester.pump();
+        expect(offers.answered, isEmpty);
+        expect(editable(tester).controller.text, 'Tabs');
+
+        final late = await tester.startGesture(answer);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await late.up();
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(offers.answered, [(key, 1, 'Tabs')]);
+      });
+
+      testWidgets('while an answer is on its way it changes nothing', (
+        tester,
+      ) async {
+        await show(tester, [_asked(267, 2)], start: open);
+        final answer = offers.going = Completer<String?>();
+        await tester.tap(_key('tracker-question-2-1'));
+        await tester.pump();
+        expect(offers.answered, hasLength(1));
+        offers.typed(_asked(267, 2)).keep('my draft');
+        await tester.pump();
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tap(_key('tracker-question-2-2'));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(offers.answered, hasLength(1));
+        expect(editable(tester).controller.text, 'my draft');
+        answer.complete();
+        await tester.pump();
+      });
+
+      testWidgets('on a finding, which has no field, decides as a press '
+          'does', (tester) async {
+        await show(tester, [_offer(267, 1)], start: open);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tap(_key('conversation-offer-task'));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(offers.decided, [
+          ((project: _project, item: 267, offer: 1), TrackerOfferDecision.task),
+        ]);
+      });
+    });
+
     testWidgets('the arrows go over the answers into the field and out of '
         'it; Enter sends the one lit, or the words typed', (tester) async {
       await show(tester, [_asked(267, 2)], start: open);

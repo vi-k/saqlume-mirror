@@ -33,6 +33,15 @@ enum PeriodicBook {
                 why: world.asleep ? .asleep : .helperDown)
             by = .catchUp
         }
+        if task.whenAway, world.away != nil {
+            // The gate is shut: the run opens now and waits, so that it is
+            // seen, no missed line piles up, and sleep or a new helper
+            // cannot lose it.
+            let run = PeriodicRunState(
+                id: "\(task.number)-\(runs + 1)", by: by, due: next, started: world.now, phase: .away,
+                phaseStarted: world.now)
+            return .begin(PeriodicBegin(run: run, runs: runs + 1, missed: missed))
+        }
         return begin(task, by: by, due: next, runs: runs, missed: missed, world)
     }
 
@@ -40,9 +49,45 @@ enum PeriodicBook {
     /// is going (`periodic_running`) or the task is closed
     /// (`periodic_not_open`). A paused or stopped task runs once and stays
     /// as it was.
+    ///
+    /// A run waiting in phase `away` is a run not begun yet: Run now
+    /// starts it under its own id, and the gate no longer interrupts it —
+    /// the owner's word is no wait for an idle spell (R1).
     static func startNow(_ task: PeriodicTask, by: PeriodicTrigger, _ world: PeriodicWorld) -> PeriodicStep? {
-        guard task.run == nil, !task.status.isClosed else { return nil }
+        guard !task.status.isClosed else { return nil }
+        if let waiting = task.run {
+            guard waiting.phase == .away else { return nil }
+            return execute(waiting, task, by: by, due: world.now, world)
+        }
         return begin(task, by: by, due: world.now, runs: task.runs, missed: nil, world)
+    }
+
+    /// How [task]'s run for while the owner is away ends, interrupted for
+    /// [why]: a quiet `nothing` counting the interruptions in a row of
+    /// [history], and — for a run of the schedule of a task still open —
+    /// the next run waiting in phase `away` with the same due, so that the
+    /// next idle spell goes on with it. A run by the owner's word opens no
+    /// wait: its next is by the rule. Nil when no run is going.
+    static func interrupted(
+        _ task: PeriodicTask, why: PeriodicInterruption, history: [PeriodicRunLine], at: Date, zone: TimeZone
+    ) -> PeriodicFinish? {
+        guard let run = task.run else { return nil }
+        let before = history.last { $0.outcome != .missed }?.interrupted ?? 0
+        let end = PeriodicEnd(outcome: .nothing, report: "", why: why.rawValue, log: run.id, at: at)
+        guard var finish = finish(task, end, zone: zone) else { return nil }
+        finish.line.interrupted = before + 1
+        if run.by == .schedule || run.by == .catchUp, task.status == .open {
+            finish.next = nil
+            finish.nextReason = nil
+            finish.line.next = nil
+            finish.line.nextReason = nil
+            finish.then = PeriodicBegin(
+                run: PeriodicRunState(
+                    id: "\(task.number)-\(task.runs + 1)", by: run.by, due: run.due, started: at,
+                    phase: .away, phaseStarted: at),
+                runs: task.runs + 1, missed: nil)
+        }
+        return finish
     }
 
     /// How [task]'s run ends as [end] says; nil when no run is going.
@@ -125,15 +170,23 @@ enum PeriodicBook {
         switch run.phase {
         case .command:
             if !world.ownsCommand { return fail(.helperRestarted, kill: true) }
-            if inPhase > TimeInterval(task.limit) { return fail(.timeout, kill: true) }
+            if task.whenAway, run.by == .schedule || run.by == .catchUp, let hold = world.away {
+                return .interrupt(PeriodicInterruption(hold))
+            }
+            // Working time when the desk counts it: no sleep, no wait for a
+            // place on the load desk (R7).
+            let worked = world.commandSeconds.map(TimeInterval.init) ?? inPhase
+            if worked > TimeInterval(task.limit) { return fail(.timeout, kill: true) }
             return .none
         case .waiting:
             guard world.windowOpen else { return .none }
             var entered = run.entering(.launching, at: world.now)
             var runs = task.runs
             var missed: PeriodicRunLine? = nil
+            // From its start, not its due: a run that waited in phase `away`
+            // started when it left it.
             if task.runner == .agent, run.by != .catchUp,
-                world.now.timeIntervalSince(run.due) > missedAfter
+                world.now.timeIntervalSince(run.started) > missedAfter
             {
                 runs += 1
                 missed = missedLine(task, counter: runs, from: run.due, world, why: .windowClosed)
@@ -154,7 +207,32 @@ enum PeriodicBook {
             }
             if session.busySeconds > task.limit { return fail(.timeout, end: true) }
             return .none
+        case .away:
+            guard !task.whenAway || world.away == nil else { return .none }
+            return execute(run, task, by: run.by, due: run.due, world) ?? .none
         }
+    }
+
+    /// The run waiting in phase `away` enters its runner's phase, through
+    /// the same check of the command as any start: the same id and count,
+    /// started now. A command a session set waits for the owner's Allow.
+    private static func execute(
+        _ run: PeriodicRunState, _ task: PeriodicTask, by: PeriodicTrigger, due: Date, _ world: PeriodicWorld
+    ) -> PeriodicStep? {
+        if world.awaitsAllow, !world.printMatches, task.runner != .agent { return nil }
+        let phase: PeriodicPhase
+        switch task.runner {
+        case .command, .commandThenAgent: phase = .command
+        case .agent: phase = world.windowOpen ? .launching : .waiting
+        }
+        let entered = PeriodicRunState(
+            id: run.id, by: by, due: due, started: world.now, phase: phase, phaseStarted: world.now)
+        let begin = PeriodicBegin(run: entered, runs: task.runs, missed: nil)
+        if phase == .command, !world.printMatches {
+            return .fail(PeriodicFailure(
+                begin: begin, why: PeriodicWhy.commandChanged.rawValue, killCommand: false, endSession: false))
+        }
+        return .begin(begin)
     }
 
     private static func begin(
@@ -200,6 +278,8 @@ struct PeriodicTask: Equatable, Sendable {
     var run: PeriodicRunState? = nil
     var runReport: PeriodicCommandReport? = nil
     var runs: Int = 0
+    /// `when: away`: its runs of the schedule wait till the owner is away.
+    var whenAway: Bool = false
 
     init(
         number: Int, status: PeriodicStatus, rule: PeriodicRule?, next: Date?,
@@ -225,6 +305,7 @@ struct PeriodicTask: Equatable, Sendable {
             number: number, status: status, rule: doc.periodicRule, next: doc.periodicNext,
             runner: runner, limit: doc.periodicLimit, run: doc.periodicRun,
             runReport: doc.periodicRunReport, runs: doc.periodicRuns)
+        whenAway = doc.periodicWhen == .away
     }
 }
 
@@ -246,6 +327,13 @@ struct PeriodicWorld: Equatable, Sendable {
     var ownsCommand: Bool = false
     /// The session of a run in phase `agent`; nil when none is known.
     var session: PeriodicSessionFacts? = nil
+    /// The gate of runs for while the owner is away (`AwayGate`); nil — it
+    /// is open. Shut unless the desk says otherwise: a false start is worse
+    /// than an idle spell missed.
+    var away: AwayHold? = .ownerHere
+    /// The seconds the command going on has worked: no sleep, no wait for a
+    /// place. Nil — the limit counts from the start of the phase.
+    var commandSeconds: Int? = nil
 
     init(
         now: Date, zone: TimeZone, windowOpen: Bool, asleep: Bool = false,
@@ -291,6 +379,9 @@ enum PeriodicStep: Equatable, Sendable {
     case begin(PeriodicBegin)
     /// End the run as failed: stop what runs, then `PeriodicBook.finish`.
     case fail(PeriodicFailure)
+    /// Interrupt the run for while the owner is away: stop its command,
+    /// then `PeriodicBook.interrupted`.
+    case interrupt(PeriodicInterruption)
 }
 
 struct PeriodicBegin: Equatable, Sendable {
@@ -346,6 +437,10 @@ struct PeriodicFinish: Equatable, Sendable {
     var lapsedShift: Bool
     /// The outcome goes into the feed: found, failed or stopped.
     var noted: Bool
+    /// The run that begins in the same commit: an interrupted run's next,
+    /// waiting in phase `away`. Written only if the header is still open
+    /// at the commit — a pause or a close meanwhile wins.
+    var then: PeriodicBegin? = nil
 }
 
 enum PeriodicCommandStep: Equatable, Sendable {

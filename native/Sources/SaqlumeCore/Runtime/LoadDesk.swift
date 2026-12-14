@@ -49,16 +49,20 @@ enum LoadAnswer: Equatable, Sendable {
 enum LoadEvent: Equatable, Sendable {
     case queued(LoadQueued)
     case granted(LoadGranted)
-    /// The owner stopped the run: TERM comes next, or KILL when `kill`.
-    case stop(kill: Bool)
+    /// The run is stopped: TERM comes next, or KILL when `kill`; [by] says
+    /// who and why (task 152).
+    case stop(kill: Bool, by: LoadStopBy = .owner)
 }
 
-/// The owner's stop as the desk took it: TERM or KILL, the connection it told,
-/// and the root of the run's process tree (`LoadAsk.root`).
+/// A stop as the desk took it: TERM or KILL, the connection it told, and the
+/// root of the run's process tree (`LoadAsk.root`); for a run giving its
+/// place up, why and whose periodic run it is.
 struct LoadStopping: Equatable, Sendable {
     let stop: LoadStop
     let connection: LoadConnection
     let root: ProcessIdentity?
+    var by: LoadStopBy = .owner
+    var periodic: LoadPeriodic? = nil
 }
 
 /// A request for a place as the route hands it over.
@@ -132,6 +136,9 @@ actor LoadDesk {
     /// sleep end waits for this to move.
     private(set) var pollTurns = 0
     private var changeContinuation: AsyncStream<Void>.Continuation?
+    private var yieldContinuation: AsyncStream<LoadStopping>.Continuation?
+    /// The waiters of a periodic run told to stop, which nobody tells again.
+    private var stoppedWaiting: Set<String> = []
 
     /// `stateDirectory` holds `load-desk.json`, the owner's hold flag, read
     /// here and written at every change of it. The machine (`ncpu`,
@@ -160,6 +167,7 @@ actor LoadDesk {
         pollTask?.cancel()
         changeContinuation?.finish()
         for stream in streams.values { stream.finish() }
+        yieldContinuation?.finish()
     }
 
     // MARK: - Calls
@@ -281,6 +289,57 @@ actor LoadDesk {
         return LoadStopping(stop: stop, connection: entry.connection, root: entry.ask.root)
     }
 
+    /// Tells every request of periodic run [run] of [project] that it is
+    /// stopped and why (task 152): the helper stops the run's command tree
+    /// itself, and the wrapper writes in its log why its command ended.
+    ///
+    /// A request already told to stop is not told again: its next stop
+    /// would be a KILL, and the helper's own stop of the tree sends that.
+    /// The stops told, for the socket's count of them.
+    @discardableResult
+    func stop(project: String, run: String, by: LoadStopBy) -> [LoadStopping] {
+        let before = state()
+        var told: [LoadStopping] = []
+        for entry in book.entries.values.sorted(by: { $0.seq < $1.seq })
+        where entry.ask.periodic?.project == project && entry.ask.periodic?.run == run && entry.stops == 0
+            && !stoppedWaiting.contains(entry.token)
+        {
+            let stop: LoadStop
+            if entry.isWaiting {
+                stoppedWaiting.insert(entry.token)
+                stop = .term
+            } else if let given = book.stop(entry.token, by: by) {
+                stop = given
+            } else {
+                continue
+            }
+            streams[entry.connection]?.yield(.stop(kill: stop == .kill, by: by))
+            told.append(LoadStopping(
+                stop: stop, connection: entry.connection, root: entry.ask.root, by: by,
+                periodic: entry.ask.periodic))
+        }
+        published(from: before)
+        return told
+    }
+
+    /// The periodic runs one of whose requests waits for a place: their
+    /// commands' limits do not count the wait (task 152).
+    func waitingRuns() -> Set<RunKey> {
+        Set(book.queue.compactMap { entry in
+            entry.ask.periodic.map { RunKey(project: $0.project, run: $0.run) }
+        })
+    }
+
+    /// A stream of the runs of the idle class the book told to give their
+    /// places up (task 152): the daemon sends their signals, or interrupts
+    /// a periodic run. One subscriber, as `changes()`.
+    func yieldings() -> AsyncStream<LoadStopping> {
+        yieldContinuation?.finish()
+        let (stream, continuation) = AsyncStream<LoadStopping>.makeStream(bufferingPolicy: .unbounded)
+        yieldContinuation = continuation
+        return stream
+    }
+
     /// The sampling cycle ran: the first one starts the grace.
     func cycle() {
         let before = state()
@@ -306,13 +365,17 @@ actor LoadDesk {
                 token: entry.token, place: entry.place ?? 0, session: entry.ask.session,
                 cwd: entry.ask.cwd, label: entry.ask.label, command: entry.ask.command,
                 since: entry.since, heldSince: heldSince, stopping: entry.stops > 0,
-                sessionName: entry.ask.sessionName)
+                sessionName: entry.ask.sessionName,
+                class: entry.ask.loadClass == .default ? nil : entry.ask.loadClass,
+                periodic: entry.ask.periodic, stoppingBy: entry.stops > 0 ? entry.stopBy : nil)
         }
         let waiting = book.queue.enumerated().map { index, entry in
             LoadDeskWaiter(
                 token: entry.token, position: index + 1, session: entry.ask.session,
                 cwd: entry.ask.cwd, label: entry.ask.label, command: entry.ask.command,
-                since: entry.since, sessionName: entry.ask.sessionName)
+                since: entry.since, sessionName: entry.ask.sessionName,
+                class: entry.ask.loadClass == .default ? nil : entry.ask.loadClass,
+                periodic: entry.ask.periodic)
         }
         let counted = book.counted
         return LoadDeskState(
@@ -360,7 +423,15 @@ actor LoadDesk {
         lastProbe = files.probe(uncounted)
         let free = lastProbe.available ? lastProbe.free : uncounted
         _ = book.settle(now: now, freePlaces: free)
+        for given in book.yields(now: now, freePlaces: free) {
+            guard let entry = book.entries[given.token] else { continue }
+            streams[entry.connection]?.yield(.stop(kill: given.stop == .kill, by: given.by))
+            yieldContinuation?.yield(LoadStopping(
+                stop: given.stop, connection: entry.connection, root: entry.ask.root, by: given.by,
+                periodic: entry.ask.periodic))
+        }
         for token in told.keys where book.entries[token] == nil { told[token] = nil }
+        stoppedWaiting = stoppedWaiting.filter { book.entries[$0]?.isWaiting == true }
         for entry in book.entries.values.sorted(by: { $0.seq < $1.seq }) {
             let event: LoadEvent
             switch entry.state {
@@ -408,7 +479,7 @@ actor LoadDesk {
     /// Starts the once-a-second look while anyone waits; the poll ends by
     /// itself when the queue is empty.
     private func armPoll() {
-        guard pollTask == nil, !book.queue.isEmpty else { return }
+        guard pollTask == nil, !book.queue.isEmpty || yielding else { return }
         let sleeper = self.sleeper
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -422,9 +493,15 @@ actor LoadDesk {
     private func pollTurn() -> Bool {
         pollTurns += 1
         poll()
-        guard book.queue.isEmpty else { return true }
+        guard book.queue.isEmpty, !yielding else { return true }
         pollTask = nil
         return false
+    }
+
+    /// A run of the idle class gives its place up: the poll goes on to
+    /// send its KILL after its patience.
+    private var yielding: Bool {
+        book.entries.values.contains { $0.yieldingSince != nil && !$0.yieldKilled }
     }
 
     private struct StoredState: Codable {

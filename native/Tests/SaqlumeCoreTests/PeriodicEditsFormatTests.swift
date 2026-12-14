@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 
 @testable import SaqlumeCore
@@ -166,5 +167,16 @@ final class PeriodicEditsFormatTests: XCTestCase {
         XCTAssertEqual(PeriodicEdits.base(moved, script: nil), base)
         let rewritten = TrackerFormat.parse(header.replacingOccurrences(of: "Body.", with: "Body, too."))
         XCTAssertNotEqual(PeriodicEdits.base(rewritten, script: nil), base)
+        // The condition (task 152) changes it when set, and a task without
+        // one keeps the print it had before the key was known, so an edit
+        // written then still applies.
+        var away = doc
+        away.set("when", "away")
+        XCTAssertNotEqual(PeriodicEdits.base(away, script: nil), base)
+        let old = (["t", TrackerTextDiff.lines(of: doc.body).joined(separator: "\n")]
+            + ["rule", "zone", "runner", "command", "agent", "login", "model", "limit"].map { doc.nonEmpty($0) ?? "" }
+            + [""]).joined(separator: "\u{1F}")
+        let oldBase = SHA256.hash(data: Data(old.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(base, oldBase)
     }
 }

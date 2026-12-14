@@ -128,8 +128,6 @@ final class SessionWordsField extends StatelessWidget {
     this.held,
     this.heldView = HeldView.full,
     this.onHeldView,
-    this.drawsRule = true,
-    this.blank = false,
     this.frame,
     this.inks,
   });
@@ -183,27 +181,12 @@ final class SessionWordsField extends StatelessWidget {
   /// panels' ground.
   final MdFrameInks? inks;
 
-  /// Whether the field draws its own double rule over it; not under the
-  /// summary's line ([DrawerLine]), which stands there instead.
-  final bool drawsRule;
-
-  /// Whether the field stands with nothing to show too, a row of the
-  /// console's high and empty, rather than taking no room: as History's
-  /// header, «чтобы она показывалась даже, если пустая» (the owner,
-  /// 2026-11-28).
-  final bool blank;
-
   /// The colour of the summary's line over the field, which the lines of
   /// an answer open and of the owner's messages whole wear: «давай цвет
   /// рамок в ответах и промпте сделаем цветом рамки сводки» (the owner,
-  /// 2026-11-16). The field's own rule ([fieldRule]) without it. In the
-  /// text's colour before, «сделай линии у открытых ответов и промптов
+  /// 2026-11-16). In the text's colour before, «сделай линии у открытых ответов и промптов
   /// ярче, цветом текста» (2026-11-15).
   final Color? frame;
-
-  /// Whether the field has anything to show for [session]: with nothing,
-  /// it takes no room unless it is [blank].
-  static bool shows(AgentSession session) => _lines(session).isNotEmpty;
 
   /// Shows on the page under the field the entry a press names: the first
   /// of the answers since the owner's last message, as «ответов: 3» asks,
@@ -286,9 +269,6 @@ final class SessionWordsField extends StatelessWidget {
     List<ClosedTask> closed,
   ) {
     final lines = _lines(session);
-    if (lines.isEmpty && tasks.isEmpty && closed.isEmpty && !blank) {
-      return const SizedBox.shrink();
-    }
     final words = AppLocalizations.of(context)!;
     final brightness = Theme.of(context).brightness;
     // Grey whatever the session's section: «цвета у сводки делаем серыми
@@ -391,28 +371,13 @@ final class SessionWordsField extends StatelessWidget {
       // terminal's strip under it is the one band of its kind — «терминал
       // потерялся. подумай, как его выделить» — and the step's violet over it.
       decoration: BoxDecoration(color: ground),
-      // The line between it and the console, the console's own double rule
-      // in its grey, as wide as the field: «разделительную полосу не рисуй,
-      // а сделай её из псевдографики - двойной горизонтальной черты»
-      // (the owner, 2026-11-11). In the text's colour it was too bright, and
-      // single for a while: «если да, то сделай одинарную черту»; then
-      // «сделай её серым консольным», «сделай двойную черту. цвет оставь»
-      // (2026-11-12). It was two green lines drawn a point apart, «давай
-      // попробуем двойную зеленую».
+      // Under History's line ([HistorySlot.rule]): its own double rule
+      // between it and the console stood over it while it stood under the
+      // console (the owner, 2026-11-11 and 2026-11-12).
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (drawsRule)
-            Text(
-              _ruleLine,
-              key: const ValueKey('session-words-rule'),
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.clip,
-              // A row of the console's, as the lines under it.
-              style: label,
-            ),
           _Chosen(
             selection: selection,
             said: (
@@ -648,7 +613,7 @@ final class SessionWordsField extends StatelessWidget {
                 ),
               ),
             // Nothing said, a row of the type saying so in the labels'
-            // grey, where a line's words start ([blank]): «в пустой сводке
+            // grey, where a line's words start: «в пустой сводке
             // пиши подсказку как предложил» (the owner, 2026-11-28). Not
             // under a task held: the field is not empty then.
             if (lines.isEmpty && tasks.isEmpty && closed.isEmpty)
@@ -3057,10 +3022,6 @@ const _rowsInset = 0.0;
 /// [colour].
 Color _boxOutline(Color colour) => colour.withValues(alpha: 0.4);
 
-/// The line between the field and the console: the console's single rule,
-/// longer than any field is wide, cut at its edge.
-final _ruleLine = '═' * 600;
-
 /// The ways the session offers the owner to go on: a box each, in the
 /// colours the answers' boxes had, whole and wrapped. A click sends its words to
 /// the session, a Command-click only puts them into its prompt
@@ -3296,15 +3257,6 @@ Color sessionRowNameColour(BuildContext context, String session) {
 Color nowColour(Brightness ground) => ground == Brightness.dark
     ? const Color(0xFFC39BFF)
     : const Color(0xFF7A3EC8);
-
-/// The two lines between the console and the field: the window's green.
-/// The strip's edge was nearly lost on the console's ground, «сделай
-/// разделительную полосу между консолью и сводкой более видимой», a lighter
-/// grey still faint, «всё равно слабо видно. давай какой-нибудь яркий цвет»,
-/// then the step's violet (the owner, 2026-11-09); and, the field grey on the
-/// status line's ground, «нужна очень явная линия разделителя, чтобы сводка
-/// не сливалась с консолью. давай попробуем двойную зеленую» (2026-11-11).
-Color fieldRule(Brightness ground) => consoleAccent(ground);
 
 /// A line of the field, by who said it and of what.
 enum _Line {

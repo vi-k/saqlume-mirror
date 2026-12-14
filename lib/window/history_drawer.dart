@@ -284,7 +284,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     if (session == null || mark == null || widget.place.full) return;
     final read = await widget.read(mark.key);
     if (!mounted || asked != _asked || read == null) return;
-    final entries = pickerAnswersInPlace(read);
+    final entries = turnTextsInPlace(pickerAnswersInPlace(read));
     if (listEquals(entries, _entries)) return;
     setState(() => _entries = entries);
   }

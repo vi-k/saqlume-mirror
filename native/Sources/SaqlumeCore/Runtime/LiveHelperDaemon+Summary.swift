@@ -261,6 +261,29 @@ extension LiveHelperDaemon {
         }
     }
 
+    /// The text of [turn], the book's entries since its last prompt or
+    /// answer, that the summary's answer [answer] of the turn takes before
+    /// it: the one right before it, written before a call, when it is the
+    /// longer, as the page shows it white (`turnTextsInPlace` in
+    /// `lib/core/model/conversation.dart`). None when it says the same as
+    /// the answer, is the shorter or none was written, or a question or an
+    /// error stands after it.
+    nonisolated static func textsBefore(_ answer: String, in turn: [ConversationEntry]) -> [String] {
+        guard let said = SessionSummary.answerText(answer)?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return []
+        }
+        for entry in turn.reversed() {
+            switch entry.kind {
+            case .question, .failure: return []
+            case .aside, .interim:
+                let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text != said && text.count > said.count ? [entry.text] : []
+            default: continue
+            }
+        }
+        return []
+    }
+
     /// How many sessions' last answers are kept before all are let go.
     nonisolated static let turnAnswersKept = 512
 
@@ -307,9 +330,10 @@ extension LiveHelperDaemon {
     /// The texts the agent wrote before the calls of its turn come the same
     /// way, in the file's order with the commands and at the moments the
     /// file gives: «давай показывать весь текст хода» (the owner's task
-    /// 340). A short line between calls is an `aside`, the rest `interim`
-    /// (`SessionSummary.isAside`); the last text of a turn [turn] cut short
-    /// is its answer. A text the book already has from before a restart of
+    /// 340). Each is an `aside`: the window shows the one right before the
+    /// turn's answer as an answer when it is the longer (`turnTextsInPlace`
+    /// in `lib/core/model/conversation.dart`); the last text of a turn
+    /// [turn] cut short is its answer. A text the book already has from before a restart of
     /// the helper is not said again.
     func takeOwnerCommands(vendor: AgentVendor, sessionID: String, turn: TurnMoment = .going) {
         let floor = sessionConversations.lastSaid(
@@ -324,7 +348,7 @@ extension LiveHelperDaemon {
                 kind = .prompt
                 text = "!" + said.text
             case .between:
-                kind = SessionSummary.isAside(said.text) ? .aside : .interim
+                kind = .aside
                 text = said.text
             case .unanswered:
                 kind = .answer

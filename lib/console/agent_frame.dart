@@ -37,7 +37,6 @@ import 'conversation_view.dart'
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
 import 'drawer_menu.dart';
-import 'held_view.dart';
 import 'history_list.dart';
 import 'history_slot.dart';
 import 'other_copy.dart';
@@ -566,10 +565,10 @@ final class _AgentFrameState extends State<AgentFrame> {
 
     final bottomColours = bottomTheme(brightness);
     final history = _history;
-    // What the agent says of its work, under it and over the strip. Over it
-    // for an afternoon, «перенеси сводку наверх», and back the same day:
-    // «перенеси сводку обратно вниз» (the owner, 2026-11-07). The agent
-    // keeps its state while the field comes and goes by its key.
+    // What the agent says of its work. It stood under the agent, over the
+    // strip, from 2026-11-07 («перенеси сводку обратно вниз») till History
+    // took it as its header; the agent keeps its state while the field
+    // comes and goes by its key.
     final slot = HistorySlot.maybeOf(context);
     // With History round the frame, the summary is History's header, at the
     // top of its tab, and stands nowhere else: «сводку перемести внутрь
@@ -578,12 +577,11 @@ final class _AgentFrameState extends State<AgentFrame> {
     // отдельно не прячется! при показе беседы она есть всегда» (the owner,
     // 2026-11-28). With nothing said, it stands there all the same, a row
     // high and empty: «чтобы она показывалась даже, если пустая» (the
-    // owner, 2026-11-28). With no History round the frame, the field
-    // stands under the agent, its own rule over it, and with nothing to
-    // show takes no room.
-    final inHistory = slot != null && session != null;
-    final summaryOpen =
-        session != null && !inHistory && SessionWordsField.shows(session);
+    // owner, 2026-11-28). The window sets History round every agent's
+    // frame ([HistoryDrawer]): with none, as in a test of the frame alone,
+    // there is no summary: «у нас уже давно нет сводки под консолью. если
+    // она ещё есть в коде, надо удалить» (the owner's task 340,
+    // 2026-12-14).
     // History over the whole agent, its tab shown: «беседу сделать
     // отдельной вкладкой наравне с Консолью» (the owner's task 74,
     // 2026-12-03). It stood under the console as a drawer too, between the
@@ -645,21 +643,19 @@ final class _AgentFrameState extends State<AgentFrame> {
     // wrapped as they are, and leaves the rest to what stands with it (the
     // first review of task 182, finding 5: 122 closed tasks in a centre of
     // 480 × 360 pushed the Conversation out).
-    Widget field() => KeyedSubtree(
+    Widget field(HistorySlot slot, AgentSession session) => KeyedSubtree(
       key: _field,
       child: SingleChildScrollView(
         key: const ValueKey('session-words-scroll'),
         child: SessionWordsField(
           key: const ValueKey('session-words-field'),
-          session: session!,
+          session: session,
           links: widget.links,
           selection: widget.words,
-          onShow: inHistory ? slot.show : null,
-          held: inHistory ? slot.held : null,
-          heldView: inHistory ? slot.heldView : HeldView.full,
-          onHeldView: inHistory ? slot.onHeldView : null,
-          drawsRule: !inHistory,
-          blank: inHistory,
+          onShow: slot.show,
+          held: slot.held,
+          heldView: slot.heldView,
+          onHeldView: slot.onHeldView,
           inks: _summaryInks(brightness),
         ),
       ),
@@ -675,13 +671,18 @@ final class _AgentFrameState extends State<AgentFrame> {
     // on the terminal's strip under the page before.
     // At most a share of History's height ([_headerShare]): its page keeps
     // the rest.
-    Widget ruledField({required bool ruled, required double most}) {
+    Widget ruledField(
+      HistorySlot slot,
+      AgentSession session, {
+      required bool ruled,
+      required double most,
+    }) {
       final capped = ConstrainedBox(
         constraints: BoxConstraints(maxHeight: most),
-        child: field(),
+        child: field(slot, session),
       );
       if (!ruled) return capped;
-      final rule = slot?.rule;
+      final rule = slot.rule;
       if (rule == null) return capped;
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -703,28 +704,11 @@ final class _AgentFrameState extends State<AgentFrame> {
     // into its header, and over its page since ([ruledField]).
     final terminalGround = full
         ? slot.ground
-        : summaryOpen
-        ? panelGround(brightness)
         : consoleTheme(brightness).background;
     final agent = Stack(
       children: [
         Column(
-          children: [
-            Expanded(key: const ValueKey('agent-main'), child: main),
-            // What stands under the agent — the summary, with no History
-            // round the frame — leaves it a few lines at the least.
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: HistorySlot.roomOf(
-                  context,
-                  height - strip - terminalHeight,
-                ),
-              ),
-              child: session != null && !inHistory
-                  ? field()
-                  : const SizedBox.shrink(),
-            ),
-          ],
+          children: [Expanded(key: const ValueKey('agent-main'), child: main)],
         ),
         // Over the whole agent, the console unseen under it as high as it
         // was: its terminal is not sized for a look at History. The summary
@@ -743,8 +727,10 @@ final class _AgentFrameState extends State<AgentFrame> {
               child: LayoutBuilder(
                 builder: (context, constraints) => Column(
                   children: [
-                    if (inHistory)
+                    if (session != null)
                       ruledField(
+                        slot,
+                        session,
                         ruled: fullPage != null,
                         most: constraints.maxHeight * _headerShare,
                       ),
@@ -774,7 +760,6 @@ final class _AgentFrameState extends State<AgentFrame> {
           shown: shown,
           bottomColours: bottomColours,
           session: session,
-          summaryOpen: summaryOpen,
           ground: terminalGround,
           copy: copy,
           // Nothing along it on History's tab: its filters stood there, «на
@@ -953,7 +938,6 @@ final class _AgentFrameState extends State<AgentFrame> {
     required bool shown,
     required TerminalTheme bottomColours,
     required AgentSession? session,
-    required bool summaryOpen,
     required Color ground,
     OtherCopy? copy,
     Widget? along,
@@ -968,12 +952,9 @@ final class _AgentFrameState extends State<AgentFrame> {
         // но здесь ручка пусть не наезжает сверху на консоль и сводку -
         // выдели для неё пространство», then «ручку терминала вправо» (the
         // owner, 2026-11-12). Taken hold of in all its height: nothing is
-        // under it. Its ground is the summary's while the summary stands
-        // open over it, the console's otherwise: «фон за ручкой терминала
-        // сделай в зависимости от наличия сводки. если сводки нет или
-        // закрыта, то цвет консоли, если открыта, то цвет фона сводки» (the
-        // owner's TODO.md, 2026-11-13). History's while its tab is shown
-        // ([terminalGround]).
+        // under it. Its ground is the console's, History's while its tab is
+        // shown ([terminalGround]); the summary's while the summary stood
+        // over it, under the console (the owner's TODO.md, 2026-11-13).
         ColoredBox(
           key: const ValueKey('bottom-strip-ground'),
           color: ground,
@@ -997,9 +978,8 @@ final class _AgentFrameState extends State<AgentFrame> {
             end: DrawerHandleEnd.right,
             reach: DrawerLine.height,
             tall: _row,
-            // Shown, its shadow on what stands over it, the summary or the
-            // console: «терминалу и сводке добавь тень» (the owner's
-            // TODO.md, 2026-11-13).
+            // Shown, its shadow on what stands over it: «терминалу и сводке
+            // добавь тень» (the owner's TODO.md, 2026-11-13).
             shadow: shown,
             along: along,
             menu: _menu(

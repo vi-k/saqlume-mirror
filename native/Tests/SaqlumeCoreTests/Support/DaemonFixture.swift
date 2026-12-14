@@ -161,6 +161,9 @@ final class DaemonFixture: @unchecked Sendable {
     let lidDisplayState: LidDisplayState?
     let nameService: FixtureNameService
     let clamshellFacts: FixtureClamshellFacts
+    /// Whether the owner is at the Mac (task 152): at it by default, as no
+    /// fact says otherwise.
+    let presence = FixturePresence()
     private let retentionSleep: @Sendable (TimeInterval) async throws -> Void
     private let slowCycleThreshold: Duration
     private let helperStallThreshold: TimeInterval
@@ -386,6 +389,7 @@ final class DaemonFixture: @unchecked Sendable {
             ptyPool: { [host] in host.ptyPool },
             openFiles: { [openFiles] pid in openFiles.paths(of: pid) },
             clamshellFacts: clamshellFacts,
+            presenceFacts: presence,
             embeddedHookURL: embeddedHookURL,
             hookEditor: hookConfigurationEditor ?? hookEditor,
             hookPrewarm: hookPrewarm,
@@ -850,6 +854,17 @@ final class FixtureBattery: @unchecked Sendable {
     func read() -> BatteryReading? {
         lock.withLock { reading }
     }
+}
+
+/// The facts of the owner's presence, in a case's own hand.
+final class FixturePresence: PresenceFactsReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var facts = PresenceFacts(
+        locked: nil, onConsole: nil, lidClosed: nil, externalDisplay: nil, idleSeconds: nil, threshold: nil)
+
+    func set(_ facts: PresenceFacts) { lock.withLock { self.facts = facts } }
+
+    func read(onWallPower: Bool?) -> PresenceFacts { lock.withLock { facts } }
 }
 
 /// What the machine says about resolving names, in a case's own hand.

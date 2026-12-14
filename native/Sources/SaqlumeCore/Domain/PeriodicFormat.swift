@@ -130,6 +130,34 @@ enum PeriodicPhase: String, Sendable, Codable, CaseIterable {
     case launching
     /// The session took the run.
     case agent
+    /// The run is due and waits till the owner is away (`when: away`):
+    /// nothing runs yet, and its due moment lives in `run`, not in `next`.
+    case away
+}
+
+/// The condition over a task's rule, the header's `when`.
+enum PeriodicCondition: String, Sendable, Codable, CaseIterable {
+    /// Only while the owner is not at the Mac.
+    case away
+}
+
+/// Why a run for while the owner is away was interrupted: the `why` of its
+/// quiet `nothing` line.
+enum PeriodicInterruption: String, Sendable, Codable, CaseIterable {
+    case ownerBack = "owner back"
+    /// It gave its place on the load desk to a run that cannot wait.
+    case yielded
+    case onBattery = "on battery"
+    case hot
+
+    /// The gate's reason as an interruption.
+    init(_ hold: AwayHold) {
+        switch hold {
+        case .ownerHere: self = .ownerBack
+        case .onBattery: self = .onBattery
+        case .hot: self = .hot
+        }
+    }
 }
 
 /// The run going on, as the header's `run` writes it:
@@ -254,11 +282,14 @@ struct PeriodicRunLine: Equatable, Sendable, Codable {
     var nextReason: String? = nil
     /// Whether the window has shown the owner a banner of it.
     var announced: Bool = false
+    /// How many lines in a row, this one included, were interrupted runs;
+    /// nil on any other line (and on lines written before it).
+    var interrupted: Int? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, started, ended, by, outcome, report, why, log, session, next
         case nextReason = "next_reason"
-        case announced
+        case announced, interrupted
     }
 
     var written: String {
@@ -271,7 +302,7 @@ struct PeriodicRunLine: Equatable, Sendable, Codable {
         id: String, started: String, ended: String, by: PeriodicTrigger,
         outcome: PeriodicOutcome, report: String, why: String? = nil, log: String? = nil,
         session: String? = nil, next: String? = nil, nextReason: String? = nil,
-        announced: Bool = false
+        announced: Bool = false, interrupted: Int? = nil
     ) {
         self.id = id
         self.started = started
@@ -285,6 +316,7 @@ struct PeriodicRunLine: Equatable, Sendable, Codable {
         self.next = next
         self.nextReason = nextReason
         self.announced = announced
+        self.interrupted = interrupted
     }
 
     init?(written: String) {
@@ -350,6 +382,10 @@ extension TrackerDocument {
     /// The next run; `next` here is a moment, not a release's flag.
     var periodicNext: Date? { nonEmpty("next").flatMap(PeriodicFormat.moment) }
     var periodicNextReason: String? { nonEmpty("next_reason") }
+    /// The condition over the rule; nil for none or one it cannot read.
+    var periodicWhen: PeriodicCondition? {
+        nonEmpty("when").flatMap(PeriodicCondition.init(rawValue:))
+    }
     var periodicRunner: PeriodicRunner? {
         nonEmpty("runner").flatMap(PeriodicRunner.init(rawValue:))
     }

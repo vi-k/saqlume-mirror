@@ -30,15 +30,20 @@ struct LoadRunOptions: Equatable, Sendable {
 
     var label: String?
     var mode: Mode
+    /// The class the run asks for (`--class`, task 152): `idle` goes after
+    /// every `default` run and gives its place up to one that cannot wait.
+    /// Nil asks for none, and then `SAQLUME_RUN_CLASS` may.
+    var loadClass: String? = nil
 
     static let usage = """
-        usage: saqlume-run [--label LABEL] -- COMMAND [ARGUMENT ...]
-               saqlume-run --hold --owner PID --ready FILE --notes FILE [--log FILE] --label LABEL --command WORDS
+        usage: saqlume-run [--label LABEL] [--class idle] -- COMMAND [ARGUMENT ...]
+               saqlume-run --hold --owner PID --ready FILE --notes FILE [--log FILE] [--class idle] --label LABEL --command WORDS
         """
 
     /// The arguments after the program's name.
     static func parse(_ arguments: [String]) throws(LoadRunUsageError) -> LoadRunOptions {
         var label: String?
+        var loadClass: String?
         var hold = false
         var owner: Int32?
         var ready: String?
@@ -61,13 +66,14 @@ struct LoadRunOptions: Equatable, Sendable {
                 }
                 return LoadRunOptions(
                     label: label,
-                    mode: .hold(Hold(owner: owner, ready: ready, notes: notes, log: log, command: command)))
+                    mode: .hold(Hold(owner: owner, ready: ready, notes: notes, log: log, command: command)),
+                    loadClass: loadClass)
             }
             guard owner == nil, ready == nil, notes == nil, log == nil, command == nil else {
                 throw LoadRunUsageError("--owner, --ready, --notes, --log and --command are the holder's")
             }
             guard let first = rest.first, !first.isEmpty else { throw LoadRunUsageError("no command to run") }
-            return LoadRunOptions(label: label, mode: .run(command: rest))
+            return LoadRunOptions(label: label, mode: .run(command: rest), loadClass: loadClass)
         }
 
         while index < arguments.count {
@@ -77,6 +83,7 @@ struct LoadRunOptions: Equatable, Sendable {
                 index += 1
                 return try finish(Array(arguments[index...]))
             case "--label": label = try value(argument)
+            case "--class": loadClass = try value(argument)
             case "--hold": hold = true
             case "--owner":
                 let word = try value(argument)

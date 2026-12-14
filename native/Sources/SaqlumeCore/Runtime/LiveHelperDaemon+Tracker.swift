@@ -2557,6 +2557,7 @@ extension LiveHelperDaemon {
         trackerState.feeds = [:]
         trackerState.desks = [:]
         trackerState.periodic = nil
+        loadDeskWiring.set(periodic: nil)
         trackerState.revisions = [:]
         trackerState.projectWorkflowStamps = [:]
         trackerState.sweep = nil

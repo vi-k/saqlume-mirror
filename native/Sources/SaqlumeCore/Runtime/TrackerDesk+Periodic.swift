@@ -13,11 +13,18 @@ struct PeriodicSettings: Equatable, Sendable {
     var login: String?
     var model: String?
     var limit: Int = PeriodicFormat.defaultLimit
+    /// The condition over the rule (task 152), as given: `away`, or nil
+    /// for none. No part of the command's print.
+    var when: String?
+    /// Whether the settings say the condition at all: the window's that do
+    /// not leave it as it is, so an older window's save never takes it
+    /// away; an explicit null does.
+    var setsWhen = false
 
     init(
         rule: String, zone: String? = nil, runner: PeriodicRunner, command: String? = nil,
         agent: String? = nil, login: String? = nil, model: String? = nil,
-        limit: Int = PeriodicFormat.defaultLimit
+        limit: Int = PeriodicFormat.defaultLimit, when: String? = nil, setsWhen: Bool = false
     ) {
         self.rule = rule
         // A time of day with no zone said is the Mac's: the window has no
@@ -30,6 +37,8 @@ struct PeriodicSettings: Equatable, Sendable {
         self.login = login
         self.model = model
         self.limit = limit
+        self.when = when
+        self.setsWhen = setsWhen || when != nil
     }
 
     /// The agents a run may be: Claude Code and Codex.
@@ -46,6 +55,7 @@ struct PeriodicSettings: Equatable, Sendable {
         for value in [command, login, model] {
             if let value, value.contains(where: \.isNewline) { return "periodic_bad_value" }
         }
+        if let when, PeriodicCondition(rawValue: when) == nil { return "periodic_bad_value" }
         return nil
     }
 
@@ -186,7 +196,7 @@ extension TrackerDesk {
             ("login", settings.runner == .command ? nil : settings.login),
             ("model", settings.runner == .command ? nil : settings.model),
             ("limit", PeriodicFormat.limitText(settings.limit)),
-        ]
+        ] + (settings.setsWhen ? [("when", settings.when)] : [])
     }
 
     /// Writes [settings] into the header [doc] of a periodic task in
@@ -234,6 +244,9 @@ extension TrackerDesk {
             doc.set("status", PeriodicStatus.paused.rawValue)
             doc.set("next", nil)
             doc.set("next_reason", nil)
+            // A run waiting till the owner is away has not begun: it goes
+            // without a line (task 152).
+            if doc.periodicRun?.phase == .away { doc.set("run", nil) }
         case let .resume(next):
             guard status == .paused || status == .stopped else { throw TrackerRefusal.periodicNotOpen(number) }
             doc.set("status", PeriodicStatus.open.rawValue)
@@ -257,6 +270,7 @@ extension TrackerDesk {
             doc.set("closed", TrackerDesk.stamp(now, zone: zone))
             doc.set("next", nil)
             doc.set("next_reason", nil)
+            if doc.periodicRun?.phase == .away { doc.set("run", nil) }
             archive = doc.periodicRun == nil
         case let .arm(next):
             // A next time not yet set, or one passed while its command waits
@@ -273,6 +287,9 @@ extension TrackerDesk {
             doc.set("run", begin.run.written(zone: zone))
             doc.set("runs", String(begin.runs))
             doc.set("next_reason", nil)
+            // A run waiting in phase `away` keeps its due in `run`: an old
+            // window would show the next as overdue all day (task 152).
+            if begin.run.phase == .away { doc.set("next", nil) }
             if begin.run.phase == .command { doc.set("run_process", process?.written) }
             if let missed = begin.missed { try appendRun(missed, item: item) }
         case let .handOver(begin, report, state):
@@ -306,10 +323,20 @@ extension TrackerDesk {
             }
             try appendRun(finish.line, item: item)
             let closedMeanwhile = status.isClosed
-            if !closedMeanwhile { doc.set("status", finish.status.rawValue) }
-            doc.set("next", finish.next.map { PeriodicFormat.stamp($0, zone: zone) })
-            doc.set("next_reason", finish.nextReason)
+            // Paused since the end was decided (a command takes up to 30 s to
+            // stop): the pause stands, with no next (task 152).
+            let pausedMeanwhile = status == .paused && finish.status == .open
+            if !closedMeanwhile, !pausedMeanwhile { doc.set("status", finish.status.rawValue) }
+            doc.set("next", pausedMeanwhile ? nil : finish.next.map { PeriodicFormat.stamp($0, zone: zone) })
+            doc.set("next_reason", pausedMeanwhile ? nil : finish.nextReason)
             for key in ["run", "run_process", "run_report", "session", "session_process"] { doc.set(key, nil) }
+            // The next run of an interrupted one waits in phase `away`, only
+            // while the task is still open as the commit reads it: a pause or
+            // a close pressed during the stop wins (task 152).
+            if let then = finish.then, status == .open {
+                doc.set("run", then.run.written(zone: zone))
+                doc.set("runs", String(then.runs))
+            }
             if let state, PeriodicFormat.isState(state) {
                 try commit(String(decoding: state, as: UTF8.self), file: item.folder + "/" + PeriodicFormat.stateFile, folder: item.folder)
             }

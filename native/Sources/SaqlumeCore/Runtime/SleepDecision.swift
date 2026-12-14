@@ -82,6 +82,11 @@ struct SleepInputs: Equatable, Sendable {
     /// limit.
     let lidTimeLimit: TimeInterval?
 
+    /// A run for while the owner is away goes or waits for its moment, on
+    /// the wall and cool enough (task 152, choice 1A): the agents-only mode
+    /// keeps the Mac from idle sleep for it as for a working agent.
+    let awayRunWants: Bool
+
     init(
         mode: SleepMode,
         activeAgentCount: Int,
@@ -89,7 +94,8 @@ struct SleepInputs: Equatable, Sendable {
         thermal: ThermalLevel = .nominal,
         battery: BatteryReading? = nil,
         closedLidFor: TimeInterval? = nil,
-        lidTimeLimit: TimeInterval? = nil
+        lidTimeLimit: TimeInterval? = nil,
+        awayRunWants: Bool = false
     ) {
         self.mode = mode
         self.activeAgentCount = activeAgentCount
@@ -98,6 +104,7 @@ struct SleepInputs: Equatable, Sendable {
         self.battery = battery
         self.closedLidFor = closedLidFor
         self.lidTimeLimit = lidTimeLimit
+        self.awayRunWants = awayRunWants
     }
 }
 
@@ -175,9 +182,9 @@ enum SleepDecision {
         let holdIdle = switch inputs.mode {
         case .always: true
         case .off: false
-        case .agentsOnly: inputs.activeAgentCount != 0
+        case .agentsOnly: inputs.activeAgentCount != 0 || inputs.awayRunWants
         }
-        let mayWait = inputs.mode == .agentsOnly && inputs.activeAgentCount == 0
+        let mayWait = inputs.mode == .agentsOnly && inputs.activeAgentCount == 0 && !inputs.awayRunWants
 
         guard inputs.lidHoldEnabled else {
             return SleepIntent(
@@ -215,7 +222,14 @@ enum SleepDecision {
     /// Mac under a working agent sits most of the time, and returning there
     /// would put the valve straight back on its threshold.
     private static func thermalAllows(_ thermal: ThermalLevel, previous: SleepIntent) -> Bool {
-        if previous.lidRefusal == .thermal {
+        thermalAllows(thermal, released: previous.lidRefusal == .thermal)
+    }
+
+    /// The same valve for anyone else who lets go on heat — the gate of runs
+    /// for while the owner is away (`AwayGate`) — so the threshold and the way
+    /// back are one rule. `released` is whether the last answer let go on it.
+    static func thermalAllows(_ thermal: ThermalLevel, released: Bool) -> Bool {
+        if released {
             return thermal == .nominal
         }
         return thermal.severity < thermalRelease.severity

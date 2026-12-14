@@ -192,6 +192,14 @@ struct TrackerItemPeriodic: Equatable, Sendable, Codable {
     /// the chat's list of what waits finds a session's own by it, with no
     /// feed read.
     var editOpen: TrackerItemEditOpen?
+    /// The condition over the rule, `when: away` (task 152).
+    var when: PeriodicCondition?
+    /// The due moment of a run waiting in phase `away`.
+    var due: String?
+
+    /// A run is going that has begun: one waiting in phase `away` has not,
+    /// and Run now starts it rather than being refused (task 152).
+    var isRunning: Bool { run != nil && phase != .away }
 
     init?(_ doc: TrackerDocument, zone writing: TimeZone = .current) {
         guard let status = doc.periodicStatus, let runner = doc.periodicRunner else { return nil }
@@ -212,6 +220,8 @@ struct TrackerItemPeriodic: Equatable, Sendable, Codable {
         runStarted = going.map { PeriodicFormat.stamp($0.started, zone: writing) }
         phaseStarted = going.map { PeriodicFormat.stamp($0.phaseStarted, zone: writing) }
         runs = doc.periodicRuns
+        when = doc.periodicWhen
+        due = going.flatMap { $0.phase == .away ? PeriodicFormat.stamp($0.due, zone: writing) : nil }
         editOpen = doc.openEdit.flatMap { open in
             PeriodicEdits.edits(in: doc).first { $0.number == open }.map {
                 TrackerItemEditOpen(number: open, session: $0.session, title: $0.reason)

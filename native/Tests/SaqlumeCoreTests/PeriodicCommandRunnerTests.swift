@@ -42,6 +42,27 @@ final class PeriodicCommandRunnerTests: XCTestCase {
         return (start, try XCTUnwrap(box.withLock { $0 }))
     }
 
+    /// Task 152: a run for while the owner is away asks the load desk for
+    /// the idle class, and any command finds the wrapper the helper published.
+    func testARunForWhileAwayAsksForTheIdleClassAndFindsTheWrapper() throws {
+        let command = "echo \"[${SAQLUME_RUN_CLASS-none}] ${SAQLUME_RUN_BIN-none}\""
+        var order = PeriodicCommandOrder(project: project, number: 84, id: "84-1", command: command)
+        order.idle = true
+        order.runBinary = "/opt/saqlume-run"
+        let done = expectation(description: "ended")
+        let box = OSAllocatedUnfairLock<PeriodicCommandResult?>(initialState: nil)
+        _ = try XCTUnwrap(runner.start(order) { result in
+            box.withLock { $0 = result }
+            done.fulfill()
+        })
+        wait(for: [done], timeout: 10)
+        XCTAssertEqual(box.withLock { $0 }?.report, "[idle] /opt/saqlume-run")
+        setenv("SAQLUME_RUN_CLASS", "idle", 1)
+        defer { unsetenv("SAQLUME_RUN_CLASS") }
+        let (_, plain) = try run(command, id: "84-2")
+        XCTAssertEqual(plain.report, "[none] none", "the owner's run asks for no class, whatever the helper had")
+    }
+
     func testAQuietCommandFindsNothingAndReportsItsLastLine() throws {
         let (start, result) = try run("echo first; echo; echo '  12 моделей, все зелёные  '; echo")
         XCTAssertEqual(result.outcome, .nothing)
@@ -126,7 +147,7 @@ final class PeriodicCommandRunnerTests: XCTestCase {
         XCTAssertNil(broken.state, "memory that is no JSON is not taken back")
     }
 
-    func testKillingTheGroupEndsACommandAndWhatItStarted() throws {
+    func testStoppingTheTreeEndsACommandAndWhatItStarted() throws {
         let done = expectation(description: "ended")
         let box = OSAllocatedUnfairLock<PeriodicCommandResult?>(initialState: nil)
         let marker = folder + "/child"
@@ -146,16 +167,16 @@ final class PeriodicCommandRunnerTests: XCTestCase {
         }
         XCTAssertGreaterThan(child, 0)
         XCTAssertTrue(PeriodicCommandRunner.running(try XCTUnwrap(start.identity)))
-        PeriodicCommandRunner.kill(start.pid)
+        runner.stop(try XCTUnwrap(start.identity), grace: 1)
         wait(for: [done], timeout: 10)
-        XCTAssertEqual(box.withLock { $0 }?.why, "signal 9")
+        XCTAssertEqual(box.withLock { $0 }?.why, "signal 15")
         XCTAssertFalse(PeriodicCommandRunner.running(try XCTUnwrap(start.identity)))
         var gone = false
         for _ in 0..<100 where !gone {
             gone = kill(child, 0) != 0
             if !gone { usleep(20_000) }
         }
-        XCTAssertTrue(gone, "the command's child outlived the kill")
+        XCTAssertTrue(gone, "the command's child outlived the stop")
     }
 
     func testMacOSRefusingSomethingIsSeenInTheOutput() throws {

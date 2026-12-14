@@ -88,7 +88,7 @@ struct PeriodicEditOutcome: Equatable, Sendable {
 enum PeriodicEdits {
     /// The settings an edit may change, in the order its note says them:
     /// the keys of a periodic task's header.
-    static let keys = ["rule", "zone", "runner", "command", "agent", "login", "model", "limit"]
+    static let keys = ["rule", "zone", "runner", "command", "agent", "login", "model", "limit", "when"]
 
     /// The file in the task's folder that holds edit [number]'s script.
     static func scriptFile(_ number: Int) -> String { "edit-\(number).sh" }
@@ -99,7 +99,11 @@ enum PeriodicEdits {
     /// part of it: they change by themselves.
     static func base(_ doc: TrackerDocument, script: Data?) -> String {
         var parts = [doc.title ?? "", TrackerTextDiff.lines(of: doc.body).joined(separator: "\n")]
-        parts += keys.map { doc.nonEmpty($0) ?? "" }
+        parts += keys.filter { $0 != "when" }.map { doc.nonEmpty($0) ?? "" }
+        // The condition (task 152) only when set: the print of every task
+        // without one stays what it was, and an edit written before it
+        // still applies.
+        if let when = doc.nonEmpty("when") { parts.append("when " + when) }
         parts.append(script.map(PeriodicSettings.scriptPrint) ?? "")
         let data = Data(parts.joined(separator: "\u{1F}").utf8)
         return SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()

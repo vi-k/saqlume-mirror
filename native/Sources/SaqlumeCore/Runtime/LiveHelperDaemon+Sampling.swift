@@ -75,6 +75,7 @@ extension LiveHelperDaemon {
         await noticeTrackerWorkflowChange()
         await tickTrackerStageClocks()
         await tickPeriodicTasks()
+        await gateAwayRuns()
         await reviewWokenTrackerHolders()
         await sampleOnce()
         // Monitoring on or off: the first cycle starts the load desk's grace,
@@ -2362,6 +2363,9 @@ extension LiveHelperDaemon {
             periodic: trackerState.periodicSummary
         )
         .showing(loadDesk: loadDeskShown?.measured(by: loadRunsShown))
+        .showing(presence: lastPresence.map {
+            SnapshotPresence(away: $0.away, why: $0.why, since: $0.since, hold: lastAwayGate?.hold)
+        })
         .showing(codexRateLimits: codexRateLimitBook.entry)
         let generation = shared.set(snapshot: snapshot)
         await socket?.router.updateSnapshot(snapshot, generation: generation)

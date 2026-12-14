@@ -76,15 +76,18 @@ enum ConversationEntryKind {
   prompt,
   answer,
 
-  /// A text of the agent's written before a tool call of its turn, long
-  /// enough to be an answer: whole and as an answer, before the turn's
-  /// last text. «давай показывать весь текст хода» (the owner's task 340,
-  /// 2026-12-14).
+  /// A text of the agent's written before a tool call of its turn shown
+  /// as an answer, whole and with its time: the one right before the
+  /// turn's last text when it is the longer of the two
+  /// ([turnTextsInPlace]). «давай показывать весь текст хода» (the owner's
+  /// task 340, 2026-12-14). The helper wrote it by length for a day; the
+  /// page decides it again.
   interim,
 
-  /// A short line of the agent's between its tool calls, «Читаю…»: one
-  /// line of at most 150 characters, quiet as the ways spent, «Тише,
-  /// серым, как отработанные подсказки» (the owner's answer on task 340).
+  /// A text of the agent's written before a tool call of its turn, «Читаю…»:
+  /// quiet as the ways spent, «Тише, серым, как отработанные подсказки»
+  /// (the owner's answer on task 340), with its time, «время у серых
+  /// ставь» (the owner on the trial of task 340).
   aside,
   question,
   task,
@@ -148,6 +151,66 @@ enum HistoryFilter {
   /// a build before 2026-11-28 too.
   static HistoryFilter fromName(Object? name) =>
       values.where((filter) => filter.name == name).firstOrNull ?? all;
+}
+
+/// The texts of each turn as the page shows them, «последний всегда белый.
+/// если перед ним ответ больше его по длине, то тоже белый» (the owner on
+/// the trial of task 340, 2026-12-14): the turn's last text, its answer,
+/// white; the text the agent wrote right before it, before a tool call,
+/// white too ([ConversationEntryKind.interim]) when it is longer; every
+/// other text of the turn quiet ([ConversationEntryKind.aside]). A text
+/// right before an answer that says the same is the answer said once: the
+/// turn ended right after it, before a call, and the helper wrote it as
+/// both. A turn still at work has no answer yet: all its texts quiet.
+///
+/// [entries] itself when nothing changes.
+List<ConversationEntry> turnTextsInPlace(List<ConversationEntry> entries) {
+  bool text(ConversationEntryKind kind) =>
+      kind == ConversationEntryKind.aside ||
+      kind == ConversationEntryKind.interim;
+  bool bound(ConversationEntryKind kind) =>
+      kind == ConversationEntryKind.prompt ||
+      kind == ConversationEntryKind.answer ||
+      kind == ConversationEntryKind.decision ||
+      kind == ConversationEntryKind.question ||
+      kind == ConversationEntryKind.failure;
+  final white = <int>{};
+  final said = <int>{};
+  for (final (index, entry) in entries.indexed) {
+    if (entry.kind != ConversationEntryKind.answer) continue;
+    for (var before = index - 1; before >= 0; before--) {
+      final kind = entries[before].kind;
+      if (bound(kind)) break;
+      if (!text(kind)) continue;
+      final words = entries[before].text.trim();
+      final answer = entry.text.trim();
+      if (words == answer) {
+        said.add(before);
+      } else if (words.length > answer.length) {
+        white.add(before);
+      }
+      break;
+    }
+  }
+  List<ConversationEntry>? placed;
+  for (final (index, entry) in entries.indexed) {
+    final ConversationEntryKind? kind = said.contains(index)
+        ? null
+        : white.contains(index)
+        ? ConversationEntryKind.interim
+        : text(entry.kind)
+        ? ConversationEntryKind.aside
+        : entry.kind;
+    if (kind == entry.kind && placed == null) continue;
+    placed ??= [...entries.take(index)];
+    if (kind == null) continue;
+    placed.add(
+      kind == entry.kind
+          ? entry
+          : ConversationEntry(kind: kind, text: entry.text, at: entry.at),
+    );
+  }
+  return placed == null ? entries : List.unmodifiable(placed);
 }
 
 /// One message of a session's conversation, as its hook gave it.

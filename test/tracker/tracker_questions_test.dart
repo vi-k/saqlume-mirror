@@ -721,6 +721,95 @@ void main() {
       expect(book.answerDraft(trackerTabPath(_project, 13), 2), 'To decide');
     });
 
+    // The owner's task 345: «по нажатию Cmd-click вставлять текст ответа в
+    // поле своего ответа».
+    testWidgets('an answer pressed with Command goes into the field and its '
+        'draft, the keys and the caret at its end, and nothing is sent', (
+      tester,
+    ) async {
+      final book = await pumpTab(tester);
+      final tab = trackerTabPath(_project, 13);
+      book.keepAnswer(tab, 2, 'my draft');
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tap(_key('tracker-question-2-1'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await settle(tester);
+
+      expect(changes(), isEmpty);
+      final editable = tester.widget<EditableText>(field());
+      expect(editable.controller.text, 'Tabs');
+      expect(
+        editable.controller.selection,
+        const TextSelection.collapsed(offset: 'Tabs'.length),
+      );
+      expect(editable.focusNode.hasFocus, isTrue);
+      expect(book.answerDraft(tab, 2), 'Tabs');
+    });
+
+    // The review of the design of task 345, finding 3, and of its code,
+    // round 1, findings 1 and 2: the answers' layer stands beside the
+    // feed's scroll, so the field taking the keys does not scroll it; the
+    // feed is long enough here for the scroll to rest where it is put.
+    testWidgets('the field under the feed\'s edge comes into sight with the '
+        'answer put into it', (tester) async {
+      await pumpTab(
+        tester,
+        size: const Size(800, 400),
+        notes: [
+          for (var i = 0; i < 12; i++) 'Before $i.',
+          _question,
+          'After.',
+        ],
+      );
+      // The feed's own, the first: the field's scrolls aside within it.
+      final feed = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: _key('tracker-feed'),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final view = tester.getRect(_key('tracker-feed'));
+      final answer = tester.getRect(_key('tracker-question-2-1'));
+      final own = tester.getRect(_key('tracker-question-2-own'));
+      // The feed scrolled till the edge falls between the first answer and
+      // the field: the answer in sight, the field under the edge.
+      final edge = (answer.bottom + own.top) / 2;
+      feed.position.jumpTo(feed.position.pixels + edge - view.bottom);
+      await settle(tester);
+      final rest = feed.position.pixels;
+      expect(
+        rest,
+        inInclusiveRange(
+          feed.position.minScrollExtent,
+          feed.position.maxScrollExtent,
+        ),
+      );
+      expect(
+        tester.getRect(_key('tracker-question-2-own')).top,
+        greaterThanOrEqualTo(view.bottom),
+      );
+      expect(
+        tester.getRect(_key('tracker-question-2-1')).bottom,
+        lessThanOrEqualTo(view.bottom),
+      );
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tap(_key('tracker-question-2-1'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await settle(tester);
+
+      expect(changes(), isEmpty);
+      expect(feed.position.pixels, isNot(rest));
+      expect(
+        tester.getRect(_key('tracker-question-2-own')).bottom,
+        lessThanOrEqualTo(view.bottom),
+      );
+    });
+
     testWidgets('words typed elsewhere under the same question show here', (
       tester,
     ) async {

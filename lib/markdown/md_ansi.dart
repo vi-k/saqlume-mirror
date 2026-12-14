@@ -87,19 +87,173 @@ void mdAnsiAdopt(int known, List<MdAnsiLook> found, Uint16List looks) {
 /// unit of what is left is drawn in ([mdAnsiLook]); none when [raw] has no
 /// escape code. A code but colour's, a cursor's move or a link's, is taken
 /// out and does nothing.
+///
+/// Read in one pass, a code at a time ([_codeEnd] cuts it as the parser of
+/// `ansi_escape_codes` does): what a code does to the style the parser
+/// says, once for each style and code met ([_AnsiStyles.after]). Its own
+/// walk, an object a piece and the style of each, read a log of 21 MB in
+/// 1.4 s in the tests' VM, this pass in under 0.1 s (task 35).
 ({String text, Uint16List looks})? mdAnsiRead(String raw) {
   if (!raw.contains('\x1B') && !raw.contains('\x9B')) return null;
-  final text = StringBuffer();
+  final styles = _AnsiStyles();
+  final units = Uint16List(raw.length);
   final looks = Uint16List(raw.length);
-  var at = 0;
-  for (final piece in ansi.Parser(raw).pieces) {
-    if (piece.entity case ansi.Text(:final string)) {
-      text.write(string);
-      looks.fillRange(at, at + string.length, _numberOf(_lookOf(piece.state)));
-      at += string.length;
+  var at = 0, pos = 0, style = 0;
+  int? saved;
+  while (pos < raw.length) {
+    final esc = raw.indexOf('\x1B', pos);
+    final end = esc < 0 ? raw.length : esc;
+    if (end > pos) {
+      for (var from = pos, to = at; from < end; from++, to++) {
+        units[to] = raw.codeUnitAt(from);
+      }
+      looks.fillRange(at, at + end - pos, styles.numberOf(style));
+      at += end - pos;
+    }
+    if (esc < 0) break;
+    pos = _codeEnd(raw, esc);
+    switch (styles.after(style, raw, esc, pos)) {
+      case _save:
+        saved = style;
+      case _restore:
+        style = saved ?? 0;
+      case final next:
+        style = next;
     }
   }
-  return (text: '$text', looks: looks.sublist(0, at));
+  return (
+    text: String.fromCharCodes(units, 0, at),
+    looks: looks.sublist(0, at),
+  );
+}
+
+/// Where the escape code starting at [esc] of [raw] ends, as the parser's
+/// `escapeCodesRe` matches it there: a CSI, `ESC [`, its parameter bytes,
+/// intermediate bytes and final byte; an OSC, `ESC ]`, up to a BEL or an
+/// ST, else the next ESC; another control string, `ESC P`, `X`, `^` or
+/// `_`, up to an ST, else the next ESC; any other ESC with its
+/// intermediate bytes and a final byte, if one follows.
+int _codeEnd(String raw, int esc) {
+  final length = raw.length;
+  var at = esc + 1;
+  final kind = at < length ? raw.codeUnitAt(at) : -1;
+  if (kind == 0x5B) {
+    var csi = at + 1;
+    while (csi < length && _within(raw.codeUnitAt(csi), 0x30, 0x3F)) {
+      csi++;
+    }
+    while (csi < length && _within(raw.codeUnitAt(csi), 0x20, 0x2F)) {
+      csi++;
+    }
+    if (csi < length && _within(raw.codeUnitAt(csi), 0x40, 0x7E)) {
+      return csi + 1;
+    }
+  } else if (kind == 0x5D) {
+    at++;
+    while (at < length) {
+      final unit = raw.codeUnitAt(at);
+      if (unit == 0x07) return at + 1;
+      if (unit == 0x1B) break;
+      at++;
+    }
+    return _st(raw, at);
+  } else if (kind == 0x50 || kind == 0x58 || kind == 0x5E || kind == 0x5F) {
+    at++;
+    while (at < length && raw.codeUnitAt(at) != 0x1B) {
+      at++;
+    }
+    return _st(raw, at);
+  }
+  at = esc + 1;
+  while (at < length && _within(raw.codeUnitAt(at), 0x20, 0x2F)) {
+    at++;
+  }
+  if (at < length && _within(raw.codeUnitAt(at), 0x30, 0x7E)) at++;
+  return at;
+}
+
+/// Past the ST, `ESC \\`, at [at] of [raw]; [at] when none stands there.
+int _st(String raw, int at) =>
+    at + 1 < raw.length &&
+        raw.codeUnitAt(at) == 0x1B &&
+        raw.codeUnitAt(at + 1) == 0x5C
+    ? at + 2
+    : at;
+
+bool _within(int unit, int low, int high) => unit >= low && unit <= high;
+
+/// What [_AnsiStyles.after] answers for `ESC 7`, which puts the style
+/// away, and for `ESC 8`, which brings it back.
+const _save = -1, _restore = -2;
+
+/// The styles one [mdAnsiRead] has met, by number, the terminal's own
+/// first, and what each code met does to each: the parser of
+/// `ansi_escape_codes` says it once, reading the codes that led to the
+/// style ([_recipes]) and the code after them. A log has a few styles and
+/// a few codes, written over and over: the answers last given stand in
+/// [_slots], found by the style and the code's units without cutting the
+/// code out of the log.
+final class _AnsiStyles {
+  final _styles = <ansi.Style>[ansi.Style.terminalColors];
+  final _numbers = <ansi.Style, int>{ansi.Style.terminalColors: 0};
+
+  /// The codes that bring the terminal's own style to each: those that
+  /// changed it, one after another.
+  final _recipes = <String>[''];
+  final _after = <Map<String, int>>[{}];
+  final _looks = <int?>[null];
+
+  static const _slots = 1024;
+  final _slotCodes = List<String?>.filled(_slots, null);
+  final _slotStyles = Int32List(_slots);
+  final _slotAnswers = Int32List(_slots);
+
+  /// The number of style [style]'s look ([mdAnsiLook]), numbered when a
+  /// unit is first drawn in it.
+  int numberOf(int style) =>
+      _looks[style] ??= _numberOf(_lookOf(_styles[style]));
+
+  /// The style the code from [start] to [end] of [raw] leaves after style
+  /// [style]; [_save] or [_restore] for the cursor's pair.
+  int after(int style, String raw, int start, int end) {
+    var hash = style;
+    for (var at = start + 1; at < end; at++) {
+      hash = (hash * 31 + raw.codeUnitAt(at)) & 0x3FFFFFFF;
+    }
+    final slot = hash & (_slots - 1);
+    final kept = _slotCodes[slot];
+    if (kept != null &&
+        _slotStyles[slot] == style &&
+        kept.length == end - start &&
+        raw.startsWith(kept, start)) {
+      return _slotAnswers[slot];
+    }
+    final code = raw.substring(start, end);
+    final answer = _answer(style, code);
+    _slotCodes[slot] = code;
+    _slotStyles[slot] = style;
+    _slotAnswers[slot] = answer;
+    return answer;
+  }
+
+  int _answer(int style, String code) {
+    if (code.length < 2 || code.codeUnitAt(1) != 0x5B) {
+      final entity = ansi.Parser(code).pieces.first.entity;
+      if (entity is ansi.SaveCursor) return _save;
+      if (entity is ansi.RestoreCursor) return _restore;
+    }
+    return _after[style][code] ??= () {
+      final recipe = _recipes[style];
+      final next = ansi.Parser('$recipe$code').finalState;
+      return _numbers[next] ??= () {
+        _styles.add(next);
+        _recipes.add('$recipe$code');
+        _after.add({});
+        _looks.add(null);
+        return _styles.length - 1;
+      }();
+    }();
+  }
 }
 
 MdAnsiLook _lookOf(ansi.Style style) => (

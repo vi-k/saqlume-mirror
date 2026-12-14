@@ -58,7 +58,7 @@ enum ClaudeTranscriptConversation {
             switch object["type"] as? String {
             case "user":
                 guard !flagged(object) else { continue }
-                reading.endTurn()
+                reading.endTurn(closing: true)
                 guard let text = prompt(message) else { continue }
                 reading.add(.prompt, text, at: at)
                 reading.ways = nil
@@ -69,6 +69,9 @@ enum ClaudeTranscriptConversation {
                 // between its tools no more than its hooks gave them (the
                 // codex review of task 130, 2026-12-06).
                 reading.take(reading.turn.end(answered: false))
+                // Its `StopFailure` brings no answer: the text before its
+                // last call stays the turn's text, as the book has it.
+                reading.lastBetween = nil
                 let blocks = message["content"] as? [[String: Any]] ?? []
                 let text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
                     .joined(separator: "\n")
@@ -116,6 +119,8 @@ enum ClaudeTranscriptConversation {
         /// The ways to go on the session last gave, shown under each answer
         /// until the owner's next message.
         var ways: String?
+        /// The turn's last text before a call, while no text came after it.
+        var lastBetween: ClaudeTurnTexts.Said?
 
         mutating func read(_ messageID: String?, _ blocks: [[String: Any]], at moment: Date) {
             take(turn.read(messageID: messageID, blocks: blocks, at: moment))
@@ -135,19 +140,35 @@ enum ClaudeTranscriptConversation {
             }
         }
 
-        mutating func endTurn() {
-            take(turn.end(answered: true))
+        /// Ends the turn: the text held with no call after it is its answer.
+        /// A turn that ended right after a call, [closing] it as the owner's
+        /// next message does, has its last text before the call for its
+        /// answer, as its `Stop` brings it; the page shows it once
+        /// (`turnTextsInPlace`). The file's end closes nothing: the turn
+        /// may be at work.
+        mutating func endTurn(closing: Bool = false) {
+            let texts = turn.end(answered: true)
+            if closing, !texts.contains(where: { $0.kind == .last }), let said = lastBetween {
+                take(texts + [ClaudeTurnTexts.Said(kind: .last, text: said.text, at: said.at)])
+            } else {
+                take(texts)
+            }
+            if closing { lastBetween = nil }
         }
 
         /// Adds the texts of the turn: one before a call as the book's own
-        /// reading of the file would, a short line quiet; the last of an
-        /// answer as its `Stop` would, the ways to go on under it.
+        /// reading of the file would, quiet (the page tells which to show
+        /// as an answer, `turnTextsInPlace`); the last of an answer as its
+        /// `Stop` would, the ways to go on under it.
         mutating func take(_ texts: [ClaudeTurnTexts.Said]) {
             for said in texts {
                 switch said.kind {
-                case .between: add(SessionSummary.isAside(said.text) ? .aside : .interim, said.text, at: said.at)
-                case .unanswered: add(.answer, said.text, at: said.at)
-                case .last: add(.answer, said.text, at: said.at)
+                case .between:
+                    add(.aside, said.text, at: said.at)
+                    lastBetween = said
+                case .unanswered, .last:
+                    add(.answer, said.text, at: said.at)
+                    lastBetween = nil
                 }
             }
             if let last = texts.last, last.kind == .last, let ways { add(.suggestions, ways, at: last.at) }

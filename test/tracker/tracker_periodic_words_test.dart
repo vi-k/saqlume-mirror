@@ -180,4 +180,60 @@ void main() {
       'every 2 h',
     );
   });
+
+  test('a run interrupted says why and how many in a row; a task for while '
+      'the owner is away says so, its due time or why it does not go '
+      '(task 152)', () {
+    PeriodicRunLine interrupted(String why, int count) => PeriodicRunLine(
+      id: '7-5',
+      started: at,
+      ended: at,
+      outcome: PeriodicOutcome.nothing,
+      why: why,
+      interrupted: count,
+    );
+    expect(
+      periodicOutcomeWords(words, interrupted('owner back', 1)),
+      words.trackerPeriodicInterrupted(words.trackerPeriodicWhy('ownerBack')),
+    );
+    expect(
+      periodicOutcomeWords(words, interrupted('yielded', 3)),
+      words.trackerPeriodicInterruptedTimes(
+        words.trackerPeriodicWhy('yielded'),
+        3,
+      ),
+    );
+    expect(
+      periodicRunOutcomeWords(words, interrupted('hot', 1)),
+      periodicOutcomeWords(words, interrupted('hot', 1)),
+    );
+
+    final now = at.add(const Duration(hours: 1));
+    final waiting = PeriodicTaskSummary(
+      project: '/p',
+      number: 152,
+      title: 'Models',
+      status: PeriodicStatus.open,
+      runner: PeriodicRunner.command,
+      rule: 'every 2h',
+      when: 'away',
+      phase: PeriodicPhase.away,
+      due: at,
+    );
+    final rule =
+        '${periodicRuleWords(words, 'every 2h')} · '
+        '${words.trackerPeriodicWhenAway}';
+    expect(
+      periodicRuleLine(words, waiting, now: now),
+      '$rule · ${periodicNextWords(words, at, now: now)}',
+    );
+    expect(
+      periodicRuleLine(words, waiting, now: now, awayHold: 'on battery'),
+      '$rule · ${words.trackerPeriodicHold('onBattery')}',
+    );
+    expect(
+      periodicRuleLine(words, waiting, now: now, awayHold: 'owner here'),
+      '$rule · ${periodicNextWords(words, at, now: now)}',
+    );
+  });
 }

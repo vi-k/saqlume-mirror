@@ -86,6 +86,93 @@ void main() {
     cpus: 14,
   );
 
+  // Task 152: at 260 the idle tag, a yielding run's words and the line of
+  // the idle queue stand whole; the task's title is cut instead.
+  for (final language in ['ru', 'en']) {
+    testWidgets('the idle class stands whole in a 260 point panel, $language', (
+      tester,
+    ) async {
+      const periodic = LoadRunPeriodic(
+        project: '/nowhere/saqlume',
+        number: 152,
+        title: 'Полный уровень моделей и ещё длинный хвост слов',
+        run: '152-19',
+      );
+      final idle = LoadDesk(
+        held: false,
+        places: 2,
+        share: const LoadShare(cpus: 7, memoryMb: 16384),
+        holders: [
+          LoadHolder(
+            token: 't1',
+            place: 1,
+            cwd: '/nowhere/saqlume',
+            label: 'models full',
+            command: const ['scripts/models_full.sh'],
+            since: DateTime.utc(2026, 8, 20),
+            heldSince: DateTime.utc(2026, 8, 20),
+            stopping: true,
+            stoppingBy: 'yield',
+            idle: true,
+            periodic: periodic,
+          ),
+        ],
+        waiting: [
+          LoadWaiter(
+            token: 'w1',
+            position: 1,
+            cwd: '/nowhere/saqlume',
+            label: 'models full',
+            command: const ['scripts/models_full.sh'],
+            since: DateTime.utc(2026, 8, 20),
+            idle: true,
+            periodic: periodic,
+          ),
+        ],
+      );
+      await withClock(Clock.fixed(DateTime.utc(2026, 8, 20, 0, 9)), () async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: saqlumeDarkTheme,
+            localizationsDelegates: localizationDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: Locale(language),
+            home: Material(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 260 - 2 * panelSidePadding,
+                  child: LoadDeskBlock(desk: idle),
+                ),
+              ),
+            ),
+          ),
+        );
+      });
+      expect(tester.takeException(), isNull);
+      final words = lookupAppLocalizations(Locale(language));
+      for (final said in [
+        words.loadRunIdleTag,
+        words.loadRunYielding,
+        words.loadDeskIdleGroup,
+      ]) {
+        final found = find.text(said).evaluate();
+        expect(found, isNotEmpty, reason: said);
+        for (final element in found) {
+          final paragraph = element.renderObject! as RenderParagraph;
+          expect(paragraph.didExceedMaxLines, isFalse, reason: said);
+          expect(
+            paragraph.size.width,
+            greaterThanOrEqualTo(
+              paragraph.getMaxIntrinsicWidth(double.infinity) - 0.5,
+            ),
+            reason: said,
+          );
+        }
+      }
+    });
+  }
+
   for (final (theme, shade) in [
     (saqlumeTheme, 'light'),
     (saqlumeDarkTheme, 'dark'),

@@ -77,6 +77,38 @@ final class PeriodicFormatTests: XCTestCase {
         XCTAssertNil(PeriodicRunState(written: "7-3"))
     }
 
+    func testTheConditionIsAKeyOfTheHeader() {
+        XCTAssertEqual(TrackerFormat.parse("---\ntitle: A\nwhen: away\n---\n").periodicWhen, .away)
+        XCTAssertNil(TrackerFormat.parse("---\ntitle: A\n---\n").periodicWhen, "no key, no condition")
+        XCTAssertNil(TrackerFormat.parse("---\ntitle: A\nwhen: night\n---\n").periodicWhen)
+    }
+
+    func testARunWaitingTillTheOwnerIsAwayGoesRoundTheHeader() {
+        let written =
+            "152-19 schedule 2026-12-14T14:00:00+05:00 2026-12-14T14:00:40+05:00 away 2026-12-14T14:00:40+05:00"
+        let run = PeriodicRunState(written: written)
+        XCTAssertEqual(run?.phase, .away)
+        XCTAssertEqual(run?.due, date("2026-12-14T09:00:00Z"))
+        XCTAssertEqual(run?.written(zone: zone), written)
+    }
+
+    func testALineCountsTheInterruptionsInARow() {
+        let line = PeriodicRunLine(
+            id: "152-20", started: "2026-12-14T02:00:00+05:00",
+            ended: "2026-12-14T02:31:00+05:00", by: .schedule, outcome: .nothing,
+            report: "", why: PeriodicInterruption.ownerBack.rawValue, interrupted: 3)
+        let history = PeriodicFormat.appending(line, to: "")
+        XCTAssertTrue(history.contains("\"interrupted\":3"))
+        XCTAssertTrue(history.contains("\"why\":\"owner back\""))
+        XCTAssertEqual(PeriodicFormat.runs(in: history), [line])
+        let old = #"{"announced":false,"by":"schedule","ended":"x","id":"1-1","outcome":"nothing","report":"","started":"x"}"#
+        XCTAssertEqual(PeriodicRunLine(written: old)?.interrupted, nil)
+        XCTAssertFalse(PeriodicRunLine(written: old)!.written.contains("interrupted"))
+        XCTAssertEqual(
+            PeriodicInterruption.allCases.map(\.rawValue),
+            ["owner back", "yielded", "on battery", "hot"])
+    }
+
     func testLimitsAreMinutesOrHoursWithinADay() {
         XCTAssertEqual(PeriodicFormat.limit("1m"), 60)
         XCTAssertEqual(PeriodicFormat.limit("2h"), 7200)

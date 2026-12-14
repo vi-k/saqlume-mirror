@@ -1100,6 +1100,7 @@ class TrackerFeedState extends State<TrackerFeed> {
                 answering: widget.decidingOffers.contains(question.number),
                 onAnswer: (option, said) =>
                     answer(question.number, option, said),
+                onPut: () => _bringWhole(entry.frame),
               ),
             ),
           ),

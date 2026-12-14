@@ -29,7 +29,8 @@ extension PeriodicSettings {
         guard let rule = doc.nonEmpty("rule"), let runner = doc.periodicRunner else { return nil }
         self.init(
             rule: rule, zone: doc.nonEmpty("zone"), runner: runner, command: doc.periodicCommand,
-            agent: doc.periodicAgent, login: doc.periodicLogin, model: doc.periodicModel, limit: doc.periodicLimit)
+            agent: doc.periodicAgent, login: doc.periodicLogin, model: doc.periodicModel, limit: doc.periodicLimit,
+            when: doc.nonEmpty("when"), setsWhen: true)
     }
 }
 

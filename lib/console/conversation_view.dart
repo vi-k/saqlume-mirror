@@ -1770,7 +1770,7 @@ class _ConversationViewState extends State<ConversationView> {
     _readAs(key, at);
     // Each picker's answer under its question, on every page alike: the
     // whole one a filtered page opens ([_openWhole]) as well.
-    final entries = pickerAnswersInPlace(read);
+    final entries = turnTextsInPlace(pickerAnswersInPlace(read));
     if (heldSends.sentPickers(widget.session.id).isNotEmpty) {
       for (var i = entries.length - 1; i > 0; i--) {
         if (_answersAt(entries, i) ||
@@ -3547,12 +3547,15 @@ class ConversationToEnd extends StatelessWidget {
             ],
           ),
         );
-      // A short line between the agent's tool calls, «Читаю…»: an
-      // answer's mark and words, quiet as the ways spent, and no time:
-      // «Тише, серым, как отработанные подсказки» (the owner's answer on
-      // task 340, 2026-12-14).
+      // A text between the agent's tool calls ([turnTextsInPlace]): an
+      // answer's mark, words and time, quiet as the ways spent: «Тише,
+      // серым, как отработанные подсказки» (the owner's answer on task
+      // 340, 2026-12-14), «время у серых ставь» (the owner on its trial).
+      // A fence it left open closed as an answer's is.
       case ConversationEntryKind.aside:
-        final said = conversationLinesBroken(entry.text);
+        final said = conversationLinesBroken(
+          conversationFenceClosed(entry.text),
+        );
         text.write(said);
         frames.add(
           MdFrame(
@@ -3560,6 +3563,7 @@ class ConversationToEnd extends StatelessWidget {
             mark: '⏺',
             markInk: MdInk.quiet,
             spans: [(start: start, end: start + said.length, ink: MdInk.quiet)],
+            aside: aside,
           ),
         );
       case ConversationEntryKind.answer ||

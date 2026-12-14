@@ -213,6 +213,9 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// and the kernel would answer about whatever really holds them.
     let openFiles: PtyHolderCensus.OpenFiles
     let clamshellFacts: any ClamshellFactsReading
+    /// Whether the owner is at the Mac (task 152); nil reads nobody away,
+    /// and no run for while the owner is away ever goes.
+    let presenceFacts: (any PresenceFactsReading)?
     let embeddedHookURL: URL?
     let hookEditor: any HookConfigurationEditing
     let hookPrewarm: StableHookManager.Prewarm
@@ -395,6 +398,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         ptyPool: @escaping @Sendable () -> PtyPool? = { PtyPoolGauge().read() },
         openFiles: @escaping PtyHolderCensus.OpenFiles = CodexSessionNameReader.livePaths,
         clamshellFacts: any ClamshellFactsReading = IORegistryClamshellFacts(),
+        presenceFacts: (any PresenceFactsReading)? = nil,
         embeddedHookURL: URL? = nil,
         hookEditor: any HookConfigurationEditing = HookConfigurationEditor(),
         hookPrewarm: @escaping StableHookManager.Prewarm = {
@@ -473,6 +477,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.ptyPool = ptyPool
         self.openFiles = openFiles
         self.clamshellFacts = clamshellFacts
+        self.presenceFacts = presenceFacts
         self.embeddedHookURL = embeddedHookURL
         self.hookEditor = hookEditor
         self.hookPrewarm = hookPrewarm
@@ -624,6 +629,17 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// The last answer of each session's turn as the summary keeps it, and
     /// whether the guard sent that turn back (`TurnAnswer`).
     var turnAnswers: [String: TurnAnswer] = [:]
+    /// The heat and the battery the last sleep decision read: the gate of
+    /// runs for while the owner is away decides on the same (task 152).
+    var lastSleepThermal: ThermalLevel = .nominal
+    var lastSleepBattery: BatteryReading?
+    /// Whether the owner is away, as last read; nil with no task waiting
+    /// for that.
+    var lastPresence: PresenceReading?
+    var lastAwayGate: AwayGateReading?
+    /// A run for while the owner is away goes or waits, and power and heat
+    /// allow it: the next sleep decision keeps the Mac from idle sleep.
+    var lastAwayRunWants = false
     /// Whether a process scan of this run has counted the agents. Until one
     /// has, the zero the helper decides by is nobody's count, and a release it
     /// asks for would let go of a hold the previous run left standing.
@@ -689,6 +705,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var loadRunWatch = LoadRunWatchState()
     /// Shows the desk again whenever it changes.
     var loadDeskWatch: Task<Void, Never>?
+    /// Signals the runs of the idle class the load desk tells to give their
+    /// places up (task 152).
+    var loadYieldWatch: Task<Void, Never>?
     /// Publishes the snapshot again whenever the desk changes a lease, the
     /// timer's hand-overs included, which no route is there to answer.
     var deviceLeaseWatch: Task<Void, Never>?
@@ -952,6 +971,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
                         .appendingPathComponent("run", isDirectory: true)
                 )
             },
+            presenceFacts: SystemPresenceSources.reader(clamshell: IOKitClamshellState()),
             installsHooksOnFirstLaunch: HelperInstallation.isTheAccountsOwn(baseDirectory: baseDirectory),
             credentialStore: Self.installedCredentialStore(baseDirectory: baseDirectory)
         )
@@ -1372,6 +1392,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         // Read once and shared with the rule below: two readings of a charge that
         // is falling are two different numbers.
         let battery = dependencies.batteryReading()
+        let thermal = dependencies.thermalLevel()
+        lastSleepThermal = thermal
+        lastSleepBattery = battery
         // Zero is the owner asking for no limit; the decision would rather be
         // handed the absence than the encoding of it.
         let limit = chosen.lidHoldTimeLimitSeconds > 0 ? chosen.lidHoldTimeLimitSeconds : nil
@@ -1380,10 +1403,11 @@ public actor LiveHelperDaemon: HelperRequestHandling {
                 mode: chosen.sleepMode,
                 activeAgentCount: activeAgentCount,
                 lidHoldEnabled: chosen.lidHoldEnabled,
-                thermal: dependencies.thermalLevel(),
+                thermal: thermal,
                 battery: battery,
                 closedLidFor: lidClosedSince.map { now.timeIntervalSince($0) },
-                lidTimeLimit: limit
+                lidTimeLimit: limit,
+                awayRunWants: lastAwayRunWants
             ),
             previous: lastSleepIntent
         )

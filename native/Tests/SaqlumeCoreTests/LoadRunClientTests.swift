@@ -349,6 +349,56 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertTrue(run.lines.contains("saqlume-run: stopped by the owner"), "\(run.lines)")
     }
 
+    /// A stop that is not the owner's says why in the wrapper's log (task
+    /// 152): a run of the idle class giving its place up, the owner back, the
+    /// Mac on battery or hot; a reason this wrapper does not know is the
+    /// helper's, never the owner's. The code is 143 for each.
+    func testAStopSaysWhyItCameAndAnUnknownReasonIsTheHelpers() throws {
+        let words: [(String, String)] = [
+            ("yield", "saqlume-run: stopped to make room for a run that cannot wait"),
+            ("owner_back", "saqlume-run: stopped: the owner is back"),
+            ("on_battery", "saqlume-run: stopped: the Mac is on battery"),
+            ("hot", "saqlume-run: stopped: the Mac is too hot"),
+            ("later", "saqlume-run: stopped by the helper"),
+        ]
+        for (by, line) in words {
+            let pidFile = work.appendingPathComponent("pid-\(by)")
+            helper.reply { request in
+                request.type == "take_load_place" ? .payload(Self.granted(place: 1)) : .payload(["counted": .bool(true)])
+            }
+            let run = start([
+                "--", "sh", "-c",
+                "trap 'exit 0' TERM; echo $$ > '\(pidFile.path)'; while :; do sleep 0.05; done",
+            ])
+            XCTAssertTrue(helper.wait { (try? String(contentsOf: pidFile, encoding: .utf8))?.hasSuffix("\n") == true })
+            let pid = try XCTUnwrap(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .newlines)))
+            helper.send(event: ["outcome": .string("stop"), "by": .string(by), "kill": .bool(false)], to: 0)
+            kill(pid, SIGTERM)
+
+            XCTAssertEqual(run.finish(), LoadRunClient.stoppedCode, by)
+            XCTAssertTrue(run.lines.contains(line), "\(by): \(run.lines)")
+            XCTAssertFalse(run.lines.contains("saqlume-run: stopped by the owner"), by)
+            helper.shutdown()
+            helper = try LoadRunHelperDouble(socketPath: socketFolder.appendingPathComponent("helper.sock").path)
+        }
+    }
+
+    /// The class a run asks for: `--class`, else `SAQLUME_RUN_CLASS`, the
+    /// flag the stronger; none asked, none sent (task 152).
+    func testARunAsksForItsClassByFlagOrEnvironmentTheFlagFirst() throws {
+        helper.reply { _ in .payload(["outcome": .string("outside"), "reason": .string("not_own")]) }
+
+        XCTAssertEqual(start(["--class", "idle", "--", "true"]).finish(), 0)
+        XCTAssertEqual(start(["--", "true"], environment: ["SAQLUME_RUN_CLASS": "idle"]).finish(), 0)
+        XCTAssertEqual(start(["--class", "default", "--", "true"], environment: ["SAQLUME_RUN_CLASS": "idle"]).finish(), 0)
+        XCTAssertEqual(start(["--", "true"]).finish(), 0)
+
+        let classes = helper.requests("take_load_place").map { $0.payload["class"] }
+        XCTAssertEqual(classes, [.string("idle"), .string("idle"), .string("default"), nil])
+        XCTAssertEqual(try LoadRunOptions.parse(["--class", "idle", "--", "x"]).loadClass, "idle")
+        XCTAssertThrowsError(try LoadRunOptions.parse(["--class"]))
+    }
+
     /// Inside a run that holds a place, the desk says so and the command
     /// runs at once in the outer place's share, with a queue folder of its own.
     func testARunInsideARunGoesAtOnceInItsShare() throws {

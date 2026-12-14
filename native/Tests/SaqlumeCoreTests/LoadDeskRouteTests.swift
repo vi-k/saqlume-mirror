@@ -612,6 +612,140 @@ final class LoadDeskRouteTests: XCTestCase {
         XCTAssertFalse(afterClose)
     }
 
+    // MARK: - Periodic runs and the idle class (task 152)
+
+    /// A request from inside a periodic command's tree is the helper's own
+    /// run, watched or not: named by its task, its class `idle` for a run
+    /// while the owner is away and `default` for one the owner started,
+    /// whatever its wrapper asked.
+    func testAPeriodicCommandsRequestIsTakenAsItsTaskWatchedOrNot() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(
+            .updateSettings(Settings(sleepMode: .off, monitoringEnabled: false)), context: .inProcess)
+        let asked = Asked()
+        func wire(by: PeriodicTrigger) {
+            running.daemon.loadDeskWiring.set(periodic: PeriodicOnLoadDesk(
+                runs: { true },
+                owning: { chain in
+                    asked.note(chain)
+                    return chain.contains(Self.agent.identity)
+                        ? PeriodicRunOwner(
+                            project: "/p", number: 152, title: "Models", run: "152-3", by: by, whenAway: true)
+                        : nil
+                },
+                interrupt: { _ in true }))
+        }
+        var request = LoadPlaceRequest(label: "check", command: ["scripts/check.sh"], cwd: "/private/project")
+
+        wire(by: .schedule)
+        let away = try await running.daemon.handle(.takeLoadPlace(request), context: caller(Self.wrapper, running))
+        wire(by: .owner)
+        request.loadClass = .idle
+        let owners = try await running.daemon.handle(.takeLoadPlace(request), context: caller(Self.wrapper, running))
+        let stranger = try await running.daemon.handle(.takeLoadPlace(request), context: caller(Self.stranger, running))
+
+        XCTAssertEqual(away.payload["outcome"], .string("granted"))
+        XCTAssertEqual(owners.payload["outcome"], .string("granted"))
+        XCTAssertEqual(stranger.payload, ["outcome": .string("outside"), "reason": .string("monitoring_off")])
+        XCTAssertEqual(asked.chains.first, [Self.wrapper.identity, Self.agent.identity])
+        let state = await running.daemon.loadDeskWiring.desk?.state()
+        let holders = try XCTUnwrap(state).holders
+        XCTAssertEqual(holders.map(\.sessionName), ["#152 Models", "#152 Models"])
+        XCTAssertEqual(holders.map(\.class), [.idle, nil])
+        XCTAssertEqual(holders.map(\.periodic?.run), ["152-3", "152-3"])
+        XCTAssertEqual(holders.map(\.session), [nil, nil])
+        // An agent reads the class and the task; the snapshot the same.
+        let read = try await describeLoad(caller(Self.wrapper, running), running)
+        let rows = Self.objects(read.payload["holders"])
+        XCTAssertEqual(rows.map { $0["class"] }, [.string("idle"), nil])
+        XCTAssertEqual(rows.first?["periodic"], .object(["number": .number(152), "title": .string("Models")]))
+        let shown = await DaemonFixture.poll { await running.daemon.shared.snapshot()?.loadDesk?.holders.count == 2 }
+        XCTAssertTrue(shown)
+        let published = await running.daemon.shared.snapshot()
+        let payload = try ProtocolCodec.encodeDomain(try XCTUnwrap(published))
+        guard case let .object(desk)? = payload["load_desk"] else { return XCTFail("no load_desk") }
+        let drawn = Self.objects(desk["holders"])
+        XCTAssertEqual(drawn.first?["class"], .string("idle"))
+        XCTAssertEqual(drawn.first?["periodic"], .object([
+            "project": .string("/p"), "number": .number(152), "title": .string("Models"), "run": .string("152-3"),
+        ]))
+        XCTAssertEqual(try Snapshot(payload: payload), published)
+        await running.runtime.shutdown()
+    }
+
+    /// A run of the idle class giving its place up: a periodic one is left to
+    /// its desk, which interrupts it; any other has its tree signalled as
+    /// the owner's stop does it.
+    func testARunGivingItsPlaceUpIsInterruptedOrSignalled() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let interrupted = Asked()
+        running.daemon.loadDeskWiring.set(periodic: PeriodicOnLoadDesk(
+            runs: { true }, owning: { _ in nil },
+            interrupt: { key in
+                interrupted.note([ProcessIdentity(pid: 0, startTime: 0, uid: 0)])
+                return key == RunKey(project: "/p", run: "152-3")
+            }))
+        let run = LoadPeriodic(project: "/p", number: 152, title: "Models", run: "152-3")
+
+        await running.daemon.giveUpPlace(LoadStopping(
+            stop: .term, connection: LoadConnection(77), root: Self.wrapper.identity, by: .yield, periodic: run))
+        let afterPeriodic = fixture.stopSignals.attempts()
+        await running.daemon.giveUpPlace(LoadStopping(
+            stop: .term, connection: LoadConnection(78), root: Self.wrapper.identity, by: .yield))
+
+        XCTAssertEqual(interrupted.chains.count, 1)
+        XCTAssertEqual(afterPeriodic.count, 0)
+        XCTAssertEqual(
+            fixture.stopSignals.attempts().map(\.target),
+            [.process(Self.step.identity), .process(Self.command.identity), .process(Self.wrapper.identity)])
+        XCTAssertEqual(fixture.stopSignals.attempts().map(\.signal), [.terminate, .terminate, .terminate])
+        await running.runtime.shutdown()
+    }
+
+    /// The desk's yield end to end in the daemon: two idle runs hold both
+    /// places, a run of the default class waits, the later idle run's tree
+    /// is sent TERM, and once the desk's patience is over on its clock and
+    /// its poll looks again, KILL. No process lives: the signals are the
+    /// fixture's, the clock the fixture's, and the poll is called.
+    func testAnIdleRunGivingItsPlaceUpIsTermedThenKilledPastThePatience() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        var idle = LoadPlaceRequest(label: "night", command: ["scripts/models_full.sh"], cwd: "/private/project")
+        idle.loadClass = .idle
+        for process in [Self.wrapper, Self.script] {
+            let context = caller(process, running)
+            let granted = try await running.daemon.handle(.takeLoadPlace(idle), context: context)
+            let token = try XCTUnwrap(Self.string(granted.payload["token"]), "\(granted.payload)")
+            _ = try await running.daemon.handle(.loadPlaceLocked(token: token), context: context)
+            fixture.clock.advance(by: 1)
+        }
+
+        let waits = try await running.daemon.handle(Self.place(), context: caller(Self.agent, running))
+        XCTAssertEqual(waits.payload["outcome"], .string("queued"))
+        // The line is never written here: the stop waits for it, then signals.
+        let termed = await DaemonFixture.poll(timeout: 10) {
+            fixture.stopSignals.attempts().contains { $0.signal == .terminate }
+        }
+        XCTAssertTrue(termed, "no TERM for the idle run")
+        let terms = fixture.stopSignals.attempts().filter { $0.signal == .terminate }.map(\.target)
+        XCTAssertFalse(terms.contains(.process(Self.wrapper.identity)), "the earlier idle run was stopped")
+        XCTAssertFalse(fixture.stopSignals.attempts().contains { $0.signal == .kill })
+
+        fixture.clock.advance(by: LoadBook.yieldPatience + 1)
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        await desk.poll()
+        let killed = await DaemonFixture.poll(timeout: 10) {
+            fixture.stopSignals.attempts().contains { $0.signal == .kill }
+        }
+        XCTAssertTrue(killed, "no KILL past the patience")
+        let kills = fixture.stopSignals.attempts().filter { $0.signal == .kill }.map(\.target)
+        XCTAssertEqual(Set(kills), Set(terms))
+        await running.runtime.shutdown()
+    }
+
     // MARK: - Helpers
 
     private func start(
@@ -817,4 +951,14 @@ private final class EarlyEventHandler: HelperRequestHandling, @unchecked Sendabl
     func loadEvents(connection: UInt64) -> LoadEventOutlet? {
         lock.withLock { pending.removeValue(forKey: connection) }.map { LoadEventOutlet(events: $0, written: { _ in }) }
     }
+}
+
+/// What a case's double of the periodic desk was asked.
+private final class Asked: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [[ProcessIdentity]] = []
+
+    func note(_ chain: [ProcessIdentity]) { lock.withLock { seen.append(chain) } }
+
+    var chains: [[ProcessIdentity]] { lock.withLock { seen } }
 }

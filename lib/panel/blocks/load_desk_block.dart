@@ -11,6 +11,7 @@ import '../../core/model/agent_session.dart';
 import '../../core/model/load_desk.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/sign_beside.dart';
+import '../../tracker/tracker_row_parts.dart' show trackerPeriodicColour;
 import '../compact_block.dart';
 import '../hover_card.dart';
 import 'agent_marks.dart';
@@ -124,7 +125,7 @@ class LoadPlaceMark extends StatelessWidget {
 /// The line a row stands under: the first waiter's, the first place's
 /// outside the queue, and the first session's run past the queue of each
 /// reason (task 150).
-enum _Group { waiting, outside, noWrapper, sandbox, notQueued }
+enum _Group { waiting, idle, outside, noWrapper, sandbox, notQueued }
 
 /// The line of the sessions' runs past the queue for one reason.
 _Group _groupOf(LoadRunWhy why) => switch (why) {
@@ -162,6 +163,7 @@ class LoadDeskBlock extends StatefulWidget {
     this.home = '',
     this.onHold,
     this.onStop,
+    this.onOpenTask,
     this.onDismissProblem,
     this.onHover,
     this.cardFor,
@@ -199,6 +201,10 @@ class LoadDeskBlock extends StatefulWidget {
 
   /// Stops a holder's run, or kills one stopping already.
   final void Function(LoadHolder holder, {required bool kill})? onStop;
+
+  /// Opens the tab of a periodic task, by its project and number: a press
+  /// on the row of its run (task 152).
+  final void Function(String project, int number)? onOpenTask;
 
   final void Function(String key)? onDismissProblem;
 
@@ -366,8 +372,15 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       });
     return [
       for (final holder in holders) (row: holder, group: null),
+      // The idle class waits after every other run, under its own line
+      // (task 152); the helper's positions already put it there.
       for (final (index, waiter) in waiting.indexed)
-        (row: waiter, group: index == 0 ? _Group.waiting : null),
+        (
+          row: waiter,
+          group: waiter.idle
+              ? (index == 0 || !waiting[index - 1].idle ? _Group.idle : null)
+              : (index == 0 ? _Group.waiting : null),
+        ),
       for (final (index, row)
           in desk.outside.whereType<LoadTakenPlace>().indexed)
         (row: row, group: index == 0 ? _Group.outside : null),
@@ -446,6 +459,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   ) {
     final groupLabel = switch (group) {
       _Group.waiting => words.loadDeskWaitingGroup,
+      _Group.idle => words.loadDeskIdleGroup,
       _Group.outside => words.loadDeskOutsideGroup,
       _Group.noWrapper => words.loadRunGroup(words.loadRunWhyNoWrapper),
       _Group.sandbox => words.loadRunGroup(words.loadRunWhySandbox),
@@ -601,7 +615,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
               : LoadPlaceKind.running,
         ),
         stopping
-            ? words.loadRunStopping
+            ? (run.yielding ? words.loadRunYielding : words.loadRunStopping)
             : heldSince == null
             ? words.loadRunTaking
             : loadRowLength(words, now.difference(heldSince)),
@@ -618,20 +632,36 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     final button = run is LoadHolder
         ? _stopButton(context, words, run, inCard: false)
         : null;
+    final periodic = run.periodic;
     return CompactRow(
       key: ValueKey(key),
       mark: mark,
       lead: name,
       leadIsSession: true,
-      leadColour: run.session == null && run.sessionName == null
+      leadColour: periodic != null
+          ? null
+          : run.session == null && run.sessionName == null
           ? quiet?.color
           : sessionNameColour(context, run.session),
-      nameMark: _programMark(theme, known),
-      label: _what(words, run),
+      // A periodic task's run: its alarm clock where a session's program
+      // stands, its number for a name, its title before what it runs (task
+      // 152).
+      nameMark: periodic != null
+          ? AgentMark(
+              AgentSign.alarm,
+              size: 10,
+              color: trackerPeriodicColour(theme.brightness),
+            )
+          : _programMark(theme, known),
+      // A waiting idle run stands under the line that says its class.
+      tag: run.idle && run is LoadHolder ? words.loadRunIdleTag : null,
+      label: periodic != null
+          ? '${periodic.title} · ${_what(words, run)}'
+          : _what(words, run),
       startsGroup: groupLabel != null,
       groupLabel: groupLabel,
       lit: widget.cardFor == key,
-      onTap: _openSession(known),
+      onTap: periodic != null ? _openTask(periodic) : _openSession(known),
       onHover: onHover,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -786,8 +816,10 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
 
   /// The session's name as the window calls it: its row's, the helper's when
   /// the panel has no row, or that it is not known.
-  String _name(AppLocalizations words, LoadRun run) =>
-      _nameOf(words, run.session, run.sessionName);
+  String _name(AppLocalizations words, LoadRun run) => switch (run.periodic) {
+    final periodic? => '#${periodic.number}',
+    null => _nameOf(words, run.session, run.sessionName),
+  };
 
   String _nameOf(AppLocalizations words, String? session, String? named) =>
       switch (_sessionRowOf(session)) {
@@ -809,6 +841,13 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     ),
     _ => null,
   };
+
+  /// A press on a periodic run's row opens its task's tab.
+  VoidCallback? _openTask(LoadRunPeriodic periodic) =>
+      switch (widget.onOpenTask) {
+        final open? => () => open(periodic.project, periodic.number),
+        null => null,
+      };
 
   /// A press on a run's row is a press on its session's row.
   VoidCallback? _openSession(AgentSession? known) =>

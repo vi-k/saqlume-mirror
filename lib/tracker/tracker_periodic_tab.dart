@@ -156,6 +156,17 @@ class TrackerPeriodicBar extends StatelessWidget {
         onTap: onSettings,
         children: [sign(AgentSign.stop), value(limit)],
       ),
+      // The condition over the rule (task 152).
+      if (p.whenAway) ...[
+        trackerBarSeparator(look.quiet),
+        TrackerBarButton(
+          key: const ValueKey('tracker-periodic-away'),
+          tip: tip(words.trackerPeriodicOnlyAway),
+          quiet: look.quiet,
+          onTap: onSettings,
+          children: [value(words.trackerPeriodicOnlyAway)],
+        ),
+      ],
       if (p.status == PeriodicStatus.open && next != null) ...[
         trackerBarSeparator(look.quiet),
         TrackerBarButton(
@@ -425,7 +436,9 @@ final class PeriodicSettingsForm extends ChangeNotifier {
       command = TextEditingController(text: from?.command ?? ''),
       login = from?.login,
       model = TextEditingController(text: from?.model ?? ''),
-      limit = from == null || from.limit <= 0 ? null : from.limit ~/ 60 {
+      limit = from == null || from.limit <= 0 ? null : from.limit ~/ 60,
+      away = from?.whenAway ?? false,
+      _hadAway = from?.whenAway ?? false {
     _choice = PeriodicRuleChoice.parse(rule.text);
     _count.text = '${_choice?.count ?? 30}';
   }
@@ -439,7 +452,8 @@ final class PeriodicSettingsForm extends ChangeNotifier {
       command = TextEditingController(text: text.command),
       login = text.login.trim().isEmpty ? null : text.login.trim(),
       model = TextEditingController(text: text.model),
-      limit = int.tryParse(text.limit.trim()) {
+      limit = int.tryParse(text.limit.trim()),
+      away = text.away {
     _choice = PeriodicRuleChoice.parse(rule.text);
     _count.text = '${_choice?.count ?? 30}';
   }
@@ -456,6 +470,7 @@ final class PeriodicSettingsForm extends ChangeNotifier {
     login: login ?? '',
     model: model.text,
     limit: limit == null ? '' : '$limit',
+    away: away,
   );
 
   /// Told when a choice or a field changes.
@@ -476,6 +491,18 @@ final class PeriodicSettingsForm extends ChangeNotifier {
 
   /// The limit in minutes, none for the default.
   int? limit;
+
+  /// It runs only while the owner is away from the Mac (task 152).
+  bool away = false;
+
+  /// Whether the header had the condition: only then does an unticked box
+  /// say to take it away.
+  bool _hadAway = false;
+
+  void setAway(bool value) {
+    away = value;
+    notifyListeners();
+  }
 
   /// The rule in its parts; none for a rule written by hand the form cannot
   /// show, kept as it is until another is chosen.
@@ -558,6 +585,7 @@ final class PeriodicSettingsForm extends ChangeNotifier {
       login: runner.hasAgent && agent == 'claude' ? login : null,
       model: runner.hasAgent ? text(model) : null,
       limit: limit == null ? null : limit! * 60,
+      away: away ? true : (_hadAway ? false : null),
     );
   }
 
@@ -756,6 +784,20 @@ class PeriodicSettingsFields extends StatelessWidget {
               ),
             ),
           ],
+          // The condition over the rule (task 152), under «When».
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(
+              children: [
+                Checkbox(
+                  key: const ValueKey('periodic-settings-away'),
+                  value: form.away,
+                  onChanged: enabled ? (on) => form.setAway(on ?? false) : null,
+                ),
+                Flexible(child: Text(words.trackerPeriodicOnlyAway)),
+              ],
+            ),
+          ),
         ];
         // The project's, the shared one as such, then the window's own:
         // «Shared» runs under the shared login, whatever a new session in

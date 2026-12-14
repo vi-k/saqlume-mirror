@@ -37,6 +37,21 @@ actor PeriodicDesk {
     /// helper began counting.
     private var busy: [RunKey: Int] = [:]
     private var lastTick: (wall: Date, monotonic: TimeInterval)?
+    /// The gate of runs for while the owner is away, as the sampling cycle
+    /// last said: nil — open. Shut until it says (task 152).
+    private var gateHold: AwayHold? = .ownerHere
+    /// Why a run's command is being stopped: its end is an interruption,
+    /// not a failure.
+    private var interrupting: [RunKey: PeriodicInterruption] = [:]
+    /// The seconds each command has worked, on the monotonic clock, with
+    /// the waits for a place on the load desk left out, and where the count
+    /// last stood.
+    private var working: [RunKey: TimeInterval] = [:]
+    private var workedTo: [RunKey: TimeInterval] = [:]
+    /// Asks the load desk to tell a run's requests why they are stopped.
+    private var loadStop: @Sendable (RunKey, PeriodicInterruption) async -> Void = { _, _ in }
+    /// Where the helper publishes `saqlume-run`: a command finds it there.
+    private var runBinary: String?
     /// What the window last heard of the summary.
     private var told: [PeriodicSummary] = []
 
@@ -73,7 +88,7 @@ actor PeriodicDesk {
         }
         pointer[project] = entries.isEmpty ? nil : entries
         for (key, command) in running where key.project == project && entries[command.number] == nil {
-            commands.kill(command.pid)
+            command.identity.map(commands.stop)
             running[key] = nil
         }
     }
@@ -111,6 +126,11 @@ actor PeriodicDesk {
             asleep = wall.timeIntervalSince(last.wall) - (now - last.monotonic) > Self.sleepNoticed
         }
         lastTick = (wall, now)
+        for key in running.keys {
+            let since = workedTo[key] ?? now
+            workedTo[key] = now
+            if !facts.waitsForPlace(key) { working[key, default: 0] += max(0, now - since) }
+        }
         for project in pointer.keys.sorted() {
             for number in (pointer[project] ?? [:]).keys.sorted() {
                 await decide(project: project, number: number, facts: facts, asleep: asleep)
@@ -138,9 +158,11 @@ actor PeriodicDesk {
             now: clock(), zone: zone(), windowOpen: facts.windowOpen, asleep: asleep,
             printMatches: printMatches(project: project, number: number, folder: folder, doc: doc))
         world.awaitsAllow = prints.awaitsAllow(project: project, number: number)
+        world.away = gateHold
         if let run = task.run {
             let key = RunKey(project: project, run: run.id)
             world.ownsCommand = running[key] != nil
+            if run.phase == .command { world.commandSeconds = working[key].map { Int($0) } }
             if run.phase == .agent, let holder = doc.session {
                 let seen = facts.session(holder)
                 if seen.busy { busy[key, default: 0] += Int(Self.step) }
@@ -173,6 +195,9 @@ actor PeriodicDesk {
             await start(begin, project: project, number: number, doc: doc)
         case let .fail(failure):
             await fail(failure, project: project, number: number, doc: doc, world: world)
+        case let .interrupt(why):
+            guard let run = PeriodicTask(doc, number: number)?.run else { return }
+            await interrupt(RunKey(project: project, run: run.id), why: why)
         }
     }
 
@@ -185,10 +210,12 @@ actor PeriodicDesk {
             let key = RunKey(project: project, run: begin.run.id)
             beginning.insert(key)
             defer { beginning.remove(key) }
-            let order = PeriodicCommandOrder(
+            var order = PeriodicCommandOrder(
                 project: project, number: number, id: begin.run.id, command: command,
                 state: stateData(project: project, number: number),
                 folder: pointer[project]?[number].map { project + "/" + TrackerScan.folderName + "/" + $0.folder })
+            order.idle = doc.periodicWhen == .away && Self.isScheduled(begin.run.by)
+            order.runBinary = runBinary
             guard let started = commands.start(order, ended: { [weak self] result in
                 Task { await self?.commandEnded(key: key, number: number, result: result) }
             }) else {
@@ -197,12 +224,14 @@ actor PeriodicDesk {
                 await failAtOnce(begin, why: PeriodicWhy.exit(127), project: project, number: number, doc: doc)
                 return
             }
-            running[key] = RunningCommand(pid: started.pid, number: number)
+            running[key] = RunningCommand(pid: started.pid, identity: started.identity, number: number)
+            working[key] = 0
+            workedTo[key] = monotonic()
             let written = await write(project, number, .begin(begin, process: started.identity))
             beginning.remove(key)
             let early = endedEarly.removeValue(forKey: key)
             if !written {
-                commands.kill(started.pid)
+                started.identity.map(commands.stop)
                 running[key] = nil
             } else if let early {
                 await commandEnded(key: key, number: number, result: early)
@@ -210,7 +239,7 @@ actor PeriodicDesk {
         case .launching:
             guard await write(project, number, .begin(begin, process: nil)) else { return }
             await launch(begin.run, project: project, number: number, doc: doc)
-        case .waiting, .agent:
+        case .waiting, .agent, .away:
             await write(project, number, .begin(begin, process: nil))
         }
     }
@@ -255,10 +284,22 @@ actor PeriodicDesk {
             return
         }
         running[key] = nil
+        working[key] = nil
+        workedTo[key] = nil
+        let interruption = interrupting.removeValue(forKey: key)
         refresh(project: key.project)
         guard let entry = pointer[key.project]?[number], let doc = header(key.project, entry),
             let task = PeriodicTask(doc, number: number), task.run?.id == key.run
         else { return }
+        if let interruption {
+            // A quiet `nothing` and the next run waiting; the killed
+            // command's memory is not taken, it may be half written.
+            guard let finish = PeriodicBook.interrupted(
+                task, why: interruption, history: entry.runs, at: clock(), zone: zone())
+            else { return }
+            await write(key.project, number, .finish(run: key.run, finish, state: nil, note: nil))
+            return
+        }
         let world = PeriodicWorld(now: clock(), zone: zone(), windowOpen: await window.isOpen())
         let end = PeriodicEnd(
             outcome: result.outcome, report: result.report, why: result.why, log: result.log,
@@ -306,11 +347,10 @@ actor PeriodicDesk {
         guard let task = PeriodicTask(doc, number: number) else { return }
         let key = RunKey(project: project, run: failure.begin.run.id)
         if failure.killCommand {
-            if let command = running[key] {
-                commands.kill(command.pid)
-            } else if let process = doc.periodicRunProcess, commands.running(process) {
-                // A command a helper before this one started.
-                commands.kill(process.pid)
+            if let identity = running[key]?.identity ?? doc.periodicRunProcess {
+                // A command this helper started, or one a helper before it
+                // did: its tree, not its group alone (task 152).
+                if running[key] != nil || commands.running(identity) { commands.stop(identity) }
             }
             running[key] = nil
         }
@@ -397,6 +437,92 @@ actor PeriodicDesk {
             return false
         }
     }
+
+    // MARK: - While the owner is away (task 152)
+
+    static func isScheduled(_ by: PeriodicTrigger) -> Bool { by == .schedule || by == .catchUp }
+
+    /// The sampling cycle's gate, every five seconds: shut, every run for
+    /// while the owner is away whose command runs is interrupted; opened,
+    /// the runs waiting for it are decided now. [mayHold] — power and heat
+    /// allow a run for while away (`AwayGate`). True when such a run goes
+    /// or waits and the Mac may be kept from idle sleep for it (choice 1A).
+    @discardableResult
+    func gate(_ hold: AwayHold?, mayHold: Bool, facts: PeriodicTickFacts) async -> Bool {
+        let opened = gateHold != nil && hold == nil
+        gateHold = hold
+        var wants = false
+        for project in pointer.keys.sorted() {
+            for (number, entry) in (pointer[project] ?? [:]).sorted(by: { $0.key < $1.key }) {
+                guard entry.periodic.when == .away, let phase = entry.periodic.phase, let id = entry.periodic.run
+                else { continue }
+                if phase == .command || phase == .away { wants = true }
+                let key = RunKey(project: project, run: id)
+                if let hold, phase == .command, running[key] != nil, interrupting[key] == nil,
+                    let doc = header(project, entry), let run = doc.periodicRun, Self.isScheduled(run.by)
+                {
+                    await interrupt(key, why: PeriodicInterruption(hold))
+                } else if opened, phase == .away {
+                    await decide(project: project, number: number, facts: facts, asleep: false)
+                }
+            }
+        }
+        return wants && mayHold
+    }
+
+    /// Stops run [key]'s command for [why]: its requests on the load desk
+    /// hear why, its tree gets TERM and KILL after the grace, and its end is
+    /// written as an interruption. Nothing when the command is not this
+    /// helper's or is already being stopped.
+    ///
+    /// True when the command is this helper's: whoever asked leaves its tree
+    /// to this stop.
+    @discardableResult
+    func interrupt(_ key: RunKey, why: PeriodicInterruption) async -> Bool {
+        guard let command = running[key] else { return false }
+        guard interrupting[key] == nil else { return true }
+        interrupting[key] = why
+        await loadStop(key, why)
+        command.identity.map(commands.stop)
+        return true
+    }
+
+    /// Whether a command of a run goes now: only then may a request on the
+    /// load desk be one (`runOwning`), and only then is the table read.
+    var runsCommands: Bool { !running.isEmpty }
+
+    /// Whether an open task runs only while the owner is away: only then is
+    /// the owner's presence read.
+    var hasAwayTasks: Bool {
+        for tasks in pointer.values {
+            for entry in tasks.values where entry.periodic.when == .away && entry.periodic.status == .open {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// The run whose command is among [ancestry], the caller's ancestors:
+    /// a run of a periodic command on the load desk.
+    func runOwning(ancestry: [ProcessIdentity]) -> PeriodicRunOwner? {
+        let chain = Set(ancestry)
+        for (key, command) in running {
+            guard let identity = command.identity, chain.contains(identity),
+                let entry = pointer[key.project]?[command.number], let doc = header(key.project, entry),
+                let run = doc.periodicRun, run.id == key.run
+            else { continue }
+            return PeriodicRunOwner(
+                project: key.project, number: command.number, title: entry.title, run: key.run, by: run.by,
+                whenAway: doc.periodicWhen == .away)
+        }
+        return nil
+    }
+
+    func setLoadStop(_ stop: @escaping @Sendable (RunKey, PeriodicInterruption) async -> Void) {
+        loadStop = stop
+    }
+
+    func setRunBinary(_ path: String?) { runBinary = path }
 
     // MARK: - The owner's
 
@@ -509,6 +635,7 @@ struct RunKey: Hashable, Sendable {
 
 private struct RunningCommand: Sendable {
     let pid: pid_t
+    let identity: ProcessIdentity?
     let number: Int
 }
 
@@ -524,10 +651,28 @@ struct PeriodicEntry: Equatable, Sendable {
     var session: String? = nil
 }
 
+/// A run of a periodic command, found among a caller's ancestors.
+struct PeriodicRunOwner: Equatable, Sendable {
+    let project: String
+    let number: Int
+    let title: String
+    let run: String
+    let by: PeriodicTrigger
+    /// The task has `when: away`.
+    let whenAway: Bool
+
+    /// A run for while the owner is away: its task's condition, started by
+    /// the schedule.
+    var isAway: Bool { whenAway && PeriodicDesk.isScheduled(by) }
+}
+
 /// What the cycle tells the tick of the world.
 struct PeriodicTickFacts: Sendable {
     /// The app runs and takes snapshots.
     var windowOpen: Bool
+    /// Whether a request of the run waits for a place on the load desk: its
+    /// command's limit does not count it.
+    var waitsForPlace: @Sendable (RunKey) -> Bool = { _ in false }
     /// A session by its holder as the tracker writes it: whether it lives,
     /// whether it is busy now, and the kind of the error its last turn
     /// ended with.
@@ -537,10 +682,12 @@ struct PeriodicTickFacts: Sendable {
         windowOpen: Bool,
         session: @escaping @Sendable (String) -> (alive: Bool, busy: Bool, turnFailure: String?) = { _ in
             (false, false, nil)
-        }
+        },
+        waitsForPlace: @escaping @Sendable (RunKey) -> Bool = { _ in false }
     ) {
         self.windowOpen = windowOpen
         self.session = session
+        self.waitsForPlace = waitsForPlace
     }
 }
 
@@ -550,12 +697,13 @@ protocol PeriodicCommandPort: Sendable {
     func start(
         _ order: PeriodicCommandOrder, ended: @escaping @Sendable (PeriodicCommandResult) -> Void
     ) -> PeriodicCommandStart?
-    func kill(_ pid: pid_t)
+    /// Stops the command and its tree: TERM, KILL after the grace.
+    func stop(_ identity: ProcessIdentity)
     func running(_ identity: ProcessIdentity) -> Bool
 }
 
 extension PeriodicCommandRunner: PeriodicCommandPort {
-    func kill(_ pid: pid_t) { Self.kill(pid) }
+    func stop(_ identity: ProcessIdentity) { stop(identity, grace: RunTreeStop.grace) }
     func running(_ identity: ProcessIdentity) -> Bool { Self.running(identity) }
 }
 
@@ -622,9 +770,13 @@ struct PeriodicSummary: Equatable, Sendable, Codable {
     /// The edits a session proposed that wait for the owner (task 334): the
     /// row says it waits for them, as for an Allow.
     var editsOpen = 0
+    /// The condition over the rule (task 152): `away`, nil for none.
+    var when: String?
+    /// When the run waiting in phase `away` fell due.
+    var due: String?
 
     enum CodingKeys: String, CodingKey {
-        case project, number, title, status, rule, next, phase, runner, last, unannounced, session
+        case project, number, title, status, rule, next, phase, runner, last, unannounced, session, when, due
         case editsOpen = "edits_open"
         case nextReason = "next_reason"
         case unannouncedOthers = "unannounced_others"
@@ -650,6 +802,8 @@ struct PeriodicSummary: Equatable, Sendable, Codable {
         unannouncedThrough = waiting.max { (PeriodicFormat.runCount($0.id) ?? 0) < (PeriodicFormat.runCount($1.id) ?? 0) }?.id
         session = entry.periodic.run == nil ? nil : entry.session
         editsOpen = entry.periodic.editOpen == nil ? 0 : 1
+        when = entry.periodic.when?.rawValue
+        due = entry.periodic.phase == .away ? entry.periodic.due : nil
     }
 }
 

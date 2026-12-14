@@ -36,6 +36,7 @@ class TrackerPeriodicBlock extends StatefulWidget {
     super.key,
     required this.book,
     required this.tasks,
+    this.awayHold,
     this.links,
     this.tracker,
     this.window,
@@ -47,6 +48,10 @@ class TrackerPeriodicBlock extends StatefulWidget {
 
   /// The periodic tasks of every project, as the last snapshot says them.
   final List<PeriodicTaskSummary> tasks;
+
+  /// Why runs for while the owner is away do not go though he is: `on
+  /// battery`, `hot` (task 152); the snapshot's presence.
+  final String? awayHold;
 
   /// Opens a row's tab beside the console.
   final ConsoleLinks? links;
@@ -301,13 +306,21 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
                           key: Key('tracker-periodic-pill-${task.number}'),
                           words: pill,
                           colour: periodicPillColour(theme, state),
-                          outlined: state == PeriodicRowState.paused,
+                          // Neither waits for the owner's press (task 152).
+                          outlined:
+                              state == PeriodicRowState.paused ||
+                              state == PeriodicRowState.awaitingAway,
                         ),
                       ),
                     // The row's alarm clock stands in the column before the
                     // number; the rule's line goes without a sign (task 324).
                     Text(
-                      periodicRuleLine(words, task, now: now),
+                      periodicRuleLine(
+                        words,
+                        task,
+                        now: now,
+                        awayHold: widget.awayHold,
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: quiet,
@@ -367,5 +380,6 @@ Color periodicPillColour(ThemeData theme, PeriodicRowState state) =>
       PeriodicRowState.commandChanged ||
       PeriodicRowState.overdue => theme.colorScheme.error,
       PeriodicRowState.paused ||
+      PeriodicRowState.awaitingAway ||
       PeriodicRowState.idle => theme.colorScheme.onSurfaceVariant,
     };
