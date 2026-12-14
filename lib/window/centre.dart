@@ -45,6 +45,7 @@ import '../markdown/md_view.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart' show panelLabel;
 import '../panel/panel_host.dart';
+import '../project/file_base.dart';
 import '../todo/todo_book.dart';
 import '../tracker/tracker_analytics_view.dart';
 import '../tracker/tracker_answer.dart' show TrackerAnswerTyped;
@@ -112,6 +113,7 @@ class CentrePages extends StatefulWidget {
     this.quitAsking,
     this.onQuitGo,
     this.onCloseItem,
+    this.bases,
   });
 
   final AppController controller;
@@ -124,6 +126,10 @@ class CentrePages extends StatefulWidget {
 
   /// The window's task files: told the project of what the centre shows.
   final TodoBook todo;
+
+  /// The bases of the files shown, their text in their last commit, for
+  /// the look of changes ([MdLook.changes]); the centre's own when null.
+  final FileBases? bases;
 
   /// The window's task trackers, whose tasks open in tabs beside the
   /// console ([TrackerTaskView]); none, such a tab shows nothing.
@@ -239,9 +245,49 @@ class _CentrePagesState extends State<CentrePages> {
   /// the conductor last spoke.
   String? _filesKey;
 
+  /// The bases of the files shown ([CentrePages.bases]).
+  late final FileBases _bases = widget.bases ?? (_ownBases = FileBases());
+  FileBases? _ownBases;
+
+  /// The text file shown, held here too, and its base when the file has
+  /// changes against it: the tabs' switch and the file's view read it, the
+  /// centre built anew for neither.
+  String? _followed;
+  TodoDocument? _followedDocument;
+  final _shownChanges = ValueNotifier<({String path, String base})?>(null);
+
+  /// Follows the text file [path] shown, or none: its document and its
+  /// base, the base of no other file kept.
+  void _follow(String? path) {
+    if (path == _followed) return;
+    _followedDocument?.removeListener(_recount);
+    if (_followed case final old?) widget.todo.release(old);
+    _followed = path;
+    _followedDocument = path == null
+        ? null
+        : (widget.todo.hold(path)..addListener(_recount));
+    _bases.keep([?path]);
+    _recount();
+  }
+
+  /// Whether the file shown has changes: its base read, and not its text.
+  /// A file gone, or not UTF-8, has none to show.
+  void _recount() {
+    final path = _followed, document = _followedDocument;
+    ({String path, String base})? changes;
+    if (path != null && document != null && document.state is TodoReady) {
+      final base = _bases.of(path)?.text;
+      if (base != null && base != document.text) {
+        changes = (path: path, base: base);
+      }
+    }
+    if (_shownChanges.value != changes) _shownChanges.value = changes;
+  }
+
   @override
   void initState() {
     super.initState();
+    _bases.addListener(_recount);
     _holdLinks(widget.links);
     _watchTabs();
     _offersBook = widget.tracker?..addListener(_forgetDoneOffers);
@@ -262,6 +308,13 @@ class _CentrePagesState extends State<CentrePages> {
     if (!identical(old.window, widget.window)) {
       _tabs.removeListener(_tabsChanged);
       _watchTabs();
+    }
+    if (!identical(old.todo, widget.todo) && _followed != null) {
+      // The file shown is held in the book it came from.
+      _followedDocument?.removeListener(_recount);
+      old.todo.release(_followed!);
+      _followed = null;
+      _followedDocument = null;
     }
     if (!identical(old.tracker, widget.tracker)) {
       _offersBook?.removeListener(_forgetDoneOffers);
@@ -288,6 +341,11 @@ class _CentrePagesState extends State<CentrePages> {
   @override
   void dispose() {
     _writePlaces();
+    _bases.removeListener(_recount);
+    _followedDocument?.removeListener(_recount);
+    if (_followed case final path?) widget.todo.release(path);
+    _ownBases?.dispose();
+    _shownChanges.dispose();
     _letLinksGo(widget.links);
     _tabs.removeListener(_tabsChanged);
     _offersBook?.removeListener(_forgetDoneOffers);
@@ -562,27 +620,39 @@ class _CentrePagesState extends State<CentrePages> {
   /// shown, as VS Code's preview, so a run down the tree leaves no row of
   /// tabs behind. With [keep], a tab like any: a double click, or Return.
   /// False when the centre shows no row's console.
-  bool _preview(String path, {required bool keep}) {
+  ///
+  /// With [changes], the tab shows the file's changes ([MdLook.changes]),
+  /// while it has them: a press in the Changes block (the owner on
+  /// 2026-12-14, «Вкладка в виде «Изменения», редактор в меню»). A fleeting
+  /// tab gone on to another file leaves the look behind.
+  bool _preview(String path, {required bool keep, bool changes = false}) {
     final key = centreFilesKey(controller, conductor);
     if (key == null) return false;
     final tabs = widget.window.layout.fileTabs[key];
     final shown = tabs?.shown;
+    void look() {
+      if (changes) widget.window.setFileLook(key, path, MdLook.changes);
+    }
+
     if (tabs?.files.contains(path) ?? false) {
       if (keep && _cameFrom.remove((key, path)) != null) {
         setState(() {});
         widget.links.tellOpenFiles();
       }
       if (shown != path) widget.window.showFileTab(key, path);
+      look();
       return true;
     }
     final back = shown == null ? null : _cameFrom.remove((key, shown));
     if (back != null && shown != null) {
       if (!keep) _cameFrom[(key, path)] = back;
-      widget.window.renameFileTab(key, shown, path);
+      widget.window.renameFileTab(key, shown, path, same: false);
+      look();
       return true;
     }
     _open(key, path);
     if (keep) _cameFrom.remove((key, path));
+    look();
     return true;
   }
 
@@ -909,10 +979,29 @@ class _CentrePagesState extends State<CentrePages> {
     HistoryDrawerPlace drawer,
     String? shown,
   ) {
+    return ValueListenableBuilder(
+      valueListenable: _shownChanges,
+      builder: (context, changes, _) =>
+          _fileTabsBarOf(context, key, tabs, row, drawer, shown, changes),
+    );
+  }
+
+  Widget _fileTabsBarOf(
+    BuildContext context,
+    String key,
+    FileTabs tabs,
+    AgentSession? row,
+    HistoryDrawerPlace drawer,
+    String? shown,
+    ({String path, String base})? changes,
+  ) {
     return FileTabsBar(
       // Each row's own, its items' scroll too: another row's starts from
       // its own (the review of task 238, finding 2).
       key: ValueKey('file-tabs-bar:$key'),
+      changes: shown != null && changes?.path == shown
+          ? tabs.changes.contains(shown)
+          : null,
       tabs: tabs,
       reveals: _reveals,
       // An item's page has the item's tab first, named as a tab of it is
@@ -1061,6 +1150,14 @@ class _CentrePagesState extends State<CentrePages> {
       final row = key == null ? null : _centreRow(key);
       final shown = tabs?.shown;
       _wasShown = shown;
+      _follow(
+        shown != null &&
+                !isTrackerTab(shown) &&
+                consoleLinkInTab(shown) &&
+                !consoleLinkIsImage(shown)
+            ? shown
+            : null,
+      );
       // The session's folder whole: the helper writes the owner's home `~`,
       // and the tracker's book knows a project by its path from the root.
       final folder = absoluteFolder(row?.cwd, home: widget.links.home);
@@ -1305,38 +1402,57 @@ class _CentrePagesState extends State<CentrePages> {
                               key: ValueKey(shown),
                               book: widget.todo,
                               path: shown,
-                              builder: (document) => MarkdownView(
-                                path: shown,
-                                document: document,
-                                links: widget.links,
-                                folder: _centreFolder(),
-                                plain: consoleLinkIsPlain(shown),
-                                language: codeLanguageOfPath(shown),
-                                // A TLA+ file's switch: its symbols until
-                                // its source is asked for.
-                                symbols:
-                                    codeHasSymbols(codeLanguageOfPath(shown)) &&
-                                    !tabs!.sources.contains(shown),
-                                look:
-                                    consoleLinkIsPlain(shown) ||
-                                        tabs!.sources.contains(shown)
-                                    ? MdLook.source
-                                    : MdLook.text,
-                                place: _places[shown] ?? tabs!.places[shown],
-                                jump: switch (_jump) {
-                                  (
-                                    key: final at,
-                                    path: final file,
-                                    :final line,
-                                    :final number,
-                                  )
-                                      when at == files && file == shown =>
-                                    (line: line, number: number),
-                                  _ => null,
+                              builder: (document) => ValueListenableBuilder(
+                                valueListenable: _shownChanges,
+                                builder: (context, changes, _) {
+                                  // Shown as its changes while it has them
+                                  // and its tab is in them; as before
+                                  // otherwise.
+                                  final base =
+                                      changes?.path == shown &&
+                                          tabs!.changes.contains(shown)
+                                      ? changes!.base
+                                      : null;
+                                  return MarkdownView(
+                                    path: shown,
+                                    document: document,
+                                    links: widget.links,
+                                    folder: _centreFolder(),
+                                    plain: consoleLinkIsPlain(shown),
+                                    language: codeLanguageOfPath(shown),
+                                    // A TLA+ file's switch: its symbols until
+                                    // its source is asked for.
+                                    symbols:
+                                        codeHasSymbols(
+                                          codeLanguageOfPath(shown),
+                                        ) &&
+                                        !tabs!.sources.contains(shown) &&
+                                        base == null,
+                                    look: base != null
+                                        ? MdLook.changes
+                                        : consoleLinkIsPlain(shown) ||
+                                              tabs!.sources.contains(shown)
+                                        ? MdLook.source
+                                        : MdLook.text,
+                                    base: base,
+                                    place:
+                                        _places[shown] ?? tabs!.places[shown],
+                                    jump: switch (_jump) {
+                                      (
+                                        key: final at,
+                                        path: final file,
+                                        :final line,
+                                        :final number,
+                                      )
+                                          when at == files && file == shown =>
+                                        (line: line, number: number),
+                                      _ => null,
+                                    },
+                                    onPlace: (place) =>
+                                        _placed(files!, shown, place),
+                                    onDismiss: _escOn(files, shown),
+                                  );
                                 },
-                                onPlace: (place) =>
-                                    _placed(files!, shown, place),
-                                onDismiss: _escOn(files, shown),
                               ),
                             ),
                         ],

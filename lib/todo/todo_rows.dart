@@ -15,7 +15,6 @@ import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart';
-import '../shared/button_shape.dart';
 import '../window/window_controller.dart';
 import '../window/window_layout.dart';
 import 'todo_book.dart';
@@ -784,24 +783,25 @@ class _TodoRowsState extends State<TodoRows> {
             ),
       ),
     );
+    const size = Size(todoMarkWidth, rowActionHeight);
     return Padding(
       key: ValueKey('todo-sent-${item.line}'),
       padding: const EdgeInsets.only(left: todoMarkGap),
-      child: SizedBox(
-        width: todoMarkWidth,
-        height: rowActionHeight,
-        child: Tooltip(
-          message: tooltip,
-          waitDuration: const Duration(milliseconds: 600),
-          child: live == null || sessions == null
-              ? Center(child: sign)
-              : InkWell(
-                  onTap: () => sessions.open(id!),
-                  borderRadius: smallButtonCorners,
-                  child: Center(child: sign),
-                ),
-        ),
-      ),
+      child: live == null || sessions == null
+          ? SizedBox.fromSize(
+              size: size,
+              child: Tooltip(
+                message: tooltip,
+                waitDuration: buttonTooltipWait,
+                child: Center(child: sign),
+              ),
+            )
+          : SmallButton(
+              size: size,
+              tooltip: tooltip,
+              onPressed: () => sessions.open(id!),
+              child: Center(child: sign),
+            ),
     );
   }
 
@@ -2672,21 +2672,17 @@ class _TodoRowsState extends State<TodoRows> {
                         SizedBox(
                           width: todoMarkWidth,
                           height: rowActionHeight,
-                          child: GestureDetector(
+                          child: PlainPress(
                             key: ValueKey('todo-fold-${heading.line}'),
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => widget.window.setTodoFolded(
+                            onPressed: () => widget.window.setTodoFolded(
                               file,
                               heading.text,
                               folded: !folded,
                             ),
-                            child: MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: Center(
-                                child: FoldMark(
-                                  folded: folded,
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
+                            child: Center(
+                              child: FoldMark(
+                                folded: folded,
+                                color: theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
                           ),

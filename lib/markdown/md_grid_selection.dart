@@ -250,9 +250,7 @@ Map<int, int> mdCommonIndents(MdLayout layout, MdSelection selection) {
   final nodes = _nodesOf(layout.doc, selection);
   if (nodes == null) return indents;
   final from = layout.topLineOf(nodes.$1);
-  final to = nodes.$2 + 1 < layout.doc.nodes.length
-      ? layout.firstLineOf(nodes.$2 + 1) - 1
-      : layout.lineCount - 1;
+  final to = layout.lastLineOf(nodes.$2);
   for (var i = from; i <= to; i++) {
     final line = layout.line(i);
     final own = mdOwnUnits(line);
@@ -339,9 +337,7 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
   if (nodes == null) return '';
   final (first, last) = nodes;
   final from = layout.topLineOf(first);
-  final to = last + 1 < layout.doc.nodes.length
-      ? layout.firstLineOf(last + 1) - 1
-      : layout.lineCount - 1;
+  final to = layout.lastLineOf(last);
   final text = layout.doc.text;
   final indents = mdCommonIndents(layout, selection);
   final out = <String>[];

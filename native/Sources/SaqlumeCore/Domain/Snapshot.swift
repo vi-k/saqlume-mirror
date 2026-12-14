@@ -247,6 +247,20 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// no status line has spoken.
     let rateLimits: [LoginRateLimits]
 
+    /// The limits of the codex subscription its conversations' files last
+    /// said (`CodexRateLimitBook`), without an account slot. Set where the
+    /// snapshot is published, from the book as it is then
+    /// (`LiveHelperDaemon.publish`), never carried over; nil before any
+    /// thread said them, and from a helper that predates them.
+    private(set) var codexRateLimits: LoginRateLimits?
+
+    /// The load desk (task 148): who holds the two places of heavy runs, who
+    /// waits, which places runs outside the desk hold, whether the owner
+    /// holds the queue. Set where the snapshot is published, from the desk
+    /// as it was last told (`LiveHelperDaemon.publish`), never carried over;
+    /// nil before the desk is up, and from a helper that predates it.
+    private(set) var loadDesk: LoadDeskState?
+
     init(
         capturedAt: Date,
         host: HostSample,
@@ -305,6 +319,21 @@ struct Snapshot: Codable, Equatable, Sendable {
         )
     }
 
+    /// The same snapshot showing codex's limits as [codexRateLimits]; nil
+    /// shows none.
+    func showing(codexRateLimits: LoginRateLimits?) -> Snapshot {
+        var shown = self
+        shown.codexRateLimits = codexRateLimits
+        return shown
+    }
+
+    /// The same snapshot showing the load desk as [loadDesk]; nil shows none.
+    func showing(loadDesk: LoadDeskState?) -> Snapshot {
+        var shown = self
+        shown.loadDesk = loadDesk
+        return shown
+    }
+
     /// The same snapshot naming [live] as the sessions the helper calls live,
     /// and [sleeping] as those asleep: none is written as no field.
     func naming(live: [String], sleeping: [String] = [], owed: [TrackerOwed] = []) -> Snapshot {
@@ -339,6 +368,8 @@ struct Snapshot: Codable, Equatable, Sendable {
         case trackerOwed
 
         case rateLimits
+        case codexRateLimits
+        case loadDesk
     }
 
     init(from decoder: any Decoder) throws {
@@ -396,6 +427,8 @@ struct Snapshot: Codable, Equatable, Sendable {
         trackerOwed = try container.decodeIfPresent([TrackerOwed].self, forKey: .trackerOwed)
 
         rateLimits = try container.decodeIfPresent([LoginRateLimits].self, forKey: .rateLimits) ?? []
+        codexRateLimits = try container.decodeIfPresent(LoginRateLimits.self, forKey: .codexRateLimits)
+        loadDesk = try container.decodeIfPresent(LoadDeskState.self, forKey: .loadDesk)
     }
 }
 

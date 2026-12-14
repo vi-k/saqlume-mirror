@@ -102,6 +102,14 @@ the × beside the field clears and closes it, as Esc does. ⌘-click chooses row
 one by one and ⇧-click a run of them; dragged or deleted, the rows chosen go
 together.
 
+**A file's changes.** A click on a file in the **Changes** block opens it in a
+tab as its changes since the last commit: the whole file, the lines added on
+green and the lines removed on red among them, with **+** and **-** by the line
+numbers. A file renamed in the index is compared with its old name in the
+commit. **Changes** at the right of the tabs, after **Source**, stands over any
+file whose text is not the commit's and goes back and forth. A right-click on a
+file in the block opens it in a tab, in the code editor or in the Finder.
+
 **Task tracker.** A project can keep its tasks in a `.tracker/` folder instead
 of a to-do file: each task is a folder with a `task.md` that holds the request
 and the conversation about it, an epic is a folder with its tasks inside, and
@@ -542,12 +550,12 @@ otherwise as a note the session gets before its next command.
 A status bar runs along the bottom of the window. On its left stand the name
 and state of the session the centre shows, and last how full its context is
 before Claude Code compacts it; on its right how much of your Claude limits
-each of your logins has used (see below), the incidents, your agents, keep
-awake, the closed lid, the helper's link, memory, the processor and heat. Keep
-awake opens the menu that chooses when the Mac may sleep, the same choice as
-**Settings → Stay awake**; memory, the processor and heat open the charts.
-Right-click the bar to show or hide each of its parts, grouped under
-**Session**, **Account** and **Machine**.
+each of your logins has used and of your Codex limits (see below), the
+incidents, your agents, keep awake, the closed lid, the helper's link, memory,
+the processor and heat. Keep awake opens the menu that chooses when the Mac may
+sleep, the same choice as **Settings → Stay awake**; memory, the processor and
+heat open the charts. Right-click the bar to show or hide each of its parts,
+grouped under **Session**, **Account** and **Machine**.
 
 **Tools → Claude and Codex Versions…** opens a terminal that lists the
 versions of Claude Code and Codex on your Mac and which sessions still run the
@@ -1103,6 +1111,15 @@ a status line uses that one instead, and its sessions send no limits and no
 context. After an update, Claude Code's row in Settings asks for **Repair**
 once, with the reason "limits are not read from the status line": that press
 puts saqlume's command in.
+
+Codex has no such line: after each answer it writes its limits into the
+conversation's file under `~/.codex/sessions`, and saqlume reads from those
+files of running Codex sessions the five-hour and weekly limits and nothing
+else. They stand after the Claude logins, after Codex's sign and without a
+login's name, as `7d 34%` on a plan with a week alone; the colours, the fading
+and the hover are the same as for Claude, and a right-click on the bar hides
+them apart from Claude's. They appear after the first answer of a Codex
+session, and saqlume keeps them across a restart.
 
 For Claude Code and Codex saqlume also hooks the end of a turn: a session that
 has not passed its suggestions to `set_summary` since your last message is sent

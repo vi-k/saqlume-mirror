@@ -35,6 +35,11 @@ final class BundleWiringTests: XCTestCase {
         // helper publishes both from here.
         XCTAssertTrue(script.contains("${BIN_DIR}/saqlume-mcp\" \"${CONTENTS_DIR}/Resources/bin/saqlume-mcp"))
         XCTAssertTrue(script.contains("/usr/bin/codesign \"${CODESIGN_FLAGS[@]}\" \"${CONTENTS_DIR}/Resources/bin/saqlume-mcp\""))
+        // The load desk's wrapper ships and is signed the same way: the
+        // helper publishes it where scripts find it (task 148).
+        XCTAssertTrue(script.contains("${BIN_DIR}/saqlume-run\" \"${CONTENTS_DIR}/Resources/bin/saqlume-run"))
+        XCTAssertTrue(script.contains("/usr/bin/codesign \"${CODESIGN_FLAGS[@]}\" \"${CONTENTS_DIR}/Resources/bin/saqlume-run\""))
+        XCTAssertTrue(script.contains("\"${CONTENTS_DIR}/Resources/bin/saqlume-mcp\" \"${CONTENTS_DIR}/Resources/bin/saqlume-run\""), "chmod")
         XCTAssertTrue(script.contains("${CONTENTS_DIR}/Library/LaunchAgents/com.saqlume.Saqlume.helper.plist"))
         // The grant script has to reach the bundle: the archive a receiver gets
         // is the app and three READMEs, with no `scripts/` anywhere in it, and
@@ -106,6 +111,7 @@ final class BundleWiringTests: XCTestCase {
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/MacOS/SaqlumeHelper",
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/bin/saqlume-hook",
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/bin/saqlume-mcp",
+            "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/bin/saqlume-run",
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchAgents/com.saqlume.Saqlume.helper.plist",
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/install-lid-grant.sh",
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/agent-versions.sh",
@@ -124,6 +130,27 @@ final class BundleWiringTests: XCTestCase {
 
         XCTAssertTrue(script.contains("MCP=\"${BUNDLE}/Contents/Resources/bin/saqlume-mcp\""))
         XCTAssertTrue(script.contains("\"${HOOK}\" \"${MCP}\""))
+    }
+
+    /// A bundle without the wrapper would leave scripts at a published copy
+    /// of an older build, or at none.
+    func testTheBundleCheckRequiresTheLoadDesksWrapper() throws {
+        let script = try String(
+            contentsOf: repositoryRoot.appendingPathComponent("scripts/verify_bundle.sh"),
+            encoding: .utf8
+        )
+
+        XCTAssertTrue(script.contains("RUN=\"${BUNDLE}/Contents/Resources/bin/saqlume-run\""))
+        XCTAssertTrue(script.contains("\"${MCP}\" \"${RUN}\""))
+    }
+
+    /// The product the build script installs is the package's.
+    func testThePackageBuildsTheWrapper() throws {
+        let package = try String(
+            contentsOf: repositoryRoot.appendingPathComponent("native/Package.swift"), encoding: .utf8)
+
+        XCTAssertTrue(package.contains(".executable(name: \"saqlume-run\", targets: [\"SaqlumeRun\"])"))
+        XCTAssertTrue(package.contains(".executableTarget(name: \"SaqlumeRun\", dependencies: [\"SaqlumeCore\"])"))
     }
 
     /// The key names where releases are published, and nothing is published yet.

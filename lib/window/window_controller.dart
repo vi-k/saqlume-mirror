@@ -281,9 +281,10 @@ final class WindowController extends ChangeNotifier {
   void moveFileTab(String key, String path, int to) =>
       _change(_layout.withFileMoved(key, path, to));
 
-  /// The file [from] of the row [key] at its new path [to].
-  void renameFileTab(String key, String from, String to) =>
-      _change(_layout.withFileRenamed(key, from, to));
+  /// The file [from] of the row [key] at its new path [to]; another file,
+  /// not [same]: see [WindowLayout.withFileRenamed].
+  void renameFileTab(String key, String from, String to, {bool same = true}) =>
+      _change(_layout.withFileRenamed(key, from, to, same: same));
 
   /// The tracker's tab [path] moved from [from] to [to]: see
   /// [WindowLayout.withTrackerTabMoved].

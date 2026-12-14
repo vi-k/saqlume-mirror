@@ -229,13 +229,13 @@ final class ConsoleSession extends ChangeNotifier {
       if (_boundTo == null && job != null) {
         _bindTo(job);
       } else if (job != _boundTo) {
-        _giveUp();
+        _ending('another conversation shown', _giveUp);
       }
     }
     // Another conversation's prompt: a way put into the one shown before
     // is not before what goes now, and the owner's draft there is not this
     // one's.
-    _pastedGone(sent: false);
+    _ending('another conversation shown', () => _pastedGone(sent: false));
     _hasDraft = false;
     notifyListeners();
     unawaited(_readFolder());
@@ -591,7 +591,7 @@ final class ConsoleSession extends ChangeNotifier {
     _stopWatching();
     if (_disposed || _leaving) return;
     // Nothing written now reaches the session: what waits never goes.
-    _giveUp();
+    _ending('the viewer ended', _giveUp);
     final code = pty.exitCode;
     if (code != null && code != 0) {
       _runtime.note('console $name: failed code $code');
@@ -619,8 +619,10 @@ final class ConsoleSession extends ChangeNotifier {
     // A viewer let go of is pasted into never: a text still waiting says it
     // was dropped, where the owner's word of the tracker went unheard with
     // no word of it (tool/delivery_model, world console).
-    _giveUp();
-    _pastedGone(sent: false);
+    _ending('console let go', () {
+      _giveUp();
+      _pastedGone(sent: false);
+    });
     if (quitting) _quitting = true;
     final pty = _pty;
     // Still looking for claude or making the pty: start() lets the viewer go
@@ -688,20 +690,20 @@ final class ConsoleSession extends ChangeNotifier {
     } else if (_reports.hasMatch(data)) {
       if (!_pressed(data)) {
       } else if (terminal.bracketedPasteMode) {
-        _aloneLetGo();
+        _ending("the owner's press in the viewer", _aloneLetGo);
       } else {
-        _ownerTookOver();
+        _ending("the owner's press outside the prompt", _ownerTookOver);
       }
     } else if (!terminal.bracketedPasteMode) {
       // The list of conversations or a dialog: no line is edited, and the
       // owner may be picking another conversation or answering for it.
-      _ownerTookOver();
+      _ending("the owner's key outside the prompt", _ownerTookOver);
     } else if (data == '\r') {
-      _lineSent();
+      _ending("the owner's Enter", _lineSent);
     } else if (data == '\x03' || _kittyCtrlC.hasMatch(data)) {
-      _lineCleared();
+      _ending('the line cleared', _lineCleared);
     } else {
-      _lineEdited();
+      _ending("the owner's key in the line", _lineEdited);
     }
     _send(data);
   }
@@ -981,7 +983,27 @@ final class ConsoleSession extends ChangeNotifier {
     void Function()? onDropped,
     void Function()? onSent,
   }) {
-    if (_disposed) return onDropped?.call();
+    // What becomes of it, in the journal, by its print and never its words
+    // (task 205): the window wrote nothing of what it typed, and a word
+    // lost could not be followed.
+    final mark = wordPrint(text);
+    _note(
+      'word $mark given'
+      '${send ? ', to send' : ''}${after ? ', after' : ''}'
+      '${alone ? ', alone' : ''}'
+      '${images.isEmpty ? '' : ', ${images.length} pictures'}',
+    );
+    void whenDropped() {
+      _note('word $mark dropped: ${_why ?? 'no reason told'}');
+      onDropped?.call();
+    }
+
+    void whenSent() {
+      _note('word $mark sent: ${_why ?? 'no reason told'}');
+      onSent?.call();
+    }
+
+    if (_disposed) return _ending('console let go', whenDropped);
     // A text pasted and waiting for its Enter goes under the Enter of what
     // comes after it ([_pasted]), or never: it is told so with it.
     if (_entering) {
@@ -1020,23 +1042,47 @@ final class ConsoleSession extends ChangeNotifier {
     final dropped = switch (told) {
       final told? => () {
         told.unsend();
-        onDropped?.call();
+        whenDropped();
       },
-      null => onDropped,
+      null => whenDropped,
     };
     // A text joined to the one waiting goes or stays with it.
     _onDropped = _both(keeps ? _onDropped : null, dropped);
-    _onSent = _both(keeps ? _onSent : null, onSent);
+    _onSent = _both(keeps ? _onSent : null, whenSent);
     _alone = (keeps && _alone) || alone;
     _boundTo = _showing ?? _job;
     _sending = send;
     _entering = false;
     _givingUp?.cancel();
-    _givingUp = Timer(_typingPatience, _giveUp);
+    _givingUp = Timer(
+      _typingPatience,
+      () => _ending(
+        'no prompt to paste into in ${_typingPatience.inSeconds} s',
+        _giveUp,
+      ),
+    );
     _quietAgain();
     _busyAgain();
-    replaced?.call();
+    if (replaced != null) _ending('another word took its place', replaced);
   }
+
+  /// What the journal says ended the words that end now, sent or dropped
+  /// ([type]): set around the step that ends them ([_ending]).
+  String? _why;
+
+  /// Runs [step] with [why] as what ends the words it ends.
+  void _ending(String why, void Function() step) {
+    final was = _why;
+    _why = why;
+    try {
+      step();
+    } finally {
+      _why = was;
+    }
+  }
+
+  /// One line of the console's journal about it.
+  void _note(String what) => _runtime.note('console $name: $what');
 
   /// [a] then [b], either of them missing.
   static void Function()? _both(void Function()? a, void Function()? b) =>
@@ -1086,7 +1132,9 @@ final class ConsoleSession extends ChangeNotifier {
   /// a word alone is not kept waiting for it, its note goes now (task 178).
   void _promptWent() {
     _promptGone = null;
-    if (!_disposed && !terminal.bracketedPasteMode) _aloneLetGo();
+    if (!_disposed && !terminal.bracketedPasteMode) {
+      _ending('the prompt gone for a dialog or the list', _aloneLetGo);
+    }
   }
 
   void _drew(String text) {
@@ -1135,8 +1183,10 @@ final class ConsoleSession extends ChangeNotifier {
       _dropTyping();
       _hasDraft = false;
       _send('\r');
-      _pastedGone(sent: true);
-      sent?.call();
+      _ending("the window's Enter", () {
+        _pastedGone(sent: true);
+        sent?.call();
+      });
       return;
     }
     final text = _typing;
@@ -1165,14 +1215,22 @@ final class ConsoleSession extends ChangeNotifier {
     } finally {
       _pasting = false;
     }
+    _note(
+      'word ${wordPrint(text)} pasted'
+      '${images.isEmpty ? '' : ' after ${images.length} pictures'}'
+      '${send ? ', its Enter to follow' : ''}',
+    );
     // Put in without its Enter, it stays in the prompt before what comes.
     if (!send) {
       _pasted = '$_pasted$text';
       _hasDraft = true;
       // The texts pasted before waited for an Enter no window's text brings
       // now: they never went.
-      _pastedDone(sent: false);
-      sent?.call();
+      _ending(
+        'a word pasted after it with no Enter',
+        () => _pastedDone(sent: false),
+      );
+      _ending('pasted, no Enter asked', () => sent?.call());
       return;
     }
     _toldPasted = told;
@@ -1182,7 +1240,13 @@ final class ConsoleSession extends ChangeNotifier {
     _onSent = sent;
     _alone = alone;
     _boundTo = bound;
-    _givingUp = Timer(_typingPatience, _enterGivenUp);
+    _givingUp = Timer(
+      _typingPatience,
+      () => _ending(
+        'no prompt for its Enter in ${_typingPatience.inSeconds} s',
+        _enterGivenUp,
+      ),
+    );
     _quietAgain();
     _busyAgain();
   }
@@ -1249,8 +1313,10 @@ final class ConsoleSession extends ChangeNotifier {
     _disposed = true;
     _stopWatching();
     _promptGone?.cancel();
-    _giveUp();
-    _pastedGone(sent: false);
+    _ending('console let go', () {
+      _giveUp();
+      _pastedGone(sent: false);
+    });
     unawaited(_output?.cancel());
     controller.dispose();
     terminal.dispose();

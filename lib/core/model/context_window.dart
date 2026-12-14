@@ -3,12 +3,15 @@ import 'package:flutter/foundation.dart';
 import '../ipc/protocol_codec.dart';
 
 /// How full a session's context is, as its Claude Code status line last
-/// said it (`context_window` on the row).
+/// said it, or its codex thread's file (`context_window` on the row).
 ///
-/// [usedPercentage] is of the window before the compaction, as `/context`
-/// counts it, when Claude Code compacts on its own (2.1.336 and later): 100
-/// is the compaction about to come. With auto-compact off, or an older
-/// Claude Code, it is of the whole window ([ofTheCompaction]).
+/// Of Claude Code, [usedPercentage] is of the window before the compaction,
+/// as `/context` counts it, when Claude Code compacts on its own (2.1.336
+/// and later): 100 is the compaction about to come. With auto-compact off,
+/// or an older Claude Code, it is of the whole window ([ofTheCompaction]).
+/// Of codex, it is codex's own «Context N% used», of the window it lets a
+/// conversation fill less what it keeps for prompts and tools; its file
+/// says nothing of the compaction, and [ofTheCompaction] is not read.
 @immutable
 final class ContextWindow {
   const ContextWindow({

@@ -6,6 +6,7 @@ import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart';
 import '../panel/block_carry.dart';
 import '../panel/compact_block.dart' show panelSidePadding, quieted;
+import '../shared/app_buttons.dart' show PlainPress;
 import 'panel_tab.dart';
 
 /// The column of buttons at the window's right edge, one per tab of the
@@ -302,48 +303,44 @@ class _TabButton extends StatelessWidget {
       // «Колонка кнопок».
       child: Tooltip(
         message: '$name ${tab.menuKey}',
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onPress,
-            child: SizedBox(
-              height: TabRail._height,
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: open
-                        ? DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: fill,
-                              border: Border(
-                                top: line,
-                                right: line,
-                                bottom: line,
-                              ),
-                              borderRadius: const BorderRadius.horizontal(
-                                right: _corner,
-                              ),
+        child: PlainPress(
+          onPressed: onPress,
+          child: SizedBox(
+            height: TabRail._height,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: open
+                      ? DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: fill,
+                            border: Border(
+                              top: line,
+                              right: line,
+                              bottom: line,
                             ),
-                            child: Center(child: sign),
-                          )
-                        : Center(child: sign),
-                  ),
-                  // Under the sign's lower right corner, inside the line
-                  // the open tab draws at the column's edge: the owner's
-                  // word of 2026-11-07 «плашку с кол-вом на вкладке меньше
-                  // размером. и перемести сверху вниз».
-                  if (count > 0)
-                    Positioned(
-                      bottom: 2,
-                      right: 3,
-                      child: _CountBadge(
-                        key: Key('tab-${tab.name}-count'),
-                        count: count,
-                      ),
+                            borderRadius: const BorderRadius.horizontal(
+                              right: _corner,
+                            ),
+                          ),
+                          child: Center(child: sign),
+                        )
+                      : Center(child: sign),
+                ),
+                // Under the sign's lower right corner, inside the line
+                // the open tab draws at the column's edge: the owner's
+                // word of 2026-11-07 «плашку с кол-вом на вкладке меньше
+                // размером. и перемести сверху вниз».
+                if (count > 0)
+                  Positioned(
+                    bottom: 2,
+                    right: 3,
+                    child: _CountBadge(
+                      key: Key('tab-${tab.name}-count'),
+                      count: count,
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
         ),

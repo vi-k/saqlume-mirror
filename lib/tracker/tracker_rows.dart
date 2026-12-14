@@ -1483,14 +1483,10 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
         _openTask == null) {
       return pill;
     }
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        key: ValueKey('tracker-pill-open-${item.number}'),
-        behavior: HitTestBehavior.opaque,
-        onTap: () => _openTask?.call(item.waits.first),
-        child: pill,
-      ),
+    return PlainPress(
+      key: ValueKey('tracker-pill-open-${item.number}'),
+      onPressed: () => _openTask?.call(item.waits.first),
+      child: pill,
     );
   }
 
@@ -2949,7 +2945,8 @@ class _TrackerRowsState extends State<TrackerRows>
   ///
   /// While the centre is at the section's item ([here]) the whole section
   /// wears the frame «here», as a row does ([HereRowGround]): its faint blue
-  /// over the ground ([hereTint]), its line round it; the words keep their
+  /// over the ground, fainter than the Agents block's ([trackerHereTint],
+  /// task 301), its line round it; the words keep their
   /// colours. «хочу, чтобы выделялся весь эпик целиком, а не только его
   /// шапка» (the owner, 2026-12-12, task 268).
   static BoxDecoration _sectionGround(
@@ -2959,7 +2956,7 @@ class _TrackerRowsState extends State<TrackerRows>
   }) {
     final ground = tintedGround(theme, tint, depth: 1);
     return BoxDecoration(
-      color: here ? Color.alphaBlend(hereTint(theme), ground) : ground,
+      color: here ? Color.alphaBlend(trackerHereTint(theme), ground) : ground,
       border: here ? Border.all(color: hereFrame(theme)) : null,
       borderRadius: _sectionCorners,
     );
@@ -3065,22 +3062,18 @@ class _TrackerRowsState extends State<TrackerRows>
                   SizedBox(
                     width: todoMarkWidth,
                     height: rowActionHeight,
-                    child: GestureDetector(
+                    child: PlainPress(
                       key: ValueKey('tracker-fold-${epic.folder}'),
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => widget.window.setTrackerFolded(
+                      onPressed: () => widget.window.setTrackerFolded(
                         _block(project),
                         epic.number,
                         folded: !folded,
                       ),
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: Center(
-                          child: BlockFoldMark(
-                            folded: folded,
-                            color: quiet,
-                            centred: true,
-                          ),
+                      child: Center(
+                        child: BlockFoldMark(
+                          folded: folded,
+                          color: quiet,
+                          centred: true,
                         ),
                       ),
                     ),
@@ -3809,6 +3802,7 @@ class _TrackerRowsState extends State<TrackerRows>
           key: ValueKey('tracker-here-$number'),
           frame: hereFrame(theme),
           around: true,
+          strength: trackerHereTintStrength,
           child: row,
         )
       : row;

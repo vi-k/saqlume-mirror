@@ -10,6 +10,7 @@ import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/drawer_menu.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
 import 'package:saqlume/panel/blocks/section_colours.dart'
@@ -39,6 +40,7 @@ void main() {
   final moved = <(String, int)>[];
   final pressed = <String?>[];
   final closed = <String>[];
+  final looks = <MdLook>[];
   var pagesClosed = 0;
 
   Future<void> show(
@@ -58,8 +60,10 @@ void main() {
     Map<CompactBlockKind, DrawerColour>? blocks,
     double textScale = 1,
     Listenable? reveals,
+    bool? changes,
   }) async {
     moved.clear();
+    looks.clear();
     pressed.clear();
     closed.clear();
     pagesClosed = 0;
@@ -99,7 +103,8 @@ void main() {
                 onEdit: (_) {},
                 onReveal: (_) {},
                 home: home,
-                onLook: (_) {},
+                onLook: looks.add,
+                changes: changes,
                 conversation: conversation,
                 conversationShown: conversationShown,
                 onConversation: () => pressed.add(_conversation),
@@ -670,6 +675,45 @@ void main() {
       FileTabs(files: [files.first, picture], shown: files.first),
     );
     expect(find.text('Source'), findsOneWidget);
+  });
+
+  testWidgets('a file with changes has their look last; one with none, '
+      'none', (tester) async {
+    const code = '/Users/owner/work/lib/main.dart';
+    const tla = '/Users/owner/work/spec/Model.tla';
+    List<String> switches() => [
+      for (final key in ['text', 'source', 'changes'])
+        if (find.byKey(ValueKey('file-look-$key')).evaluate().isNotEmpty) key,
+    ];
+    await show(tester, FileTabs(files: [files.first], shown: files.first));
+    expect(switches(), ['text', 'source']);
+    await show(
+      tester,
+      FileTabs(files: [files.first], shown: files.first),
+      changes: false,
+    );
+    expect(switches(), ['text', 'source', 'changes']);
+    expect(find.text('Changes'), findsOneWidget);
+    await tester.tap(find.text('Changes'));
+    expect(looks, [MdLook.changes]);
+    // A code file had no switch: its source, and its changes.
+    await show(tester, const FileTabs(files: [code], shown: code));
+    expect(switches(), isEmpty);
+    await show(
+      tester,
+      const FileTabs(files: [code], shown: code),
+      changes: true,
+    );
+    expect(switches(), ['source', 'changes']);
+    await tester.tap(find.text('Source'));
+    expect(looks, [MdLook.source]);
+    await show(
+      tester,
+      const FileTabs(files: [tla], shown: tla),
+      changes: false,
+    );
+    expect(switches(), ['text', 'source', 'changes']);
+    expect(find.text('Symbols'), findsOneWidget);
   });
 
   /// Carries the tab of [from] by the mouse [by] across, in steps, and lets

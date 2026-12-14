@@ -320,28 +320,20 @@ class TodoBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final colour =
         this.colour ?? Theme.of(context).colorScheme.onSurfaceVariant;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onPressed,
-      child: MouseRegion(
-        cursor: onPressed == null
-            ? MouseCursor.defer
-            : SystemMouseCursors.click,
-        child: Center(
-          key: markKey,
-          child: Container(
-            width: 11,
-            height: 11,
-            decoration: BoxDecoration(
-              border: Border.all(color: colour),
-              borderRadius: BorderRadius.circular(2),
-            ),
-            child: done
-                ? Center(
-                    child: AgentMark(AgentSign.tick, color: colour, size: 9),
-                  )
-                : null,
+    return PlainPress(
+      onPressed: onPressed,
+      child: Center(
+        key: markKey,
+        child: Container(
+          width: 11,
+          height: 11,
+          decoration: BoxDecoration(
+            border: Border.all(color: colour),
+            borderRadius: BorderRadius.circular(2),
           ),
+          child: done
+              ? Center(child: AgentMark(AgentSign.tick, color: colour, size: 9))
+              : null,
         ),
       ),
     );

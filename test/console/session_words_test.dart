@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
@@ -39,6 +40,7 @@ import 'package:saqlume/panel/hover_card.dart' show AgentHoverCard;
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/shared/charts/metric_chart.dart' show MetricChart;
 import 'package:saqlume/shared/sign_beside.dart';
+import 'package:saqlume/shared/whole_commands.dart';
 import 'package:saqlume/todo/todo_row_parts.dart' show todoMarkWidth;
 import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerItem, TrackerStageMark, TrackerStatus, TrackerTaskType;
@@ -966,10 +968,29 @@ void main() {
     await mouse.moveTo(const Offset(700, 500));
     await tester.pump(const Duration(milliseconds: 300));
 
-    for (final vendor in [AgentVendor.codex, AgentVendor.agy]) {
-      await shown(compacting, id: 's3', vendor: vendor);
-      expect(heading(tester), 'panel  ·  saqlume', reason: vendor.name);
-    }
+    // codex's share is its own «Context N% used» (task 197): the same
+    // words and card, and no compaction, of which its file says nothing.
+    await shown(compacting, id: 's3', vendor: AgentVendor.codex);
+    expect(heading(tester), 'panel  ·  saqlume  ·  context 90%');
+    expect(
+      find.bySemanticsLabel('context 90%\n150K of 200K tokens'),
+      findsOneWidget,
+      reason: 'codex says no compaction',
+    );
+    await mouse.moveTo(over);
+    await tester.pump(const Duration(milliseconds: 300));
+    await mouse.moveTo(over + const Offset(2, 0));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.descendant(of: card, matching: find.text('150K of 200K tokens')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('compacts'), findsNothing);
+    await mouse.moveTo(const Offset(700, 500));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await shown(compacting, id: 's6', vendor: AgentVendor.agy);
+    expect(heading(tester), 'panel  ·  saqlume', reason: 'agy says none');
     semantics.dispose();
   });
 
@@ -1164,6 +1185,83 @@ void main() {
       await tester.pump();
       expect(selection.text, isEmpty);
       expect(chosen, 1);
+    });
+
+    // A command is drawn with a word joiner after its slash, so that a
+    // line never breaks inside it (the owner's task 257); what is copied
+    // is what was written.
+    // A message cut short before a command ends on its last word and the
+    // ellipsis: the zero width space before the command is no word, and
+    // went with the space into what was drawn and copied (review of task
+    // 257, round 2).
+    testWidgets('a message cut short before a command ends on a word', (
+      tester,
+    ) async {
+      final ask = find.byKey(const ValueKey('session-words-ask'));
+      const said =
+          'сначала проверь все места, где команда рвётся, потом запусти '
+          '/handoff-review после этого закрой сессию и отчитайся владельцу '
+          'коротко и по делу, без лишних слов';
+      var seen = 0;
+      for (var width = 400.0; width < 480; width += 2) {
+        await pump(
+          tester,
+          session(
+            project,
+            summary: SessionSummary(ask: said, at: now),
+          ),
+          selection: selection,
+          width: width,
+        );
+        final shown = tester
+            .widget<RichText>(
+              find.descendant(of: ask, matching: find.byType(RichText)),
+            )
+            .text
+            .toPlainText();
+        expect(shown, isNot(contains('$breakBefore…')), reason: '$width');
+        expect(shown, isNot(contains(' …')), reason: '$width: $shown');
+        if (!RegExp('запусти[ $breakBefore]*…\$').hasMatch(shown)) continue;
+        expect(shown, endsWith('запусти…'), reason: '$width');
+        seen++;
+        final words = tester.getRect(ask);
+        await drag(
+          tester,
+          words.topLeft + const Offset(1, 2),
+          words.bottomRight - const Offset(1, 2),
+        );
+        expect(selection.text, isNot(contains(breakBefore)), reason: '$width');
+        expect(selection.text, isNotEmpty);
+        selection.letGo();
+        await tester.pump();
+      }
+      expect(seen, greaterThan(0), reason: 'cut after «запусти»');
+    });
+
+    testWidgets('copies a command without its joiner', (tester) async {
+      await pump(
+        tester,
+        session(
+          project,
+          summary: SessionSummary(overall: 'зову /handoff', at: now),
+        ),
+        selection: selection,
+      );
+      final overall = find.byKey(const ValueKey('session-words-overall'));
+      final drawn = tester
+          .renderObject<RenderParagraph>(
+            find.descendant(of: overall, matching: find.byType(RichText)),
+          )
+          .text
+          .toPlainText();
+      expect(drawn, 'зову \u200B/\u2060handoff');
+      final line = tester.getRect(overall);
+      await drag(
+        tester,
+        line.centerLeft + const Offset(1, 0),
+        line.centerRight - const Offset(1, 0),
+      );
+      expect(selection.text, 'зову /handoff');
     });
 
     // «при изменении сводки убирай выделение - сейчас выделение смещается
@@ -1836,6 +1934,212 @@ void main() {
     expect(opened, [Uri.file('$project/deck/Нужны ли ИИ.html')]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // Task 226: a session names a file `put_file` laid in its task by its
+  // name alone, as History's page reads it (task 86): from the folders of
+  // the tasks it holds before its own, a path with folders from its own
+  // first. In the field it was read from the session's folder alone, and
+  // the task's `requirements.md` did not open.
+  group("a task's file named alone in the field", () {
+    late String task;
+    late String other;
+    late _Held held;
+
+    setUp(() {
+      task = '${root.resolveSymbolicLinksSync()}/tracker/226-task';
+      other = '${root.resolveSymbolicLinksSync()}/tracker/86-other';
+      for (final name in [
+        '$task/requirements.md',
+        '$task/REVIEWREADME',
+        '$task/plan.md',
+        '$task/review-1.md',
+        '$task/docs/plan.md',
+        '$other/review-1.md',
+        '$project/docs/plan.md',
+        '$project/notes.md',
+        '$task/notes.md',
+      ]) {
+        File(name).createSync(recursive: true);
+      }
+      held = _Held(const [])
+        ..folders = [(number: 226, folder: task), (number: 86, folder: other)];
+    });
+
+    /// The middle of [words] in the field's task, on the screen.
+    Offset middleOf(WidgetTester tester, String words) {
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.byKey(const ValueKey('session-words-overall')),
+          matching: find.byType(RichText),
+        ),
+      );
+      final start = paragraph.text.toPlainText().indexOf(words);
+      expect(start, isNot(-1), reason: words);
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: start + words.length),
+      );
+      return paragraph.localToGlobal(boxes.first.toRect().center);
+    }
+
+    Future<void> commandClick(WidgetTester tester, Offset at) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: at);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      await mouse.down(at);
+      await mouse.up();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      await mouse.removePointer();
+    }
+
+    Future<void> said(WidgetTester tester, String overall) => pump(
+      tester,
+      session(
+        project,
+        summary: SessionSummary(overall: overall, at: now),
+      ),
+      held: held,
+    );
+
+    /// The archived tasks' snapshots still coming: [folders], the held
+    /// folders once they come.
+    Completer<void> coming() {
+      final gate = Completer<void>();
+      held
+        ..folders = []
+        ..pending = gate.future;
+      return gate;
+    }
+
+    void came(Completer<void> gate, List<MdTaskFolder> folders) {
+      held
+        ..folders = folders
+        ..pending = null;
+      gate.complete();
+    }
+
+    // The review of task 226, round 1, finding 2: a link's address, as
+    // History's page reads it (the second review of task 182), waits for
+    // the snapshots still coming before it is read from the session's
+    // folder.
+    testWidgets("a link waits for the snapshots before the session's file", (
+      tester,
+    ) async {
+      final folders = held.folders;
+      final gate = coming();
+      await said(tester, 'см. [план](notes.md)');
+      await commandClick(tester, middleOf(tester, 'план'));
+      final early = opened.toList();
+      came(gate, folders);
+      await tester.pumpAndSettle();
+
+      expect(early, isEmpty, reason: 'the archive is coming');
+      expect(opened, [Uri.file('$task/notes.md')]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets("a link opens the file of a snapshot that came", (
+      tester,
+    ) async {
+      final folders = held.folders;
+      final gate = coming();
+      await said(tester, 'см. [план](plan.md)');
+      await commandClick(tester, middleOf(tester, 'план'));
+      came(gate, folders);
+      await tester.pumpAndSettle();
+
+      expect(opened, [Uri.file('$task/plan.md')]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // The same review, finding 3: words in backticks with no extension are
+    // a link only once a task's folder has them, as History's page waits
+    // for them (`_codeComingAt`).
+    testWidgets('a name with no extension waits for the snapshots', (
+      tester,
+    ) async {
+      final folders = held.folders;
+      final gate = coming();
+      await said(tester, 'см. `REVIEWREADME`');
+      await commandClick(tester, middleOf(tester, 'REVIEWREADME'));
+      came(gate, folders);
+      await tester.pumpAndSettle();
+
+      expect(opened, [Uri.file('$task/REVIEWREADME')]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // The review of task 226, round 2, finding 1: a link to a file's name
+    // and its line is no scheme, and it was read from the session's folder.
+    testWidgets("a link to a name and line opens the task's file there", (
+      tester,
+    ) async {
+      File('$project/requirements.md').createSync();
+      final tabs = <(String, int?)>[];
+      links.tab = (path, {line}) {
+        tabs.add((path, line));
+        return true;
+      };
+      await said(tester, 'см. [план](requirements.md:12)');
+      await commandClick(tester, middleOf(tester, 'план'));
+
+      expect(tabs, [('$task/requirements.md', 12)]);
+      expect(opened, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets("a name alone opens the held task's file", (tester) async {
+      await said(
+        tester,
+        'записал requirements.md, `REVIEWREADME` и [план](plan.md)',
+      );
+
+      await commandClick(tester, middleOf(tester, 'requirements'));
+      await commandClick(tester, middleOf(tester, 'REVIEWREADME'));
+      await commandClick(tester, middleOf(tester, 'план'));
+
+      expect(opened, [
+        Uri.file('$task/requirements.md'),
+        Uri.file('$task/REVIEWREADME'),
+        Uri.file('$task/plan.md'),
+      ]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets("the task's name before the session's, a path with folders "
+        "the session's", (tester) async {
+      await said(tester, 'см. notes.md и docs/plan.md');
+
+      await commandClick(tester, middleOf(tester, 'notes'));
+      await commandClick(tester, middleOf(tester, 'plan'));
+
+      expect(opened, [
+        Uri.file('$task/notes.md'),
+        Uri.file('$project/docs/plan.md'),
+      ]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a name in no task and not in the folder opens nothing', (
+      tester,
+    ) async {
+      await said(tester, 'нет `NOWHERE` и nowhere.md');
+
+      await commandClick(tester, middleOf(tester, 'NOWHERE'));
+      await commandClick(tester, middleOf(tester, 'nowhere'));
+
+      expect(opened, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a name two tasks have offers a menu of the tasks', (
+      tester,
+    ) async {
+      await said(tester, 'ревью в review-1.md');
+
+      await commandClick(tester, middleOf(tester, 'review-1'));
+      expect(opened, isEmpty);
+      expect(find.text('#226 review-1.md'), findsOneWidget);
+      await tester.tap(find.text('#86 review-1.md'));
+      await tester.pumpAndSettle();
+
+      expect(opened, [Uri.file('$other/review-1.md')]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  });
+
   /// «почему я вижу в промпте строку <pasted_content>? что это такое?»
   /// (the owner, 2026-11-11): Claude Code hands a pasted text on between
   /// two lines of its own tags, which the message leaves out. A table stays
@@ -2221,6 +2525,104 @@ void main() {
       findsNothing,
       reason: 'the line of state under it has its own',
     );
+  });
+
+  /// A way to go on with a command breaks before it, never after its
+  /// slash (review of task 257, finding 5), and is sent as written.
+  testWidgets('a way to go on keeps its command whole, sent as written', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    final box = find.byKey(const ValueKey('session-words-suggestion-0'));
+    var seen = 0;
+    // From where the command fits a line: narrower, any word breaks.
+    for (var width = 100.0; width < 240; width += 2) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: SessionSuggestions(
+                  const ['закрой сессию /handoff'],
+                  style: const TextStyle(fontSize: 10),
+                  onPressed: (text, {required send}) => sent.add(text),
+                ),
+              ),
+            ),
+          ),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+        ),
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: box, matching: find.byType(RichText)),
+      );
+      final text = paragraph.text.toPlainText();
+      final command = RegExp('/[$breakBefore$wordJoiner]*handoff')
+          .firstMatch(text)!;
+      double top(int unit) => paragraph
+          .getBoxesForSelection(
+            TextSelection(baseOffset: unit, extentOffset: unit + 1),
+          )
+          .first
+          .top;
+      if (top(0) != top(text.length - 1)) seen++;
+      expect(
+        top(command.end - 1),
+        top(command.start),
+        reason: '$width wide: $text',
+      );
+    }
+    expect(seen, greaterThan(5), reason: 'it wraps');
+    await tester.tap(box);
+    await tester.pump();
+    expect(sent, ['закрой сессию /handoff']);
+  });
+
+  /// A command stays whole where the paragraph wraps a message cut short:
+  /// «в пикере в шапке беседы команда /handoff некорректно перенеслась»
+  /// (the owner's task 257), the `/` at a line's end and `handoff` on the
+  /// next. The words before it grow a letter at a time, so that the `/`
+  /// comes to every column of the line once.
+  testWidgets('a command is never wrapped after its slash', (tester) async {
+    final ask = find.byKey(const ValueKey('session-words-ask'));
+    var seen = 0;
+    for (var letters = 0; letters < 40; letters++) {
+      await pump(
+        tester,
+        session(
+          project,
+          summary: SessionSummary(
+            askBefore: 'первый\nвторой\nтретий',
+            ask:
+                '\u001CУборка →\u001D Удалить ${'к' * letters}; '
+                '\u001CPush →\u001D Да, отправить; \u001C/handoff →\u001D Нет',
+            at: now,
+          ),
+        ),
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: ask, matching: find.byType(RichText)),
+      );
+      final text = paragraph.text.toPlainText();
+      final command = RegExp('/\u2060?handoff').firstMatch(text);
+      if (command == null) continue;
+      seen++;
+      double top(int unit) => paragraph
+          .getBoxesForSelection(
+            TextSelection(baseOffset: unit, extentOffset: unit + 1),
+          )
+          .first
+          .top;
+      expect(
+        top(command.end - 1),
+        top(command.start),
+        reason: '$letters letters: $text',
+      );
+    }
+    expect(seen, greaterThan(20), reason: 'the command is shown');
   });
 
   /// «ответов: 3» from the second answer on, under the owner's messages,
@@ -4577,11 +4979,17 @@ final class _Held extends ChangeNotifier implements HeldTasks {
     notifyListeners();
   }
 
+  /// The folders of the tasks held, which a name alone is read from
+  /// before the session's ([HeldTasks.folders]).
   @override
-  List<MdTaskFolder> get folders => const [];
+  List<MdTaskFolder> folders = const [];
 
   @override
-  Future<void>? get foldersPending => null;
+  Future<void>? get foldersPending => pending;
+
+  /// The snapshots of tasks held before still coming
+  /// ([HeldTasks.foldersPending]).
+  Future<void>? pending;
 }
 
 final class _Opener implements LinkOpener {

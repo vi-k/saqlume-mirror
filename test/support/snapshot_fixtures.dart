@@ -275,6 +275,7 @@ Map<String, Object?> snapshotJson({
   List<Map<String, Object?>>? trackerOwed,
 
   List<Object?>? rateLimits,
+  Map<String, Object?>? codexRateLimits,
 }) => {
   'captured_at': capturedAt,
   'host': host ?? hostSampleJson(capturedAt: capturedAt),
@@ -295,6 +296,7 @@ Map<String, Object?> snapshotJson({
   'tracker_owed': ?trackerOwed,
 
   'rate_limits': ?rateLimits,
+  'codex_rate_limits': ?codexRateLimits,
 };
 
 /// A tab that shows Claude Code's background conversations, as the helper

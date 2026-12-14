@@ -70,7 +70,8 @@ import '../todo/todo_pane.dart';
 import '../todo/todo_text.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart'
-    show isTrackerTab, trackerPageKey, trackerTabOf;
+    show isTrackerTab, trackerPageKey, trackerPageOf, trackerTabOf;
+import '../tracker/tracker_new_view.dart' show trackerNewTabClosesAtOnce;
 import '../tracker/tracker_row_parts.dart'
     show trackerTypeColour, trackerTypeSign;
 import '../tracker/tracker_task_view.dart';
@@ -445,7 +446,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // layout what terminals there are, and there were none yet.
     widget.consoles.restoreTerminals(widget.window.layout.terminals);
     widget.links.editor = _consoleEditor;
-    _trackerTabs = TrackerTabsFollower(book: _tracker, window: widget.window);
+    _trackerTabs = TrackerTabsFollower(
+      book: _tracker,
+      window: widget.window,
+      pages: _itemPagesOpen,
+      onPageGone: _closeGonePage,
+    );
     _heldTabs = TrackerHeldTabs(
       book: _tracker,
       window: widget.window,
@@ -1321,6 +1327,36 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _recent.forget(stop);
     _pagesShown.remove(stop);
     if (shown) _showBefore(leaving: stop);
+  }
+
+  /// The items whose own pages the window has: the one in the centre, those
+  /// Control-Tab goes to, and those with tabs left on them.
+  Set<String> _itemPagesOpen() => {
+    ?widget.controller.centreItem,
+    for (final page in _pagesShown)
+      if (page case ItemStop(:final path)) path,
+    for (final key in widget.window.layout.fileTabs.keys) ?trackerPageOf(key),
+  };
+
+  /// The page of the tracker's item [path], deleted, goes as its first
+  /// tab's close takes it ([_closeItemPage]), as its tab over a console
+  /// closes by itself (task 270). A new item's words typed on it keep it:
+  /// that close asks first ([trackerNewTabMayClose]), and here no one is
+  /// asked.
+  void _closeGonePage(String path) {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _closeGonePage(path);
+      });
+      return;
+    }
+    final tabs = widget.window.layout.fileTabs[trackerPageKey(path)];
+    if (tabs != null &&
+        tabs.files.any((tab) => !trackerNewTabClosesAtOnce(_tracker, tab))) {
+      return;
+    }
+    _closeItemPage(path);
   }
 
   /// The session in the centre ended, [leaving] its stop: the centre shows

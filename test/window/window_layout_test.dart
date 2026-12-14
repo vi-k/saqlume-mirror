@@ -3316,6 +3316,56 @@ void main() {
       expect(jsonEncode(fresh.toJson()), isNot(contains('sources')));
     });
 
+    test("a tab remembers the look of changes across a restart, and the "
+        'look under it', () {
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, b)
+          .withFileLook(job, a, MdLook.source)
+          .withFileLook(job, a, MdLook.changes);
+      expect(opened.fileTabs[job]!.changes, {a});
+      // The changes gone, the tab is its source again.
+      expect(opened.fileTabs[job]!.sources, {a});
+      final read = WindowLayout.decode(opened.encode())!;
+      expect(read.fileTabs, opened.fileTabs);
+      expect(read.fileTabs[job]!.changes, {a});
+      final text = opened.withFileLook(job, a, MdLook.text).fileTabs[job]!;
+      expect(text.changes, isEmpty);
+      expect(text.sources, isEmpty);
+      expect(
+        opened.withFileLook(job, a, MdLook.source).fileTabs[job]!.changes,
+        isEmpty,
+      );
+      expect(opened.withFileClosed(job, a).fileTabs[job]!.changes, isEmpty);
+      expect(opened.withFileShown(job, a).fileTabs[job]!.changes, {a});
+      expect(opened.withFilePlace(job, a, 4).fileTabs[job]!.changes, {a});
+      expect(
+        identical(opened.withFileLook(job, a, MdLook.changes), opened),
+        isTrue,
+      );
+      // A tab without it writes none, and a build before task 27 reads the
+      // layout as ever.
+      final fresh = WindowLayout.initial.withFileOpened(job, a);
+      expect(
+        (fresh.toJson()['file_tabs'] as Map)[job] as Map,
+        isNot(contains('changes')),
+      );
+    });
+
+    test('a file renamed keeps the look of changes; a fleeting tab gone on '
+        'to another file leaves it behind', () {
+      // The owner on 2026-12-14: «Обычный: «Изменения» ставит только блок
+      // «Изменения»».
+      const c = '/p/docs/c.md';
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileLook(job, a, MdLook.changes);
+      expect(opened.withFileRenamed(job, a, c).fileTabs[job]!.changes, {c});
+      final on = opened.withFileRenamed(job, a, c, same: false).fileTabs[job]!;
+      expect(on.files, [c]);
+      expect(on.changes, isEmpty);
+    });
+
     test('a tab remembers where it was read across a restart', () {
       // The owner's word of 2026-11-11: «да, помни через рестарт».
       final opened = WindowLayout.initial

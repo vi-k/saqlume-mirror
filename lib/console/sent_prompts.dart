@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 import '../core/model/agent_session.dart';
 import '../core/model/conversation.dart';
 import '../core/model/picker_questions.dart';
+import '../shared/fnv.dart';
 
 /// The prompts the window sent its sessions as the owner's, which the
 /// conversation the helper keeps has not brought yet: its page shows them
@@ -72,9 +73,21 @@ bool _isCommand(String text) => text.startsWith('/') || text.startsWith('!');
 
 /// See [sentPrompts].
 final class SentPrompts extends ChangeNotifier {
-  SentPrompts({DateTime Function()? clock}) : clock = clock ?? DateTime.now;
+  SentPrompts({DateTime Function()? clock, this.note})
+    : clock = clock ?? DateTime.now;
 
   final DateTime Function() clock;
+
+  /// One line of the console's journal (`ConsoleRuntime.note`): what became
+  /// of each prompt sent — kept, taken back, brought by the helper, said
+  /// lost, let go — by its [wordPrint], never its words. The window's book
+  /// is told it at the start; null writes nothing. «окно не пишет в журнал,
+  /// что ввело в терминал» (task 205).
+  void Function(String line)? note;
+
+  /// Says in the journal what became of [sent], under [key].
+  void _say(String key, SentPrompt sent, String what) =>
+      note?.call('sent $key: ${wordPrint(sent.text)} $what');
 
   final _of = <String, List<SentPrompt>>{};
 
@@ -182,15 +195,19 @@ final class SentPrompts extends ChangeNotifier {
       images: images,
     );
     final now = [...of(key), sent];
+    _say(key, sent, sent.command ? 'waits, a command' : 'waits');
     _set(key, now.length > most ? now.sublist(now.length - most) : now);
     notifyListeners();
     return sent;
   }
 
   /// Says [sent] never got to [key]'s session: the console never typed it.
+  /// One a prompt of the helper's brought already gives it to another
+  /// ([_bringAnother]).
   void drop(String key, SentPrompt sent) {
     final was = of(key);
-    if (!was.contains(sent)) return;
+    if (!was.contains(sent)) return _bringAnother(key, sent);
+    _say(key, sent, 'taken back');
     _set(key, [
       for (final each in was)
         if (!identical(each, sent)) each,
@@ -198,16 +215,59 @@ final class SentPrompts extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// [sent], dropped, never went, and the helper's prompt that brought it
+  /// was another's: it brings one of those waiting under [key] instead, as
+  /// [confirm] would have chosen ([_nearest]), the same words first. The
+  /// helper dates a prompt when it takes its hook, seconds after its Enter
+  /// while Claude Code queues it, and the first word's hook could bring a
+  /// second given meanwhile, whose Enter then never went: the first, that
+  /// did get there, was said lost (the second review of task 205).
+  void _bringAnother(String key, SentPrompt sent) {
+    final entry = _came[sent.entry];
+    if (entry == null) return;
+    _came[sent.entry] = null;
+    final left = [...of(key)];
+    var index = _nearest(
+      left,
+      entry,
+      (each) => _brings(entry.text, each.text, pictures: each.images > 0),
+    );
+    if (index < 0 && !_isCommand(entry.text)) {
+      index = _nearest(left, entry, (each) => !each.command);
+    }
+    if (index < 0) return;
+    final brought = left.removeAt(index);
+    _came[brought.entry] = entry;
+    // Not a second «came in»: with the same words it would read as two
+    // copies come (the third review of task 205).
+    _say(key, sent, 'taken back, its prompt to ${wordPrint(brought.text)}');
+    _say(
+      key,
+      brought,
+      'came in by one taken back, '
+      '${_seconds(entry.at.difference(brought.at))}',
+    );
+    _set(key, left);
+    notifyListeners();
+  }
+
   /// Takes off [key]'s prompts that [entries], its conversation as the
   /// helper keeps it, has brought. A prompt of the same text, dated no
   /// earlier than one was sent ([slack]), brings it, each one; a prompt
-  /// that brings none of them then brings the oldest sent before it: Claude
+  /// that brings none of them then brings one sent before it: Claude
   /// Code may keep a paste otherwise than the window typed it, and codex
   /// sends with it what stood in its composer. Without it the page would
   /// show the prompt twice, the helper's and the one that «did not get
   /// there». A command is brought by its own words alone, and brings
   /// nothing else: the owner may have typed it in the console. A picker's
   /// answer brings none: the owner gave it elsewhere.
+  ///
+  /// Of several it may bring, a prompt brings the one sent nearest before
+  /// it, the older of two as near, one sent a little after it only when
+  /// none was sent before ([_nearest]), and the helper's newest prompt
+  /// chooses first: a text sent twice whose first went nowhere is brought by its
+  /// second, and the first stays to be said lost. Before, the oldest was
+  /// taken, and the one that did get there was said lost (task 205).
   ///
   /// Each of the helper's prompts is gone through once ([_used]): the page
   /// reads the whole conversation again whenever it grows, and a prompt
@@ -235,28 +295,82 @@ final class SentPrompts extends ChangeNotifier {
     if (waiting.isEmpty || heard.isEmpty) return;
     final left = [...waiting];
     final unmatched = <ConversationEntry>[];
-    for (final entry in heard) {
-      final index = left.indexWhere(
-        (sent) =>
-            !entry.at.isBefore(sent.at.subtract(slack)) &&
-            _brings(entry.text, sent.text, pictures: sent.images > 0),
+    void came(SentPrompt sent, ConversationEntry entry) {
+      _came[sent.entry] = entry;
+      _say(key, sent, 'came in ${_seconds(entry.at.difference(sent.at))}');
+    }
+
+    // The sent one each brings, by its place in [heard].
+    final brought = Map<SentPrompt, int>.identity();
+    for (final (index, entry) in heard.indexed.toList().reversed) {
+      final at = _nearest(
+        left,
+        entry,
+        (sent) => _brings(entry.text, sent.text, pictures: sent.images > 0),
       );
-      if (index < 0) {
+      if (at < 0) {
         unmatched.add(entry);
       } else {
-        _came[left.removeAt(index).entry] = entry;
+        brought[left.removeAt(at)] = index;
+      }
+    }
+    // Of the same words, the older sent goes with the helper's older
+    // prompt: which brought which only places the reader
+    // ([cameAs]), and two that crossed would swap their places.
+    final alike = <String, List<SentPrompt>>{};
+    for (final sent in brought.keys) {
+      (alike[sent.text] ??= []).add(sent);
+    }
+    for (final sents in alike.values) {
+      sents.sort((a, b) => waiting.indexOf(a).compareTo(waiting.indexOf(b)));
+      final prompts = [for (final sent in sents) brought[sent]!]..sort();
+      for (final (index, sent) in sents.indexed) {
+        came(sent, heard[prompts[index]]);
       }
     }
     for (final entry in unmatched) {
       if (_isCommand(entry.text)) continue;
-      final index = left.indexWhere(
-        (sent) => !sent.command && !entry.at.isBefore(sent.at.subtract(slack)),
-      );
-      if (index >= 0) _came[left.removeAt(index).entry] = entry;
+      final index = _nearest(left, entry, (sent) => !sent.command);
+      if (index >= 0) came(left.removeAt(index), entry);
     }
     if (left.length == waiting.length) return;
     _set(key, left);
     notifyListeners();
+  }
+
+  /// The place in [left], the oldest first, of the one sent that [entry],
+  /// the helper's prompt, brings ([confirm]), of those [brings] takes: the
+  /// nearest sent no later than it, the older of two as near; with none,
+  /// the nearest sent after it, no later than [slack]. -1 for none.
+  ///
+  /// A prompt is in the book from the moment it is given to the console,
+  /// its Enter later: one given while the hook of the one before is on its
+  /// way is not what that hook brings (the first review of task 205).
+  static int _nearest(
+    List<SentPrompt> left,
+    ConversationEntry entry,
+    bool Function(SentPrompt sent) brings,
+  ) {
+    var found = -1;
+    var after = -1;
+    Duration? nearest;
+    Duration? nearestAfter;
+    for (final (index, sent) in left.indexed) {
+      if (entry.at.isBefore(sent.at.subtract(slack)) || !brings(sent)) {
+        continue;
+      }
+      final apart = entry.at.difference(sent.at).abs();
+      if (!sent.at.isAfter(entry.at)) {
+        if (nearest == null || apart < nearest) {
+          found = index;
+          nearest = apart;
+        }
+      } else if (nearestAfter == null || apart < nearestAfter) {
+        after = index;
+        nearestAfter = apart;
+      }
+    }
+    return found >= 0 ? found : after;
   }
 
   /// [used] of [key] with [counted] gone through now, and nothing of any
@@ -332,6 +446,7 @@ final class SentPrompts extends ChangeNotifier {
   void move(String from, String to) {
     final moving = of(from);
     if (moving.isEmpty || from == to) return;
+    note?.call('sent $from: ${moving.length} moved to $to');
     _of.remove(from);
     // What the page saw of the agent's turn goes with them: the same
     // session, seen under another name.
@@ -354,7 +469,17 @@ final class SentPrompts extends ChangeNotifier {
   /// again is not its hook. A prompt only due, the page has not read
   /// since, is not held: the first look at a working agent finds it due.
   void hold(SentPrompt sent) {
-    if (!sent.command) _lost.add(sent);
+    if (sent.command || !_lost.add(sent)) return;
+    if (note == null) return;
+    for (final MapEntry(:key, :value) in _of.entries) {
+      if (value.contains(sent)) {
+        _say(
+          key,
+          sent,
+          'said lost after ${_seconds(clock().difference(sent.at))}',
+        );
+      }
+    }
   }
 
   /// Whether the page said [sent] lost ([hold]).
@@ -366,10 +491,14 @@ final class SentPrompts extends ChangeNotifier {
   /// it took any.
   bool expire(String key, {DateTime? by}) {
     final was = of(key);
-    final left = [
-      for (final each in was)
-        if (!each.command || !_due(key, each, by: by)) each,
-    ];
+    final left = <SentPrompt>[];
+    for (final each in was) {
+      if (each.command && _due(key, each, by: by)) {
+        _say(key, each, 'let go, a command not brought');
+      } else {
+        left.add(each);
+      }
+    }
     if (left.length == was.length) return false;
     _set(key, left);
     notifyListeners();
@@ -392,6 +521,22 @@ final class SentPrompts extends ChangeNotifier {
     }
   }
 }
+
+/// How the console's journal names a prompt: how many characters it has
+/// and the first eight hexadecimal digits of its FNV-1a hash
+/// ([fnv1a64]), `#1a2b3c4d/23`; the words themselves never go to the
+/// journal (task 205). A print names the text it was made of: the console's
+/// lines print what was given or pasted, the book's what it keeps
+/// ([sentText]), and the two read alike only when those are the same — not
+/// for a prompt with pictures (the book marks them), words joined to others
+/// or pasted after a draft, a text with `\r\n`, or one cut.
+String wordPrint(String text) =>
+    '#${fnv1a64(text).substring(0, 8)}/${text.characters.length}';
+
+/// [apart] in seconds with a tenth, as the journal says how long a prompt
+/// took: `3.2 s`.
+String _seconds(Duration apart) =>
+    '${(apart.inMilliseconds / 1000).toStringAsFixed(1)} s';
 
 /// Whether [kept], the helper's text of a prompt, is [sent]. A paste Claude
 /// Code marks (`<pasted_content>`) the helper keeps with its marks, cut

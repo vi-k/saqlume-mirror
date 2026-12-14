@@ -90,6 +90,7 @@ class FileTabsBar extends StatelessWidget {
     this.relativeOf,
     this.home,
     required this.onLook,
+    this.changes,
     this.reveals,
   });
 
@@ -161,8 +162,18 @@ class FileTabsBar extends StatelessWidget {
   /// 2026-11-22, «в тултипе на вкладке каталог пользователя заменяй на ~».
   final String? home;
 
-  /// A press on the switch of the file shown: «Исходник» or «Текст».
+  /// A press on the switch of the file shown: «Исходник», «Текст» or
+  /// «Изменения».
   final ValueChanged<MdLook> onLook;
+
+  /// Whether the file shown has changes since its last commit, and if so
+  /// whether they are shown ([MdLook.changes]): null when it has none.
+  final bool? changes;
+
+  /// Whether [path] is drawn one way only, its source: a plain text file
+  /// or a code file without symbols of its own.
+  static bool _oneLook(String path) =>
+      consoleLinkIsPlain(path) && !codeHasSymbols(codeLanguageOfPath(path));
 
   /// Told each time the owner asks for a tab to be shown — an item pressed
   /// in the panel, its link `#N`, a tab pressed — the tab shown brought into
@@ -327,30 +338,40 @@ class FileTabsBar extends StatelessWidget {
           // and a tracker task's tab has its own; a TLA+ file's are its
           // operators' symbols and its source, the owner's word of
           // 2026-11-28: «переключатель в строке вкладок как сейчас у .md
-          // файлов».
+          // файлов». A text file with changes since its last commit has
+          // the look of them too, last (task 27).
           if (shown != null &&
               !consoleLinkIsImage(shown) &&
-              (!consoleLinkIsPlain(shown) ||
-                  codeHasSymbols(codeLanguageOfPath(shown))) &&
-              !isTrackerTab(shown)) ...[
+              !isTrackerTab(shown) &&
+              (!_oneLook(shown) || changes != null)) ...[
             const SizedBox(
               key: ValueKey('file-tabs-look-apart'),
               width: FileTabsBar.apart,
             ),
-            _Tab(
-              key: const ValueKey('file-look-text'),
-              label: consoleLinkIsPlain(shown)
-                  ? words.codeLookSymbols
-                  : words.markdownLookText,
-              shown: !tabs.sources.contains(shown),
-              onPressed: () => onLook(MdLook.text),
-            ),
+            if (!_oneLook(shown))
+              _Tab(
+                key: const ValueKey('file-look-text'),
+                label: consoleLinkIsPlain(shown)
+                    ? words.codeLookSymbols
+                    : words.markdownLookText,
+                shown: changes != true && !tabs.sources.contains(shown),
+                onPressed: () => onLook(MdLook.text),
+              ),
             _Tab(
               key: const ValueKey('file-look-source'),
               label: words.markdownLookSource,
-              shown: tabs.sources.contains(shown),
+              shown:
+                  changes != true &&
+                  (tabs.sources.contains(shown) || _oneLook(shown)),
               onPressed: () => onLook(MdLook.source),
             ),
+            if (changes != null)
+              _Tab(
+                key: const ValueKey('file-look-changes'),
+                label: words.fileLookChanges,
+                shown: changes == true,
+                onPressed: () => onLook(MdLook.changes),
+              ),
           ],
         ],
       ),

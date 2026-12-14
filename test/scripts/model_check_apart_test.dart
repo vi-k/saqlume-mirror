@@ -329,7 +329,15 @@ void trackerCheck() {
       final build = Directory('${root.path}/.build')..createSync();
       return Process.run(
         'bash',
-        ['-c', 'source ./check_world.sh && check_world "\$1"', 'bash', world],
+        // The library first, as the process of a world loads it: TLC starts
+        // through its model_java.
+        [
+          '-c',
+          'source "\$2" && source ./check_world.sh && check_world "\$1"',
+          'bash',
+          world,
+          library,
+        ],
         workingDirectory: copy,
         environment: {
           'PATH': '$bin:${Platform.environment['PATH']}',
@@ -498,27 +506,65 @@ echo '100 states generated, 42 distinct states found, 0 states left on queue.'
         File('$tool/tracker_model/$file')
             .writeAsStringSync('# edit\n', mode: FileMode.append);
 
-    test('checks each world and mutant apart, and an edit runs again only '
-        'what reads it', () async {
+    // Each edit a case of its own, from the fresh model: thirteen runs under
+    // one case's three minutes did not end at the load of a full check
+    // (2026-12-14, task 300), as the toy model's did (task 279). And each
+    // case ten minutes: at a load of 100 on 14 cores a case's four runs took
+    // three minutes and more (2026-12-14).
+    group('checks each world and mutant apart, and an edit runs again only '
+        'what reads it:', () {
       final everything = {...worlds, 'mutant $mutant'};
-      expect(await both(), everything);
-      expect(await both(), <String>{});
-      edit('check.sh');
-      expect(await both(), <String>{}, reason: 'check.sh');
-      edit('check_world.sh');
-      expect(await both(), worlds.toSet(), reason: 'check_world.sh');
-      edit('check_mutant.sh');
-      expect(await both(), {'mutant $mutant'}, reason: 'check_mutant.sh');
-      final stages = File('$tool/tracker_model/MCStages.tla');
-      stages.writeAsStringSync(
-        stages.readAsStringSync().replaceFirst(
-          r'\* actions: ',
-          r'\* actions: Spare ',
+      // After the first run, each step: what is edited, how the run after
+      // it is asked, what it checks again.
+      final edits = [
+        ('none', [(() {}, both, <String>{})]),
+        ('check.sh', [(() => edit('check.sh'), both, <String>{})]),
+        (
+          'check_world.sh',
+          [
+            (() => edit('check_world.sh'), both, worlds.toSet()),
+            // The worlds run again are written down with the file as it is.
+            (() => edit('check_mutant.sh'), both, {'mutant $mutant'}),
+          ],
         ),
-      );
-      expect(await run(worlds), {'stages_l'}, reason: 'MCStages.tla');
-      edit('../tla/model_check.sh');
-      expect(await both(), everything, reason: 'model_check.sh');
+        (
+          'check_mutant.sh',
+          [
+            (() => edit('check_mutant.sh'), both, {'mutant $mutant'}),
+          ],
+        ),
+        (
+          'MCStages.tla',
+          [
+            (
+              () {
+                final stages = File('$tool/tracker_model/MCStages.tla');
+                stages.writeAsStringSync(
+                  stages.readAsStringSync().replaceFirst(
+                    r'\* actions: ',
+                    r'\* actions: Spare ',
+                  ),
+                );
+              },
+              () => run(worlds),
+              {'stages_l'},
+            ),
+          ],
+        ),
+        (
+          'model_check.sh',
+          [(() => edit('../tla/model_check.sh'), both, everything)],
+        ),
+      ];
+      for (final (what, steps) in edits) {
+        test(what, timeout: const Timeout(Duration(minutes: 10)), () async {
+          expect(await both(), everything, reason: 'the first run');
+          for (final (i, (change, again, checked)) in steps.indexed) {
+            change();
+            expect(await again(), checked, reason: '$what, step ${i + 1}');
+          }
+        });
+      }
     });
   });
 }

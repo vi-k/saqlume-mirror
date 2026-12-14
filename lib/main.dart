@@ -26,6 +26,7 @@ import 'console/console_pty.dart';
 import 'console/console_session.dart';
 import 'console/job_removal.dart';
 import 'console/project_history.dart';
+import 'console/sent_prompts.dart' show sentPrompts;
 import 'console/shell_place.dart';
 import 'core/ipc/helper_client.dart';
 import 'core/ipc/helper_endpoint.dart';
@@ -186,6 +187,9 @@ Future<void> main() async {
   );
   if (worldShown) unawaited(world.load());
   void note(String line) => unawaited(native.consoleNote(line));
+  // What becomes of each prompt the window sends, by its print and never
+  // its words: «нигде нет информации, какая» (the owner, task 205).
+  sentPrompts.note = note;
   final client = HelperClient(
     transport: UnixSocketTransport(helperSocketPath()),
     note: note,

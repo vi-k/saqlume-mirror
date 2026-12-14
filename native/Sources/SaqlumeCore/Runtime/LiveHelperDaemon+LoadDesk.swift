@@ -1,0 +1,521 @@
+import Darwin
+import Foundation
+
+/// The five routes of the load desk (task 148): `saqlume-run` asks for a
+/// place, says it locked the file or could not, and the owner's window holds
+/// the queue or stops a run. The design is task 148's, «Маршрут» and «Книга».
+///
+/// The rules are `LoadBook`'s and the order of calls the desk's
+/// (`LoadDesk`); what is here is who the caller is, which process is the
+/// root of its run, how an answer reads, and which processes a stop signals.
+/// Every route runs outside the daemon's actor (`handle`): a wrapper waits
+/// five seconds for its answer, and a sampling cycle can hold the actor longer.
+extension LiveHelperDaemon {
+    /// How long the owner's stop waits for its line to be written to the
+    /// wrapper before it signals anyway: a wrapper that does not read must
+    /// not keep its run from being stopped.
+    static let loadStopTold: Duration = .seconds(2)
+
+    // MARK: - Lifecycle
+
+    /// Makes the desk over the place files, beside `load-desk.json` in the
+    /// helper's folder, and shows it in the snapshot from now on.
+    func startLoadDesk() async {
+        guard loadDeskWiring.desk == nil, let foundation else { return }
+        let machine = Self.loadMachine()
+        let desk = LoadDesk(
+            files: dependencies.loadPlaceFiles,
+            stateDirectory: foundation.paths.baseDirectory,
+            ncpu: machine.ncpu,
+            memsize: machine.memsize,
+            clock: dependencies.clock
+        )
+        let changes = await desk.changes()
+        loadDeskShown = await desk.state()
+        loadDeskWiring.set(desk: desk)
+        loadDeskWatch = Task { [weak self] in
+            for await _ in changes {
+                let state = await desk.state()
+                guard let self else { return }
+                await self.showLoadDesk(state)
+            }
+        }
+    }
+
+    func stopLoadDesk() {
+        loadDeskWatch?.cancel()
+        loadDeskWatch = nil
+        loadDeskWiring.set(desk: nil)
+    }
+
+    /// The same snapshot again with the desk as it is now: a route's change,
+    /// or the poll's grant with no route to answer. Nothing awaits between
+    /// reading the last snapshot and publishing the new one.
+    func showLoadDesk(_ state: LoadDeskState) async {
+        loadDeskShown = state
+        guard let current = shared.snapshot() else { return }
+        await publish(current)
+    }
+
+    /// `hw.ncpu` and `hw.memsize` of this Mac, as `model_queue` reads them;
+    /// what Foundation says when `sysctl` will not.
+    nonisolated static func loadMachine() -> (ncpu: Int, memsize: UInt64) {
+        var cpus: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        let ncpu = sysctlbyname("hw.ncpu", &cpus, &size, nil, 0) == 0 && cpus > 0
+            ? Int(cpus) : ProcessInfo.processInfo.processorCount
+        var bytes: UInt64 = 0
+        size = MemoryLayout<UInt64>.size
+        let memsize = sysctlbyname("hw.memsize", &bytes, &size, nil, 0) == 0 && bytes > 0
+            ? bytes : ProcessInfo.processInfo.physicalMemory
+        return (ncpu, memsize)
+    }
+
+    // MARK: - Connections
+
+    nonisolated func connectionOpened(_ connection: UInt64) {
+        loadDeskWiring.opened(connection)
+    }
+
+    /// Everything the connection held at the desk goes: its requests, its
+    /// places, its stream. Only a connection that asked the desk calls it.
+    nonisolated func connectionClosed(_ connection: UInt64) async {
+        guard loadDeskWiring.closed(connection), let desk = loadDeskWiring.desk else { return }
+        await desk.leave(LoadConnection(connection))
+    }
+
+    nonisolated func loadEvents(connection: UInt64) -> LoadEventOutlet? {
+        guard let events = loadDeskWiring.takeEvents(connection) else { return nil }
+        let wiring = loadDeskWiring
+        return LoadEventOutlet(events: events, written: { wiring.written(connection, $0) })
+    }
+
+    // MARK: - Routes
+
+    nonisolated func loadRoute(
+        _ request: HelperRouteRequest, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        switch request {
+        case let .takeLoadPlace(place):
+            return try await takeLoadPlace(place, context: context)
+        case let .loadPlaceLocked(token):
+            let (desk, connection) = try loadDeskAndConnection(context)
+            let counted = await desk.locked(token, connection: connection)
+            return HelperRouteResponse(type: "load_place_locked", payload: ["counted": .bool(counted)])
+        case let .loadPlaceMissed(token):
+            let (desk, connection) = try loadDeskAndConnection(context)
+            let counted = await desk.missed(token, connection: connection)
+            return HelperRouteResponse(type: "load_place_missed", payload: ["counted": .bool(counted)])
+        case let .setLoadHold(held):
+            return try await setLoadHold(held, context: context)
+        case let .stopLoadRun(token):
+            return try await stopLoadRun(token, context: context)
+        default:
+            throw LiveHelperDaemonError.stageUnavailable
+        }
+    }
+
+    /// The desk, and the connection the request came on, which a wrapper's
+    /// every request after the first is counted by.
+    private nonisolated func loadDeskAndConnection(
+        _ context: RequestContext
+    ) throws -> (LoadDesk, LoadConnection) {
+        guard let desk = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
+        guard let connection = context.connection else { throw LoadDeskRefusal.noConnection }
+        return (desk, LoadConnection(connection))
+    }
+
+    /// A place for a heavy run. The request and its stream are made in one
+    /// call of the desk; the socket writes the stream after this answer
+    /// (`loadEvents`). A connection that ended while this was answered is
+    /// taken off the desk again, so no request stands without its wrapper.
+    private nonisolated func takeLoadPlace(
+        _ place: LoadPlaceRequest, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let (desk, connection) = try loadDeskAndConnection(context)
+        guard loadDeskWiring.begin(connection.raw, peer: context.callerIdentity) else {
+            throw LoadDeskRefusal.noConnection
+        }
+        let answer: [String: JSONValue]
+        switch try await placeTake(place, context: context) {
+        case let .outside(reason):
+            answer = LoadPlaceWire.outside(reason)
+        case let .take(take):
+            // The wrapper asks again on this error for up to 30 s, and in
+            // that time the outer run comes back to this helper.
+            if await desk.asksTooEarly(take) { throw LiveHelperDaemonError.stageUnavailable }
+            let (first, events) = await desk.take(take, connection: connection)
+            if !loadDeskWiring.keep(connection.raw, events: events) {
+                await desk.leave(connection)
+            }
+            answer = LoadPlaceWire.payload(first)
+        }
+        return HelperRouteResponse(type: LoadPlaceWire.type, payload: answer)
+    }
+
+    private enum PlaceTake {
+        case outside(LoadPlaceWire.OutsideReason)
+        case take(LoadTake)
+    }
+
+    /// Whose run it is and where it stands, as the desk takes it.
+    ///
+    /// The first request of a run is let in only from a session the owner made
+    /// Saqlume's (R6, R7), as `run_in_app` is: a run from his terminal goes
+    /// the file queue's way. A run back with its `since` or its lock stood in
+    /// the queue or holds a place already, and is not asked again: its
+    /// session is named if the helper knows it, and nothing hangs on it.
+    ///
+    /// The root of the run is the caller, the wrapper whose command it is; a
+    /// holder's (`--hold`) is its `owner`, the script it holds the place for,
+    /// taken only if it is the caller's parent in a table read now.
+    private nonisolated func placeTake(
+        _ place: LoadPlaceRequest, context: RequestContext
+    ) async throws -> PlaceTake {
+        guard let caller = context.callerIdentity else { return .outside(.notOwn) }
+        var found: JSONValue?
+        if place.holding == nil, place.since == nil {
+            guard shared.settings().monitoringEnabled else { return .outside(.monitoringOff) }
+            // `stageUnavailable` before the first cycle and `sessionUnsettled`
+            // for an agent the last cycle did not see are thrown: the wrapper
+            // asks again.
+            guard case let (.own, own?) = try await standing(of: context) else { return .outside(.notOwn) }
+            found = own
+        } else if case let (kind, known?)? = try? await standing(of: context), kind != .outside {
+            found = known
+        }
+        let processes = place.owner != nil || place.inside != nil ? try await processScans.fresh() : []
+        var root = caller
+        if let owner = place.owner {
+            guard let parent = Self.parent(of: caller, in: processes), parent.pid == owner else {
+                throw LoadDeskRefusal.notTheOwner
+            }
+            root = parent
+        }
+        return .take(LoadTake(
+            ask: LoadAsk(
+                label: place.label, command: place.command, cwd: place.cwd,
+                session: found.flatMap(Self.sessionID), sessionName: found.flatMap(sessionName),
+                root: root, loadClass: place.loadClass),
+            since: place.since,
+            holding: place.holding,
+            inside: place.inside,
+            ancestry: place.inside == nil ? [] : Self.ancestry(of: caller, in: processes)))
+    }
+
+    /// The name a waiter reads: the session's row as the window draws it —
+    /// its name, else its vendor and process (`claude 3744`) — the id being
+    /// a long key nobody reads. Nil for a session the snapshot has no row of.
+    private nonisolated func sessionName(_ session: JSONValue) -> String? {
+        guard let id = Self.sessionID(session),
+              let row = shared.snapshot()?.agents.first(where: { $0.id == id })
+        else { return nil }
+        if let name = row.name, !name.isEmpty { return name }
+        return row.pid.map { "\(row.vendor.rawValue) \($0)" }
+    }
+
+    private nonisolated static func sessionID(_ session: JSONValue) -> String? {
+        guard case let .object(fields) = session, case let .string(id)? = fields["id"] else { return nil }
+        return id
+    }
+
+    /// The owner holds the queue or lets it go; only from his window.
+    private nonisolated func setLoadHold(
+        _ held: Bool, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
+        guard let desk = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
+        let was = await desk.state().held
+        var saved = true
+        do {
+            try await desk.setHeld(held)
+        } catch {
+            // The queue is held all the same, until the helper restarts.
+            saved = false
+            Task { await self.logFailure(component: "load_desk", operation: "hold", error: error) }
+        }
+        return HelperRouteResponse(type: "load_hold", payload: [
+            "held": .bool(held), "changed": .bool(was != held), "saved": .bool(saved),
+        ])
+    }
+
+    /// The owner stops the run of `token`: TERM, and KILL on every stop
+    /// after the first, to each process of the run's tree but the one that
+    /// holds the place.
+    ///
+    /// The order is guaranteed thus: the desk puts `stop` in the holder's
+    /// stream before it returns, and this waits for the socket's word that the
+    /// line was written whole into the holder's socket (`LoadEventOutlet`),
+    /// up to `loadStopTold`, before the first signal. So a wrapper reading its
+    /// socket after its command ends finds `stop` there, ahead of the end the
+    /// signal brings, and exits as stopped by the owner (к2.5). A wrapper
+    /// that reads nothing for two seconds, or whose line breaks, is signalled
+    /// all the same.
+    ///
+    /// The tree is the root's in a table read after the wait: the root itself
+    /// and every process below it, by parent and start time. The holder is
+    /// spared, being the place's keeper: in a wrapper's run it is the root
+    /// itself, and only its command's tree is signalled; a holder's root is
+    /// its `owner`, which is signalled with all below it but the holder.
+    /// Each process is signalled by the identity that table read moments ago
+    /// holds, pid and start time, so a pid that went to another process since
+    /// an older table is not among them.
+    private nonisolated func stopLoadRun(
+        _ token: String, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
+        guard let desk = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
+        guard let stopping = await desk.stopping(token) else { throw LoadDeskRefusal.unknownRun }
+        let connection = stopping.connection.raw
+        let told = await loadDeskWiring.waitForStop(
+            connection, number: loadDeskWiring.toldStop(connection), timeout: Self.loadStopTold)
+        let spared = loadDeskWiring.peer(connection)
+        let signal: StopSignal = stopping.stop == .kill ? .kill : .terminate
+        var signalled = 0
+        if let root = stopping.root {
+            let processes = try await processScans.fresh()
+            for process in Self.runTree(of: root, in: processes) where process != spared {
+                if dependencies.stopSignals.send(signal, to: .process(process)) == .sent { signalled += 1 }
+            }
+        }
+        return HelperRouteResponse(type: "load_run_stopped", payload: [
+            "kill": .bool(stopping.stop == .kill), "told": .bool(told), "signalled": .number(Double(signalled)),
+        ])
+    }
+
+    // MARK: - Process tree
+
+    /// The table by pid, without the pids it holds twice: such a number is no
+    /// process the table can name.
+    private nonisolated static func byPID(_ processes: [ProcessSnapshot]) -> [Int32: ProcessSnapshot] {
+        var found: [Int32: ProcessSnapshot] = [:]
+        var twice = Set<Int32>()
+        for process in processes where found.updateValue(process, forKey: process.identity.pid) != nil {
+            twice.insert(process.identity.pid)
+        }
+        for pid in twice { found[pid] = nil }
+        return found
+    }
+
+    /// The caller's parent, if the table holds the caller under its identity
+    /// and a parent started no later than it.
+    nonisolated static func parent(
+        of caller: ProcessIdentity, in processes: [ProcessSnapshot]
+    ) -> ProcessIdentity? {
+        let table = byPID(processes)
+        guard let me = table[caller.pid], me.identity == caller, let parent = table[me.parentPID],
+              parent.identity.startTime <= me.identity.startTime
+        else { return nil }
+        return parent.identity
+    }
+
+    /// The caller's ancestors, nearest first, as the kernel draws them; a
+    /// step to a parent that started after its child is no step, that pid
+    /// having gone to another process.
+    nonisolated static func ancestry(
+        of caller: ProcessIdentity, in processes: [ProcessSnapshot]
+    ) -> [ProcessIdentity] {
+        let table = byPID(processes)
+        guard var current = table[caller.pid], current.identity == caller else { return [] }
+        var chain: [ProcessIdentity] = []
+        for _ in 0..<64 {
+            guard current.parentPID > 1, let parent = table[current.parentPID],
+                  parent.identity.startTime <= current.identity.startTime
+            else { break }
+            chain.append(parent.identity)
+            current = parent
+        }
+        return chain
+    }
+
+    /// The root and every process below it, the deepest first; nothing when
+    /// the table does not hold the root under its identity.
+    nonisolated static func runTree(
+        of root: ProcessIdentity, in processes: [ProcessSnapshot]
+    ) -> [ProcessIdentity] {
+        let table = byPID(processes)
+        guard let top = table[root.pid], top.identity == root else { return [] }
+        var children: [Int32: [ProcessSnapshot]] = [:]
+        for process in table.values.sorted(by: { $0.identity.pid < $1.identity.pid }) {
+            children[process.parentPID, default: []].append(process)
+        }
+        var tree = [top]
+        var seen: Set<Int32> = [top.identity.pid]
+        var index = 0
+        while index < tree.count {
+            let node = tree[index]
+            index += 1
+            for child in children[node.identity.pid] ?? []
+            where child.identity.startTime >= node.identity.startTime && seen.insert(child.identity.pid).inserted {
+                tree.append(child)
+            }
+        }
+        return tree.reversed().map(\.identity)
+    }
+}
+
+/// The desk and the connections that asked it, under a lock of their own:
+/// the socket tells of a connection's start and end without entering any
+/// actor, and the routes read it from outside the daemon's.
+final class LoadDeskWiring: @unchecked Sendable {
+    private let lock = NSLock()
+    private var heldDesk: LoadDesk?
+    /// The connections the socket has opened and not yet closed.
+    private var open: Set<UInt64> = []
+    /// The connections that asked the desk, with their peers: the process a
+    /// stop spares.
+    private var asked: [UInt64: ProcessIdentity?] = [:]
+    /// The streams made and not yet taken by the socket.
+    private var pending: [UInt64: AsyncStream<LoadEvent>] = [:]
+    /// How many `stop` events each connection was given, and how many the
+    /// socket has written.
+    private var stopsTold: [UInt64: Int] = [:]
+    private var stopsWritten: [UInt64: Int] = [:]
+    private var waiters: [UInt64: [UInt64: (number: Int, resume: CheckedContinuation<Bool, Never>)]] = [:]
+    private var nextWaiter: UInt64 = 0
+
+    var desk: LoadDesk? { lock.withLock { heldDesk } }
+
+    func set(desk: LoadDesk?) {
+        lock.withLock { heldDesk = desk }
+    }
+
+    func opened(_ connection: UInt64) {
+        _ = lock.withLock { open.insert(connection) }
+    }
+
+    /// A request of `connection` begins; false when the connection has
+    /// already ended, which the request must not outlive.
+    func begin(_ connection: UInt64, peer: ProcessIdentity?) -> Bool {
+        lock.withLock {
+            guard open.contains(connection) else { return false }
+            asked[connection] = peer
+            return true
+        }
+    }
+
+    /// The stream the desk made, kept for the socket; false when the
+    /// connection ended while the desk was asked, and its request is to go.
+    func keep(_ connection: UInt64, events: AsyncStream<LoadEvent>) -> Bool {
+        lock.withLock {
+            guard open.contains(connection) else { return false }
+            pending[connection] = events
+            return true
+        }
+    }
+
+    func takeEvents(_ connection: UInt64) -> AsyncStream<LoadEvent>? {
+        lock.withLock { pending.removeValue(forKey: connection) }
+    }
+
+    func peer(_ connection: UInt64) -> ProcessIdentity? {
+        lock.withLock { asked[connection] ?? nil }
+    }
+
+    /// The connection ended: forgotten, and whether it had asked the desk.
+    /// A stop waiting for its line is let go.
+    func closed(_ connection: UInt64) -> Bool {
+        let (wasAsked, gone) = lock.withLock {
+            open.remove(connection)
+            pending[connection] = nil
+            stopsTold[connection] = nil
+            stopsWritten[connection] = nil
+            let gone = waiters.removeValue(forKey: connection).map { Array($0.values) } ?? []
+            return (asked.removeValue(forKey: connection) != nil, gone)
+        }
+        for waiter in gone { waiter.resume.resume(returning: false) }
+        return wasAsked
+    }
+
+    /// A `stop` was put in the connection's stream: its number among the
+    /// connection's stops, which `waitForStop` waits to see written.
+    func toldStop(_ connection: UInt64) -> Int {
+        lock.withLock {
+            let number = (stopsTold[connection] ?? 0) + 1
+            stopsTold[connection] = number
+            return number
+        }
+    }
+
+    /// The socket wrote `event` to `connection` whole.
+    func written(_ connection: UInt64, _ event: LoadEvent) {
+        guard case .stop = event else { return }
+        let ready: [CheckedContinuation<Bool, Never>] = lock.withLock {
+            guard open.contains(connection) else { return [] }
+            let count = (stopsWritten[connection] ?? 0) + 1
+            stopsWritten[connection] = count
+            let done = (waiters[connection] ?? [:]).filter { $0.value.number <= count }
+            for id in done.keys { waiters[connection]?[id] = nil }
+            return done.values.map(\.resume)
+        }
+        for waiter in ready { waiter.resume(returning: true) }
+    }
+
+    /// Whether the connection's stop number `number` was written within
+    /// `timeout`; false on the timeout or when the connection ends first.
+    func waitForStop(_ connection: UInt64, number: Int, timeout: Duration) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let id: UInt64? = lock.withLock {
+                guard open.contains(connection), (stopsWritten[connection] ?? 0) < number else { return nil }
+                nextWaiter += 1
+                waiters[connection, default: [:]][nextWaiter] = (number, continuation)
+                return nextWaiter
+            }
+            guard let id else {
+                let written = lock.withLock { (stopsWritten[connection] ?? 0) >= number }
+                continuation.resume(returning: written)
+                return
+            }
+            Task {
+                try? await Task.sleep(for: timeout)
+                let late = self.lock.withLock { self.waiters[connection]?.removeValue(forKey: id) }
+                late?.resume.resume(returning: false)
+            }
+        }
+    }
+}
+
+/// A load route refused.
+enum LoadDeskRefusal: Error, Equatable, Sendable {
+    /// One of the owner's routes, asked by someone else than his window.
+    case ownerOnly
+    /// No run holds a place under the token: it waits, it ended, or never was.
+    case unknownRun
+    /// A holder named as its `owner` a process that is not its parent.
+    case notTheOwner
+    /// A request with no connection of the socket, or one whose connection
+    /// has ended.
+    case noConnection
+}
+
+extension LoadDeskRefusal: HelperRouteFailure, DiagnosticallyNameable {
+    var routeFailureCode: String {
+        switch self {
+        case .ownerOnly: "owner_only"
+        case .unknownRun: "unknown_load_run"
+        case .notTheOwner: "not_the_owner"
+        case .noConnection: "no_connection"
+        }
+    }
+
+    var routeFailureMessage: String {
+        switch self {
+        case .ownerOnly: "only the owner's window may hold the load queue or stop a run"
+        case .unknownRun: "no run holds a place under that token"
+        case .notTheOwner: "the owner named is not the caller's parent"
+        case .noConnection: "a place is asked over a connection of its own, which this request has not"
+        }
+    }
+
+    var diagnosticReason: String { routeFailureCode }
+}
+
+extension HelperRouteRequest {
+    /// The load desk's routes, which the daemon answers outside its actor.
+    var isTheLoadDesks: Bool {
+        switch self {
+        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .setLoadHold, .stopLoadRun: true
+        default: false
+        }
+    }
+}

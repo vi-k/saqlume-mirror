@@ -36,6 +36,7 @@ import '../panel/hover_card.dart'
 import '../project/git_watch.dart';
 import '../shared/charts/metric_chart.dart' show MetricChart;
 import '../shared/sign_beside.dart';
+import '../shared/whole_commands.dart';
 import '../tracker/tracker_model.dart'
     show TrackerItem, TrackerStageMark, TrackerTaskType;
 import 'console_file_menu.dart';
@@ -47,6 +48,7 @@ import 'drawer_colour.dart' show trackerTaskPaint;
 import 'held_header.dart';
 import 'held_view.dart';
 import 'session_heading.dart';
+import 'task_files.dart';
 
 /// The sign before what a session recommends: a way to go on under its
 /// console and in History, and the decision on its offer in a tracker
@@ -532,6 +534,7 @@ final class SessionWordsField extends StatelessWidget {
           paint: paint,
           links: links,
           folder: session.cwd,
+          held: held,
           lead: lead,
           trail: trail,
           mark: (message) => mark(message, latest: message == latest),
@@ -745,6 +748,7 @@ final class SessionWordsField extends StatelessWidget {
                                           paint: paint,
                                           links: links,
                                           folder: session.cwd,
+                                          held: held,
                                           key: ValueKey(
                                             'session-words-${line.name}',
                                           ),
@@ -1187,7 +1191,8 @@ final class _ChosenState extends State<_Chosen> {
 }
 
 /// The field's lines copied a line apart, where a page's run on into one
-/// another: each line is a text of its own.
+/// another: each line is a text of its own. Without the word joiners that
+/// keep a command whole as drawn ([_wholeCommands]).
 final class _LinesApart extends StaticSelectionContainerDelegate {
   @override
   SelectedContent? getSelectedContent() {
@@ -1195,7 +1200,7 @@ final class _LinesApart extends StaticSelectionContainerDelegate {
       for (final selectable in selectables)
         if (selectable.getSelectedContent()?.plainText case final text?
             when text.isNotEmpty)
-          text,
+          withoutJoiners(text),
     ];
     return said.isEmpty ? null : SelectedContent(plainText: said.join('\n'));
   }
@@ -1642,9 +1647,10 @@ extension on _SessionStatus {
             }
           }
         case SessionHeadingPart.context:
-          // Claude Code's alone: no other agent's line says it.
+          // Claude Code's status line says it, and codex's file (task
+          // 197); agy says none.
           if ((session.vendor, session.contextWindow) case (
-            AgentVendor.claude,
+            AgentVendor.claude || AgentVendor.codex,
             final context?,
           )) {
             // Rounded once, so that the colour and the number agree.
@@ -1658,7 +1664,9 @@ extension on _SessionStatus {
             // the share is of the whole window, and nothing compacts.
             // «показывай окно сжатия в карточке» (the owner, 2026-12-08,
             // task 94): where the percent tells it, about how many tokens.
+            // codex's file says nothing of where it compacts.
             final compacts = switch (context.compactionWindow) {
+              _ when session.vendor != AgentVendor.claude => null,
               final window? => words.sessionContextCompactsNear(
                 formatTokens(window),
               ),
@@ -1726,6 +1734,7 @@ final class _Folded extends StatefulWidget {
     this.ground,
     required this.links,
     required this.folder,
+    this.held,
     this.lead = 0,
     this.trail = 0,
     this.mark,
@@ -1764,6 +1773,10 @@ final class _Folded extends StatefulWidget {
   /// What a Command-click on a link opens, from the session's [folder].
   final ConsoleLinks links;
   final String? folder;
+
+  /// The tasks the session holds, whose folders a name alone is read from
+  /// before [folder] ([_Linked.held]).
+  final HeldTasks? held;
 
   /// Where in [text] each message starts, the first at 0: each stands a
   /// paragraph after the one before it.
@@ -1952,6 +1965,7 @@ final class _FoldedState extends State<_Folded> {
     text: widget.text,
     links: widget.links,
     folder: widget.folder,
+    held: widget.held,
     unitAt: (offset) => _unitOf(cuts, offset, gap: _gapUnits),
     onPressed: switch (widget.onMessage) {
       final told? => (unit) => told(
@@ -2083,7 +2097,11 @@ final class _FoldedState extends State<_Folded> {
     for (var round = 0; round <= message.to - from; round++) {
       var to = end;
       if (end < message.to) {
-        while (to > from && text[to - 1].trim().isEmpty) {
+        // The spaces at the cut's end, and the zero width space before a
+        // command ([commandMarks]), which is no space to Dart: the words
+        // end on a word before the ellipsis (review of task 257, round 2).
+        while (to > from &&
+            (text[to - 1].trim().isEmpty || text[to - 1] == breakBefore)) {
           to--;
         }
       }
@@ -2148,6 +2166,7 @@ Widget _markedText(
   required TextStyle style,
   required ConsoleLinks links,
   required String? folder,
+  HeldTasks? held,
   Key? key,
   VoidCallback? onPressed,
 }) => LayoutBuilder(
@@ -2160,6 +2179,7 @@ Widget _markedText(
       text: text,
       links: links,
       folder: folder,
+      held: held,
       unitAt: (offset) => offset,
       onPressed: onPressed == null ? null : (_) => onPressed(),
       builder: (pointed) => Text.rich(
@@ -2173,7 +2193,8 @@ Widget _markedText(
 
 /// A text of the field whose links open as History's do: a Command-click
 /// on a link opens it, and on a path written bare, what it names, read
-/// from [folder]. The link under the mouse is underlined, as Claude Code
+/// from the folders of the tasks [held] and from [folder] ([TaskFiles]).
+/// The link under the mouse is underlined, as Claude Code
 /// underlines its links in the console (2.1.323), and with Command held a
 /// hand stands over it. «в сводке ссылки не работают» (the owner,
 /// 2026-11-13), then «как консоль».
@@ -2182,6 +2203,7 @@ final class _Linked extends StatefulWidget {
     required this.text,
     required this.links,
     required this.folder,
+    this.held,
     required this.unitAt,
     required this.builder,
     this.onPressed,
@@ -2197,6 +2219,13 @@ final class _Linked extends StatefulWidget {
 
   /// The session's folder, which relative paths are read from.
   final String? folder;
+
+  /// The tasks the session holds: a session names a file `put_file` laid
+  /// in its task by its name alone, read from their folders before
+  /// [folder], as History's page reads it. In the field it was read from
+  /// [folder] alone, and the task's `requirements.md` did not open (task
+  /// 226).
+  final HeldTasks? held;
 
   /// The unit of [text] drawn at [offset] of the text [builder] draws;
   /// null where it draws one of its own, an ellipsis or a gap.
@@ -2305,31 +2334,51 @@ final class _LinkedState extends State<_Linked> {
     if (unit == null) return;
     final text = widget.text;
     final folder = widget.folder;
+    final held = widget.held;
+    final files = TaskFiles(
+      widget.links,
+      session: folder,
+      tasks: held == null ? null : () => held.folders,
+      pending: held == null ? null : () => held.foldersPending,
+    );
     final link = text.linkOf[unit];
     String? target;
     if (link >= 0) {
       final written = text.targets[link];
       // A section of a page the field does not show.
       if (written.startsWith('#')) return;
-      target = folder == null ? written : mdLinkPath(written, folder: folder);
+      // A task's file is read from its folder, as History's page reads a
+      // link's address, once the snapshots still coming are told.
+      target = folder == null || files.readsAddress(written)
+          ? written
+          : mdLinkPath(written, folder: folder);
     } else {
       final words = text.text;
-      target = _codeRunsAt(text, unit)
-          .where((run) => widget.links.target(run, folder: folder) != null)
+      // What was written: without the joiners that keep a command whole.
+      final codes = _codeRunsAt(text, unit).map(withoutJoiners).toList();
+      target = codes
+          .where(
+            (run) =>
+                widget.links.target(run, folder: folder) != null ||
+                files.inTaskFolder(run),
+          )
           .firstOrNull;
       if (target == null) {
         final start = unit == 0 ? 0 : words.lastIndexOf('\n', unit - 1) + 1;
         final end = words.indexOf('\n', unit);
         target = lineLinkAt(
           widget.links,
-          words.substring(start, end < 0 ? words.length : end),
-          unit - start,
+          withoutJoiners(words.substring(start, end < 0 ? words.length : end)),
+          withoutJoiners(words.substring(start, unit)).length,
           folder: folder,
         );
       }
+      if (target == null) {
+        files.followComing(_seeker, codes, global);
+        return;
+      }
     }
-    if (target == null) return;
-    _seeker.follow(target, global, folder: folder);
+    files.follow(_seeker, target, global);
   }
 
   @override
@@ -2565,11 +2614,46 @@ _Marked _markdown(String source, int columns) {
       add(written, List.filled(written.length, 0));
     }
   }
-  return (
+  return _wholeCommands((
     text: '$text',
     inks: List.unmodifiable(inks),
     linkOf: List.unmodifiable(linkOf),
     targets: List.unmodifiable(targets),
+  ));
+}
+
+/// [text] with what keeps each command whole as drawn ([commandMarks]),
+/// in the slash's ink and link: the paragraph wraps a command cut short
+/// ([_oneLine]) before its slash, never after it (the owner's task 257).
+/// What is put in is units of the text, so that the paragraph's offsets
+/// stay its units; a copy goes out without them ([_LinesApart]), and so
+/// does what a Command-click looks for ([_LinkedState._open]).
+_Marked _wholeCommands(_Marked text) {
+  final marks = commandMarks(text.text);
+  if (marks.isEmpty) return text;
+  final said = StringBuffer();
+  final inks = <int>[];
+  final linkOf = <int>[];
+  var from = 0;
+  void keep(int to) {
+    said.write(text.text.substring(from, to));
+    inks.addAll(text.inks.sublist(from, to));
+    linkOf.addAll(text.linkOf.sublist(from, to));
+    from = to;
+  }
+
+  for (final mark in marks) {
+    keep(mark.at);
+    said.write(mark.what);
+    inks.add(text.inks[mark.slash]);
+    linkOf.add(text.linkOf[mark.slash]);
+  }
+  keep(text.text.length);
+  return (
+    text: '$said',
+    inks: List.unmodifiable(inks),
+    linkOf: List.unmodifiable(linkOf),
+    targets: text.targets,
   );
 }
 
@@ -2980,11 +3064,15 @@ final class _SessionSuggestionsState extends State<SessionSuggestions> {
             ),
             padding: const EdgeInsets.symmetric(horizontal: 5),
             child: Text(
-              [
-                if (widget.recommended.contains(text)) recommendedSign,
-                if (draft) '✎',
-                text,
-              ].join(' '),
+              // A command in it whole where it wraps (the owner's task
+              // 257): drawn so only, sent and compared as written.
+              wholeCommands(
+                [
+                  if (widget.recommended.contains(text)) recommendedSign,
+                  if (draft) '✎',
+                  text,
+                ].join(' '),
+              ),
               style: spent || widget.quiet.contains(text.trim())
                   ? widget.style.copyWith(
                       color: colour.withValues(alpha: _quietAlpha),
@@ -3186,21 +3274,24 @@ final class _NameCard extends StatelessWidget {
     final section = SessionSectionsScope.of(context, session.id);
     final tint = section?.paint.colour(brightness);
     final parts = _parts(context);
-    // Its words can be selected and copied, as in every card of the panel.
+    // Its words can be selected and copied, as in every card of the panel,
+    // as written ([CopiedAsWritten]).
     final card = SelectionArea(
-      child: AgentHoverCard(
-        session: session,
-        now: clock.now(),
-        commonRoot: parts?.commonRoot ?? '',
-        tint: tint,
-        ground: switch ((tint, section)) {
-          (final tint?, final section?) => tintedGround(
-            panel,
-            tint,
-            depth: section.depth,
-          ),
-          _ => null,
-        },
+      child: CopiedAsWritten(
+        child: AgentHoverCard(
+          session: session,
+          now: clock.now(),
+          commonRoot: parts?.commonRoot ?? '',
+          tint: tint,
+          ground: switch ((tint, section)) {
+            (final tint?, final section?) => tintedGround(
+              panel,
+              tint,
+              depth: section.depth,
+            ),
+            _ => null,
+          },
+        ),
       ),
     );
     final actions = parts?.actions;

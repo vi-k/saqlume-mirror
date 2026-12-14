@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/agents/desk/screen_capture.dart';
@@ -33,6 +34,7 @@ void main() {
     Future<Uint8List?> Function(int? windowId, int scale)? picture,
     Duration patience = const Duration(seconds: 4),
     Future<bool> Function()? recordingAllowed,
+    Future<void> Function(File file, Uint8List bytes)? writeBytes,
   }) => ScreenCapture(
     recordingAllowed: recordingAllowed ?? () async => true,
     findWindow: findWindow ?? (_, _) async => null,
@@ -40,6 +42,7 @@ void main() {
     directory: captures,
     now: clock,
     patience: patience,
+    writeBytes: writeBytes,
   );
 
   test('the screen is written as the host drew it', () async {
@@ -362,16 +365,27 @@ void main() {
     expect(clock.elapsed, lessThan(const Duration(milliseconds: 750)));
   });
 
-  test('a picture that comes just in time is kept, not failed over', () async {
+  test('a picture that comes in time is kept, however long its write takes, '
+      'not failed over', () async {
+    const patience = Duration(milliseconds: 200);
     final capture = captureOf(
-      picture: (_, _) => Future.delayed(
-        const Duration(milliseconds: 190),
-        () => _pngHeader(22, 22),
-      ),
-      patience: const Duration(milliseconds: 200),
+      picture: (_, _) async => _pngHeader(22, 22),
+      patience: patience,
+      // Only the wait for the host is bounded: a deadline that also covered
+      // the write fires halfway through this one, its timer set first and
+      // due first.
+      writeBytes: (file, bytes) async {
+        await Future<void>.delayed(patience * 2);
+        await file.writeAsBytes(bytes);
+      },
     );
 
-    final taken = await capture.take(const ScreenSubject(), scale: 1);
+    // A clock held still: the machine's load spends none of the patience
+    // before the host is asked.
+    final taken = await withClock(
+      Clock.fixed(moment),
+      () => capture.take(const ScreenSubject(), scale: 1),
+    );
 
     expect(File(taken.path).existsSync(), isTrue);
   });

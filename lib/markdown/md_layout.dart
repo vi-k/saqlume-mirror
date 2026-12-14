@@ -85,8 +85,12 @@ final class MdScreenLine {
 /// whole, as its first lines stop before its aside. The source look, a
 /// file's, read from its start, counts down from its first node instead,
 /// one at a time, and the nodes below wait: a long log held the window
-/// counting its every line (20 MB, 3 s). Without [atLeast] it counts all at
-/// once. Asking for a node not counted yet ([firstLineOf], [topLineOf],
+/// counting its every line (20 MB, 3 s). So does the text look of a doc
+/// without frames read from its start ([fromStart]), a markdown file's: as
+/// it counted from the end, and a doc without frames is all before its first
+/// frame, it counted the whole file before its first lines showed
+/// (`docs/architecture.md`, 1.4 s on a debug build; task 302). Without
+/// [atLeast] it counts all at once. Asking for a node not counted yet ([firstLineOf], [topLineOf],
 /// [placeOf]) counts up to it, then tells [onGrown].
 final class MdLayout {
   MdLayout(
@@ -95,6 +99,7 @@ final class MdLayout {
     required this.columns,
     int? atLeast,
     this.startLines = 0,
+    this.fromStart = false,
   }) {
     final frames = look == MdLook.text ? doc.frames : const <MdFrame>[];
     var frame = -1;
@@ -110,7 +115,9 @@ final class MdLayout {
     _narrow = List.filled(count, 0);
     _fromEnd = List.filled(count + 1, 0);
     _first = count;
-    _down = look == MdLook.source && atLeast != null;
+    _down =
+        atLeast != null &&
+        (look == MdLook.source || fromStart && doc.frames.isEmpty);
     _before = List.filled(_down ? count + 1 : 0, 0);
     if (_down) {
       while (_last < count && lineCount < atLeast!) {
@@ -136,6 +143,11 @@ final class MdLayout {
   /// starts a line down, «наверху сделай оступ в одну строку - и в беседе,
   /// и в задаче» (the owner, 2026-11-29).
   final int startLines;
+
+  /// Whether the view reads the text from its start rather than from its
+  /// end: a text look without frames then counts down, as the source look
+  /// does.
+  final bool fromStart;
 
   /// Told when a node asked for counted the frames above: the lines shown
   /// moved down by what they took.
@@ -197,6 +209,16 @@ final class MdLayout {
     return lineCount - before;
   }
 
+  /// Counts every node not counted yet, telling [onGrown] when it counted
+  /// any: for End in a view counting down, whose end is still to be found.
+  void countAll() {
+    if (complete) return;
+    while (!complete) {
+      _down ? _countDown() : _countFrame();
+    }
+    onGrown?.call();
+  }
+
   /// Counts up to the node that holds [source] or comes after it, without
   /// telling [onGrown]: for the one laying the view out, which moves its
   /// lines itself.
@@ -230,9 +252,22 @@ final class MdLayout {
     onGrown?.call();
   }
 
-  /// Counts the node after the ones counted down, the source look's.
+  /// Counts the node after the ones counted down: the source look's, or
+  /// the text look's of a doc without frames, whose node takes its blank
+  /// line before it and its own lines, no aside beside them.
   void _countDown() {
     final node = _last;
+    if (look == MdLook.text) {
+      final gap = node == 0
+          ? startLines
+          : doc.nodes[node].gapBefore
+          ? 1
+          : 0;
+      _gaps[node] = gap;
+      _before[node + 1] = _before[node] + gap + _count(node);
+      _last++;
+      return;
+    }
     final range = _sourceRange(node);
     final gap = _sourceCount(node, range.from, range.own);
     _gaps[node] = gap;
@@ -303,6 +338,17 @@ final class MdLayout {
   int firstLineOf(int node) {
     _reach(node);
     return _top(node) + _gap(node);
+  }
+
+  /// The last line drawn for [node] with what stands after it before the
+  /// next node's words, its blank line: the line before the next node's
+  /// first drawn line, the last line for the last node. Counts up to it:
+  /// a selection to the end of a text counted down ends at its last line,
+  /// not at the last line counted so far.
+  int lastLineOf(int node) {
+    if (node + 1 < doc.nodes.length) return firstLineOf(node + 1) - 1;
+    _reach(node);
+    return lineCount - 1;
   }
 
   /// The first line drawn for [node] with the lines before it: the blank

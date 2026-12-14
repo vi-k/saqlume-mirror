@@ -203,6 +203,147 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// codex has no status line: the cycle reads the files of its rows'
+    /// threads (task 79), and the snapshot it publishes says the latest
+    /// event's limits as `codex_rate_limits`, apart from Claude's logins.
+    /// The file keeps them over a restart of the helper, with no codex
+    /// session running then.
+    func testTheCycleReadsCodexLimitsFromItsThreadsFiles() async throws {
+        let thread = "019b2c3d-4e5f-7a6b-8c7d-9e0f1a2b3c4d"
+        let fixture = try DaemonFixture(
+            settings: Self.monitoring,
+            processes: [[Self.codexProcess(pid: 6_363)]],
+            sessionMetadata: AgentSessionMetadata(name: "codex", reportedState: nil, sessionIDs: [thread])
+        )
+        defer { fixture.remove() }
+        let week = RateLimitWindow(usedPercentage: 34, resetsAt: Self.now.addingTimeInterval(3 * 86_400))
+        fixture.codexTokenCounts.say(
+            CodexTokenCount(limits: .init(windows: [.sevenDay: week], at: Self.now.addingTimeInterval(-30))),
+            thread: thread)
+        let running = try await fixture.start()
+
+        await running.daemon.runSamplingCycle()
+
+        XCTAssertEqual(fixture.codexTokenCounts.readings.last, [thread])
+        let expected = LoginRateLimits(
+            accountSlot: nil, windows: [.sevenDay: week], receivedAt: Self.now.addingTimeInterval(-30))
+        let snapshot = await running.daemon.shared.snapshot()
+        XCTAssertEqual(snapshot?.codexRateLimits, expected)
+        XCTAssertEqual(snapshot?.rateLimits, [], "not one of Claude's logins")
+        let wire = try ProtocolCodec.encodeDomain(XCTUnwrap(snapshot))
+        guard case let .object(codex)? = wire["codex_rate_limits"] else {
+            return XCTFail("no codex_rate_limits in \(wire.keys.sorted())")
+        }
+        XCTAssertEqual(Set(codex.keys), ["seven_day", "received_at"])
+        await running.runtime.shutdown()
+
+        // No codex session now: the numbers are the file's.
+        fixture.codexTokenCounts.say(CodexTokenCount(), thread: thread)
+        let after = try await fixture.start()
+        await Self.show([], in: after.daemon)
+        await after.daemon.publishIncidentSnapshot()
+        let restored = await after.daemon.shared.snapshot()?.codexRateLimits
+        XCTAssertEqual(restored, expected)
+        await after.runtime.shutdown()
+    }
+
+    /// The same reading gives a codex row its context (task 197), as a status
+    /// line gives a Claude row its: the row of the thread carries codex's
+    /// own share used, its tokens and its window in `context_window`. A file
+    /// that says no tokens any more, as one of a thread no longer found,
+    /// takes the number off at the next cycle.
+    func testTheCycleGivesACodexRowItsThreadsContext() async throws {
+        let thread = "019b2c3d-4e5f-7a6b-8c7d-9e0f1a2b3c4d"
+        let fixture = try DaemonFixture(
+            settings: Self.monitoring,
+            processes: [[Self.codexProcess(pid: 6_363)]],
+            sessionMetadata: AgentSessionMetadata(name: "codex", reportedState: nil, sessionIDs: [thread])
+        )
+        defer { fixture.remove() }
+        fixture.codexTokenCounts.say(
+            CodexTokenCount(usage: .init(
+                contextWindow: 258_400,
+                last: .init(input: 148_514, cachedInput: 148_352, output: 47, reasoningOutput: 14, total: 148_561),
+                at: Self.now.addingTimeInterval(-30))),
+            thread: thread)
+        let running = try await fixture.start()
+
+        await running.daemon.runSamplingCycle()
+
+        let snapshot = await running.daemon.shared.snapshot()
+        let row = try XCTUnwrap(snapshot?.agents.first)
+        XCTAssertEqual(row.vendor, .codex)
+        XCTAssertEqual(
+            row.contextWindow,
+            ContextWindow(usedPercentage: 55, totalInputTokens: 148_561, contextWindowSize: 258_400))
+        let wire = try ProtocolCodec.encodeDomain(row)
+        guard case let .object(context)? = wire["context_window"] else {
+            return XCTFail("no context_window in \(wire.keys.sorted())")
+        }
+        XCTAssertEqual(context["used_percentage"], .number(55))
+
+        fixture.codexTokenCounts.say(CodexTokenCount(), thread: thread)
+        await running.daemon.runSamplingCycle()
+        let after = await running.daemon.shared.snapshot()
+        XCTAssertEqual(after?.agents.count, 1)
+        XCTAssertNil(after?.agents.first?.contextWindow)
+        await running.runtime.shutdown()
+    }
+
+    /// After `/new` a window onto codex's shared server shows a thread no
+    /// turn has named yet, while its row still holds the binding of the
+    /// thread it was on: the line says no context until the new thread's
+    /// first turn, and not the old thread's number (the first review of task
+    /// 197).
+    func testANewThreadShowsNoContextOfTheOldOne() async throws {
+        let old = "019b2c3d-4e5f-7a6b-8c7d-9e0f1a2b3c4d"
+        let new = "019b2c3d-4e5f-7a6b-8c7d-9e0f1a2b3c4e"
+        let window: Int32 = 8_998
+        let fixture = try DaemonFixture(
+            settings: Self.monitoring,
+            processes: [[Self.codexProcess(pid: window, age: 100), Self.codexProcess(pid: 8_999, age: 500)]]
+        )
+        defer { fixture.remove() }
+        let arguments = SharedServerArguments(server: 8_999)
+        fixture.argumentClassifier = SubcommandArgumentClassifier(reader: arguments)
+        fixture.argumentReader = arguments
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: nil, reportedState: nil, sessionIDs: [], sessionsKeptElsewhere: true),
+            pid: window)
+        let oldThread = LoadedAgentThread(
+            id: old, cwd: "/private/saqlume", loadedAt: Self.now.addingTimeInterval(-97), name: "old")
+        fixture.sessionMetadataNow.set(loaded: [oldThread])
+        fixture.codexTokenCounts.say(
+            CodexTokenCount(usage: .init(
+                contextWindow: 258_400,
+                last: .init(input: 148_561, cachedInput: 0, output: 0, reasoningOutput: 0, total: 148_561),
+                at: Self.now)),
+            thread: old)
+        let running = try await fixture.start()
+        let turn = HookEvent(
+            vendor: .codex, event: "UserPromptSubmit", sessionID: old,
+            cwdBasename: "saqlume", timestamp: fixture.clock.now())
+        _ = try await running.daemon.handle(HelperRouteRequest.decode(
+            kind: .hookEvent, payload: ProtocolCodec.encodeDomain(turn)))
+        await running.daemon.runSamplingCycle()
+        let before = await running.daemon.shared.snapshot()?.agents.first { $0.pid == window }
+        XCTAssertEqual(before?.conversationId, old)
+        XCTAssertEqual(before?.contextWindow?.usedPercentage, 55)
+
+        // `/new`: the server loads a thread with no folder and no name yet.
+        fixture.clock.advance(by: 5)
+        fixture.sessionMetadataNow.set(loaded: [
+            oldThread,
+            LoadedAgentThread(id: new, cwd: nil, loadedAt: Self.now.addingTimeInterval(5), name: nil),
+        ])
+        await running.daemon.runSamplingCycle()
+        let moved = await running.daemon.shared.snapshot()?.agents.first { $0.pid == window }
+        await running.runtime.shutdown()
+        XCTAssertNotNil(moved)
+        XCTAssertNil(moved?.name, "the new thread has no name yet")
+        XCTAssertNil(moved?.contextWindow, "the old thread's number")
+    }
+
     /// The helper restarts with every rebuild: the book it starts with is the
     /// one it kept, the shared login with it.
     func testTheBookOutlivesARestartOfTheHelper() async throws {
@@ -448,6 +589,21 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
         await daemon.shared.numberedSnapshot()?.generation ?? 0
     }
 
+    /// codex as Homebrew installs it.
+    private static func codexProcess(pid: Int32, age: TimeInterval = 600) -> ProcessSnapshot {
+        ProcessSnapshot(
+            identity: ProcessIdentity(
+                pid: pid, startTime: UInt64(now.addingTimeInterval(-age).timeIntervalSince1970 * 1_000_000),
+                uid: getuid()),
+            parentPID: 1,
+            resolvedExecutablePath: "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/bin/codex",
+            cwd: "/private/saqlume",
+            cpuPercent: MachineCPUShare(percent: 0),
+            residentBytes: 1_024,
+            basename: "codex"
+        )
+    }
+
     /// Claude Code as a terminal runs it: a version file.
     private static func claudeProcess(pid: Int32) -> ProcessSnapshot {
         ProcessSnapshot(
@@ -469,5 +625,15 @@ private struct LoginReader: EphemeralArgumentReading {
 
     func arguments(of identity: ProcessIdentity) throws -> EphemeralArguments {
         EphemeralArguments(login: logins[identity.pid] ?? .unnamed)
+    }
+}
+
+/// The shared server of codex as `codex app-server daemon`, and every other
+/// codex a window onto it.
+private struct SharedServerArguments: EphemeralArgumentReading {
+    let server: Int32
+
+    func arguments(of identity: ProcessIdentity) throws -> EphemeralArguments {
+        identity.pid == server ? EphemeralArguments(first: "app-server", second: "daemon") : EphemeralArguments()
     }
 }

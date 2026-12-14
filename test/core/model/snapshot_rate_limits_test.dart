@@ -83,4 +83,34 @@ void main() {
 
     expect(snapshot.rateLimits.map((entry) => entry.accountSlot), ['c2']);
   });
+
+  // Task 79: codex's limits come apart from Claude's logins, one entry with
+  // no account; none from a helper that predates them, and one this build
+  // cannot read is none.
+  test('codex\'s limits are one entry apart from the logins', () {
+    expect(Snapshot.fromJson(snapshotJson()).codexRateLimits, isNull);
+    final snapshot = Snapshot.fromJson(
+      snapshotJson(
+        codexRateLimits: {
+          'seven_day': window(34, '2026-12-17T00:00:00Z'),
+          'received_at': '2026-12-14T00:00:00Z',
+        },
+      ),
+    );
+    expect(snapshot.rateLimits, isEmpty);
+    final codex = snapshot.codexRateLimits!;
+    expect(codex.accountSlot, isNull);
+    expect(codex.windows, {
+      RateLimitWindowKind.sevenDay: RateLimitWindow(
+        usedPercentage: 34,
+        resetsAt: DateTime.utc(2026, 12, 17),
+      ),
+    });
+    expect(codex.receivedAt, DateTime.utc(2026, 12, 14));
+    expect(
+      Snapshot.fromJson(snapshotJson(codexRateLimits: {'received_at': 12}))
+          .codexRateLimits,
+      isNull,
+    );
+  });
 }

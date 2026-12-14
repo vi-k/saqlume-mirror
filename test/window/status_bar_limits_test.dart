@@ -633,6 +633,71 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     });
 
+    /// Task 79: codex's limits, one account the helper knows, with OpenAI's
+    /// knot in the bar's quiet colour and no account word; the card and
+    /// VoiceOver name codex where Claude's name the login.
+    testWidgets('says codex\'s windows after OpenAI\'s knot, with no account, '
+        'and its card names codex', (tester) async {
+      final codex = login(null, sevenDay: inTwoDays(34));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: saqlumeDarkTheme,
+          locale: const Locale('ru'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Center(
+              child: StatusBarLimits(
+                login: codex,
+                now: now,
+                vendor: AgentVendor.codex,
+              ),
+            ),
+          ),
+        ),
+      );
+      final codexItem = find.byKey(const ValueKey('status-bar-codex-limits'));
+      expect(item, findsNothing);
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(of: codexItem, matching: find.byType(Text)),
+            )
+            .textSpan!
+            .toPlainText(),
+        '7д 34%',
+      );
+      final knot = tester.widget<VendorMark>(
+        find.descendant(of: codexItem, matching: find.byType(VendorMark)),
+      );
+      expect(knot.vendor, AgentVendor.codex);
+      expect(knot.color, statusBarQuiet(saqlumeDarkTheme));
+      final spoken = tester
+          .widget<Semantics>(
+            find.ancestor(
+              of: codexItem,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Semantics && widget.properties.tooltip != null,
+              ),
+            ),
+          )
+          .properties
+          .tooltip!;
+      expect(spoken.split('\n').first, 'Codex');
+
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: Offset.zero);
+      addTearDown(pointer.removePointer);
+      await pointer.moveTo(tester.getCenter(codexItem));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(line('Codex'), findsOneWidget);
+      expect(line('7д: 34%'), findsOneWidget);
+      expect(find.textContaining('аккаунт'), findsNothing);
+      await pointer.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+
     testWidgets('its card colours a number as the bar does', (tester) async {
       final hot = login('c1', fiveHour: tonight(80), sevenDay: inTwoDays(92));
       await draw(tester, hot);

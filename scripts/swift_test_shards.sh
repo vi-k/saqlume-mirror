@@ -40,8 +40,8 @@ shards="${SWIFT_TEST_SHARDS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 1)}"
 [[ "${shards}" =~ ^[1-9][0-9]*$ ]] || { echo "SWIFT_TEST_SHARDS is no count: ${shards}" >&2; exit 2; }
 
 # A binary built with coverage writes default.profraw into the working
-# directory unless told where: native/default.profraw is in the repository
-# (task 212), and a shard's would land in the root of the copy. Where the run
+# directory unless told where, and a shard's would land in the root of the
+# copy. .gitignore keeps *.profraw out of the tree (task 212). Where the run
 # wants no coverage, it goes nowhere; with coverage swift test names the file
 # for its own runs. --skip-build runs what check.sh built, with coverage or not.
 quiet_profile=/dev/null

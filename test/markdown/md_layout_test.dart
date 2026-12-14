@@ -817,6 +817,92 @@ void main() {
   });
 
   // The owner, 2026-11-30: «делай сразу и досчёт кусками».
+  // Task 302: a markdown file in the text look has no frames, and a doc
+  // without them was counted whole before its first lines showed
+  // (`docs/architecture.md`, 1.4 s on a debug build).
+  group('a markdown text counted from its start', () {
+    final text = [
+      for (var i = 0; i < 60; i++) ...[
+        '# Part $i',
+        'Words of part $i ${'and more ' * (i % 5 * 4)}',
+        '- an item of $i\n- another, ${'long ' * (i % 3 * 6)}',
+        '| a | b |\n|---|---|\n| $i | ${'cell ' * (i % 4)} |',
+        '```\ncode $i\n```',
+      ],
+    ].join('\n\n');
+    final doc = MdDoc.parse(text);
+    final whole = MdLayout(doc, look: MdLook.text, columns: 30, startLines: 1);
+    List<String> texts(MdLayout layout) => [
+      for (final line in linesOf(layout)) line.text,
+    ];
+    MdLayout lazy() => MdLayout(
+      doc,
+      look: MdLook.text,
+      columns: 30,
+      atLeast: 20,
+      startLines: 1,
+      fromStart: true,
+    );
+
+    test('its start first, the rest below, drawn as when counted at once', () {
+      final layout = lazy();
+      expect(layout.countsDown, isTrue);
+      expect(layout.complete, isFalse);
+      expect(layout.lineCount, inInclusiveRange(20, whole.lineCount - 1));
+      final head = texts(whole).sublist(0, layout.lineCount);
+      expect(texts(layout), head);
+      expect(layout.linesAbove, 0);
+      while (!layout.complete) {
+        layout.countMore(Duration.zero);
+        expect(layout.linesAbove, 0, reason: 'nothing moved down');
+      }
+      expect(texts(layout), texts(whole));
+      expect(
+        layout.firstLineOf(doc.nodes.length - 1),
+        whole.firstLineOf(doc.nodes.length - 1),
+      );
+    });
+
+    test('a text read from its end, or framed, counts from its end', () {
+      expect(
+        MdLayout(doc, look: MdLook.text, columns: 30, atLeast: 20).countsDown,
+        isFalse,
+      );
+      final framed = MdDoc.parse(text, frames: const [MdFrame(start: 0)]);
+      final layout = MdLayout(
+        framed,
+        look: MdLook.text,
+        columns: 30,
+        atLeast: 20,
+        fromStart: true,
+      );
+      expect(layout.countsDown, isFalse);
+    });
+
+    test('the last node ends at the last line, counted down to it', () {
+      final layout = lazy();
+      var told = 0;
+      layout.onGrown = () => told++;
+      final last = doc.nodes.length - 1;
+      expect(layout.lastLineOf(last), whole.lineCount - 1);
+      expect(layout.complete, isTrue);
+      expect(told, 1);
+      expect(layout.lastLineOf(3), whole.lastLineOf(3));
+      expect(layout.lastLineOf(3), whole.firstLineOf(4) - 1);
+    });
+
+    test('all is counted when asked, once', () {
+      final layout = lazy();
+      var told = 0;
+      layout.onGrown = () => told++;
+      layout.countAll();
+      expect(layout.complete, isTrue);
+      expect(texts(layout), texts(whole));
+      layout.countAll();
+      expect(told, 1, reason: 'nothing more to tell');
+    });
+  });
+
   group('a file counted from its start', () {
     final lines = [
       for (var i = 0; i < 400; i++) 'line $i ${'word ' * (i % 7 * 9)}',

@@ -1092,6 +1092,16 @@ extension TrackerFormat {
         return "offer \(decision.offer) decided by the owner: \(said)"
     }
 
+    /// The note a session's decision on the owner's words leaves beside
+    /// the decision (task 204): `offer <number> decided by <name> on the
+    /// owner's word: <quote>`, as a done on them says it. It is no decision
+    /// note: those are the owner's, `decided by the owner: `, and a name
+    /// keeps no `: `.
+    static func offerOnWordNote(offer: Int, by name: String, quote: String) -> String {
+        "offer \(offer) decided by \(singleLine(name).replacingOccurrences(of: ": ", with: " - ")) "
+            + "on the owner's word: \(singleLine(quote))"
+    }
+
     /// The decision a note of the feed says, nil for any other entry.
     static func offerDecision(in entry: TrackerEntry) -> TrackerOfferDecision? {
         guard entry.author == "note" else { return nil }

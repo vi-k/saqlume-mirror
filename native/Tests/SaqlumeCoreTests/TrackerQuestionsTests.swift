@@ -234,6 +234,28 @@ final class TrackerQuestionsTests: XCTestCase {
         XCTAssertEqual(doc(file).value("offers"), "1=answered")
     }
 
+    /// Words in the epic's feed that name another task answer nothing
+    /// here (the review of task 204, round 1).
+    func testTheEpicsWordsToAnotherTaskAnswerNothing() async throws {
+        let desk = try await desk()
+        _ = try await desk.apply(.addEpic(title: "Payments", after: nil))
+        let file = try await task(desk, epic: 1, "status: working\nsession: claude A\nstage: build\nentered: build\n")
+        _ = try await desk.apply(
+            .agentAsk(
+                number: 2, by: agent, question: TrackerQuestion(number: 0, title: "Which?", text: "", by: ""),
+                optional: false))
+        func end(_ quote: String) async throws -> TrackerIndex {
+            try await desk.apply(
+                .agentEndQuestion(number: 2, by: self.agent, offer: 1, end: .answer("One", quote: quote)))
+        }
+        try await say(desk, "#3 one list", on: 1)
+        let theirs = await refusal { try await end("#3 one list") }
+        XCTAssertEqual(theirs, .ownerAnswer(2, 1))
+        try await say(desk, "one list, then", on: 1)
+        _ = try await end("one list, then")
+        XCTAssertEqual(doc(file).value("offers"), "1=answered")
+    }
+
     /// The epic's feed keeps its times to the second: words of the owner's
     /// there in the second the question was asked may stand before it, and
     /// answer nothing (codex review of task 267, finding 2).

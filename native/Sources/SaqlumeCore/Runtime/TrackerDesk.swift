@@ -401,6 +401,14 @@ enum TrackerChange: Equatable, Sendable {
     /// here, and the note names that one. Never from the wire with them.
     case decideOffer(
         number: Int, offer: Int, decision: TrackerOfferState, task: Int? = nil, project: String? = nil)
+    /// `set_offer` of a session (task 204): offer `offer` of item `number`
+    /// it holds at work or on review, or of the epic it leads, decided a
+    /// task for later on the owner's words `quote`, said after the offer
+    /// (`agentDecideOffer`). `task` is a task of this project made for it
+    /// already, which the decision names; nil makes a deferred task of it
+    /// as the owner's press does. `expecting` as for `agentOffer`.
+    case agentDecideOffer(
+        number: Int, by: TrackerAgent, offer: Int, task: Int?, quote: String?, expecting: TrackerHeld? = nil)
     /// `ask_owner` of a session (task 267): `question` to the owner on item
     /// `number`, held as for `agentOffer`; its own number is not read.
     /// `optional` may go unanswered.
@@ -494,6 +502,16 @@ enum TrackerReleaseTarget: Equatable, Sendable {
 }
 
 extension TrackerChange {
+    /// Whether the change decides an offer, the owner's press or a
+    /// session's on the owner's words: a task it made keeps the decision
+    /// that names it, or goes with it (codex review of task 181).
+    var decidesAnOffer: Bool {
+        switch self {
+        case .decideOffer, .agentDecideOffer: true
+        default: false
+        }
+    }
+
     /// What the change did, as the tracker's history says it in a commit.
     var summary: String {
         switch self {
@@ -547,6 +565,8 @@ extension TrackerChange {
                 : "Review of #\(number), round \(review.round ?? 0), by a session"
         case let .decideOffer(number, offer, decision, _, _):
             "Offer \(offer) of #\(number) decided: \(decision.rawValue)"
+        case let .agentDecideOffer(number, _, offer, _, _, _):
+            "Offer \(offer) of #\(number) decided: task, on the owner's word to a session"
         case let .agentAsk(number, _, question, _, _): "Question on #\(number) by a session: \(question.title)"
         case let .answerQuestion(number, offer, _): "Question \(offer) of #\(number) answered"
         case let .agentEndQuestion(number, _, offer, _, _): "Question \(offer) of #\(number) ended by a session"
@@ -834,6 +854,15 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// The owner said no such words after question (the second) of item
     /// (the first) was asked.
     case ownerAnswer(Int, Int)
+    /// The owner said no such words after offer (the second) of item (the
+    /// first) was made (task 204).
+    case offerWord(Int, Int)
+    /// The task a session names for an offer is no task of this tracker's
+    /// list (task 204).
+    case offerTaskMissing(Int)
+    /// Offer (the second) of item (the first) is of a task in another
+    /// project: the owner's press makes it there (task 204).
+    case offerElsewhere(Int, Int)
     /// A deferred task, or one into another project, without the owner's
     /// words to the session that ask for it (LaterOnlyOnOwnersWord, task
     /// 167).
@@ -934,7 +963,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .offerDecided: "tracker_offer_decided"
         case .questionOpen: "tracker_question_open"
         case .questionEnded: "tracker_offer_decided"
-        case .ownerWord, .ownerAnswer, .undeferWord: "tracker_owner_word"
+        case .ownerWord, .ownerAnswer, .undeferWord, .offerWord: "tracker_owner_word"
+        case .offerTaskMissing: "tracker_no_such_item"
+        case .offerElsewhere: "tracker_offer_elsewhere"
         case .notDeferred: "tracker_not_deferred"
         case .noVerdict: "tracker_no_verdict"
         case .offerLineUnfit: "tracker_offer_line_unfit"
@@ -1285,6 +1316,15 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .ownerAnswer(number, question):
             "The owner said no such words after question \(question) of item \(number) was asked: quote in quote "
                 + "what they wrote in its feed or in your console, as they wrote it."
+        case let .offerWord(number, offer):
+            "The owner said no such words after offer \(offer) of item \(number) was made: quote in quote what "
+                + "they wrote in its feed or in your console that asks for a task of it, as they wrote it."
+        case let .offerTaskMissing(task):
+            "The tracker has no task \(task): give added, the number of a task of this project made for the "
+                + "offer, or leave it out to have the tracker make one of the offer."
+        case let .offerElsewhere(number, offer):
+            "Offer \(offer) of item \(number) is of a task in another project: the owner's press on «a task "
+                + "for later» under it makes the task there. Ask the owner to press it."
         case .ownerWord:
             "A deferred task, or one in another project, is added only on the owner's words to this "
                 + "session that ask for it: quote them in quote, as they wrote them. A finding beyond "
@@ -1787,7 +1827,7 @@ actor TrackerDesk {
                 }
                 throw error
             }
-            if case .decideOffer = change, !madeFolders.isEmpty, !decisionWritten {
+            if change.decidesAnOffer, !madeFolders.isEmpty, !decisionWritten {
                 // A task for later whose decision did not reach the item's
                 // file is taken back as a refused commit's items are, before
                 // the rescan commits it as an edit from outside: the offer
@@ -1817,7 +1857,7 @@ actor TrackerDesk {
                 // the decision stays on the disk naming it, and the offer,
                 // decided, makes none again (codex review of task 181).
                 let every: Bool?
-                if case .decideOffer = change {
+                if change.decidesAnOffer {
                     madeFolders = []
                     madeTexts = [:]
                     every = nil
@@ -2381,6 +2421,10 @@ actor TrackerDesk {
             return true
         case let .decideOffer(number, offer, decision, task, project):
             try decideOffer(number: number, offer: offer, decision: decision, task: task, project: project)
+            return true
+        case let .agentDecideOffer(number, by, offer, task, quote, expecting):
+            try agentDecideOffer(
+                number: number, by: by, offer: offer, task: task, quote: quote, expecting: expecting)
             return true
         case let .agentAsk(number, by, question, optional, expecting):
             try agentAsk(number: number, by: by, question: question, optional: optional, expecting: expecting)
@@ -3334,7 +3378,8 @@ actor TrackerDesk {
     /// words, typed by the window into its console, or else in the helper's
     /// note (`trackerNote`, `delivered`; task 181).
     private func decideOffer(
-        number: Int, offer: Int, decision: TrackerOfferState, task: Int?, project: String?
+        number: Int, offer: Int, decision: TrackerOfferState, task: Int?, project: String?,
+        onWord word: String? = nil
     ) throws {
         let item = try item(number)
         guard TrackerOfferState.decisions.contains(decision) else { throw TrackerRefusal.stageStale(number) }
@@ -3358,12 +3403,47 @@ actor TrackerDesk {
         var states = doc.offers
         states[offer] = decision
         changed.setOffers(states)
+        // A session's word goes before the decision, which stays the
+        // feed's last of the offer (task 204).
+        var written = TrackerFormat.replacingHeader(in: text, with: changed)
+        if let word { written = TrackerFormat.appending(entry(author: "note", text: word), to: written) }
         try commit(
-            TrackerFormat.appending(
-                entry(author: "note", text: TrackerFormat.offerDecisionNote(decided)),
-                to: TrackerFormat.replacingHeader(in: text, with: changed)),
+            TrackerFormat.appending(entry(author: "note", text: TrackerFormat.offerDecisionNote(decided)), to: written),
             file: file, folder: item.folder)
         decisionWritten = true
+    }
+
+    /// `set_offer` (task 204): the holder of item [number] at work or on
+    /// review, or the lead of epic [number], decides its open offer [offer]
+    /// a task for later on the owner's words, as the owner's press does
+    /// (`decideOffer`). [quote] must stand in an entry of the owner's said
+    /// after the offer, as for `set_question`. [task] names a task of this
+    /// list made for it already; nil makes one of the offer, which an offer
+    /// of another project's task leaves to the owner's press
+    /// (`offerElsewhere`).
+    private func agentDecideOffer(
+        number: Int, by: TrackerAgent, offer: Int, task: Int?, quote: String?, expecting: TrackerHeld?
+    ) throws {
+        let item = try item(number)
+        guard !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
+        let doc = try readHeader(of: item).doc
+        try requireOffering(item, doc, by: by, expecting: expecting)
+        let found = try openOffer(of: item, offer)
+        if let task {
+            guard let named = current.items.first(where: { $0.number == task }), !named.isEpic, !named.isRelease
+            else { throw TrackerRefusal.offerTaskMissing(task) }
+        } else if found.project != nil {
+            throw TrackerRefusal.offerElsewhere(number, offer)
+        }
+        let made = doc.entries.firstIndex { TrackerFormat.offer(in: $0)?.number == offer }
+        guard let quoted = Self.quoted(quote, in: ownersSaid(after: made, in: item, doc, naming: task)) else {
+            throw TrackerRefusal.offerWord(number, offer)
+        }
+        // The owner sees what the session took for their word, as a done on
+        // it says (the review of task 204, round 1).
+        try decideOffer(
+            number: number, offer: offer, decision: .task, task: task, project: nil,
+            onWord: TrackerFormat.offerOnWordNote(offer: offer, by: by.name, quote: quoted))
     }
 
     /// Whether offer [offer] of item [number] stands decided as task [task]

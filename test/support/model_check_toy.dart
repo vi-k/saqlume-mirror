@@ -19,6 +19,17 @@ late Directory root;
 late String model;
 late Map<String, String> base;
 
+/// No place of the load desk and no wrapper to reach it (task 148): a check
+/// that took a place through the desk exports it to what it runs, and a run
+/// inside a place takes none of the queue a case stands its run in.
+const noLoadDesk = {
+  'SAQLUME_RUN_STATE': '',
+  'SAQLUME_RUN_PLACE': '',
+  'SAQLUME_RUN_CPUS': '',
+  'SAQLUME_RUN_MEMORY_MB': '',
+  'SAQLUME_RUN_BIN': '',
+};
+
 void write(String path, String text) {
   File('$model/$path')
     ..createSync(recursive: true)
@@ -179,6 +190,8 @@ echo "openjdk version \"${version}\"" >&2
       '_JAVA_OPTIONS': '',
       'JAVA_TOOL_OPTIONS': '',
       'JDK_JAVA_OPTIONS': '',
+      // Nor the load desk's place of the check that runs them (task 148).
+      ...noLoadDesk,
     };
     // A world fails while a file .fail-<world> stands beside the model, out of
     // what any world reads. As fixed runs, DO changes: live, the model's

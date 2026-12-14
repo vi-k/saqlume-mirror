@@ -628,6 +628,38 @@ extension LiveHelperDaemon {
         ])
     }
 
+    /// `set_offer`: the session marks its offer a task for later on the
+    /// owner's words (task 204), with task [added] it made for it, or with
+    /// one the tracker makes of the offer as the owner's press does. While
+    /// the owner's press on the same offer is on its way, as when it makes
+    /// another project's task, it is refused as decided, and the press is
+    /// while this is (`TrackerState.decidingOffers`). The answer names the
+    /// task and all that still waits for the owner.
+    func setOffer(
+        _ target: TrackerTarget, offer: Int, added: Int?, quote: String, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(target, in: place.index)
+        let held = try await heldElsewhere(target.number, by: agent, place: place)
+        let key = TrackerOfferKey(project: place.index.project, number: target.number, offer: offer)
+        guard trackerState.decidingOffers.insert(key).inserted else {
+            throw TrackerRefusal.offerDecided(target.number, offer)
+        }
+        defer { trackerState.decidingOffers.remove(key) }
+        let written = try await agentWrite(
+            .agentDecideOffer(
+                number: target.number, by: agent, offer: offer, task: added, quote: quote, expecting: held),
+            number: target.number, place: place)
+        let decision = written.doc.entries.compactMap(TrackerFormat.offerDecision(in:)).last { $0.offer == offer }
+        return HelperRouteResponse(type: "tracker_offer", payload: [
+            "number": .number(Double(written.item.number)),
+            "offer": .number(Double(offer)),
+            "added": .number(Double(decision?.task ?? 0)),
+            "open_offers": .array(Self.openOfferObjects(of: written.doc)),
+        ])
+    }
+
     /// A copy is made only of a file inside the session's own project,
     /// which the path is resolved to first: a link is followed, and where it
     /// leads must be in the project too. With `project`, another project's

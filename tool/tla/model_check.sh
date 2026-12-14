@@ -75,8 +75,9 @@
 #   ...
 #   model_run_worlds "${CONFIGS[@]}"
 # with the script's own check_world <world> (or its check_world.sh's), which
-# checks one world in the working directory with TLC at ${JAR}, writing into
-# ${BUILD}, giving it -workers ${MODEL_WORKERS}
+# checks one world in the working directory with TLC at ${JAR}, started by
+# model_java rather than java, writing into ${BUILD}, giving it
+# -workers ${MODEL_WORKERS}
 # where it would take every core, and -Xmx${MODEL_TLC_HEAP} when that is set,
 # and returns 0 when it passed, and
 # world_inputs <world>, which prints its root module and then its own files,
@@ -222,8 +223,10 @@ _model_heap_kept() {
 # half the memory divided by them: with two places half the cores and a
 # quarter of the memory, as much as Java gives a process by default, and the
 # two places leave the other half of the memory to checks and the window.
+# The queue names it (CHECK_SLOT_CPUS, CHECK_SLOT_MEMORY_MB): the load desk's
+# share (task 148), or the same division.
 model_queue() {
-  local slots="${CHECK_SLOTS:-2}" where
+  local slots="${CHECK_SLOTS:-2}" where cpus="" memory=""
   MODEL_WORKERS=auto
   MODEL_TLC_HEAP=""
   # Absolute, not added: a run under nice already, or inside a check, keeps
@@ -241,8 +244,11 @@ model_queue() {
     # shellcheck source=scripts/check_queue.sh
     if source "${where}/scripts/check_queue.sh" 2>/dev/null; then
       [[ -n "${HOME:-}" && "${where}" == "${HOME}"/* ]] && where="~${where#"${HOME}"}"
-      take_check_slot "model ${MODEL_NAME} ${MODEL_ARGS[*]:-fast}, ${where} (pid $$, since $(date +%H:%M))"
+      take_check_slot "model ${MODEL_NAME} ${MODEL_ARGS[*]:-fast}, ${where} (pid $$, since $(date +%H:%M))" \
+        "" "model ${MODEL_NAME} ${MODEL_ARGS[*]:-fast}"
       slots="${CHECK_SLOTS_IN_USE}"
+      cpus="${CHECK_SLOT_CPUS:-}"
+      memory="${CHECK_SLOT_MEMORY_MB:-}"
     else
       # As a queue that cannot be set up: the run goes on, with its share,
       # since the machine may be busy all the same.
@@ -250,11 +256,17 @@ model_queue() {
     fi
   fi
   _model_machine
-  if [[ -n "${MACHINE_CORES}" ]]; then
+  if [[ "${cpus}" =~ ^[1-9][0-9]*$ ]]; then
+    MODEL_WORKERS="${cpus}"
+  elif [[ -n "${MACHINE_CORES}" ]]; then
     MODEL_WORKERS=$((MACHINE_CORES / slots))
     ((MODEL_WORKERS < 1)) && MODEL_WORKERS=1
   fi
-  [[ -n "${MACHINE_MEMORY}" ]] && MODEL_TLC_HEAP="$((MACHINE_MEMORY / 2 / slots / 1048576))m"
+  if [[ "${memory}" =~ ^[1-9][0-9]*$ ]]; then
+    MODEL_TLC_HEAP="${memory}m"
+  elif [[ -n "${MACHINE_MEMORY}" ]]; then
+    MODEL_TLC_HEAP="$((MACHINE_MEMORY / 2 / slots / 1048576))m"
+  fi
   [[ -n "${MODEL_TLC_HEAP}" ]] && _model_heap_kept
 
   local heap="${MODEL_TLC_HEAP:-as Java sets it}"
@@ -591,6 +603,28 @@ model_tier_say() {
     echo "fast level, the same worlds as the full one"
   fi
   return 0
+}
+
+# Java for TLC: `java` with the arguments given and a temporary folder of
+# its own, -Djava.io.tmpdir, made for this one start and gone when it ends
+# (task 183). TLC unpacks its standard modules (Naturals.tla, TLC.tla) into
+# Java's temporary folder under their own names and deletes them as it
+# exits: two TLCs in one folder at once tore each other's files, and a world
+# failed, "TLC exited", for nothing of its model (task 142, the mutants).
+# The folder is in the world's own room, MODEL_SCRATCH (BUILD when there is
+# none), which goes with the world's copy, and that of a run that died with
+# the next run's clean-up (_model_clean_copies). No trap of its own: bash
+# runs a trap only once the TLC it waits for is done. Returns Java's code,
+# or 1, Java not started, when the folder cannot be made.
+model_java() {
+  local room="${MODEL_SCRATCH:-${BUILD}}" tmp code=0
+  if ! mkdir -p "${room}" || ! tmp="$(mktemp -d "${room}/java-tmp.XXXXXX")"; then
+    echo "cannot make a temporary folder for TLC in ${room}"
+    return 1
+  fi
+  java "-Djava.io.tmpdir=${tmp}" "$@" || code=$?
+  rm -rf "${tmp}"
+  return "${code}"
 }
 
 # Removes the copies (build/copy.<pid>...) and the copies of this file

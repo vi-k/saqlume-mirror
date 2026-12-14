@@ -10,6 +10,15 @@ and this project uses
 
 ### Added
 
+- **A file's changes.** A click on a file in the **Changes** block opens it in
+  a tab as its changes since the last commit: the whole file, the lines added
+  on green and those removed on red among them, with **+** and **-** by the
+  line numbers. **Changes** joins the switch at the right of the tabs for any
+  file whose text is not the commit's, a code file's too, and the tab keeps it
+  over a restart. A file renamed in the index is compared with its old name.
+  A right-click on a file in the block opens it in a tab, in the code editor
+  or in the Finder.
+
 - **Pictures in the Conversation's prompt.** ⌘V and **Edit → Paste** in the
   prompt at the foot of the Conversation paste a picture — a screenshot, or
   pictures copied in the Finder — and pictures dropped from the Finder go in
@@ -140,6 +149,13 @@ and this project uses
   Saqlume now also asks Claude Code for its own **Interrupt**. Both are new
   hooks, and the first start of this version writes them beside the ones
   already installed. Needs Claude Code 2.1.337 or later.
+- **A codex turn an error ended, in the Conversation.** When codex's turn
+  breaks off on an error — a usage limit, a model at capacity, a request its
+  policy refused — the Conversation shows the error in red, as codex wrote it,
+  with **continue** and **try again** under it, as it does for Claude Code,
+  and the row waits for you instead of working on for ten minutes. codex
+  tells its hooks nothing of such a turn: Saqlume reads the error from the end
+  of the turn in the thread's own file.
 - **A session corrects a request.** A session can now replace the request of
   a tracker task or epic with `set_request`, when it says what you want wrongly
   or no longer, unless another live session holds it. The feed notes which
@@ -377,6 +393,14 @@ and this project uses
   says so in the system log, so that what held it can be found.
 
 ### Changed
+
+- **A long markdown file shows at once in its Text look.** Its first lines
+  show as the tab opens and the rest is laid out below them as you read, as
+  in the Source look, where before the window stood still until the whole
+  file was laid out. A file from 256 KiB is read away from the window, and a
+  tab shown again takes it as it was read. Right after the file opens, the
+  scrollbar's thumb dragged to the bottom stops at the part laid out so far
+  and moves up as the rest comes in; **End** goes to the file's end.
 
 - **Conversations are always kept on disk.** A session's conversation is in
   `conversations/` from its first message and outlives a restart of the
@@ -732,6 +756,11 @@ and this project uses
   window is hidden.
 
 ### Fixed
+
+- **A long file's Source look right after it opens.** A link to a heading
+  far down the file goes to the heading, **⌘A** then **⌘C** copies the whole
+  file, and **End** goes to its last line, while the rest of the file is
+  still being laid out; before, each stopped at the part laid out so far.
 
 - **A line of code between backticks is not a code block.** A markdown line
   like ```` ```bash xattr -dr …``` ```` drew the rest of the file as code in a

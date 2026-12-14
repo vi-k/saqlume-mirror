@@ -159,7 +159,9 @@ final class TrackerHistoryTests: XCTestCase {
         let shape = "*.[sS][bB]-" + String(repeating: "[0-9a-fA-F]", count: 8) + "-"
             + "[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]"
         let finder = ".[dD][sS]_[sS][tT][oO][rR][eE]"
-        XCTAssertEqual(TrackerHistory.excludes, finder + "\n!" + finder + "/\n" + shape + "\n!" + shape + "/\n")
+        XCTAssertEqual(
+            TrackerHistory.excludes,
+            finder + "\n!" + finder + "/\n._*\n!._*/\n" + shape + "\n!" + shape + "/\n")
         XCTAssertEqual(read(".git/info/saqlume-exclude"), TrackerHistory.excludes)
         XCTAssertFalse(read(".git/info/exclude")?.contains("sb-") ?? false)
 
@@ -1053,5 +1055,89 @@ extension TrackerHistoryTests {
 
         XCTAssertTrue(fm.fileExists(atPath: once))
         XCTAssertEqual(inspect(["diff-tree", "--no-commit-id", "--name-status", "-r", "HEAD"]), "M\tt")
+    }
+}
+
+// Task 175: the AppleDouble files macOS writes beside each file on a
+// volume without extended attributes (exFAT, FAT) stay out of the history,
+// as `.DS_Store` does.
+
+/// What an AppleDouble file macOS writes starts with: its magic number
+/// (`00 05 16 07`), its version (`00 02 00 00`), 16 bytes of filler and no
+/// entries. Every character is ASCII, so the text is these bytes.
+let appleDoubleText = "\u{0}\u{5}\u{16}\u{7}\u{0}\u{2}\u{0}\u{0}" + String(repeating: "\u{0}", count: 18)
+extension TrackerHistoryTests {
+    /// `._task.md`, `._2-two` and `._.git` are left out of every commit, a
+    /// staged one too; a folder by that shape is the tracker's.
+    func testAppleDoubleFilesStayOutOfTheHistory() throws {
+        write("2-two/task.md", "task\n")
+        write("2-two/._task.md", appleDoubleText)
+        write("._2-two", appleDoubleText)
+        write("._.git", appleDoubleText)
+        write("._kept/task.md", "a folder by the shape\n")
+        XCTAssertEqual(inspect(["init", "-q"]), "")
+        write("._staged", appleDoubleText)
+        _ = inspect(["add", "-f", "--", "._staged"])
+
+        try TrackerHistory.start(root)
+        XCTAssertEqual(committedFiles(), ["._kept/task.md", "2-two/task.md"])
+
+        write("2-two/assets/._img.png", appleDoubleText)
+        write("2-two/task.md", "task, edited\n")
+        try TrackerHistory.commit(root, message: "Edit")
+
+        XCTAssertEqual(committedFiles(), ["._kept/task.md", "2-two/task.md"])
+        XCTAssertEqual(inspect(["ls-files"]), "._kept/task.md\n2-two/task.md")
+        XCTAssertEqual(read("2-two/._task.md"), appleDoubleText)
+    }
+
+    /// AppleDouble files an older build committed are taken out of the
+    /// history at the next start, alone in a commit, and stay on the disk.
+    func testTrackedAppleDoubleFilesAreUntrackedAtStart() throws {
+        write("1-x/task.md", "task\n")
+        try TrackerHistory.start(root)
+        for file in ["._x", "._1-x", "1-x/._task.md", "._.git"] {
+            write(file, appleDoubleText)
+            _ = inspect(["add", "-f", "--", file])
+        }
+        _ = inspect(["-c", "user.name=T", "-c", "user.email=t@l", "commit", "-q", "-m", "Old build"])
+        let before = inspect(["rev-parse", "HEAD"])
+
+        try TrackerHistory.start(root)
+        try TrackerHistory.start(root)
+
+        XCTAssertEqual(committedFiles(), ["1-x/task.md"])
+        XCTAssertEqual(inspect(["ls-files"]), "1-x/task.md")
+        XCTAssertEqual(inspect(["log", "-1", "--format=%s"]), TrackerHistory.untrackedFinderFiles)
+        XCTAssertEqual(inspect(["rev-parse", "HEAD~1"]), before)
+        XCTAssertEqual(read("._x"), appleDoubleText)
+        XCTAssertEqual(read("1-x/._task.md"), appleDoubleText)
+    }
+}
+
+// Round 1 of the review of task 175.
+extension TrackerHistoryTests {
+    /// A name by the AppleDouble shape is the Finder's file only when the
+    /// file is one: its header, or empty. Text by that name, a link to an
+    /// AppleDouble file and a folder are the task's; one gone from the
+    /// disk counts as the Finder's, as a gone `.DS_Store` does.
+    func testOnlyARealAppleDoubleFileIsTheFinders() throws {
+        write("._task.md", appleDoubleText)
+        write("._empty", "")
+        write("._work.txt", "ordinary text\n")
+        write("._short", "\u{0}\u{5}")
+        write("._folder/kept.txt", "kept\n")
+        try fm.createSymbolicLink(atPath: root + "/._link", withDestinationPath: "._task.md")
+
+        XCTAssertTrue(TrackerHistory.isFinderFile(root + "/._task.md"))
+        XCTAssertTrue(TrackerHistory.isFinderFile(root + "/._empty"))
+        XCTAssertTrue(TrackerHistory.isFinderFile(root + "/._gone"))
+        XCTAssertFalse(TrackerHistory.isFinderFile(root + "/._work.txt"))
+        XCTAssertFalse(TrackerHistory.isFinderFile(root + "/._short"))
+        XCTAssertFalse(TrackerHistory.isFinderFile(root + "/._folder"))
+        XCTAssertFalse(TrackerHistory.isFinderFile(root + "/._link"))
+        // `.DS_Store` is the Finder's whatever it holds.
+        write(".DS_Store", "anything\n")
+        XCTAssertTrue(TrackerHistory.isFinderFile(root + "/.DS_Store"))
     }
 }

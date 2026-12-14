@@ -1032,6 +1032,48 @@ final class HookStateTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: published.path))
     }
 
+    // MARK: - The load desk's wrapper, published beside the bridge
+
+    /// Scripts run `saqlume-run` from the published copy (task 148): its path
+    /// stays when the app is rebuilt or moved.
+    func testTheWrapperIsPublishedBesideTheBridge() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        try writeExecutable("run-binary", to: root.appendingPathComponent("bundle/saqlume-run"))
+
+        XCTAssertTrue(try manager.manager.publishRun())
+
+        let published = root.appendingPathComponent("data/bin/saqlume-run")
+        XCTAssertEqual(manager.manager.runURL, published)
+        XCTAssertEqual(try Data(contentsOf: published), Data("run-binary".utf8))
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: published.path))
+        XCTAssertFalse(try manager.manager.publishRun(), "the same build publishes nothing twice")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: root.appendingPathComponent("data/bin/saqlume-mcp").path),
+            "the wrapper published the server")
+    }
+
+    func testANewerWrapperReplacesThePublishedOne() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        let shipped = root.appendingPathComponent("bundle/saqlume-run")
+        try writeExecutable("run-one", to: shipped)
+        _ = try manager.manager.publishRun()
+        try writeExecutable("run-two", to: shipped)
+
+        XCTAssertTrue(try manager.manager.publishRun())
+
+        let published = root.appendingPathComponent("data/bin/saqlume-run")
+        XCTAssertEqual(try Data(contentsOf: published), Data("run-two".utf8))
+    }
+
+    func testABuildWithoutTheWrapperPublishesNone() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        try writeExecutable("mcp-binary", to: root.appendingPathComponent("bundle/saqlume-mcp"))
+
+        XCTAssertFalse(try manager.manager.publishRun())
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("data/bin/saqlume-run").path))
+    }
+
     /// «Install» on a vendor's row is one press for the hook and the server;
     /// «Remove» takes both. The state says each half for itself.
     func testOnePressInstallsTheServerBesideTheHook() throws {

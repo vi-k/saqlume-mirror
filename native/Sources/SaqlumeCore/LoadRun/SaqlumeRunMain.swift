@@ -1,0 +1,75 @@
+import Darwin
+import Foundation
+
+/// The program `saqlume-run` (task 148), as its `main.swift` calls it.
+public enum SaqlumeRunMain {
+    /// Where the place files are, for the cases alone: the helper's desk
+    /// looks at the file queue's own folder, and a run that locks files
+    /// anywhere else takes no part in the machine's queue.
+    static let placesDirectoryVariable = "SAQLUME_LOAD_PLACES_DIR"
+
+    /// Runs the program with the arguments after its name; its exit code.
+    public static func run(_ arguments: [String]) -> Int32 {
+        let options: LoadRunOptions
+        do {
+            options = try LoadRunOptions.parse(arguments)
+        } catch {
+            say("saqlume-run: \(error.message)\n\(LoadRunOptions.usage)")
+            return 2
+        }
+
+        var watched: [Int32] = []
+        var defaults: [Int32] = []
+        // The command gets back what the wrapper was given: a signal ignored
+        // by whoever started the wrapper (`cmd &` in a script ignores INT)
+        // stays ignored in the command, and is not acted on here either.
+        if ignore(SIGPIPE) { defaults.append(SIGPIPE) }
+        switch options.mode {
+        case .run:
+            for signal in [SIGINT, SIGTERM, SIGHUP] where ignore(signal) {
+                watched.append(signal)
+                defaults.append(signal)
+            }
+        case .hold:
+            // As the perl holder: INT, TERM or HUP sent to the script's whole
+            // group must not let the place go while the script still stops
+            // what it started. USR1 is `release_check_slot`'s word.
+            for signal in [SIGINT, SIGTERM, SIGHUP] { _ = ignore(signal) }
+            _ = ignore(SIGUSR1)
+            watched.append(SIGUSR1)
+        }
+
+        let environment = ProcessInfo.processInfo.environment
+        var settings = LoadRunSettings(
+            socketPath: socketPath(),
+            environment: environment,
+            cwd: FileManager.default.currentDirectoryPath,
+            say: say)
+        if let directory = environment[placesDirectoryVariable], !directory.isEmpty {
+            settings.placesDirectory = directory
+        }
+        settings.watchedSignals = watched
+        settings.defaultSignals = defaults
+        return LoadRunClient(options: options, settings: settings).run()
+    }
+
+    /// The helper's socket, where `saqlume-mcp` finds it.
+    static func socketPath() -> String {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return support
+            .appendingPathComponent("Saqlume", isDirectory: true)
+            .appendingPathComponent("run", isDirectory: true)
+            .appendingPathComponent("helper.sock").path
+    }
+
+    /// Ignores `signal`; whether it was not ignored before.
+    private static func ignore(_ signal: Int32) -> Bool {
+        let previous = Darwin.signal(signal, SIG_IGN)
+        return unsafeBitCast(previous, to: Int.self) != unsafeBitCast(SIG_IGN, to: Int.self)
+    }
+
+    private static func say(_ line: String) {
+        FileHandle.standardError.write(Data((line + "\n").utf8))
+    }
+}

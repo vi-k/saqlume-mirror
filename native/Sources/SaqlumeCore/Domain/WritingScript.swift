@@ -37,6 +37,25 @@ enum WritingScript {
         return script
     }
 
+    /// The writing system the owner wrote [text] in, for the stop guard to
+    /// hold the answer to, given the one the guard holds already ([held]).
+    /// Its [dominant] one, unless that is Latin and the message has letters
+    /// of another system too: Latin is what errors, logs and code are in
+    /// whatever the language, and a few words in Russian before an error
+    /// pasted in English said Latin, so the session's answer in Russian went
+    /// back to be written again (task 154). Such a message keeps [held] when
+    /// it has letters of it, Latin too; otherwise it says none, and in doubt
+    /// the guard holds nothing. Names in Latin among words in another system
+    /// are no doubt: that system is the owner's.
+    static func owners(in text: String, held: String?) -> String? {
+        guard let script = dominant(in: text) else { return nil }
+        guard script == "Latin" else { return script }
+        let others = letters(in: text).keys.filter { $0 != "Latin" }
+        guard !others.isEmpty else { return script }
+        if let held, others.contains(held) { return held }
+        return held == "Latin" ? script : nil
+    }
+
     /// How much of [text]'s prose is in [script], and how many letters of
     /// prose it has.
     static func share(of script: String, in text: String) -> (share: Double, letters: Int) {

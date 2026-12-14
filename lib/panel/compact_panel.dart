@@ -30,6 +30,7 @@ import '../shared/charts/machine_lanes.dart';
 import '../shared/dialogs/busy_dialog.dart';
 import '../shared/dialogs/show_session_dialog.dart';
 import '../shared/dialogs/stop_dialog.dart';
+import '../shared/whole_commands.dart' show CopiedAsWritten;
 import '../todo/todo_rows.dart' show TodoSessions;
 import '../tracker/tracker_filter.dart' show TrackerShelf;
 import '../window/panel_tab.dart';
@@ -904,7 +905,9 @@ class _CompactPanelState extends State<CompactPanel>
             // the owner's word of 2026-11-05, «сделай во всех карточках
             // тексты выделяемые мышкой». The buttons along the edge stay
             // out of it.
-            final card = SelectionArea(child: _card());
+            // Copied as written: without the joiners that keep a command
+            // whole as drawn (the owner's task 257).
+            final card = SelectionArea(child: CopiedAsWritten(child: _card()));
             final actions = _cardActions;
             if (actions == null) return card;
             return HoverCardButtons(
@@ -2273,6 +2276,7 @@ class _CompactPanelState extends State<CompactPanel>
           cardFor: _hoveredSection,
           onCardChanged: _refreshCard,
           onOpenInEditor: openSessionFolderInEditor,
+          links: todo.links,
           shared: todo.git,
         ),
         null => const SizedBox.shrink(),

@@ -18,6 +18,7 @@ import '../app/formatting.dart';
 import '../core/ipc/helper_client.dart';
 import '../dashboard/desktop_controls.dart';
 import '../l10n/app_localizations.dart';
+import '../shared/whole_commands.dart' show wholeCommands;
 import 'tracker_analytics.dart';
 import 'tracker_analytics_charts.dart';
 import 'tracker_page.dart' show trackerWhen;
@@ -1505,7 +1506,7 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                 ),
               ),
               if (data.titles[number] case final title?)
-                TextSpan(text: '  $title'),
+                TextSpan(text: wholeCommands('  $title')),
             ],
           ),
           style: body,
@@ -1577,7 +1578,7 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                   words.trackerAnalyticsFindingLine(
                     finding.round,
                     finding.rule ?? words.trackerAnalyticsNoRule,
-                    finding.title,
+                    wholeCommands(finding.title),
                   ),
                   style: faint,
                 ),
@@ -1714,7 +1715,7 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                   Tooltip(
                     message: said.words,
                     child: Text(
-                      said.words,
+                      wholeCommands(said.words),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: body,
@@ -1845,7 +1846,7 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(rule.text, style: body),
+                          Text(wholeCommands(rule.text), style: body),
                           Text(
                             // As the feed says a time: the local offset
                             // is no news (review of task 163, finding 7).

@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
+import '../../console/console_file_menu.dart';
+import '../../console/console_link.dart';
 import '../../core/model/agent_session.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/git_watch.dart';
@@ -17,7 +21,13 @@ const changesPage = 50;
 
 /// The changed paths of the checkout the session of the console in the
 /// centre is in, every one of them: conflicts first, then the rest in git's
-/// order. A press opens one in the code editor.
+/// order. A press on a file a tab shows opens it in a tab of the window as
+/// its changes against its last commit ([ConsoleLinks.openFromTree]), a
+/// fleeting one as a press in the Files block does, a picture as itself;
+/// one on anything else, or with no tab to take it, in the code editor. The
+/// right button offers the file's menu ([ConsoleFileMenu]): its tab, the
+/// code editor, the Finder. The owner on 2026-12-14: «Вкладка в виде
+/// «Изменения», редактор в меню». A path gone has neither.
 ///
 /// A block of its own rather than a part of the Git block: the owner's word
 /// of 2026-11-09, «в панели Git вынеси изменения отдельным блоком. выводи
@@ -34,6 +44,7 @@ class ChangesBlock extends StatefulWidget {
     this.cardFor,
     this.onCardChanged,
     this.onOpenInEditor,
+    this.links,
     this.watch,
     this.shared,
   });
@@ -66,6 +77,10 @@ class ChangesBlock extends StatefulWidget {
   /// A changed file in the code editor; null while the Mac has none.
   final void Function(String path)? onOpenInEditor;
 
+  /// The window's links: a file's tab and its menu. None, a press opens
+  /// the code editor and there is no menu.
+  final ConsoleLinks? links;
+
   /// Makes the block's watch; the window's own by default, a double in the
   /// tests.
   final GitWatch Function()? watch;
@@ -84,6 +99,8 @@ class _ChangesBlockState extends State<ChangesBlock> {
   /// How many of the paths are drawn: [changesPage] more each time the list
   /// nears its end.
   int _shown = changesPage;
+
+  final _menu = ConsoleFileMenuController();
 
   void _answered() {
     if (widget.cardFor?.startsWith('changes:') == true) {
@@ -109,6 +126,14 @@ class _ChangesBlockState extends State<ChangesBlock> {
   );
 
   Widget _block(BuildContext context) {
+    final block = _rows(context);
+    final links = widget.links;
+    return links == null
+        ? block
+        : ConsoleFileMenu(links: links, controller: _menu, child: block);
+  }
+
+  Widget _rows(BuildContext context) {
     final words = AppLocalizations.of(context)!;
     CompactBlock says(String empty) =>
         CompactBlock(title: words.blockChanges, empty: empty, rows: const []);
@@ -165,7 +190,17 @@ class _ChangesBlockState extends State<ChangesBlock> {
     final path = entry.path;
     final name = path.endsWith('/') ? path.substring(0, path.length - 1) : path;
     final cut = name.lastIndexOf('/');
-    final open = widget.onOpenInEditor;
+    final edit = widget.onOpenInEditor;
+    final links = widget.links;
+    final file = '${checkout.path}/$name';
+    final folder = path.endsWith('/');
+    final VoidCallback? open = entry.gone
+        ? null
+        : links != null && !folder && consoleLinkInTab(file)
+        ? () => unawaited(links.openFromTree(file, keep: false, changes: true))
+        : edit == null
+        ? null
+        : () => edit(file);
     final id = 'changes:path:$path';
     final hover = widget.onHover;
     return CompactRow(
@@ -175,9 +210,10 @@ class _ChangesBlockState extends State<ChangesBlock> {
       mark: Text(entry.sign, style: entry.conflicted ? flagged : quiet),
       dimmed: entry.gone,
       lit: widget.cardFor == id,
-      onTap: open == null || entry.gone
+      onTap: open,
+      onSecondaryTap: links == null || entry.gone
           ? null
-          : () => open('${checkout.path}/$name'),
+          : (position) => _menu.offer(file, position),
       onHover: hover == null
           ? null
           : (inside, row) => hover(

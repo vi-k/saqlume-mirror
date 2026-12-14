@@ -31,6 +31,7 @@ import 'pasted_paths.dart';
 import 'picker_card.dart' show PickerCard;
 import 'project_history.dart';
 import 'session_words.dart' show WordsLetGoOnDrag, WordsSelection;
+import 'task_files.dart';
 
 /// One console in the centre: xterm2's view of its terminal, or the line in
 /// its place when its viewer left by itself or never started. A launch that
@@ -157,20 +158,30 @@ final class _ConsoleViewState extends State<ConsoleView> {
   );
 
   /// Cells of the tables the agent drew, chosen as in the Markdown view
-  /// ([ConsoleTableCells]); a Command-press on a link is the link's.
+  /// ([ConsoleTableCells]); a Command-press on a link is the link's, and so
+  /// is one on a run of the terminal's colour while the tasks' snapshots
+  /// are coming: it may name a task's file with no extension, and the
+  /// press waits for them ([TaskFiles.followComing]; the review of task
+  /// 226, round 2, finding 2).
   ConsoleTableCells _cellsOf(ConsoleSession console) => ConsoleTableCells(
     terminal: console.terminal,
     controller: console.controller,
     color: () => _selection ?? const Color(0x00000000),
-    isLink: (cell) =>
-        console.terminal.hyperlinkAt(cell) != null ||
-        plainLinkText(
-              widget.links,
-              console.terminal,
-              cell,
-              folder: console.folder,
-            ) !=
-            null,
+    isLink: (cell) {
+      final terminal = console.terminal;
+      if (terminal.hyperlinkAt(cell) != null) return true;
+      final files = consoleTaskFiles(context, widget.links, console.folder);
+      return plainLinkText(
+                widget.links,
+                terminal,
+                cell,
+                folder: console.folder,
+                files: files,
+              ) !=
+              null ||
+          (files.pending?.call() != null &&
+              _styledRunsUnder(terminal, cell).isNotEmpty);
+    },
     onChoose: () {
       _words.letGo();
       _page?.letGo();
@@ -566,8 +577,16 @@ final class _ConsoleViewState extends State<ConsoleView> {
                   hardwareKeyboardOnly: false,
                   onKeyEvent: _keyed,
                   press: _cells,
-                  onHyperlinkTap: (uri) =>
-                      unawaited(widget.links.open(uri, folder: console.folder)),
+                  onHyperlinkTap: (uri) => openConsoleHyperlink(
+                    widget.links,
+                    uri,
+                    folder: console.folder,
+                    files: consoleTaskFiles(
+                      context,
+                      widget.links,
+                      console.folder,
+                    ),
+                  ),
                   onTapUp: (details, cell) => _tapped(
                     console.terminal,
                     cell,
@@ -606,6 +625,7 @@ final class _ConsoleViewState extends State<ConsoleView> {
     folder: folder,
     menu: _fileMenu,
     position: position,
+    files: consoleTaskFiles(context, widget.links, folder),
   );
 
   void _reconnect() => widget.conductor.reconnect(widget.console);
@@ -643,6 +663,26 @@ final class _WholeRows extends StatelessWidget {
   );
 }
 
+/// The rule a path the words of the session in [context]'s console name is
+/// read by ([TaskFiles]): from the folders of the tasks it holds, as
+/// History hands them down ([HistorySlot.held]), and from [folder], the
+/// session's. Read at a press, not depended on. A session names a file
+/// `put_file` laid in its task by its name alone, and in the console's
+/// terminal it was read from the session's folder alone (task 226).
+TaskFiles consoleTaskFiles(
+  BuildContext context,
+  ConsoleLinks links,
+  String? folder,
+) {
+  final held = context.getInheritedWidgetOfExactType<HistorySlot>()?.held;
+  return TaskFiles(
+    links,
+    session: folder,
+    tasks: held == null ? null : () => held.folders,
+    pending: held == null ? null : () => held.foldersPending,
+  );
+}
+
 /// A Command-click on a path in plain text, which xterm2 does not take for
 /// a link: the terminal finds it in the line under the pointer. An OSC 8
 /// link under it went to onHyperlinkTap already. With [menu], a file's
@@ -650,6 +690,10 @@ final class _WholeRows extends StatelessWidget {
 /// found are offered at the global [position], those in a folder the lines
 /// above name first ([consoleTextAbove]). A press that opens nothing says
 /// so in the journal.
+///
+/// [files], the folders of the tasks the session holds, which a name is
+/// read from as History's page reads it ([TaskFiles.follow]); [folder]
+/// alone without them. Its session is [folder].
 void openPlainLink(
   ConsoleLinks links,
   Terminal terminal,
@@ -657,24 +701,58 @@ void openPlainLink(
   required String? folder,
   ConsoleFileMenuController? menu,
   Offset position = Offset.zero,
+  TaskFiles? files,
 }) {
   if (!HardwareKeyboard.instance.isMetaPressed) return;
-  if (terminal.hyperlinkAt(cell) != null) return;
-  final text = plainLinkText(links, terminal, cell, folder: folder);
+  final read = files ?? TaskFiles(links, session: folder);
+  final address = terminal.hyperlinkAt(cell);
+  // An OSC 8 link went to onHyperlinkTap, unless the tasks' folders read
+  // its address ([openConsoleHyperlink]).
+  if (address != null && !read.readsAddress(address)) return;
+  final text =
+      address ??
+      plainLinkText(links, terminal, cell, folder: folder, files: files);
   if (text == null) {
-    links.journal('cmd-click: no link');
+    if (menu == null ||
+        !read.followComing(
+          menu,
+          _styledRunsUnder(terminal, cell),
+          position,
+          above: consoleTextAbove(terminal, cell),
+        )) {
+      links.journal('cmd-click: no link');
+    }
     return;
   }
   if (menu == null) {
-    unawaited(links.open(text, folder: folder));
-  } else if (!menu.follow(
-    text,
-    position,
-    folder: folder,
-    above: consoleTextAbove(terminal, cell),
-  )) {
-    links.journal('cmd-click: a link, no menu to follow it');
+    unawaited(links.open(text, folder: read.folderOf(text)));
+  } else {
+    read.follow(menu, text, position, above: consoleTextAbove(terminal, cell));
   }
+}
+
+/// A Command-click on an OSC 8 link whose address is [uri]: opened from
+/// [folder], unless the folders of the tasks of [files] read it
+/// ([TaskFiles.readsAddress]): then [openPlainLink] opens it, as a path a
+/// line names, with a menu where it is the press's. Claude Code writes
+/// `[plan](requirements.md)` as an OSC 8 link, and the terminal opened
+/// `requirements.md` from the session's folder (the review of task 226,
+/// round 1, finding 1).
+void openConsoleHyperlink(
+  ConsoleLinks links,
+  String uri, {
+  required String? folder,
+  TaskFiles? files,
+}) {
+  if (files?.readsAddress(uri) ?? false) return;
+  unawaited(links.open(uri, folder: folder));
+}
+
+/// The runs in a look of their own around [cell] ([_styledRunsAt]), a
+/// path in backticks as Claude Code colours it.
+List<String> _styledRunsUnder(Terminal terminal, CellOffset cell) {
+  final around = _linesAround(terminal, cell, _hardWrapReach);
+  return _styledRunsAt(around.lines, around.styles, around.row, around.index);
 }
 
 /// The lines over [cell], as their program wrote them, and its own line up
@@ -721,11 +799,16 @@ const _hardWrapReach = 2;
 ///
 /// The line's own link comes before a joined one: in a listing `docs/` over
 /// `handoff.md` is a folder and a file, not one path.
+///
+/// A run in its look names something too when it names something inside
+/// the folder of one of the tasks of [files] ([TaskFiles.inTaskFolder]):
+/// a task's file may have a name with no extension, as `REVIEWREADME`.
 String? plainLinkText(
   ConsoleLinks links,
   Terminal terminal,
   CellOffset cell, {
   required String? folder,
+  TaskFiles? files,
 }) {
   final around = _linesAround(terminal, cell, _hardWrapReach);
   final line = around.lines[around.row];
@@ -735,7 +818,8 @@ String? plainLinkText(
     around.row,
     around.index,
   )) {
-    if (links.target(run, folder: folder)?.isScheme('file') ?? false) {
+    if ((links.target(run, folder: folder)?.isScheme('file') ?? false) ||
+        (files?.inTaskFolder(run) ?? false)) {
       return run;
     }
   }

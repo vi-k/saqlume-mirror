@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 
 import 'owner_only.dart';
@@ -104,7 +105,8 @@ final class ScreenCapture {
     required this._directory,
     required this._now,
     this._patience = const Duration(seconds: 4),
-  });
+    Future<void> Function(File file, Uint8List bytes)? writeBytes,
+  }) : _writeBytes = writeBytes ?? _writeFlushed;
 
   /// The host's `screenRecordingAllowed`.
   final Future<bool> Function() _recordingAllowed;
@@ -126,6 +128,13 @@ final class ScreenCapture {
   /// answering — is told as a failure while the agent still waits, and the
   /// next capture is not held behind it.
   final Duration _patience;
+
+  /// How a picture's bytes reach the disk: a test's disk as slow as it needs,
+  /// to see that the write is not under [_patience].
+  final Future<void> Function(File file, Uint8List bytes) _writeBytes;
+
+  static Future<void> _writeFlushed(File file, Uint8List bytes) =>
+      file.writeAsBytes(bytes, flush: true);
 
   /// How many pictures are kept. Each is a few hundred kilobytes, and an agent
   /// that looks after every change it makes would otherwise fill the disk.
@@ -174,7 +183,8 @@ final class ScreenCapture {
   }
 
   Future<CaptureResult> take(CaptureSubject subject, {required int scale}) {
-    final asked = Stopwatch()..start();
+    // The zone's clock, which a test can hold still.
+    final asked = clock.stopwatch()..start();
     final turn = _last.then(
       (_) => _take(subject, scale, () => _patience - asked.elapsed),
     );
@@ -255,7 +265,7 @@ final class ScreenCapture {
     await _ensureDirectory();
     final temporary = File('${_directory.path}/.$name.tmp');
     try {
-      await temporary.writeAsBytes(bytes, flush: true);
+      await _writeBytes(temporary, bytes);
       await keepOwnerOnly(ownerOnlyFileMode, temporary.path);
       return (await temporary.rename('${_directory.path}/$name')).path;
     } on OwnerOnlyFailure catch (failure) {

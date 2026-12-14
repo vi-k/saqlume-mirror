@@ -22,10 +22,10 @@ enum SaqlumeTools {
     /// its console shows, and its word that it may be ended.
     static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
 
-    /// The tracker's tools: one to read, sixteen to write.
+    /// The tracker's tools: one to read, seventeen to write.
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
-        "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
+        "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
         "post_review",
     ]
 
@@ -311,7 +311,8 @@ enum SaqlumeTools {
             + "The tracker is changed with take_task before you work on a task, set_stage to move "
             + "it on, post_task to answer the owner in a conversation or say what you did, set_task, "
             + "add_task for a task the owner asks for, offer_task to offer the owner a finding beyond "
-            + "your task, ask_owner for a decision you need of them (not post_task), set_question to close "
+            + "your task, set_offer to make such an offer a task on the owner's words, ask_owner for a "
+            + "decision you need of them (not post_task), set_question to close "
             + "such a question, add_epic for a new epic, move_task to move a "
             + "task into an epic or out of one, set_type for a task's kind, set_request to correct "
             + "the request of a task or an epic, put_file for a design, plan or report, and post_review "
@@ -360,7 +361,7 @@ enum SaqlumeTools {
     private static var trackerTools: [JSONValue] {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
-            askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
+            setOfferTool, askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
             postReviewTool,
         ]
     }
@@ -836,7 +837,8 @@ enum SaqlumeTools {
             + "its epic goes in open. A deferred task, put off for the owner to plan, and a task into "
             + "another project go in only when the owner's words to you ask for them, which you quote "
             + "(tracker_owner_word); a finding beyond your task you offer the owner with offer_task "
-            + "instead. With project, the absolute path of another project's folder, the task goes into "
+            + "instead, and a task the owner asks for of an offer you mark with set_offer. With project, "
+            + "the absolute path of another project's folder, the task goes into "
             + "that project's tracker, always deferred; its feed says which project it came from, and "
             + "epic, when given, is an epic of that project.",
         properties: [
@@ -906,7 +908,9 @@ enum SaqlumeTools {
             + "it; until each offer of a task is decided, the task does not close (tracker_offers_open). "
             + "Each decision reaches whoever holds the task then (its epic's lead when nobody does), "
             + "typed into its console or left as a note, both starting \"Saqlume:\"; it is newer than "
-            + "any open_offers you were answered before. "
+            + "any open_offers you were answered before. When the owner asks you in words for a task of an "
+            + "offer, mark it with set_offer instead of add_task, which would leave the offer open and its "
+            + "press a second task. "
             + "A finding within your task you fix there instead. project: another project's folder, "
             + "for a bug of a tool or library you use. The window shows the owner the verdict and marks "
             + "the button of recommend; they still press any of the three. Give exactly one of task, which you hold at "
@@ -1076,6 +1080,46 @@ enum SaqlumeTools {
             ]),
         ],
         required: ["question"]
+    )
+
+    /// `set_offer`: the session marks its offer a task for later on the
+    /// owner's words, with the task it made for it or one the tracker makes
+    /// as the owner's press does (task 204).
+    private static let setOfferTool = tool(
+        "set_offer",
+        "Marks an offer you made with offer_task a task for later, as the owner's press does, when the owner "
+            + "asked for it in words, in the feed or in your console: quote them in quote, as they wrote them; "
+            + "they must stand in an entry of theirs after the offer (tracker_owner_word). With added, the "
+            + "number of a task of this project already made for it, the decision names that task; left out, "
+            + "the tracker makes a deferred task of the offer, from its title and text, and names it. An offer "
+            + "of another project's task, without added, is the owner's press alone (tracker_offer_elsewhere). "
+            + "The feed notes your quote beside the decision. Only an open "
+            + "offer (tracker_offer_decided). Give exactly one of task, which you hold at work or on review, "
+            + "and epic, which you lead; the answer names the task, under added, and all that still waits for "
+            + "the owner.",
+        properties: [
+            "task": taskNumber,
+            "epic": epicNumber,
+            "offer": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("The offer's number."),
+            ]),
+            "added": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string(
+                    "The number of a task of this project already made for the offer; left out, the tracker "
+                        + "makes one of it."),
+            ]),
+            "quote": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "description": .string(
+                    "The owner's words that ask for a task of the offer, copied as they wrote them."),
+            ]),
+        ],
+        required: ["offer", "quote"]
     )
 
     private static let putFileTool = tool(

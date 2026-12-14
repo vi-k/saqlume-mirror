@@ -6,6 +6,8 @@ import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart'
     show headingBand, loudIn, quietIn, tintedGround, tintedOutline;
+import '../shared/app_buttons.dart' show PlainPress;
+import '../shared/whole_commands.dart' show wholeCommands;
 import '../tracker/tracker_model.dart' show TrackerStatus;
 import '../tracker/tracker_row_parts.dart'
     show TrackerTypeSign, trackerGlyph, trackerQuiet;
@@ -41,14 +43,8 @@ TextStyle heldTitleStyle(ThemeData theme) =>
     trackerPlateType(theme, HeldHeader.titleSize);
 
 /// [child], which a press opens [open] by, the hand over it.
-Widget heldOpening(VoidCallback open, Widget child) => MouseRegion(
-  cursor: SystemMouseCursors.click,
-  child: GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: open,
-    child: child,
-  ),
-);
+Widget heldOpening(VoidCallback open, Widget child) =>
+    PlainPress(onPressed: open, child: child);
 
 /// An item's number, `#237`, bold (w700, as the mock) in its block's
 /// words, with no part in the words chosen; and its title in the text's
@@ -101,7 +97,8 @@ Widget heldNumbered(
     const SizedBox(width: 4),
     Flexible(
       child: Text(
-        task.title,
+        // A command in it whole where it wraps (the owner's task 257).
+        wholeCommands(task.title),
         key: ValueKey('held-${task.number}'),
         maxLines: wraps ? null : 1,
         overflow: wraps ? null : TextOverflow.ellipsis,

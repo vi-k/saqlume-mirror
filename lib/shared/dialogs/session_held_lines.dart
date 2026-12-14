@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../tracker/tracker_holding.dart';
+import '../whole_commands.dart' show wholeCommands;
 
 /// What a question that takes a session away names of what it holds in the
 /// trackers ([items]), asked again whenever [changes] tells: a tracker read
@@ -129,7 +130,8 @@ class SessionHeldLines extends StatelessWidget {
     final title? => (object ? words.sessionHeldNameOf : words.sessionHeldName)(
       item.kind.name,
       item.number,
-      title,
+      // A command in it whole where it wraps (the owner's task 257).
+      wholeCommands(title),
     ),
     null => words.sessionHeldRelease(item.number),
   };

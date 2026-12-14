@@ -30,7 +30,7 @@ enum InitialHookSetup {
         }
         Darwin.close(descriptor)
         return Task.detached {
-            publishMCP(manager: manager, logger: logger, when: "first_launch")
+            publishCompanions(manager: manager, logger: logger, when: "first_launch")
             for vendor in AgentVendor.installationOrder {
                 do {
                     try manager.install(vendor: vendor)
@@ -85,7 +85,7 @@ enum InitialHookSetup {
     }
 
     private static func mendNow(manager: StableHookManager, logger: DiagnosticsLogger, when: String) {
-        publishMCP(manager: manager, logger: logger, when: when)
+        publishCompanions(manager: manager, logger: logger, when: when)
         do {
             if try manager.mendBridge() {
                 try? logger.log(level: .info, event: "hooks.bridge.mended", fields: [
@@ -101,17 +101,27 @@ enum InitialHookSetup {
     }
 
     /// The MCP server goes wherever the bridge goes, whether or not any hook
-    /// stands: an agent may reach Saqlume by its MCP server alone.
-    private static func publishMCP(manager: StableHookManager, logger: DiagnosticsLogger, when: String) {
+    /// stands: an agent may reach Saqlume by its MCP server alone. The load
+    /// desk's wrapper goes with it (task 148): scripts run it from there
+    /// whatever any hook does. Each is published on its own, so one that
+    /// fails leaves the other to go.
+    private static func publishCompanions(manager: StableHookManager, logger: DiagnosticsLogger, when: String) {
+        publish("mcp", event: "mcp.server", manager.publishMCP, logger: logger, when: when)
+        publish("load_desk", event: "load_desk.wrapper", manager.publishRun, logger: logger, when: when)
+    }
+
+    private static func publish(
+        _ component: String, event: String, _ publish: () throws -> Bool, logger: DiagnosticsLogger, when: String
+    ) {
         do {
-            if try manager.publishMCP() {
-                try? logger.log(level: .info, event: "mcp.server.published", fields: [
-                    "component": .string("mcp"), "when": .string(when),
+            if try publish() {
+                try? logger.log(level: .info, event: "\(event).published", fields: [
+                    "component": .string(component), "when": .string(when),
                 ])
             }
         } catch {
-            try? logger.log(level: .error, event: "mcp.server.publish_failed", fields: [
-                "component": .string("mcp"), "when": .string(when),
+            try? logger.log(level: .error, event: "\(event).publish_failed", fields: [
+                "component": .string(component), "when": .string(when),
                 "reason": .string(String(describing: type(of: error))),
             ])
         }

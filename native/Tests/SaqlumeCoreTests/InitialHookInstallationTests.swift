@@ -442,6 +442,25 @@ final class InitialHookInstallationTests: XCTestCase {
         )
     }
 
+    /// The load desk's wrapper travels with the MCP server (task 148): the
+    /// first launch publishes it, and a running helper whose bundle changed
+    /// publishes the new one, at the path scripts know.
+    func testTheWrapperIsPublishedWheneverTheBridgeIsMended() async throws {
+        let fixture = try fixture()
+        try ship("saqlume-run", "embedded-run", in: fixture)
+        let daemon = try await start(fixture)
+        _ = try await states(daemon)
+        let published = data(fixture).appendingPathComponent("bin/saqlume-run")
+        XCTAssertEqual(try Data(contentsOf: published), Data("embedded-run".utf8))
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: published.path))
+
+        try ship("saqlume-run", "rebuilt-run", in: fixture)
+        try rebuildBridge(of: fixture)
+        await daemon.noticeBridgeSource()
+        _ = try await states(daemon)
+        XCTAssertEqual(try Data(contentsOf: published), Data("rebuilt-run".utf8))
+    }
+
     private func rebuildBridge(of fixture: DaemonFixture) throws {
         try Data("rebuilt-hook".utf8).write(to: fixture.embeddedHookURL, options: [.atomic])
         try FileManager.default.setAttributes(
@@ -451,7 +470,12 @@ final class InitialHookInstallationTests: XCTestCase {
 
     /// The bundle's `saqlume-mcp`, beside the bridge it ships.
     private func shipMCP(_ contents: String, in fixture: DaemonFixture) throws {
-        let url = fixture.embeddedHookURL.deletingLastPathComponent().appendingPathComponent("saqlume-mcp")
+        try ship("saqlume-mcp", contents, in: fixture)
+    }
+
+    /// A program of the bundle beside the bridge it ships.
+    private func ship(_ name: String, _ contents: String, in fixture: DaemonFixture) throws {
+        let url = fixture.embeddedHookURL.deletingLastPathComponent().appendingPathComponent(name)
         try Data(contents.utf8).write(to: url, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
     }

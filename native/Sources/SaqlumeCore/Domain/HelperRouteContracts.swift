@@ -101,7 +101,13 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case offerTask = "offer_task"
     case askOwner = "ask_owner"
     case setQuestion = "set_question"
+    case setOffer = "set_offer"
     case postReview = "post_review"
+    case takeLoadPlace = "take_load_place"
+    case loadPlaceLocked = "load_place_locked"
+    case loadPlaceMissed = "load_place_missed"
+    case setLoadHold = "set_load_hold"
+    case stopLoadRun = "stop_load_run"
 
     /// Whether the answer waits on a daemon that is not Saqlume's — the adb
     /// server or `usbmuxd` — and so is given outside the connection's line.
@@ -154,8 +160,15 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion, .postReview:
+             .askOwner, .setQuestion, .setOffer, .postReview,
+             // The owner's stop reads the process table for the run's tree
+             // and waits for the wrapper's line to be written before the
+             // signals (`LiveHelperDaemon+LoadDesk.swift`).
+             .stopLoadRun:
             true
+        // The wrapper's own connection carries nothing but its request, its
+        // word about the lock and its events, in that order: they keep the
+        // line, as `subscribe_snapshots` does. The owner's hold is a flag.
         default:
             false
         }
@@ -218,6 +231,30 @@ struct AgentRunRequest: Equatable, Sendable {
     /// The agent's word to the owner about why, shown on the plaque that asks
     /// him.
     let reason: String
+}
+
+/// What `saqlume-run` sends for a place at the load desk (task 148), as the
+/// route read it: the label, the command cut short and the folder are for
+/// the snapshot and the waiting lines; the rest says where the run stands.
+struct LoadPlaceRequest: Equatable, Sendable {
+    /// The most words of a command kept, and the most characters of each.
+    static let commandWords = 20
+    static let wordCharacters = 200
+
+    let label: String
+    let command: [String]
+    let cwd: String
+    /// When the request first stood in a queue: a wrapper that reconnects
+    /// keeps it, and is not asked for its session again.
+    var since: Date?
+    /// The run holds the lock of this place and its command runs.
+    var holding: LoadTake.Holding?
+    /// The token of the place the caller says it runs inside.
+    var inside: String?
+    var loadClass: LoadClass = .default
+    /// The holder's `--owner`: the script whose run this is. Taken only if
+    /// it is the caller's parent.
+    var owner: Int32?
 }
 
 /// What an agent sends to take a phone, as it sent it. The durations stay
@@ -707,9 +744,25 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A session closes its question `number` with the owner's words, or
     /// takes it back (task 267).
     case setQuestion(TrackerTarget, number: Int, end: TrackerSessionsEnd)
+    /// A session marks offer `offer` of the task or epic `target` it holds
+    /// or leads a task for later on the owner's words `quote` (task 204):
+    /// task `added` of this project, made for it already, or, nil, a
+    /// deferred task the tracker makes of it as the owner's press does.
+    case setOffer(TrackerTarget, offer: Int, added: Int?, quote: String)
     /// A session hands the result of a round of review of task `task`, or
     /// why the round was none (task 269); the desk checks the fields.
     case postReview(task: Int, review: TrackerReviewPost)
+    /// A heavy run asks the load desk for a place, and keeps its connection
+    /// for the events that follow (`take_load_place`, task 148).
+    case takeLoadPlace(LoadPlaceRequest)
+    /// The run took the lock of the file it was granted.
+    case loadPlaceLocked(token: String)
+    /// The run could not take that lock: a run outside the desk took it.
+    case loadPlaceMissed(token: String)
+    /// The owner holds the queue (no new places) or lets it go.
+    case setLoadHold(held: Bool)
+    /// The owner stops the run holding the place of `token`.
+    case stopLoadRun(token: String)
 
     var kind: HelperRouteKind {
         switch self {
@@ -812,8 +865,14 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .offerTask: .offerTask
         case .askOwner: .askOwner
         case .setQuestion: .setQuestion
+        case .setOffer: .setOffer
         case .postReview: .postReview
         case .setRequest: .setRequest
+        case .takeLoadPlace: .takeLoadPlace
+        case .loadPlaceLocked: .loadPlaceLocked
+        case .loadPlaceMissed: .loadPlaceMissed
+        case .setLoadHold: .setLoadHold
+        case .stopLoadRun: .stopLoadRun
         }
     }
 }

@@ -315,6 +315,14 @@ void main() {
         trackerOfferDecidedOf('offer 3 decided by a session: dropped'),
         isNull,
       );
+      // A session's decision on the owner's words is its note beside the
+      // decision, no decision itself (task 204).
+      expect(
+        trackerOfferDecidedOf(
+          "offer 1 decided by the owner on the owner's word: task #2",
+        ),
+        isNull,
+      );
     });
 
     test('decision notes are said in the window\'s words', () {
@@ -339,6 +347,19 @@ void main() {
       expect(
         said(en, 'offer 3 decided by the owner: dropped'),
         'the owner dropped finding 3',
+      );
+      expect(
+        said(
+          ru,
+          "offer 1 decided by app on the owner's word: 1 заводи задачей",
+        ),
+        'сессия app решила находку 1 задачей по словам владельца: '
+        '«1 заводи задачей»',
+      );
+      expect(
+        said(en, "offer 2 decided by the owner on the owner's word: заводи"),
+        "session the owner made finding 2 a task on the owner's words: "
+        '“заводи”',
       );
       expect(
         said(ru, 'added from offer 1 of #13 by the owner'),

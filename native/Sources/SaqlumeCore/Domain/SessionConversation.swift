@@ -253,11 +253,28 @@ final class SessionConversationBook: @unchecked Sendable {
     /// when it has neither. What the session says of its work does not
     /// count: it comes by a route of its own, `set_summary`, and may land
     /// between a command and the next hook, which is when the command is
-    /// read.
-    func lastSaid(vendor: AgentVendor, sessionID: String) -> Date? {
+    /// read. With [kinds], the last entry of those kinds: an error codex
+    /// wrote counts for the errors read after it (`takeCodexTurnFailures`).
+    func lastSaid(
+        vendor: AgentVendor, sessionID: String, of kinds: Set<ConversationEntryKind> = [.prompt, .answer]
+    ) -> Date? {
         lock.withLock {
-            kept[Self.key(vendor, sessionID)]?.entries
-                .last(where: { $0.kind == .prompt || $0.kind == .answer })?.at
+            kept[Self.key(vendor, sessionID)]?.entries.last(where: { kinds.contains($0.kind) })?.at
+        }
+    }
+
+    /// Whether the session's conversation ends on an entry of [kind] saying
+    /// [text] in the whole second of [moment]: an entry read back from the
+    /// file keeps whole seconds alone (its `.iso8601` moments).
+    func endsOn(
+        _ text: String, kind: ConversationEntryKind, inTheSecondOf moment: Date, vendor: AgentVendor,
+        sessionID: String
+    ) -> Bool {
+        guard let text = SessionSummary.answerText(text) else { return false }
+        return lock.withLock {
+            guard let last = kept[Self.key(vendor, sessionID)]?.entries.last, last.kind == kind,
+                  last.text == text else { return false }
+            return floor(last.at.timeIntervalSince1970) == floor(moment.timeIntervalSince1970)
         }
     }
 

@@ -96,16 +96,35 @@ extension TrackerDesk {
             try endQuestion(offer, of: item, file: file, text: text, doc: doc, .withdrawn(by: by.name, reason: reason))
         case .answer(let answer, let quote):
             let asked = doc.entries.firstIndex { TrackerFormat.question(in: $0)?.number == offer }
-            var said = Self.ownersSaid(in: doc.entries[(asked.map { $0 + 1 } ?? 0)...])
-            if let asked, let since = TrackerFormat.moment(doc.entries[asked].at, zone: zone),
-               let epic = item.epic, let lead = try? readHeader(of: self.item(epic)).doc {
-                said += Self.ownersSaid(
-                    in: lead.entries.filter { (TrackerFormat.moment($0.at, zone: zone) ?? .distantPast) > since })
-            }
+            let said = ownersSaid(after: asked, in: item, doc)
             guard let quoted = Self.quoted(quote, in: said) else { throw TrackerRefusal.ownerAnswer(number, offer) }
             try endQuestion(
                 offer, of: item, file: file, text: text, doc: doc, .onWord(by: by.name, answer: answer, quote: quoted))
         }
+    }
+
+    /// The owner's words said after entry [index] of [item]'s feed [doc]
+    /// (all of them with none): its entries after it, and those of its
+    /// epic's feed of a later second. The feeds keep their times to the
+    /// second, and words of the entry's own second may stand before it
+    /// (codex review of task 267, finding 2). An entry of the epic's counts
+    /// only when said to the item, or to task [naming]: one whose every
+    /// line names other tasks is theirs (task 63; the review of task 204,
+    /// round 1).
+    func ownersSaid(
+        after index: Int?, in item: TrackerItem, _ doc: TrackerDocument, naming: Int? = nil
+    ) -> [String] {
+        var said = Self.ownersSaid(in: doc.entries[(index.map { $0 + 1 } ?? 0)...])
+        if let index, let since = TrackerFormat.moment(doc.entries[index].at, zone: zone),
+           let epic = item.epic, let lead = try? readHeader(of: self.item(epic)).doc {
+            let ours: Set<Int> = naming.map { [item.number, $0] } ?? [item.number]
+            said += Self.ownersSaid(
+                in: lead.entries.filter {
+                    (TrackerFormat.moment($0.at, zone: zone) ?? .distantPast) > since
+                        && !Self.saidTo($0.text, addressee: item.number).isDisjoint(with: ours)
+                })
+        }
+        return said
     }
 
     /// The owner's own words of [entries], without the quotes of others'

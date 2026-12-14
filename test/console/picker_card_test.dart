@@ -17,6 +17,7 @@ import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/shared/whole_commands.dart';
 import 'package:saqlume/tracker/tracker_feed.dart'
     show TrackerActionWord, trackerLitGround;
 import 'package:saqlume/window/saqlume_window.dart' show SaqlumeWindow;
@@ -1500,6 +1501,35 @@ void main() {
         reason: 'at the left of the words, not on the right',
       );
     });
+  });
+
+  // An answer that starts with a command breaks before it as one string
+  // with its question would (review of task 257, finding 1).
+  testWidgets("Submit's answer that starts with a command may break before "
+      'it', (tester) async {
+    const command = PickerQuestion(
+      question: 'What next?',
+      header: 'Next',
+      options: [
+        PickerOption(label: '/handoff'),
+        PickerOption(label: 'stop'),
+      ],
+    );
+    await show(tester, [command, size]);
+    await tester.tap(option(0, 0));
+    await tester.pump();
+    await tester.tap(tab('send'));
+    await tester.pump();
+    final said = tester
+        .widget<RichText>(
+          find.descendant(
+            of: find.byKey(const ValueKey('picker-together-0')),
+            matching: find.byType(RichText),
+          ),
+        )
+        .text
+        .toPlainText();
+    expect(said, 'Next: $breakBefore/${wordJoiner}handoff');
   });
 
   // «Esc в пикере снимает вопрос в самой сессии» (the owner's task 209):

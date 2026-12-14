@@ -130,8 +130,7 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
     }
 
     private static func isFile(_ url: URL) -> Bool {
-        var info = stat()
-        return stat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+        ConversationTail.isFile(url)
     }
 
     /// The commands in the whole lines of [url] from [offset] on, and where
@@ -144,71 +143,25 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
     static func read(
         _ url: URL, from offset: UInt64?, vendor: AgentVendor
     ) -> (commands: [OwnerShellCommand], next: UInt64)? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let size = try? handle.seekToEnd() else { return nil }
-        let start: UInt64
-        let inLine: Bool
-        if let offset, offset <= size, size - offset <= UInt64(mostRead) {
-            start = offset
-            inLine = false
-        } else {
-            // Grown past the most, it is read on from the most before its end;
-            // never read, or written anew, from its end alone.
-            let grown = offset.map { $0 <= size } ?? false
-            let look = UInt64(grown ? mostRead : firstLook)
-            start = size > look ? size - look : 0
-            inLine = start > 0
-        }
-        guard size > start else { return ([], start) }
-        guard (try? handle.seek(toOffset: start)) != nil,
-              let data = try? handle.read(upToCount: Int(size - start)) else { return nil }
-        let bytes = [UInt8](data)
-        guard let lastBreak = bytes.lastIndex(of: 0x0A) else { return ([], start) }
-        var from = 0
-        if inLine {
-            guard let firstBreak = bytes.firstIndex(of: 0x0A) else { return ([], start) }
-            from = firstBreak + 1
-        }
-        let next = start + UInt64(lastBreak + 1)
-        let mark: [UInt8]
+        let mark: String
         let command: (Data) -> OwnerShellCommand?
         switch vendor {
         case .claude:
-            mark = Array(claudeOpen.utf8)
+            mark = claudeOpen
             command = claudeCommand
         case .codex:
-            mark = Array(codexOpen.utf8)
+            mark = codexOpen
             command = codexCommand
         default:
-            return ([], next)
+            // No line of a conversation's file holds a NUL: none is taken
+            // apart, and the file is read on all the same.
+            mark = "\u{0}"
+            command = { _ in nil }
         }
-        var commands: [OwnerShellCommand] = []
-        var lineStart = from
-        while lineStart < lastBreak {
-            guard let found = firstIndex(of: mark, in: bytes, from: lineStart, before: lastBreak) else { break }
-            // The line the mark stands in, whole.
-            var begin = found
-            while begin > lineStart, bytes[begin - 1] != 0x0A { begin -= 1 }
-            var end = found
-            while end < lastBreak, bytes[end] != 0x0A { end += 1 }
-            if let said = command(Data(bytes[begin ..< end])) { commands.append(said) }
-            lineStart = end + 1
-        }
-        return (commands, next)
-    }
-
-    /// Where [mark] first stands in [bytes] from [from] on and before [end].
-    private static func firstIndex(of mark: [UInt8], in bytes: [UInt8], from: Int, before end: Int) -> Int? {
-        guard end - from >= mark.count else { return nil }
-        return bytes.withUnsafeBufferPointer { haystack in
-            mark.withUnsafeBufferPointer { needle in
-                guard let base = haystack.baseAddress, let found = memmem(
-                    base + from, end - from, needle.baseAddress, needle.count
-                ) else { return nil }
-                return base.distance(to: found.assumingMemoryBound(to: UInt8.self))
-            }
-        }
+        guard let read = ConversationTail.markedLines(
+            url, from: offset, mark: Array(mark.utf8), firstLook: firstLook, mostRead: mostRead
+        ) else { return nil }
+        return (read.lines.compactMap(command), read.next)
     }
 
     static let claudeOpen = "<bash-input>"
@@ -252,7 +205,9 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
         return text.isEmpty ? nil : OwnerShellCommand(text: text, at: at)
     }
 
-    private static func moment(_ text: String) -> Date? {
+    /// The moment of an agent's line, its `timestamp` as the agents write
+    /// it: with fractions of a second or without.
+    static func moment(_ text: String) -> Date? {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let date = fractional.date(from: text) { return date }

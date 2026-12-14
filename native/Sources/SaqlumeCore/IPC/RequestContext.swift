@@ -28,21 +28,37 @@ struct RequestContext: Sendable, Equatable {
     /// The payload's word is heard only for such a caller (`CallerSession`).
     let thread: String?
 
-    init(callerIdentity: ProcessIdentity?, thread: String? = nil) {
+    /// The socket's number for the connection the request came on, the same
+    /// for every request of it and never given to another while the helper
+    /// runs; nil with no socket. The load desk counts its requests by it,
+    /// and the socket says when the connection ends
+    /// (`HelperRequestHandling.connectionClosed`).
+    let connection: UInt64?
+
+    init(callerIdentity: ProcessIdentity?, thread: String? = nil, connection: UInt64? = nil) {
         self.callerIdentity = callerIdentity
         self.thread = thread
+        self.connection = connection
         isInProcess = false
     }
 
     private init(inProcess: Void) {
         callerIdentity = nil
         thread = nil
+        connection = nil
         isInProcess = true
     }
 
     /// The same request, said to be made for `thread`.
     func naming(thread: String) -> RequestContext {
-        isInProcess ? self : RequestContext(callerIdentity: callerIdentity, thread: thread)
+        isInProcess
+            ? self : RequestContext(callerIdentity: callerIdentity, thread: thread, connection: connection)
+    }
+
+    /// The same request, come on connection `connection`.
+    func on(connection: UInt64) -> RequestContext {
+        isInProcess
+            ? self : RequestContext(callerIdentity: callerIdentity, thread: thread, connection: connection)
     }
 
     /// For a peer that cannot be named. It is no one's: no route lends it

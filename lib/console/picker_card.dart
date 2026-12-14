@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/model/pending_picker.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
+import '../shared/whole_commands.dart' show wholeCommands;
 import '../tracker/tracker_feed.dart' show TrackerActionWord, trackerLitGround;
 import '../tracker/tracker_grid.dart';
 import 'console_caret.dart';
@@ -899,7 +900,7 @@ class _PickerCardState extends State<PickerCard> {
           ),
           Expanded(
             child: Text(
-              question.question,
+              wholeCommands(question.question),
               style: ink.asked,
               strutStyle: ink.strut,
             ),
@@ -1043,19 +1044,24 @@ class _PickerCardState extends State<PickerCard> {
             children: switch (_answer(index)) {
               final answer? => [
                 TextSpan(
-                  text: '${question.header ?? question.question}: ',
+                  text: wholeCommands(
+                    '${question.header ?? question.question}: ',
+                  ),
                   style: ink.type.copyWith(color: ink.question),
                 ),
                 TextSpan(
-                  text: answer,
+                  // After the question's space, as if one string: an answer
+                  // starting with a command breaks before it.
+                  text: wholeCommands(' $answer').substring(1),
                   style: ink.type.copyWith(color: ink.prompt),
                 ),
               ],
               null => [
                 TextSpan(
-                  text:
-                      '${question.header ?? question.question}: '
-                      '${words.pickerNoAnswer}',
+                  text: wholeCommands(
+                    '${question.header ?? question.question}: '
+                    '${words.pickerNoAnswer}',
+                  ),
                   style: ink.quiet,
                 ),
               ],
@@ -1175,13 +1181,17 @@ final class PickerRow extends StatelessWidget {
                         ? trackerLitGround(brightness)
                         : const Color(0x00000000),
                     child: Text(
-                      label ?? '',
+                      wholeCommands(label ?? ''),
                       style: type,
                       strutStyle: grid.strut,
                     ),
                   ),
                   if (description case final description?)
-                    Text(description, style: quiet, strutStyle: grid.strut),
+                    Text(
+                      wholeCommands(description),
+                      style: quiet,
+                      strutStyle: grid.strut,
+                    ),
                 ],
               ),
         ),

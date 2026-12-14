@@ -1320,6 +1320,7 @@ final class WindowLayout {
         shown: path,
         held: fileTabs[key]?.held ?? const [],
         sources: fileTabs[key]?.sources ?? const {},
+        changes: fileTabs[key]?.changes ?? const {},
         places: fileTabs[key]?.places ?? const {},
       ),
     );
@@ -1338,18 +1339,30 @@ final class WindowLayout {
         shown: path,
         held: tabs.held,
         sources: tabs.sources,
+        changes: tabs.changes,
         places: tabs.places,
       ),
     );
   }
 
   /// The file [path] of the row [key] shown as [look]; a file not open
-  /// there changes nothing. A tab opens as [MdLook.text].
+  /// there changes nothing. A tab opens as [MdLook.text]. [MdLook.changes]
+  /// keeps the look the file had under it ([FileTabs.sources]), shown when
+  /// the changes go; another look takes the file out of
+  /// [FileTabs.changes].
   WindowLayout withFileLook(String key, String path, MdLook look) {
     final tabs = fileTabs[key];
     if (tabs == null || !tabs.files.contains(path)) return this;
-    final source = look == MdLook.source;
-    if (tabs.sources.contains(path) == source) return this;
+    final changes = look == MdLook.changes;
+    final source = switch (look) {
+      MdLook.source => true,
+      MdLook.text => false,
+      MdLook.changes => tabs.sources.contains(path),
+    };
+    if (tabs.sources.contains(path) == source &&
+        tabs.changes.contains(path) == changes) {
+      return this;
+    }
     return _withFileTabs(
       key,
       FileTabs(
@@ -1360,6 +1373,11 @@ final class WindowLayout {
           for (final other in tabs.sources)
             if (other != path) other,
           if (source) path,
+        }),
+        changes: Set.unmodifiable({
+          for (final other in tabs.changes)
+            if (other != path) other,
+          if (changes) path,
         }),
         places: tabs.places,
       ),
@@ -1379,6 +1397,7 @@ final class WindowLayout {
         shown: tabs.shown,
         held: tabs.held,
         sources: tabs.sources,
+        changes: tabs.changes,
         places: Map.unmodifiable({...tabs.places, path: place}),
       ),
     );
@@ -1405,6 +1424,7 @@ final class WindowLayout {
         shown: tabs.shown,
         held: tabs.held,
         sources: tabs.sources,
+        changes: tabs.changes,
         places: tabs.places,
       ),
     );
@@ -1415,7 +1435,17 @@ final class WindowLayout {
   /// file not open there changes nothing. One open at [to] already keeps
   /// its own place, look and read place, and [from] closes, the tab at [to]
   /// shown if [from] was.
-  WindowLayout withFileRenamed(String key, String from, String to) {
+  ///
+  /// Not [same], [to] is another file a passing tab goes on to: the look
+  /// of [MdLook.changes] stays behind, as only a press in the Changes
+  /// block gives it (the owner on 2026-12-14: «Обычный: «Изменения» ставит
+  /// только блок «Изменения»»).
+  WindowLayout withFileRenamed(
+    String key,
+    String from,
+    String to, {
+    bool same = true,
+  }) {
     final tabs = fileTabs[key];
     if (tabs == null || from == to || !tabs.files.contains(from)) return this;
     if (tabs.files.contains(to)) {
@@ -1434,6 +1464,10 @@ final class WindowLayout {
         ]),
         sources: Set.unmodifiable({
           for (final path in tabs.sources) path == from ? to : path,
+        }),
+        changes: Set.unmodifiable({
+          for (final path in tabs.changes)
+            if (path != from) path else if (same) to,
         }),
         places: Map.unmodifiable({
           for (final MapEntry(key: path, :value) in tabs.places.entries)
@@ -1468,6 +1502,10 @@ final class WindowLayout {
               held: tabs.held,
               sources: Set.unmodifiable({
                 for (final other in tabs.sources)
+                  if (other != path) other,
+              }),
+              changes: Set.unmodifiable({
+                for (final other in tabs.changes)
                   if (other != path) other,
               }),
               places: Map.unmodifiable({
@@ -1566,6 +1604,13 @@ final class WindowLayout {
                   ])
                     if (!let.contains(path)) path,
                 }),
+                changes: Set.unmodifiable({
+                  for (final path in [
+                    ...?tabs?.changes,
+                    for (final page in pages) ...page.changes,
+                  ])
+                    if (!let.contains(path)) path,
+                }),
                 places: Map.unmodifiable({
                   for (final MapEntry(:key, :value) in [
                     ...?tabs?.places.entries,
@@ -1608,6 +1653,7 @@ final class WindowLayout {
         shown: tabs?.shown,
         held: tabs?.held ?? const [],
         sources: tabs?.sources ?? const {},
+        changes: tabs?.changes ?? const {},
         places: tabs?.places ?? const {},
       ),
     );
@@ -2068,6 +2114,7 @@ final class WindowLayout {
             'shown': ?tabs.shown,
             if (tabs.held.isNotEmpty) 'held': tabs.held,
             if (tabs.sources.isNotEmpty) 'sources': [...tabs.sources],
+            if (tabs.changes.isNotEmpty) 'changes': [...tabs.changes],
             if (tabs.places.isNotEmpty) 'places': tabs.places,
           },
       },
@@ -2669,6 +2716,7 @@ final class FileTabs {
     this.shown,
     this.held = const [],
     this.sources = const {},
+    this.changes = const {},
     this.places = const {},
   });
 
@@ -2696,6 +2744,12 @@ final class FileTabs {
   /// [MdLook.text].
   final Set<String> sources;
 
+  /// The files shown as [MdLook.changes] while they have changes since
+  /// their last commit; with none, as [sources] says. A file stays here
+  /// when its changes go, committed, and is shown in them again when new
+  /// ones come: the window writes no layout for what git does.
+  final Set<String> changes;
+
   /// Where each file was read: the source offset at its top, which it opens
   /// at again, after a restart too (the owner's word of 2026-11-11: «да,
   /// помни через рестарт»).
@@ -2708,6 +2762,7 @@ final class FileTabs {
       listEquals(other.files, files) &&
       listEquals(other.held, held) &&
       setEquals(other.sources, sources) &&
+      setEquals(other.changes, changes) &&
       mapEquals(other.places, places);
 
   @override
@@ -2716,6 +2771,7 @@ final class FileTabs {
     Object.hashAll(files),
     Object.hashAll(held),
     Object.hashAllUnordered(sources),
+    Object.hashAllUnordered(changes),
     Object.hashAllUnordered([
       for (final MapEntry(:key, :value) in places.entries) (key, value),
     ]),
@@ -2724,7 +2780,7 @@ final class FileTabs {
   @override
   String toString() =>
       'FileTabs($files, shown: $shown, held: $held, sources: $sources, '
-      'places: $places)';
+      'changes: $changes, places: $places)';
 }
 
 /// Whether [key] names a row whose console can have files beside it:
@@ -2828,6 +2884,12 @@ Map<String, FileTabs> _fileTabsFromJson(Object? value) {
         if (stored['sources'] case final List sources)
           for (final source in sources)
             if (source is String && files.contains(source)) source,
+      }),
+      // Written since task 27; a build before it lets it go.
+      changes: Set.unmodifiable({
+        if (stored['changes'] case final List changes)
+          for (final path in changes)
+            if (path is String && files.contains(path)) path,
       }),
       places: Map.unmodifiable({
         if (stored['places'] case final Map places)

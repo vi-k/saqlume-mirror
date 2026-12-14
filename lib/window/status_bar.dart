@@ -11,6 +11,7 @@ import '../app/formatting.dart';
 import '../console/console_conductor.dart';
 import '../console/session_heading.dart';
 import '../console/session_words.dart';
+import '../core/model/agent_session.dart' show AgentVendor;
 import '../core/model/host_sample.dart';
 import '../core/model/rate_limits.dart';
 import '../core/model/rule_catalogue.dart' show LoadBands;
@@ -245,10 +246,12 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
                                   // Keyed by login, so that an item, its
                                   // card open, stays its login's when the
                                   // logins before it come and go.
-                                  for (final (index, login) in logins.indexed)
+                                  for (final (index, (vendor, login))
+                                      in logins.indexed)
                                     Row(
                                       key: ValueKey((
                                         'limits',
+                                        vendor,
                                         login.accountSlot,
                                       )),
                                       mainAxisSize: MainAxisSize.min,
@@ -257,6 +260,7 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
                                         StatusBarLimits(
                                           login: login,
                                           now: limitsAt,
+                                          vendor: vendor,
                                         ),
                                       ],
                                     ),
@@ -331,28 +335,40 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
   }
 
   /// The limits of Claude of every login in sight ([limitsInSight]), an
-  /// item each, whichever session the centre shows; none while no login has
-  /// a window running on numbers of the last day, as with a helper that
-  /// sends no limits, or while [heading] has them taken off; and the moment
-  /// they are read at. They stand first at the right end, beside the
-  /// session's line, and take at most [_limitsShare] of what the machine's
-  /// items leave the two, all of it with no session's line: as many logins
-  /// from the first as fit whole ([WholeItemsRow]), so that more logins
-  /// never push the bar past the window's edge.
+  /// item each, whichever session the centre shows, and after them codex's
+  /// by the same rule (task 79); none while no login has a window running
+  /// on numbers of the last day, as with a helper that sends no limits, or
+  /// while [heading] has them taken off, Claude's and codex's each on its
+  /// own; and the moment they are read at. They stand first at the right
+  /// end, beside the session's line, and take at most [_limitsShare] of
+  /// what the machine's items leave the two, all of it with no session's
+  /// line: as many logins from the first as fit whole ([WholeItemsRow]), so
+  /// that more logins never push the bar past the window's edge.
   ///
   /// The bar is drawn again when what it says of them changes with the
   /// clock alone ([limitsNextChange]): a helper that sends no new snapshot,
   /// as with monitoring off, would leave hour-old numbers in full and
   /// day-old ones in sight.
-  ({List<LoginRateLimits> logins, DateTime now}) _limits(
+  ({List<(AgentVendor, LoginRateLimits)> logins, DateTime now}) _limits(
     SessionHeading heading,
   ) {
     final now = clock.now();
-    final logins = heading.shows(StatusBarItem.limits)
-        ? limitsInSight(widget.controller.snapshot?.rateLimits ?? const [], now)
-        : const <LoginRateLimits>[];
+    final snapshot = widget.controller.snapshot;
+    final logins = [
+      if (heading.shows(StatusBarItem.limits))
+        for (final login in limitsInSight(
+          snapshot?.rateLimits ?? const [],
+          now,
+        ))
+          (AgentVendor.claude, login),
+      if (heading.shows(StatusBarItem.codexLimits))
+        for (final login in limitsInSight([?snapshot?.codexRateLimits], now))
+          (AgentVendor.codex, login),
+    ];
     _limitsTick?.cancel();
-    _limitsTick = switch (limitsNextChange(logins, now)) {
+    _limitsTick = switch (limitsNextChange([
+      for (final (_, login) in logins) login,
+    ], now)) {
       final next? => Timer(next.difference(now), () {
         if (mounted) setState(() {});
       }),
@@ -375,7 +391,7 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
       for (final item in StatusBarItem.values)
         if (heading.shows(item))
           ?switch (item) {
-            StatusBarItem.limits => null,
+            StatusBarItem.limits || StatusBarItem.codexLimits => null,
             StatusBarItem.agents => _agents(context, controller.statusAgents),
             StatusBarItem.incidents => switch (controller.snapshot) {
               final snapshot? => _incidents(
@@ -820,6 +836,7 @@ String statusBarGroupLabel(AppLocalizations words, StatusBarGroup group) =>
 String statusBarItemLabel(AppLocalizations words, StatusBarItem item) =>
     switch (item) {
       StatusBarItem.limits => words.statusBarLimits,
+      StatusBarItem.codexLimits => words.statusBarCodexLimits,
       StatusBarItem.agents => words.statusBarAgents,
       StatusBarItem.incidents => words.statusBarIncidents,
       StatusBarItem.sleep => words.statusBarSleep,

@@ -541,6 +541,133 @@ void main() {
       expect(sent.of(key), [first, third]);
     });
 
+    // Task 205: «#256 задачу принимаю» got to the session, and stayed red
+    // in the conversation: sent twice, it seems, the first going nowhere,
+    // and the one that came brought the oldest.
+    test('of the same words sent twice, a prompt brings the one sent '
+        'nearest to it: the first, lost, stays', () {
+      final sent = book();
+      const words = '#256 задачу принимаю';
+      final first = sent.add(key, words)!;
+      now = start.add(const Duration(seconds: 40));
+      final second = sent.add(key, words)!;
+      final came = prompt(words, seconds: 41);
+      sent.confirm(key, [came]);
+      expect(sent.of(key), [first]);
+      expect(sent.cameAs(second.entry), same(came));
+      expect(sent.cameAs(first.entry), isNull);
+    });
+
+    test('of other words, a prompt brings the one sent nearest to it too', () {
+      final sent = book();
+      final first = sent.add(key, 'first')!;
+      now = start.add(const Duration(seconds: 40));
+      sent.add(key, 'a text pasted');
+      sent.confirm(key, [prompt('[Pasted text #1]', seconds: 41)]);
+      expect(sent.of(key), [first]);
+    });
+
+    test('two sent a moment apart: the prompt dated nearer the first brings '
+        'it; two come at the end of a turn bring each their own', () {
+      ConversationEntry at(String text, int milliseconds) => ConversationEntry(
+        kind: ConversationEntryKind.prompt,
+        text: text,
+        at: start.add(Duration(milliseconds: milliseconds)),
+      );
+      final sent = book();
+      final first = sent.add(key, 'yes')!;
+      now = start.add(const Duration(milliseconds: 300));
+      final second = sent.add(key, 'yes')!;
+      sent.confirm(key, [at('yes', 100)]);
+      expect(sent.of(key), [second]);
+      expect(sent.cameAs(first.entry), isNotNull);
+
+      // Claude Code keeps what is sent in a turn for its end, and dates
+      // both then: the newest brings the newest, the two do not cross.
+      final later = book();
+      now = start;
+      final one = later.add(key, 'go on')!;
+      now = start.add(const Duration(seconds: 20));
+      final two = later.add(key, 'go on')!;
+      final cameOne = at('go on', 60000);
+      final cameTwo = at('go on', 60100);
+      later.confirm(key, [cameOne, cameTwo]);
+      expect(later.of(key), isEmpty);
+      expect(later.cameAs(one.entry), same(cameOne));
+      expect(later.cameAs(two.entry), same(cameTwo));
+    });
+
+    // Task 205: «нигде нет информации, какая»: the window wrote nothing of
+    // what became of a prompt it sent.
+    test('the journal says what became of each prompt sent, by its print '
+        'and never its words', () {
+      final lines = <String>[];
+      final sent = SentPrompts(clock: () => now, note: lines.add);
+      final hello = sent.add(key, 'hello there')!;
+      final bye = sent.add(key, 'bye')!;
+      sent.drop(key, bye);
+      sent.seen(key, atWork: false);
+      now = start.add(const Duration(seconds: 31));
+      sent
+        ..hold(hello)
+        ..hold(hello);
+      now = start.add(const Duration(seconds: 33));
+      sent.confirm(key, [prompt('hello there', seconds: 32)]);
+      sent.add(key, '/clear');
+      sent.expire(key, by: now.add(SentPrompts.patience));
+      sent.move(key, 'job bbbbbbbb');
+      sent.add(key, 'one more');
+      sent.move(key, 'job bbbbbbbb');
+
+      final hi = wordPrint('hello there');
+      expect(hi, matches(RegExp(r'^#[0-9a-f]{8}/11$')));
+      expect(lines, [
+        'sent $key: $hi waits',
+        'sent $key: ${wordPrint('bye')} waits',
+        'sent $key: ${wordPrint('bye')} taken back',
+        'sent $key: $hi said lost after 31.0 s',
+        'sent $key: $hi came in 32.0 s',
+        'sent $key: ${wordPrint('/clear')} waits, a command',
+        'sent $key: ${wordPrint('/clear')} let go, a command not brought',
+        'sent $key: ${wordPrint('one more')} waits',
+        'sent $key: 1 moved to job bbbbbbbb',
+      ]);
+      for (final words in ['hello', 'bye', 'clear', 'one more']) {
+        expect(lines.join('\n'), isNot(contains(words)));
+      }
+    });
+
+    // The third review of task 205: a hook given to another read in the
+    // journal as two copies come.
+    test('the journal says a hook given to another when the one it brought '
+        'is dropped, and that one came once', () {
+      final lines = <String>[];
+      final sent = SentPrompts(clock: () => now, note: lines.add);
+      final first = sent.add(key, 'repeat')!;
+      now = start.add(const Duration(seconds: 10));
+      final second = sent.add(key, 'repeat')!;
+      final came = prompt('repeat', seconds: 11);
+      sent.confirm(key, [came]);
+      expect(sent.cameAs(second.entry), same(came));
+      sent.drop(key, second);
+      expect(sent.cameAs(first.entry), same(came));
+      expect(sent.of(key), isEmpty);
+
+      final print = wordPrint('repeat');
+      expect(lines.skip(2), [
+        'sent $key: $print came in 1.0 s',
+        'sent $key: $print taken back, its prompt to $print',
+        'sent $key: $print came in by one taken back, 11.0 s',
+      ]);
+      expect(
+        lines.where(
+          (line) =>
+              line.contains(' came in ') && !line.contains('by one taken back'),
+        ),
+        hasLength(1),
+      );
+    });
+
     test('drop takes it back, and keeps no more than the most', () {
       final sent = book();
       final hello = sent.add(key, 'hello')!;

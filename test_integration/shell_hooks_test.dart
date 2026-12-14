@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/shell_place.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../test/support/real_shell.dart';
+
 /// The bottom terminal's shells under their stubs, as real processes on a
 /// real terminal.
 ///
@@ -317,18 +319,12 @@ final class _Shell {
 
   /// Waits for [line] to be the last line reported.
   Future<void> reportsLine(String line) async {
-    for (var tick = 0; tick < 200; tick++) {
-      if (lines.isNotEmpty && lines.last == line) return;
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-    }
+    if (await shellSoon(() => lines.isNotEmpty && lines.last == line)) return;
     fail('no line ${jsonEncode(line)} in: ${jsonEncode(lines)}');
   }
 
   Future<void> prompted(int count) async {
-    for (var tick = 0; tick < 200; tick++) {
-      if (_prompts >= count) return;
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-    }
+    if (await shellSoon(() => _prompts >= count)) return;
     fail('no prompt #$count in: ${jsonEncode(output)}');
   }
 
@@ -346,12 +342,12 @@ final class _Shell {
   Future<void> close() async {
     if (_exited) return;
     _process.kill(ProcessSignal.sigkill);
-    await _process.exitCode.timeout(const Duration(seconds: 5));
+    await _process.exitCode.timeout(shellPatience);
   }
 
   Future<void> exit() async {
     _process.stdin.write('exit\r');
-    await _process.exitCode.timeout(const Duration(seconds: 5));
+    await _process.exitCode.timeout(shellPatience);
     // The last bytes of the pty may come after the exit.
     await Future<void>.delayed(const Duration(milliseconds: 50));
   }

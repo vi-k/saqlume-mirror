@@ -53,6 +53,11 @@ app.*.map.json
 # Output of scripts/check.sh
 .check.log
 
+# What a binary built with coverage writes into its working directory when
+# nothing names the file: `swift test` from native/ on a coverage build leaves
+# default.profraw there. The coverage report reads only .build/…/codecov/.
+*.profraw
+
 # Written by `flutter pub get` from lib/l10n/*.arb, byte for byte, on every
 # checkout and every build. Kept out of the tree because the generator's output
 # changes with the SDK: stored, three files worth some four thousand lines went

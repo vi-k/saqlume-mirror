@@ -1,0 +1,468 @@
+import XCTest
+
+@testable import SaqlumeCore
+
+/// Random chains of what `LoadDesk` does to a `LoadBook`, in a world of two
+/// place files, wrappers and runs outside the desk, with the book's promises
+/// checked after every step.
+///
+/// The desk settles after every call, looking at the files it does not count
+/// first; so does a step here. The world is wider than the desk's view: a
+/// perl holder takes a free file whenever it likes, the gap between a grant
+/// and the wrapper's lock included, and a helper restart is a new book with
+/// the old one's hold flag and nothing else, after which the wrappers come
+/// back one by one: those holding a file (or locked but not yet confirmed)
+/// with `reclaim` and their token, the rest with their `since`. A red run
+/// names its seed and the steps that led to it.
+///
+/// No TLA+ model stands behind the book (the design, «Отвергнутые
+/// варианты»): the kernel keeps the number of runs by its locks, and the
+/// book answers only for order and liveness, which these chains check.
+final class LoadBookChainTests: XCTestCase {
+    private static let seeds: ClosedRange<UInt64> = 1...300
+    private static let stepsPerRun = 300
+
+    /// What the chains must reach, or a property holds for want of a case.
+    private static let reached = [
+        "arrive", "grant", "locked", "missed", "perl in the gap",
+        "finish", "die waiting", "die granted", "die holding",
+        "restart", "restart in the gap", "reclaim", "requeue",
+        "held: a waiter and a free file", "grace: a waiter and a free file",
+        "two grants in one settle", "stop: term", "stop: kill",
+        "a waiter while every file is taken", "outside holds a file",
+    ]
+
+    func testRandomChainsKeepTheBooksPromises() {
+        var counts: [String: Int] = [:]
+        for seed in Self.seeds {
+            if let failure = Self.run(seed: seed, counts: &counts) {
+                return XCTFail(failure)
+            }
+        }
+        let missing = Self.reached.filter { (counts[$0] ?? 0) == 0 }
+        XCTAssertEqual(
+            missing, [],
+            "never reached; reached: \(counts.sorted { $0.key < $1.key })")
+    }
+
+    private static func run(seed: UInt64, counts: inout [String: Int]) -> String? {
+        var rng = ChainRandom(state: seed)
+        var world = LoadWorld()
+        var trail: [String] = []
+        for index in 0..<stepsPerRun {
+            let step = world.randomStep(using: &rng)
+            let note = world.apply(step, counts: &counts)
+            trail.append("\(index): t+\(Int(world.elapsed)) \(step): \(note)")
+            if let broken = world.broken ?? world.invariantBroken() {
+                return """
+                    seed \(seed), step \(index): \(broken)
+                    \(trail.suffix(25).joined(separator: "\n"))
+                    """
+            }
+        }
+        return nil
+    }
+}
+
+private struct ChainRandom: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+private enum LoadChainStep: CustomStringConvertible {
+    case arrive
+    case lock(Int)
+    case confirm(Int)
+    case perlTakes(Int)
+    case perlLets(Int)
+    case finish(Int)
+    case die(Int)
+    case poll
+    case cycle
+    case wait(TimeInterval)
+    case hold
+    case release
+    case stop(Int)
+    case restart
+    case reconnect(Int)
+
+    var description: String {
+        switch self {
+        case .arrive: "arrive"
+        case .lock(let c): "client \(c) locks"
+        case .confirm(let c): "client \(c) confirms"
+        case .perlTakes(let p): "perl takes \(p)"
+        case .perlLets(let p): "perl lets \(p) go"
+        case .finish(let c): "client \(c) finishes"
+        case .die(let c): "client \(c) dies"
+        case .poll: "poll"
+        case .cycle: "cycle"
+        case .wait(let s): "wait \(Int(s)) s"
+        case .hold: "hold"
+        case .release: "release"
+        case .stop(let c): "stop client \(c)"
+        case .restart: "restart"
+        case .reconnect(let c): "client \(c) reconnects"
+        }
+    }
+}
+
+/// A wrapper as it sees itself.
+private struct LoadClient {
+    enum Phase: Equatable {
+        case waiting
+        case granted(Int)
+        /// Locked the file, not yet said so.
+        case gap(Int)
+        case holding(Int)
+
+        var lockedPlace: Int? {
+            switch self {
+            case .gap(let place), .holding(let place): place
+            case .waiting, .granted: nil
+            }
+        }
+    }
+
+    let id: Int
+    var connection: LoadConnection?
+    var token: String
+    let since: Date
+    var phase: Phase
+}
+
+private final class ChainTokens {
+    private var issued = 0
+
+    func next() -> String {
+        issued += 1
+        return String(format: "%032x", issued)
+    }
+}
+
+private enum Locker: Equatable {
+    case client(Int)
+    case perl
+}
+
+private struct LoadWorld {
+    static let places = 2
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    var now: Date
+    var book = LoadBook(places: LoadWorld.places)
+    var clients: [Int: LoadClient] = [:]
+    var locks: [Int: Locker] = [:]
+    var nextClient = 1
+    var nextConnection: UInt64 = 1
+    /// The first cycle of the current book's helper, kept by the world and
+    /// not read from the book: the grace is judged on the book, not by it.
+    var firstCycle: Date?
+    /// The owner's hand as the world gave it, carried over a restart.
+    var held = false
+    /// Shared by every book of the chain, as the random source is: tokens
+    /// of two helpers never meet.
+    let tokens = ChainTokens()
+    /// What a step found broken on the way, before the invariants.
+    var broken: String?
+
+    init() { now = start }
+
+    var elapsed: TimeInterval { now.timeIntervalSince(start) }
+
+    /// The files whose lock is free.
+    var unlocked: [Int] { (1...Self.places).filter { locks[$0] == nil } }
+
+    func randomStep(using rng: inout ChainRandom) -> LoadChainStep {
+        let ids = clients.keys.sorted()
+        func pick(_ filter: (LoadClient) -> Bool) -> Int? {
+            ids.filter { filter(clients[$0]!) }.randomElement(using: &rng)
+        }
+        switch Int.random(in: 0..<100, using: &rng) {
+        case 0..<14: return clients.count < 6 ? .arrive : .poll
+        case 14..<26:
+            return pick { if case .granted = $0.phase, $0.connection != nil { true } else { false } }
+                .map(LoadChainStep.lock) ?? .poll
+        case 26..<34:
+            return pick { if case .gap = $0.phase, $0.connection != nil { true } else { false } }
+                .map(LoadChainStep.confirm) ?? .poll
+        case 34..<41:
+            // Perl favours a granted file: the gap is what is under test.
+            let granted = clients.values.compactMap { c -> Int? in
+                if case .granted(let p) = c.phase { p } else { nil }
+            }.filter { locks[$0] == nil }
+            let place = granted.randomElement(using: &rng)
+                ?? unlocked.randomElement(using: &rng)
+            return place.map(LoadChainStep.perlTakes) ?? .poll
+        case 41..<46:
+            return locks.filter { $0.value == .perl }.keys.randomElement(using: &rng)
+                .map(LoadChainStep.perlLets) ?? .poll
+        case 46..<54:
+            return pick { $0.phase.lockedPlace != nil }.map(LoadChainStep.finish) ?? .poll
+        case 54..<59:
+            return ids.randomElement(using: &rng).map(LoadChainStep.die) ?? .poll
+        case 59..<66: return .poll
+        case 66..<71: return .cycle
+        case 71..<80: return .wait(TimeInterval(Int.random(in: 1...6, using: &rng)))
+        case 80..<83: return .hold
+        case 83..<87: return .release
+        case 87..<90:
+            return pick { $0.connection != nil && $0.phase != .waiting }.map(LoadChainStep.stop) ?? .poll
+        case 90..<93: return .restart
+        default:
+            return pick { $0.connection == nil }.map(LoadChainStep.reconnect) ?? .poll
+        }
+    }
+
+    mutating func apply(_ step: LoadChainStep, counts: inout [String: Int]) -> String {
+        switch step {
+        case .arrive:
+            let id = nextClient
+            nextClient += 1
+            let connection = takeConnection()
+            let token = book.arrive(ask(id), connection: connection, now: now, token: tokens.next)
+            clients[id] = LoadClient(
+                id: id, connection: connection, token: token, since: now, phase: .waiting)
+            counts["arrive", default: 0] += 1
+            return settle(counts: &counts)
+
+        case .lock(let id):
+            guard var client = clients[id], case .granted(let place) = client.phase,
+                  let connection = client.connection
+            else { return "nothing" }
+            if locks[place] == nil {
+                locks[place] = .client(id)
+                client.phase = .gap(place)
+                clients[id] = client
+                return "locked \(place)"
+            }
+            if !book.missed(client.token, by: connection) {
+                broken = "missed refused for a grant"
+            }
+            client.phase = .waiting
+            clients[id] = client
+            counts["missed", default: 0] += 1
+            return "missed \(place); " + settle(counts: &counts)
+
+        case .confirm(let id):
+            guard var client = clients[id], case .gap(let place) = client.phase,
+                  let connection = client.connection
+            else { return "nothing" }
+            if !book.locked(client.token, by: connection, now: now) {
+                broken = "locked refused for a grant"
+            }
+            client.phase = .holding(place)
+            clients[id] = client
+            counts["locked", default: 0] += 1
+            return settle(counts: &counts)
+
+        case .perlTakes(let place):
+            guard locks[place] == nil else { return "taken" }
+            locks[place] = .perl
+            if clients.values.contains(where: { $0.phase == .granted(place) }) {
+                counts["perl in the gap", default: 0] += 1
+            }
+            return "perl holds \(place)"
+
+        case .perlLets(let place):
+            if locks[place] == .perl { locks[place] = nil }
+            return "free \(place)"
+
+        case .finish(let id):
+            guard let client = clients[id] else { return "nothing" }
+            counts["finish", default: 0] += 1
+            return end(client, counts: &counts)
+
+        case .die(let id):
+            guard let client = clients[id] else { return "nothing" }
+            switch client.phase {
+            case .waiting: counts["die waiting", default: 0] += 1
+            case .granted: counts["die granted", default: 0] += 1
+            case .gap, .holding: counts["die holding", default: 0] += 1
+            }
+            return end(client, counts: &counts)
+
+        case .poll:
+            return settle(counts: &counts)
+
+        case .cycle:
+            book.cycled(now: now)
+            if firstCycle == nil { firstCycle = now }
+            return settle(counts: &counts)
+
+        case .wait(let seconds):
+            now = now.addingTimeInterval(seconds)
+            return "now t+\(Int(elapsed))"
+
+        case .hold:
+            book.hold()
+            held = true
+            return settle(counts: &counts)
+
+        case .release:
+            book.release()
+            held = false
+            return settle(counts: &counts)
+
+        case .stop(let id):
+            guard let client = clients[id] else { return "nothing" }
+            let before = book.entries[client.token]?.stops ?? 0
+            switch book.stop(client.token) {
+            case .term?:
+                if before != 0 { broken = "term after a stop" }
+                counts["stop: term", default: 0] += 1
+                return "term"
+            case .kill?:
+                if before == 0 { broken = "kill at the first stop" }
+                counts["stop: kill", default: 0] += 1
+                return "kill"
+            case nil:
+                broken = "a run given a place was not stopped"
+                return "nil"
+            }
+
+        case .restart:
+            book = LoadBook(places: Self.places, held: held)
+            firstCycle = nil
+            for id in clients.keys {
+                clients[id]?.connection = nil
+                if case .granted = clients[id]!.phase { clients[id]?.phase = .waiting }
+                if case .gap = clients[id]!.phase { counts["restart in the gap", default: 0] += 1 }
+            }
+            counts["restart", default: 0] += 1
+            return "new book"
+
+        case .reconnect(let id):
+            guard var client = clients[id], client.connection == nil else { return "nothing" }
+            let connection = takeConnection()
+            client.connection = connection
+            if let place = client.phase.lockedPlace {
+                let token = book.reclaim(
+                    place: place, token: client.token, ask: ask(id), connection: connection,
+                    since: client.since, now: now, token: tokens.next)
+                if token != client.token { broken = "reclaim did not keep a free well-formed token" }
+                client.token = token
+                client.phase = .holding(place)
+                counts["reclaim", default: 0] += 1
+            } else {
+                client.token = book.arrive(
+                    ask(id), connection: connection, since: client.since, now: now,
+                    token: tokens.next)
+                counts["requeue", default: 0] += 1
+            }
+            clients[id] = client
+            return settle(counts: &counts)
+        }
+    }
+
+    private mutating func takeConnection() -> LoadConnection {
+        defer { nextConnection += 1 }
+        return LoadConnection(nextConnection)
+    }
+
+    private func ask(_ id: Int) -> LoadAsk {
+        LoadAsk(label: "client \(id)", command: ["check"], cwd: "/w/\(id)", session: "s\(id)")
+    }
+
+    /// A wrapper ends: its lock goes with its process, its connection closes.
+    private mutating func end(_ client: LoadClient, counts: inout [String: Int]) -> String {
+        if let place = client.phase.lockedPlace, locks[place] == .client(client.id) {
+            locks[place] = nil
+        }
+        clients[client.id] = nil
+        if let connection = client.connection {
+            _ = book.leave(connection)
+            if book.entries.values.contains(where: { $0.connection == connection }) {
+                broken = "the connection left and still holds something"
+            }
+        }
+        return settle(counts: &counts)
+    }
+
+    /// The desk's turn after a call: look at the files the book does not
+    /// count, settle, and check what the settle did.
+    private mutating func settle(counts: inout [String: Int]) -> String {
+        let counted = book.counted
+        let free = unlocked.filter { !counted.contains($0) }
+        let queue = book.queue
+        let mayGrant = !held && firstCycle.map { now.timeIntervalSince($0) >= LoadBook.grace } == true
+        let given = book.settle(now: now, freePlaces: free)
+
+        if locks.values.contains(.perl) { counts["outside holds a file", default: 0] += 1 }
+        if !queue.isEmpty && !free.isEmpty {
+            if held { counts["held: a waiter and a free file", default: 0] += 1 }
+            else if !mayGrant { counts["grace: a waiter and a free file", default: 0] += 1 }
+        }
+        if !mayGrant && !given.isEmpty {
+            broken = held ? "a grant while held" : "a grant within the grace"
+        }
+        // Capacity: a grant goes only to a file free and uncounted at the probe.
+        for grant in given where !free.contains(grant.place) || counted.contains(grant.place) {
+            broken = "place \(grant.place) granted, not free at the probe"
+        }
+        // Order: the first waiters, each its own place, places from the lowest.
+        let expected = Array(queue.prefix(given.count)).map(\.token)
+        if given.map(\.token) != expected { broken = "granted out of order: \(given) for \(expected)" }
+        if given.map(\.place) != Array(free.sorted().prefix(given.count)) {
+            broken = "granted places \(given.map(\.place)) of \(free)"
+        }
+        // Liveness: a waiter left with a free file only while held or in grace.
+        if mayGrant {
+            let left = free.filter { !book.counted.contains($0) }
+            if !book.queue.isEmpty && !left.isEmpty { broken = "a waiter and free file \(left) left" }
+        }
+        if given.count > 1 { counts["two grants in one settle", default: 0] += 1 }
+        if mayGrant && !book.queue.isEmpty && free.isEmpty {
+            counts["a waiter while every file is taken", default: 0] += 1
+        }
+        for grant in given {
+            guard let id = clients.first(where: { $0.value.connection == grant.connection })?.key
+            else {
+                broken = "a grant to \(grant.connection), which nobody has"
+                continue
+            }
+            if clients[id]?.phase != .waiting { broken = "a grant to client \(id), not waiting" }
+            clients[id]?.phase = .granted(grant.place)
+            counts["grant", default: 0] += 1
+        }
+        return given.isEmpty ? "settled" : "granted \(given.map { "\($0.place)" }.joined(separator: ","))"
+    }
+
+    /// What must hold after every step.
+    func invariantBroken() -> String? {
+        let connected = Set(clients.values.compactMap(\.connection))
+        for entry in book.entries.values where !connected.contains(entry.connection) {
+            return "\(entry.connection) is gone and holds \(entry.token)"
+        }
+        let places = book.entries.values.compactMap(\.place)
+        if places.count != Set(places).count { return "one place counted twice: \(places)" }
+        for client in clients.values {
+            guard let connection = client.connection else { continue }
+            let mine = book.entries.values.filter { $0.connection == connection }
+            if mine.count != 1 { return "client \(client.id) has \(mine.count) requests" }
+            let entry = mine[0]
+            if entry.token != client.token { return "client \(client.id) goes by another token" }
+            switch (client.phase, entry.state) {
+            case (.waiting, .waiting): break
+            case (.granted(let a), .granted(let b, _)) where a == b: break
+            case (.gap(let a), .granted(let b, _)) where a == b: break
+            case (.holding(let a), .holding(let b, _)) where a == b: break
+            default: return "client \(client.id) is \(client.phase), the book says \(entry.state)"
+            }
+            if let place = client.phase.lockedPlace, locks[place] != .client(client.id) {
+                return "client \(client.id) thinks it holds \(place)"
+            }
+        }
+        // A file is locked by one at a time: two clients in the world on one
+        // file would mean a grant the kernel let through twice.
+        let holding = clients.values.compactMap(\.phase.lockedPlace)
+        if holding.count != Set(holding).count { return "two clients hold one file" }
+        return nil
+    }
+}

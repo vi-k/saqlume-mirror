@@ -77,17 +77,24 @@ extension HelperRouteKind {
              // cannot name is a change it would make misread.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion, .postReview,
+             .askOwner, .setQuestion, .setOffer, .postReview,
              // Numbers the owner reads off the status bar: a field this build
              // cannot name is a bridge built apart from the helper.
-             .rateLimits:
+             .rateLimits,
+             // The owner's hand on the load desk: a stop sends signals, and
+             // the window is built with the helper it answers.
+             .setLoadHold, .stopLoadRun:
             false
         case .updateSettings, .queryHistory, .queryHostSeries, .queryIncidents,
              .describeHooks, .installHook, .removeHook,
              .setTelegramToken,
              .beginBinding, .previewDiagnostics, .checkForUpdates, .describeRules,
              .prepareUninstall,
-             .removeIntegrations, .shutdownHelper:
+             .removeIntegrations, .shutdownHelper,
+             // `saqlume-run` lives in a folder of its own and may outlive a
+             // rebuild of the helper (task 148): a newer wrapper's field is
+             // passed over, and its run is queued all the same.
+             .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed:
             true
         }
     }
@@ -122,8 +129,13 @@ extension HelperRouteKind {
         case .offerTask: true
         // And asks the owner (task 267).
         case .askOwner, .setQuestion: true
+        // And marks an offer a task on the owner's words (task 204).
+        case .setOffer: true
         // And hands the results of its rounds of review (task 269).
         case .postReview: true
+        // A heavy run of a Codex thread under the shared server is that
+        // thread's: `saqlume-run` names it from `CODEX_THREAD_ID` (task 148).
+        case .takeLoadPlace: true
         default: false
         }
     }
@@ -531,6 +543,20 @@ extension HelperRouteRequest {
         case .describeDevices:
             try requireEmpty(payload, kind: kind)
             return .describeDevices
+        case .takeLoadPlace:
+            return .takeLoadPlace(try loadPlaceRequest(payload, kind: kind))
+        case .loadPlaceLocked:
+            try requireKeys(payload, kind: kind, required: ["token"])
+            return .loadPlaceLocked(token: try loadToken(payload["token"]))
+        case .loadPlaceMissed:
+            try requireKeys(payload, kind: kind, required: ["token"])
+            return .loadPlaceMissed(token: try loadToken(payload["token"]))
+        case .setLoadHold:
+            try requireKeys(payload, kind: kind, required: ["held"])
+            return .setLoadHold(held: try flag(payload["held"]))
+        case .stopLoadRun:
+            try requireKeys(payload, kind: kind, required: ["token"])
+            return .stopLoadRun(token: try loadToken(payload["token"]))
         case .setSummary:
             try requireKeys(
                 payload, kind: kind, required: [], optional: ["overall", "now", "suggestions", "recommended", "drafts"]
@@ -904,6 +930,15 @@ extension HelperRouteRequest {
             default: throw HelperRouteValidationError.invalidPayload
             }
             return .setQuestion(target, number: try itemNumber(payload["question"]), end: end)
+        case .setOffer:
+            // A task for later on the owner's words (task 204): the task
+            // made for it already, or none to have the tracker make it.
+            try requireKeys(payload, kind: kind, required: ["offer", "quote"], optional: ["task", "epic", "added"])
+            let target = try trackerTarget(payload)
+            if case .release = target { throw HelperRouteValidationError.invalidPayload }
+            return .setOffer(
+                target, offer: try itemNumber(payload["offer"]), added: try nullable(payload["added"], itemNumber),
+                quote: try trackerText(payload["quote"]))
         case .setStage:
             // A session started before task 170 may still send quote: the
             // tracker reads the owner's words itself, and the key is left
@@ -1904,6 +1939,61 @@ extension HelperRouteRequest {
         return scale
     }
 
+    /// `take_load_place` as `saqlume-run` sends it. The label and the command
+    /// are for lines a person reads, so they are cut short and made one line
+    /// rather than refused: a run is never kept out of the queue for the way
+    /// its arguments are spelled.
+    private static func loadPlaceRequest(
+        _ payload: [String: JSONValue], kind: HelperRouteKind
+    ) throws -> LoadPlaceRequest {
+        try requireKeys(
+            payload, kind: kind, required: ["label", "command", "cwd"],
+            optional: ["since", "holding", "inside", "class", "owner"])
+        guard case let .array(words)? = payload["command"] else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        let command = try words.prefix(LoadPlaceRequest.commandWords).map {
+            loadLine(try string($0, maximum: 65_536))
+        }
+        var holding: LoadTake.Holding?
+        if let value = payload["holding"] {
+            guard case let .object(fields) = value else { throw HelperRouteValidationError.invalidPayload }
+            try requireKeys(fields, kind: kind, required: ["place", "token"])
+            let place = try integer(fields["place"])
+            guard place > 0 else { throw HelperRouteValidationError.invalidPayload }
+            holding = LoadTake.Holding(place: place, token: try loadToken(fields["token"]))
+        }
+        return LoadPlaceRequest(
+            label: loadLine(try string(payload["label"], maximum: 65_536)),
+            command: command,
+            cwd: try string(payload["cwd"], maximum: 4_096),
+            since: try payload["since"].map { try moment($0) },
+            holding: holding,
+            inside: try payload["inside"].map(loadToken),
+            loadClass: LoadClass(wire: try payload["class"].map { try string($0, maximum: 64) }),
+            owner: try payload["owner"].map(processIdentifier))
+    }
+
+    /// One line of at most `LoadPlaceRequest.wordCharacters` characters:
+    /// control characters, line breaks among them, become spaces.
+    private static func loadLine(_ text: String) -> String {
+        let line = text.map { character -> Character in
+            character.isNewline
+                || character.unicodeScalars.contains { $0.properties.generalCategory == .control }
+                ? " " : character
+        }
+        return String(line.prefix(LoadPlaceRequest.wordCharacters))
+    }
+
+    /// A token of the load desk as a wrapper shows it back. Its shape is the
+    /// desk's to judge (`LoadToken.isWellFormed`); here only its size and
+    /// its being a string.
+    private static func loadToken(_ value: JSONValue?) throws -> String {
+        let token = try string(value, maximum: 128)
+        guard !token.isEmpty else { throw HelperRouteValidationError.invalidPayload }
+        return token
+    }
+
     /// A command as `exec` takes it: a program and its arguments, with no shell
     /// to read anything into them. Bounded in count and in size so that the call
     /// to the window still fits the frame the request came in, and free of NUL,
@@ -2522,10 +2612,22 @@ protocol HelperRequestHandling: Sendable {
     /// A request the socket took longer than its threshold to answer, said
     /// once its answer is written. See `UnixSocketServer`.
     func noteSlowRoute(_ route: SlowRoute) async
+    /// The socket accepted connection `connection`, before any request of it.
+    func connectionOpened(_ connection: UInt64)
+    /// The socket's connection `connection` ended, its peer gone or let go
+    /// (`ConnectionRelease`): what it held at the load desk goes with it,
+    /// and a request of it still being answered is not to stand there.
+    func connectionClosed(_ connection: UInt64) async
+    /// The load desk's events for `connection`, after its `take_load_place`
+    /// was answered; nil when the answer opened none.
+    func loadEvents(connection: UInt64) -> LoadEventOutlet?
 }
 
 extension HelperRequestHandling {
     func noteSlowRoute(_ route: SlowRoute) async {}
+    func connectionOpened(_ connection: UInt64) {}
+    func connectionClosed(_ connection: UInt64) async {}
+    func loadEvents(connection: UInt64) -> LoadEventOutlet? { nil }
 }
 
 /// A request that was answered late: its route, the time from its line read

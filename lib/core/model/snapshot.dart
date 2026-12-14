@@ -284,6 +284,7 @@ class Snapshot {
     this.trackerOwed = const [],
 
     this.rateLimits = const [],
+    this.codexRateLimits,
   });
 
   final DateTime capturedAt;
@@ -393,6 +394,12 @@ class Snapshot {
   /// Empty from a helper that predates them; an entry this build cannot read
   /// is left out. See [LoginRateLimits].
   final List<LoginRateLimits> rateLimits;
+
+  /// The limits of the codex subscription its conversations' files last
+  /// said, with no account slot: the helper knows one codex account. None
+  /// before any codex thread said them, from a helper that predates them,
+  /// and when this build cannot read them.
+  final LoginRateLimits? codexRateLimits;
 
   /// What the block of agents draws: the sessions, and after them the
   /// conversations with no process and the tabs that show conversations, as
@@ -506,6 +513,10 @@ class Snapshot {
       })
         ?LoginRateLimits.tryFromJson(item),
     ]),
+    codexRateLimits: switch (json['codex_rate_limits']) {
+      null => null,
+      final Object entry => LoginRateLimits.tryFromJson(entry),
+    },
   );
 
   /// The leases the helper sent that this build can read.

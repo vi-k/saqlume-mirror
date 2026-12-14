@@ -627,6 +627,135 @@ final class TrackerOffersTests: XCTestCase {
         XCTAssertEqual(alone, .stageStale(1))
     }
 
+    // MARK: A session's decision on the owner's words (task 204)
+
+    private func setOffer(
+        _ desk: TrackerDesk, _ number: Int, _ offer: Int, task: Int? = nil, quote: String?,
+        by: TrackerAgent? = nil
+    ) async throws -> TrackerIndex {
+        try await desk.apply(
+            .agentDecideOffer(number: number, by: by ?? agent, offer: offer, task: task, quote: quote))
+    }
+
+    /// The owner asked in words for a task of the offer and the session
+    /// added it: the decision names that task, as the owner's press would
+    /// name the one it made, and makes none.
+    func testTheSessionNamesTheTaskItAddedForAnOffer() async throws {
+        let desk = try await desk()
+        let file = try await task(desk, "Login", "status: working\nsession: claude A\n")
+        try await offer(desk, 1)
+        _ = try await desk.apply(.comment(number: 1, text: "1 заводи задачей", images: []))
+        try await task(desk, "Export drops the zone", "status: deferred\n")
+
+        let index = try await setOffer(desk, 1, 1, task: 2, quote: "заводи задачей")
+
+        XCTAssertEqual(index.items.map(\.number), [1, 2], "no task made")
+        XCTAssertEqual(TrackerFormat.parse(read(file)).offers, [1: .task])
+        // The session's word stands by the decision, which the window reads
+        // as the press's (the review of task 204, round 1).
+        XCTAssertEqual(Array(notes(file).suffix(2)), [
+            "offer 1 decided by app on the owner's word: 1 заводи задачей",
+            "offer 1 decided by the owner: task #2",
+        ])
+        let word = try XCTUnwrap(TrackerFormat.parse(read(file)).entries.dropLast().last)
+        XCTAssertNil(TrackerFormat.offerDecision(in: word))
+        XCTAssertNil(TrackerFormat.offer(in: word))
+        let entry = try XCTUnwrap(TrackerFormat.parse(read(file)).entries.last)
+        XCTAssertEqual(TrackerFormat.offerDecision(in: entry), TrackerOfferDecision(offer: 1, state: .task, task: 2))
+        XCTAssertEqual(index.item(1)?.openOffers, [])
+    }
+
+    /// With no task named, the tracker makes it as the owner's press does.
+    func testTheSessionHasTheTrackerMakeTheTaskOfAnOffer() async throws {
+        let desk = try await desk()
+        let file = try await task(desk, "Login", "status: working\nsession: claude A\n")
+        try await offer(desk, 1)
+        _ = try await desk.apply(.comment(number: 1, text: "заводи задачей", images: []))
+
+        let index = try await setOffer(desk, 1, 1, quote: "заводи задачей")
+
+        let made = try XCTUnwrap(index.items.first { $0.title == "Export drops the zone" })
+        XCTAssertEqual(made.number, 2)
+        XCTAssertEqual(made.status, .deferred)
+        let doc = TrackerFormat.parse(read(made.folder + "/task.md"))
+        XCTAssertEqual(doc.entries.first?.text.trimmingCharacters(in: .newlines),
+                       "added from offer 1 of #1 by the owner")
+        XCTAssertEqual(notes(file).last, "offer 1 decided by the owner: task #2")
+    }
+
+    /// Only on the owner's words said after the offer, only by its holder,
+    /// only an open offer, only a task of this list; another project's
+    /// offer with no task named is the owner's press. Nothing is written
+    /// on a refusal.
+    func testTheSessionDecidesAnOfferOnlyOnTheOwnersWordsAfterIt() async throws {
+        let desk = try await desk()
+        let file = try await task(desk, "Login", "status: working\nsession: claude A\n")
+        _ = try await desk.apply(.comment(number: 1, text: "заводи задачей", images: []))
+        try await offer(desk, 1)
+        try await offer(desk, 1, project: "/Users/owner/dev/lib")
+        try await epic(desk, "Payments", ledBy: lead)
+        let before = read(file)
+
+        let early = await refusal { try await self.setOffer(desk, 1, 1, quote: "заводи задачей") }
+        XCTAssertEqual(early, .offerWord(1, 1))
+        XCTAssertEqual(early?.routeFailureCode, "tracker_owner_word")
+        _ = try await desk.apply(.comment(number: 1, text: "1 и 2 тоже заводи", images: []))
+        let words = read(file)
+        let theirs = await refusal { try await self.setOffer(desk, 1, 1, quote: "тоже заводи", by: self.other) }
+        XCTAssertEqual(theirs, .taken(1))
+        let missing = await refusal { try await self.setOffer(desk, 1, 1, task: 9, quote: "тоже заводи") }
+        XCTAssertEqual(missing, .offerTaskMissing(9))
+        XCTAssertEqual(missing?.routeFailureCode, "tracker_no_such_item")
+        let anEpic = await refusal { try await self.setOffer(desk, 1, 1, task: 2, quote: "тоже заводи") }
+        XCTAssertEqual(anEpic, .offerTaskMissing(2))
+        let elsewhere = await refusal { try await self.setOffer(desk, 1, 2, quote: "тоже заводи") }
+        XCTAssertEqual(elsewhere, .offerElsewhere(1, 2))
+        XCTAssertEqual(elsewhere?.routeFailureCode, "tracker_offer_elsewhere")
+        XCTAssertEqual(read(file), words)
+        XCTAssertNotEqual(read(file), before)
+
+        // Another project's offer takes a task of this list the owner named.
+        try await task(desk, "Lib arrow", "status: deferred\n")
+        _ = try await setOffer(desk, 1, 2, task: 3, quote: "тоже заводи")
+        XCTAssertEqual(notes(file).last, "offer 2 decided by the owner: task #3")
+        _ = try await decide(desk, 1, 1, .drop)
+        let decided = await refusal { try await self.setOffer(desk, 1, 1, task: 3, quote: "тоже заводи") }
+        XCTAssertEqual(decided, .offerDecided(1, 1))
+    }
+
+    /// The owner's words in the epic's feed count for the task they name,
+    /// not for its sibling (the review of task 204, round 1): a line naming
+    /// #2 is no word to #3; one naming the task made for the offer, or no
+    /// task, is.
+    func testTheEpicsWordsCountForTheTaskTheyName() async throws {
+        let desk = try await desk()
+        try await epic(desk, "Payments", ledBy: lead)
+        try await task(desk, "Login", epic: 1, "status: working\nsession: claude A\n")
+        let sibling = try await task(desk, "Export", epic: 1, "status: working\nsession: claude B\n")
+        try await task(desk, "Refunds later", "status: deferred\n")
+        try await offer(desk, 2)
+        try await offer(desk, 3, by: other)
+        try await offer(desk, 3, by: other)
+        // The epic's words count only from a later second than the offer.
+        let after = ISO8601DateFormatter().date(from: "2026-12-06T05:01:00Z")!
+        let later = TrackerDesk(project: project, clock: { after }, zone: zone, isLive: { _ in true })
+        let toTwo = "#2: по предложению 1 заводи задачу"
+        _ = try await later.apply(.comment(number: 1, text: toTwo, images: []))
+
+        let theirs = await refusal { try await self.setOffer(later, 3, 1, quote: toTwo, by: self.other) }
+        XCTAssertEqual(theirs, .offerWord(3, 1))
+        XCTAssertEqual(TrackerFormat.parse(read(sibling)).offers[1], .open)
+        _ = try await setOffer(later, 2, 1, quote: toTwo)
+
+        let toMade = "#4 и есть задача по находке Export"
+        _ = try await later.apply(.comment(number: 1, text: toMade, images: []))
+        _ = try await setOffer(later, 3, 1, task: 4, quote: toMade, by: other)
+        let unnamed = "вторую находку Export тоже заводи"
+        _ = try await later.apply(.comment(number: 1, text: unnamed, images: []))
+        _ = try await setOffer(later, 3, 2, quote: unnamed, by: other)
+        XCTAssertEqual(TrackerFormat.parse(read(sibling)).offers, [1: .task, 2: .task])
+    }
+
     /// DecisionStands: a decided offer is not decided again; an offer that
     /// is not there is a stale press.
     func testADecisionStands() async throws {

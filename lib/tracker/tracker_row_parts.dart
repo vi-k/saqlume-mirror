@@ -14,7 +14,9 @@ import '../panel/blocks/vendor_mark.dart';
 import '../panel/compact_block.dart';
 import '../panel/hover_card.dart'
     show SessionName, linkCursor, programMarkColour;
+import '../shared/button_shape.dart' show smallButtonCorners;
 import '../shared/sign_beside.dart';
+import '../shared/whole_commands.dart' show wholeCommands;
 import '../todo/todo_row_parts.dart';
 import 'tracker_bar.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
@@ -174,7 +176,7 @@ Future<bool> _trackerCloseAsk(
           ),
         ],
         children: [
-          for (final line in lines) Text(line),
+          for (final line in lines) Text(wholeCommands(line)),
           if (lapsing > 0) Text(words.trackerQuestionsLapse(lapsing)),
         ],
       );
@@ -216,6 +218,21 @@ Color trackerHue(ThemeData theme) =>
 
 /// The ground of a kind the filter of kinds shows ([TrackerTypeFilter]).
 Color trackerLit(ThemeData theme) => tintedGround(theme, trackerHue(theme));
+
+/// How strong the faint blue under the frame «here» is in the tracker's
+/// blocks — a task's row, an epic's or a release's whole section: half the
+/// Agents block's [hereTintStrength]. A task shown in its epic's section,
+/// with the epic here too, lies under two of it, and on an epic's colour the
+/// words read badly: «фон выделения в блоках трекера сделать более
+/// прозрачным … сейчас на таком фоне плохо видно содержимое»; 0.05 on the
+/// mock, and 0.08 again once seen in the window: «сделай 0.08» (the owner,
+/// task 301).
+const trackerHereTintStrength = 0.08;
+
+/// The faint blue under the frame «here» in the tracker's blocks: the
+/// frame's blue at [trackerHereTintStrength].
+Color trackerHereTint(ThemeData theme) =>
+    hereFrame(theme).withValues(alpha: trackerHereTintStrength);
 
 /// The ground of a row of the tracker's blocks lit under the pointer or
 /// while its card is open — a task's, an epic's or a release's heading, an
@@ -694,32 +711,30 @@ class TrackerTypeFilter extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         for (final type in TrackerTaskType.values)
-          Tooltip(
-            message: hidden.contains(type)
+          SmallButton(
+            key: ValueKey('$keyPrefix-${type.name}'),
+            // The sign's cell and the air on either side of it.
+            size: Size(BlockAction.size.width + 2, BlockAction.size.height),
+            tooltip: hidden.contains(type)
                 ? words.trackerTypeShow(type.name)
                 : words.trackerTypeHide(type.name),
-            waitDuration: const Duration(milliseconds: 600),
-            child: InkWell(
-              key: ValueKey('$keyPrefix-${type.name}'),
-              onTap: () => onToggle(type),
-              borderRadius: BorderRadius.circular(3),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 1),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: hidden.contains(type) ? null : trackerLit(theme),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                  child: SizedBox.fromSize(
-                    size: BlockAction.size,
-                    child: Center(
-                      child: Opacity(
-                        opacity: hidden.contains(type) ? 0.35 : 1,
-                        child: AgentMark(
-                          trackerTypeSign(type),
-                          size: trackerTypeSignSize,
-                          color: trackerTypeColour(type, theme.brightness),
-                        ),
+            onPressed: () => onToggle(type),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 1),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: hidden.contains(type) ? null : trackerLit(theme),
+                  borderRadius: smallButtonCorners,
+                ),
+                child: SizedBox.fromSize(
+                  size: BlockAction.size,
+                  child: Center(
+                    child: Opacity(
+                      opacity: hidden.contains(type) ? 0.35 : 1,
+                      child: AgentMark(
+                        trackerTypeSign(type),
+                        size: trackerTypeSignSize,
+                        color: trackerTypeColour(type, theme.brightness),
                       ),
                     ),
                   ),
@@ -795,14 +810,10 @@ class TrackerTypeSign extends StatelessWidget {
       waitDuration: const Duration(milliseconds: 600),
       child: onChange == null
           ? KeyedSubtree(key: key, child: sign)
-          : MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                key: key,
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onChange(trackerNextType(type)),
-                child: sign,
-              ),
+          : PlainPress(
+              key: key,
+              onPressed: () => onChange(trackerNextType(type)),
+              child: sign,
             ),
     );
   }

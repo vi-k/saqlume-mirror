@@ -52,7 +52,7 @@ check_world() {
   # breadth-first in one order; these worlds stop within seconds.
   workers="${MODEL_WORKERS}"
   [[ -n "${want}" ]] && workers=1
-  java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
+  model_java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
     -config "${config}.cfg" -workers "${workers}" -deadlock -coverage 60 \
     -metadir "${BUILD}/states/${config}" MC.tla >"${out}" 2>&1
   code=$?
@@ -71,8 +71,10 @@ check_world() {
     return 1
   fi
   # Every action of the world's next-state relation has fired: TLC's
-  # coverage prints <Action ...>: n:m, n the distinct states it found.
-  never=$(grep -E '^<[A-Za-z]+ line .*>: 0:' "${out}" | sed -E 's/^<([A-Za-z]+) .*/\1/' | tr '\n' ' ')
+  # coverage prints <Action ...>: n:m, n the distinct states it found
+  # first, m the times it fired. An action whose states others reach first
+  # counts n = 0 and fires all the same: m says it (task 215).
+  never=$(grep -E '^<[A-Za-z]+ line .*>: [0-9]+:0$' "${out}" | sed -E 's/^<([A-Za-z]+) .*/\1/' | tr '\n' ' ')
   if [[ -n "${never}" ]]; then
     echo "${config}: never fires: ${never}; full output: ${out}"
     return 1

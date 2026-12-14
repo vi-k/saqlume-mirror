@@ -8,6 +8,7 @@ let package = Package(
         .executable(name: "SaqlumeHelper", targets: ["SaqlumeHelper"]),
         .executable(name: "saqlume-hook", targets: ["SaqlumeHook"]),
         .executable(name: "saqlume-mcp", targets: ["SaqlumeMCP"]),
+        .executable(name: "saqlume-run", targets: ["SaqlumeRun"]),
     ],
     targets: [
         .target(
@@ -32,6 +33,7 @@ let package = Package(
         .executableTarget(name: "SaqlumeHelper", dependencies: ["SaqlumeCore"]),
         .executableTarget(name: "SaqlumeHook", dependencies: ["SaqlumeCore"]),
         .executableTarget(name: "SaqlumeMCP", dependencies: ["SaqlumeCore"]),
+        .executableTarget(name: "SaqlumeRun", dependencies: ["SaqlumeCore"]),
         .testTarget(name: "SaqlumeCoreTests", dependencies: ["SaqlumeCore"]),
     ]
 )

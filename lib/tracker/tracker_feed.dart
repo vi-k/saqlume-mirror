@@ -30,6 +30,7 @@ import '../markdown/md_doc.dart';
 import '../markdown/md_glyphs.dart';
 import '../markdown/md_grid_view.dart';
 import '../panel/blocks/agent_marks.dart';
+import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/button_shape.dart';
 import 'tracker_answer.dart';
 import 'tracker_book.dart' show TrackerSpot;
@@ -1128,25 +1129,18 @@ class TrackerFeedState extends State<TrackerFeed> {
           message: entry.note
               ? words.todoTrackerDeleteFile
               : words.todoTrackerRemoveImage,
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              key: ValueKey('tracker-image-remove-${entry.index}-$name'),
-              onTap: () =>
-                  widget.onRemovePicture(_nameOf(entry), name, entry.pictures),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.45),
-                  borderRadius: smallButtonCorners,
-                ),
-                child: const Padding(
-                  padding: EdgeInsets.all(5),
-                  child: AgentMark(
-                    AgentSign.cross,
-                    size: 8,
-                    color: Colors.white,
-                  ),
-                ),
+          child: PlainPress(
+            key: ValueKey('tracker-image-remove-${entry.index}-$name'),
+            onPressed: () =>
+                widget.onRemovePicture(_nameOf(entry), name, entry.pictures),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.45),
+                borderRadius: smallButtonCorners,
+              ),
+              child: const Padding(
+                padding: EdgeInsets.all(5),
+                child: AgentMark(AgentSign.cross, size: 8, color: Colors.white),
               ),
             ),
           ),
@@ -1188,17 +1182,14 @@ class TrackerFeedState extends State<TrackerFeed> {
               message: entry.note
                   ? words.todoTrackerDeleteFile
                   : words.todoTrackerRemoveImage,
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  key: ValueKey('tracker-image-remove-${entry.index}-$name'),
-                  onTap: () => widget.onRemovePicture(
-                    _nameOf(entry),
-                    name,
-                    entry.pictures,
-                  ),
-                  child: Text(' ×', style: style),
+              child: PlainPress(
+                key: ValueKey('tracker-image-remove-${entry.index}-$name'),
+                onPressed: () => widget.onRemovePicture(
+                  _nameOf(entry),
+                  name,
+                  entry.pictures,
                 ),
+                child: Text(' ×', style: style),
               ),
             ),
           ],

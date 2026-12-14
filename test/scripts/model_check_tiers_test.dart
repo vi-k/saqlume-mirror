@@ -91,6 +91,7 @@ void main() {
           'CHECK_QUEUE_DIR': '${root.path}/.queue',
           'CHECK_QUEUE_OUTER': '',
           'CHECK_SLOTS': '',
+          ...noLoadDesk,
         },
       );
       expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');

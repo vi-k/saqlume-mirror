@@ -39,8 +39,10 @@ import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart'
     show headingBand, rowActionHeight, tintedOutline;
+import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/picture_intake.dart';
 import '../shared/waiting_pictures.dart';
+import '../shared/whole_commands.dart' show wholeCommands;
 import '../window/edit_menu.dart';
 import '../window/file_drop.dart';
 import '../window/window_controller.dart';
@@ -50,7 +52,8 @@ import 'tracker_book.dart';
 import 'tracker_card.dart'
     show trackerOwnersStatusWords, trackerOwnersStatusesFrom;
 import 'tracker_feed.dart';
-import 'tracker_filter.dart' show TrackerPlacing, TrackerShelf;
+import 'tracker_filter.dart'
+    show TrackerPlacing, TrackerShelf, trackerTaskClosed, trackerUnderWay;
 import 'tracker_grid.dart';
 import 'tracker_item_block.dart' show trackerItemBlock, trackerItemPaint;
 import 'tracker_model.dart';
@@ -711,11 +714,17 @@ String trackerPasteFolder({Map<String, String>? environment}) {
 /// the files of one whose folder changed follow it by its number
 /// ([followTrackerItems]). An item's own tab closes only once its number is
 /// in neither the list nor the archive read whole at the list's version
-/// ([closeGoneTrackerTabs]): one gone into the archive keeps its tab. A
-/// tracker tab closed leaves its unsent comment on the disk
-/// ([TrackerBook.keepDraftsOf]).
+/// ([closeGoneTrackerTabs]): one gone into the archive keeps its tab. An
+/// item's own page, open on its own ([pages]), goes by the same word: told
+/// to [onPageGone] (task 270). A tracker tab closed leaves its unsent
+/// comment on the disk ([TrackerBook.keepDraftsOf]).
 final class TrackerTabsFollower {
-  TrackerTabsFollower({required this.book, required this.window}) {
+  TrackerTabsFollower({
+    required this.book,
+    required this.window,
+    this.pages = _noPages,
+    this.onPageGone,
+  }) {
     book.addListener(_follow);
     window.addListener(_keepDrafts);
     _follow();
@@ -724,6 +733,16 @@ final class TrackerTabsFollower {
   final TrackerBook book;
   final WindowController window;
 
+  /// The tabs' paths ([trackerTabPath]) of the items whose own pages the
+  /// window has open.
+  final Iterable<String> Function() pages;
+
+  /// Told the path of each item of [pages] gone for good, as its tab over a
+  /// console would close.
+  final ValueChanged<String>? onPageGone;
+
+  static Iterable<String> _noPages() => const [];
+
   /// The list followed of each project.
   final _followed = <String, TrackerList>{};
 
@@ -731,7 +750,8 @@ final class TrackerTabsFollower {
     for (final list in book.lists) {
       final archive = book.archive(list.project);
       final before = _followed[list.project];
-      if (before?.revision != list.revision) {
+      final changed = before?.revision != list.revision;
+      if (changed) {
         _followed[list.project] = list;
         if (before != null) {
           followTrackerItems(window, before, list, archive: archive);
@@ -741,7 +761,47 @@ final class TrackerTabsFollower {
       // The archive is read by pages after its list: the tab of a number
       // that left the list waits for the last of them.
       closeGoneTrackerTabs(window, list, archive);
+      _closeGonePages(list, archive, before: changed ? before : null);
     }
+  }
+
+  /// The pages of [pages] of [list]'s project whose items are gone for
+  /// good, told to [onPageGone] by the word that closes their tabs: one
+  /// that left the list since [before] ([followTrackerItems]), or one in
+  /// neither the list nor its archive read whole ([closeGoneTrackerTabs]).
+  void _closeGonePages(
+    TrackerList list,
+    TrackerArchiveRows? archive, {
+    TrackerList? before,
+  }) {
+    final told = onPageGone;
+    if (told == null || !list.exists) return;
+    final present = {for (final item in list.items) item.number};
+    final then = before == null || !before.exists
+        ? const <int>{}
+        : {for (final item in before.items) item.number};
+    final gone = [
+      for (final path in pages())
+        if (trackerTabOf(path) case (:final project, :final number)
+            when project == list.project &&
+                !present.contains(number) &&
+                ((then.contains(number) &&
+                        trackerItemGone(
+                          list,
+                          archive,
+                          number,
+                          hadArchive: before!.archiveVersion != null,
+                        )) ||
+                    (list.archiveVersion != null &&
+                        trackerItemGone(
+                          list,
+                          archive,
+                          number,
+                          hadArchive: true,
+                        ))))
+          path,
+    ];
+    gone.forEach(told);
   }
 
   void _keepDrafts() => book.keepDraftsOf(
@@ -1967,14 +2027,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             ),
           ),
       ],
-      builder: (context, menu, _) => MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          key: const ValueKey('tracker-task-status'),
-          behavior: HitTestBehavior.opaque,
-          onTap: () => menu.isOpen ? menu.close() : menu.open(),
-          child: pill,
-        ),
+      builder: (context, menu, _) => PlainPress(
+        key: const ValueKey('tracker-task-status'),
+        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+        child: pill,
       ),
     );
   }
@@ -2429,10 +2485,16 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// The request the feed shows as its first entry: its words, a
   /// release's without its composition; none when it has none and none can
-  /// be given it.
+  /// be given it, or when its task is taken or closed: «после того как
+  /// задача взята в работу убрать пустое поле», «дописать владелец сможет
+  /// коммантрием» (the owner's task 217). One being edited stays.
   String? _requestShown(TrackerTask task) {
     final body = _requestOf(_requestBodyOf(task));
-    return body.isEmpty && (!_writable || _requestLocked) ? null : body;
+    if (body.isNotEmpty) return body;
+    final taken = trackerUnderWay(task.item) || trackerTaskClosed(task.item);
+    return !_writable || _requestLocked || (taken && !_editsRequest)
+        ? null
+        : body;
   }
 
   /// Whether the field edits the request, which takes words alone: the
@@ -3192,7 +3254,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               children: [
                 if (draft.text.isNotEmpty)
                   Text(
-                    draft.text,
+                    // A command in it whole where it wraps (task 257).
+                    wholeCommands(draft.text),
                     style: grid.text.copyWith(color: foreground),
                     strutStyle: grid.strut,
                   ),
@@ -4101,81 +4164,86 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     // Two lines of the bar at most, a tag no wider than its folder's name:
     // twenty tags of forty characters took the whole of a tab's heading,
     // the feed left at no height (codex's review of task 30, 2026-11-30).
-    // The owner reads them all in the field.
-    return ConstrainedBox(
+    // The owner reads them all in the field. «+» stands after the lines
+    // they clip, in reach however many there are (review of task 242).
+    return Row(
       key: const ValueKey('tracker-task-tag-line'),
-      constraints: const BoxConstraints(maxHeight: 2 * trackerBarHeight + 2),
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        runSpacing: 2,
-        clipBehavior: Clip.hardEdge,
-        children: [
-          trackerBarSeparator(look.quiet),
-          AgentMark(AgentSign.tag, size: 11, color: look.quiet),
-          const SizedBox(width: 2),
-          for (final tag in item.tags)
-            Builder(
-              builder: (context) {
-                final on = shown.contains(tag.toLowerCase());
-                return Tooltip(
-                  message: words.trackerBarTag,
-                  waitDuration: const Duration(milliseconds: 500),
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => widget.book.pressTag(
-                        widget.project,
-                        tag,
-                        shelf: _tagShelf(),
-                      ),
-                      child: Container(
-                        height: trackerBarHeight,
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        decoration: on
-                            ? BoxDecoration(
-                                border: Border.all(color: accent),
-                                borderRadius: BorderRadius.circular(4),
-                              )
-                            : null,
-                        // As wide as its word: centred in the full width, it
-                        // would take the line.
-                        child: Center(
-                          widthFactor: 1,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: narrow ? 130 : 200,
-                            ),
-                            child: Text(
-                              tag,
-                              key: ValueKey('tracker-task-tag-$tag'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: look.value.copyWith(
-                                color: on ? accent : look.loud,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Flexible(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxHeight: 2 * trackerBarHeight + 2,
+            ),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: 2,
+              clipBehavior: Clip.hardEdge,
+              children: [
+                trackerBarSeparator(look.quiet),
+                AgentMark(AgentSign.tag, size: 11, color: look.quiet),
+                const SizedBox(width: 2),
+                for (final tag in item.tags)
+                  Builder(
+                    builder: (context) {
+                      final on = shown.contains(tag.toLowerCase());
+                      return Tooltip(
+                        message: words.trackerBarTag,
+                        waitDuration: const Duration(milliseconds: 500),
+                        child: PlainPress(
+                          onPressed: () => widget.book.pressTag(
+                            widget.project,
+                            tag,
+                            shelf: _tagShelf(),
+                          ),
+                          child: Container(
+                            height: trackerBarHeight,
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            decoration: on
+                                ? BoxDecoration(
+                                    border: Border.all(color: accent),
+                                    borderRadius: BorderRadius.circular(4),
+                                  )
+                                : null,
+                            // As wide as its word: centred in the full width, it
+                            // would take the line.
+                            child: Center(
+                              widthFactor: 1,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: narrow ? 130 : 200,
+                                ),
+                                child: Text(
+                                  tag,
+                                  key: ValueKey('tracker-task-tag-$tag'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: look.value.copyWith(
+                                    color: on ? accent : look.loud,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
-                );
-              },
-            ),
-          if (_writable)
-            TrackerBarButton(
-              key: const ValueKey('tracker-task-tags-edit'),
-              tip: item.tags.isEmpty
-                  ? words.trackerBarTagsAdd
-                  : words.trackerBarTagsEdit,
-              onTap: _openTags,
-              children: [
-                AgentMark(AgentSign.plus, size: 10, color: look.quiet),
               ],
             ),
-        ],
-      ),
+          ),
+        ),
+        if (_writable)
+          TrackerBarButton(
+            key: const ValueKey('tracker-task-tags-edit'),
+            tip: item.tags.isEmpty
+                ? words.trackerBarTagsAdd
+                : words.trackerBarTagsEdit,
+            onTap: _openTags,
+            children: [AgentMark(AgentSign.plus, size: 10, color: look.quiet)],
+          ),
+      ],
     );
   }
 
@@ -4744,13 +4812,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               if (_writable && !shown.contains(file) && _takesName(file))
                 Tooltip(
                   message: words.todoTrackerDeleteFile,
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      key: ValueKey('tracker-file-delete-$file'),
-                      onTap: () => unawaited(_deleteFile(file)),
-                      child: Text(' ×', style: label, strutStyle: grid.strut),
-                    ),
+                  child: PlainPress(
+                    key: ValueKey('tracker-file-delete-$file'),
+                    onPressed: () => unawaited(_deleteFile(file)),
+                    child: Text(' ×', style: label, strutStyle: grid.strut),
                   ),
                 ),
             ],

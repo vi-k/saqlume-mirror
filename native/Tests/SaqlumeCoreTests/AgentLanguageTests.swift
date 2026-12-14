@@ -167,6 +167,36 @@ final class AgentLanguageTests: XCTestCase {
         XCTAssertNotNil(try run.stop("\(Self.english) «\(Self.russian)»"))
     }
 
+    /// The answer of task 154, field names and quotes in English and all:
+    /// its prose is in Russian, and only the owner's writing system had
+    /// held it to Latin (`testAPastedErrorDoesNotSayTheOwnersWritingSystem`).
+    func testARussianAnswerFullOfEnglishNamesIsRussian() throws {
+        XCTAssertGreaterThan(WritingScript.share(of: "Cyrillic", in: Self.namesInRussian).share, 0.9)
+        let run = scratch()
+        try run.owners.put("Cyrillic", vendor: .claude, sessionID: "session-1")
+        XCTAssertNil(try run.stop(Self.namesInRussian))
+        // The same answer in English is still sent back.
+        XCTAssertNotNil(try run.stop(Self.namesInEnglish))
+    }
+
+    static let namesInRussian = """
+        **1. Хук `StopFailure` (лучший путь).** В Claude Code 2.1.337 он есть. В описании хука \
+        в самом CLI сказано: «Fires instead of Stop when an API error … ended the turn». В событии есть поля:
+        - `error` — вид ошибки: `rate_limit`, `overloaded`, `server_error` и другие;
+        - `error_details`;
+        - `last_assistant_message`.
+
+        **2. Файл сессии (запасной путь).** Ошибка записана в журнал беседы отдельной записью:
+        - `"isApiErrorMessage": true`;
+        - `model: "<synthetic>"`;
+        - текст `API Error: Connection lost mid-response. The response above may be incomplete.`
+        """
+    static let namesInEnglish = """
+        **1. The `StopFailure` hook (the better way).** Claude Code 2.1.337 has it. The CLI's own \
+        description of it says: «Fires instead of Stop when an API error … ended the turn». Its event \
+        has the fields `error`, `error_details` and `last_assistant_message`.
+        """
+
     // MARK: - The window's language
 
     func testTheHooksSpeakInTheLanguageTheHelperLeft() throws {
@@ -291,6 +321,75 @@ final class AgentLanguageTests: XCTestCase {
 
         try await prompt("ок")
         XCTAssertNil(owners.read(vendor: .codex, sessionID: "session-1"), "a message that says none")
+        await running.runtime.shutdown()
+    }
+
+    /// An error the owner pasted is not the owner's language: a few words in
+    /// Russian before a longer error in English held the session's Russian
+    /// answer to Latin and sent it back (task 154; the session of task 125,
+    /// 2026-12-05). A message mostly in Latin with words in another system
+    /// keeps the system the owner wrote in before, when it is one of them:
+    /// Latin is what errors, logs and code are in whatever the language.
+    func testAPastedErrorDoesNotSayTheOwnersWritingSystem() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, language: .ru),
+            preferredLanguages: ["en-US"]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        let socket = try await running.daemon.requireFoundation().paths.socketURL
+        let owners = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.ownerScriptFolder)
+        var session = 0
+        func prompt(_ words: String) async throws -> String? {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: "session-\(session)",
+                cwdBasename: "project", timestamp: fixture.clock.now(), prompt: words
+            )), context: .unknown)
+            return owners.read(vendor: .claude, sessionID: "session-\(session)")
+        }
+        let error = "∷ API Error: Connection lost mid-response. The response above may be incomplete."
+
+        // The owner's very messages of 2026-12-05.
+        session = 1
+        let asked = try await prompt("сейчас у тебя возникла ошибка из-за потери соединения. как узнать об этом?")
+        XCTAssertEqual(asked, "Cyrillic")
+        let pasted = try await prompt("вот текст ошибки: \(error)")
+        XCTAssertEqual(pasted, "Cyrillic", "Russian words before a pasted error")
+        let shorter = try await prompt("текст ошибки: \(error)")
+        XCTAssertEqual(shorter, "Cyrillic", "fewer of them")
+        // The guard reads the box as the helper left it.
+        let run = scratch()
+        try run.owners.put(try XCTUnwrap(shorter), vendor: .claude, sessionID: "session-1")
+        XCTAssertNil(try run.stop(Self.namesInRussian), "the answer of 2026-12-05")
+        XCTAssertNotNil(try run.stop(Self.namesInEnglish), "an answer in English")
+
+        // With nothing held before, such a message says none.
+        session = 2
+        let unheld = try await prompt("текст ошибки: \(error)")
+        XCTAssertNil(unheld)
+        // A bare error, no words of the owner's own, says Latin.
+        let bare = try await prompt(error)
+        XCTAssertEqual(bare, "Latin")
+
+        session = 3
+        let chinese = try await prompt("这个面板在连接断开以后就不再显示任何内容了")
+        XCTAssertEqual(chinese, "Han")
+        let chineseError = try await prompt("这是错误: \(error)")
+        XCTAssertEqual(chineseError, "Han")
+
+        // An owner who writes in English keeps it over words in another system.
+        session = 4
+        let english = try await prompt("please fix the panel, it stays silent after the connection drops")
+        XCTAssertEqual(english, "Latin")
+        let named = try await prompt(
+            "I pressed Сбросить настройки in the window and now the whole app crashes on every start, "
+                + "what should I do?")
+        XCTAssertEqual(named, "Latin")
+        let button = try await prompt("the button says Отмена, what now?")
+        XCTAssertEqual(button, "Latin")
+        // Nor do names in Latin unsay a message in Cyrillic.
+        let russian = try await prompt("почини, пожалуйста, Stop hook: после обрыва связи панель молчит")
+        XCTAssertEqual(russian, "Cyrillic")
         await running.runtime.shutdown()
     }
 

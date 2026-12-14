@@ -4,6 +4,8 @@ import 'dart:ui' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/console_launch.dart';
 
+import '../support/real_shell.dart';
+
 /// What the console starts and where it looks: the cases of `ConsoleJob`,
 /// `ConsoleLaunch` and its job folder from `macos/RunnerTests/ConsoleTests.swift`,
 /// one by one, and the ones the Dart side adds — a shell that hangs and a
@@ -277,7 +279,7 @@ void main() {
       home: room.path,
       shell: shell,
       program: 'codex',
-      patience: const Duration(seconds: 20),
+      patience: shellPatience,
     );
 
     expect(await locator.find(), '${bin.path}/codex');

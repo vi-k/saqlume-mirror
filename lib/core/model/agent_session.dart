@@ -462,9 +462,9 @@ class AgentSession {
   /// it waits on none, or the guard is not installed. See [PendingPicker].
   final PendingPicker? picker;
 
-  /// How full the session's context is, as its Claude Code status line last
-  /// said; nothing before its first answer, from another vendor, or from a
-  /// helper too old to say. See [ContextWindow].
+  /// How full the session's context is, as its Claude Code status line or
+  /// its codex thread's file last said; nothing before its first answer,
+  /// from agy, or from a helper too old to say. See [ContextWindow].
   final ContextWindow? contextWindow;
 
   /// This session with [forgottenName] said by the window rather than the

@@ -76,6 +76,10 @@ extension LiveHelperDaemon {
         await tickTrackerStageClocks()
         await reviewWokenTrackerHolders()
         await sampleOnce()
+        // Monitoring on or off: the first cycle starts the load desk's grace,
+        // and a waiter back from the helper before is served after it
+        // whether or not sessions are watched.
+        await loadDeskWiring.desk?.cycle()
     }
 
     /// Writes the contexts to their file once a cycle at most, when the book
@@ -104,6 +108,13 @@ extension LiveHelperDaemon {
                 try sessionLimitsBook.save(to: Self.sessionLimitsURL(in: base))
             } catch {
                 logFailure(component: "sampling", operation: "session_limits", error: error)
+            }
+        }
+        if codexRateLimitBook.unsaved {
+            do {
+                try codexRateLimitBook.save(to: Self.codexLimitsURL(in: base))
+            } catch {
+                logFailure(component: "sampling", operation: "codex_limits", error: error)
             }
         }
     }
@@ -1319,9 +1330,17 @@ extension LiveHelperDaemon {
         // codex !ls появляется только, когда после него я пишу обычный
         // промпт» (the owner, 2026-11-28). A file that has not grown is read
         // for nothing (`DarwinOwnerShellCommands`).
+        // Nor does a turn an error ended: its error is read the same way
+        // (`takeCodexTurnFailures`, the owner's task 228).
         for session in delta.sessions.prefix(256) where session.vendor == .codex {
-            if let id = conversation(of: session) { takeOwnerCommands(vendor: .codex, sessionID: id) }
+            guard let id = conversation(of: session) else { continue }
+            takeCodexTurnFailures(threadID: id, cwdBasename: session.cwdBasename)
+            takeOwnerCommands(vendor: .codex, sessionID: id)
         }
+        codexRowsOnUnknownThreads = delta.rowsOnUnknownThreads
+        await takeCodexTokenCounts(of: delta.sessions.prefix(256).compactMap { session in
+            session.vendor == .codex ? conversation(of: session) : nil
+        })
         let conversationStarted = conversationStarts.starts(
             of: delta.sessions.prefix(256).compactMap { session in
                 conversation(of: session).map { (vendor: session.vendor, id: $0) }
@@ -2097,6 +2116,34 @@ extension LiveHelperDaemon {
         }
     }
 
+    /// The limits of the codex subscription the files of [threads] last
+    /// said, the threads of the cycle's codex rows, into the book
+    /// (`CodexRateLimitBook`); the snapshot the cycle publishes carries them.
+    /// codex has no status line to run a command of ours: the numbers are in
+    /// the `token_count` event it writes to the thread's file after each
+    /// answer of the model (`CodexTokenCount`), read off this actor, each
+    /// file on from where it was read last (`DarwinCodexTokenCounts`).
+    ///
+    /// Every live thread's file, not only the one the centre shows: the bar
+    /// shows the limits of every Claude login whichever session the centre
+    /// shows (task 232), and codex's are one account's: the latest request
+    /// of any of its threads says them (`CodexRateLimitBook`).
+    ///
+    /// The same reading says each thread's context, for its own row
+    /// (`codexContexts`, task 197), as a status line says a Claude
+    /// session's: the rows the cycle builds next take it
+    /// (`withHeardContext`). A thread whose file says no tokens, or is not
+    /// found, has none.
+    func takeCodexTokenCounts(of threads: [String]) async {
+        let counts = await Task.detached { [reader = dependencies.codexTokenCounts] in
+            reader.tokenCounts(of: threads)
+        }.value
+        _ = codexRateLimitBook.apply(counts)
+        codexContexts = Dictionary(
+            counts.compactMap { thread, count in count.usage?.context.map { (thread.lowercased(), $0) } },
+            uniquingKeysWith: { first, _ in first })
+    }
+
     /// Reads back the limits each login last said before the last restart:
     /// a status line speaks again only after the next answer of the model,
     /// and the week's number is worth showing before it. A read that fails
@@ -2251,10 +2298,15 @@ extension LiveHelperDaemon {
         // its own rows, and who sleeps in its grey rows: the window's tracker
         // judges a holder by both, as the desk judges one (`trackerLive`).
         let (sessions, shape) = sessionRegistry.sessionsAndShape()
+        // And the load desk as it last changed (`showLoadDesk`), and codex's
+        // limits as their book has them, whichever path built the rest.
         let snapshot = snapshot.naming(
             live: Self.liveHolders(sessions: sessions, shape: shape, rows: snapshot.agents),
             sleeping: Self.sleepingHolders(snapshot.unloadedSessions),
-            owed: trackerOwed(snapshot.unloadedSessions))
+            owed: trackerOwed(snapshot.unloadedSessions)
+        )
+        .showing(loadDesk: loadDeskShown)
+        .showing(codexRateLimits: codexRateLimitBook.entry)
         let generation = shared.set(snapshot: snapshot)
         await socket?.router.updateSnapshot(snapshot, generation: generation)
     }
@@ -2304,9 +2356,18 @@ extension LiveHelperDaemon {
     /// refuses to send that closure into the actor from a test.
     /// `row` with the context the book holds for its conversation now: the
     /// cycle and a status line's report read it after their last wait, so
-    /// that neither publishes an older number over a newer one.
+    /// that neither publishes an older number over a newer one. A codex
+    /// row's is its thread's, as the cycle last read its file
+    /// (`codexContexts`); none while its window shows a thread nothing names
+    /// yet, whose conversation may still be the one before `/new`.
     func withHeardContext(_ row: AgentSession) -> AgentSession {
-        row.with(contextWindow: sessionContextBook.window(vendor: row.vendor, ids: [row.conversationId]))
+        switch row.vendor {
+        case .codex:
+            row.with(contextWindow: codexRowsOnUnknownThreads.contains(row.id)
+                ? nil : row.conversationId.flatMap { codexContexts[$0.lowercased()] })
+        default:
+            row.with(contextWindow: sessionContextBook.window(vendor: row.vendor, ids: [row.conversationId]))
+        }
     }
 
     func republishAgents(_ transform: (AgentSession) -> AgentSession) async {

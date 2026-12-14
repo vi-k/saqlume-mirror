@@ -240,11 +240,13 @@ void main() {
     bool headerBroken = false,
     bool duplicate = false,
     bool isEpic = false,
+    String status = 'review',
   }) => {
     'item': _item(
       headerBroken: headerBroken,
       duplicate: duplicate,
       isEpic: isEpic,
+      status: status,
     ),
     'folder': folder,
     'body': 'Pictures in the feed, please.',
@@ -1928,6 +1930,80 @@ void main() {
     expect(_key('tracker-task-tags'), findsNothing);
   });
 
+  // A narrow tab in Russian: the number, the folder's name and the tags
+  // overflowed their line, «add tags» out of reach (task 242). The bar
+  // wraps its groups (task 261); the tab is the centre's, 480 at least.
+  for (final width in [380.0, 420.0, 480.0]) {
+    for (final tags in [
+      <String>[],
+      ['интерфейс', 'база-данных'],
+    ]) {
+      testWidgets('on a tab $width wide in Russian the bar fits, the tags\' '
+          'press in reach${tags.isEmpty ? '' : ' (with tags)'}', (
+        tester,
+      ) async {
+        await tester.binding.setSurfaceSize(Size(width, 600));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await pumpTab(
+          tester,
+          locale: const Locale('ru'),
+          answer: {
+            ...task(),
+            'item': {
+              ..._item(),
+              'folder': '13-ochen-dlinnoe-imya-papki-zadachi',
+              'tags': tags,
+            },
+          },
+        );
+        expect(tester.takeException(), isNull);
+        final press = _key('tracker-task-tags-edit');
+        expect(press.hitTestable(), findsOneWidget);
+        expect(tester.getRect(press).right, lessThanOrEqualTo(width + 0.01));
+        await tester.tap(press);
+        await tester.pumpAndSettle();
+        expect(_key('tracker-task-tags'), findsOneWidget);
+      });
+    }
+  }
+
+  // Tags past the bar's two lines took «+» with them, the last of the
+  // lines clipped (review of task 242).
+  testWidgets('with six long tags in Russian on a tab 480 wide, «+» is in '
+      'reach', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(480, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final row = {
+      ..._item(),
+      'folder': '13-ochen-dlinnoe-imya-papki-zadachi',
+      'tags': [
+        'пользовательский-интерфейс',
+        'проверка-состояния-данных',
+        'интеграция-с-внешними-сервисами',
+        'обработка-событий-консоли',
+        'межпроцессное-взаимодействие',
+        'настройка-панели-инструментов',
+      ],
+    };
+    await pumpTab(
+      tester,
+      locale: const Locale('ru'),
+      answer: {...task(), 'item': row},
+      list: _list(items: [row]),
+    );
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(_key('tracker-task-tag-line')).height,
+      lessThanOrEqualTo(2 * 20 + 2 + 0.01),
+    );
+    final press = _key('tracker-task-tags-edit');
+    expect(press.hitTestable(), findsOneWidget);
+    expect(tester.getRect(press).right, lessThanOrEqualTo(480 + 0.01));
+    await tester.tap(press);
+    await tester.pumpAndSettle();
+    expect(_key('tracker-task-tags'), findsOneWidget);
+  });
+
   // Codex's review of task 30 (2026-11-30).
   testWidgets('a press on the tag shown shows all again, the tab marking it', (
     tester,
@@ -2011,6 +2087,8 @@ void main() {
       lessThanOrEqualTo(2 * 20 + 2 + 0.01),
     );
     expect(tester.getSize(_key('tracker-feed')).height, greaterThan(0));
+    // «+» stands out of the lines it clips: in reach whatever they hold.
+    expect(_key('tracker-task-tags-edit').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -2967,7 +3045,11 @@ void main() {
     tester,
   ) async {
     final words = lookupAppLocalizations(const Locale('en'));
-    await pumpTab(tester, answer: task()..['body'] = '');
+    await pumpTab(
+      tester,
+      list: _list(items: [_item(status: 'open')]),
+      answer: task(status: 'open')..['body'] = '',
+    );
     final page = feedOf(tester).page!;
     expect(feedText(tester), startsWith(words.todoTrackerRequestHint));
     final hint = pageOf(tester).frames[page.request!.frame].spans.single;
@@ -2984,6 +3066,45 @@ void main() {
     expect(changes(), [
       {'kind': 'edit', 'number': 13, 'body': 'Do it.'},
     ]);
+  });
+
+  // «после того как задача взята в работу убрать пустое поле "Что надо
+  // сделать"», «дописать владелец сможет коммантрием» (the owner's task
+  // 217): a task taken shows no empty request, one waiting to be taken does.
+  for (final status in ['working', 'review', 'returned']) {
+    testWidgets('a task $status shows no empty request', (tester) async {
+      final words = lookupAppLocalizations(const Locale('en'));
+      await pumpTab(
+        tester,
+        list: _list(items: [_item(status: status)]),
+        answer: task(status: status)..['body'] = '',
+      );
+      expect(feedOf(tester).page!.request, isNull);
+      expect(feedText(tester), isNot(contains(words.todoTrackerRequestHint)));
+    });
+  }
+
+  for (final status in ['open', 'waiting', 'deferred']) {
+    testWidgets('a task $status keeps its empty request', (tester) async {
+      final words = lookupAppLocalizations(const Locale('en'));
+      await pumpTab(
+        tester,
+        list: _list(items: [_item(status: status)]),
+        answer: task(status: status)..['body'] = '',
+      );
+      expect(feedOf(tester).page!.request, isNotNull);
+      expect(feedText(tester), startsWith(words.todoTrackerRequestHint));
+    });
+  }
+
+  testWidgets('a task taken shows its request with words', (tester) async {
+    await pumpTab(
+      tester,
+      list: _list(items: [_item(status: 'working')]),
+      answer: task(status: 'working'),
+    );
+    expect(feedOf(tester).page!.request, isNotNull);
+    expect(feedText(tester), startsWith('Pictures in the feed, please.'));
   });
 
   testWidgets('the title is changed in place, the request in the field', (

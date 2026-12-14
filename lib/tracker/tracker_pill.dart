@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../console/console_palette.dart' show panelGround;
 import '../l10n/app_localizations.dart';
 import '../panel/blocks/agents_block.dart' show markCalling, markMoving;
+import '../shared/app_buttons.dart' show PlainPress;
+import '../shared/whole_commands.dart' show wholeCommands;
 import 'tracker_model.dart';
 import 'tracker_row_parts.dart' show trackerQuiet;
 
@@ -395,14 +397,7 @@ class TrackerOffersPill extends StatelessWidget {
     if (pressed == null) return pill;
     return Tooltip(
       message: AppLocalizations.of(context)!.trackerOffersPillTip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: pressed,
-          child: pill,
-        ),
-      ),
+      child: PlainPress(onPressed: pressed, child: pill),
     );
   }
 }
@@ -466,7 +461,8 @@ class TrackerFirstLineBeside extends StatelessWidget {
               ),
             ],
           ),
-          if (rest.trim().isNotEmpty) Text(rest, style: style),
+          // A command in it whole where it wraps (the owner's task 257).
+          if (rest.trim().isNotEmpty) Text(wholeCommands(rest), style: style),
         ],
       );
     },
@@ -495,7 +491,8 @@ class TrackerLeadTitle extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           first,
-          if (rest.trim().isNotEmpty) Text(rest, style: style),
+          // A command in it whole where it wraps (the owner's task 257).
+          if (rest.trim().isNotEmpty) Text(wholeCommands(rest), style: style),
         ],
       );
     },

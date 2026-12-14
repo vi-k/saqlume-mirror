@@ -11,10 +11,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../console/console_file_menu.dart';
 import '../console/console_link.dart';
+import '../console/task_files.dart';
 import '../highlight/tla_symbols.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
 import 'md_copy.dart';
+import 'md_diff.dart';
 import 'md_doc.dart';
 import 'md_find.dart';
 import 'md_find_bar.dart';
@@ -23,6 +25,8 @@ import 'md_grid_selection.dart';
 import 'md_inline.dart';
 import 'md_layout.dart';
 import 'md_text.dart' show MdTable, mdCellRanges, mdSlug;
+
+export '../console/task_files.dart' show MdTaskFolder, taskFoldersWaitLimit;
 
 /// The texts read last, the newest first: a view made again for a text it
 /// drew before — History's page when the window comes back to a session, a
@@ -48,18 +52,6 @@ void mdKeepParsed(MdDoc doc) {
   if (_parsed.length > _kept) _parsed.removeLast();
 }
 
-/// A task of the tracker the words are of, by its [number], and its
-/// [folder], absolute, where `put_file` lays its files
-/// ([MdGridView.taskFolders]).
-typedef MdTaskFolder = ({int number, String folder});
-
-/// How long a Command-click or the right button waits for the folders
-/// [MdGridView.taskFolders] still waits for
-/// ([MdGridView.taskFoldersPending]): the helper lays a snapshot out from
-/// git, which takes it a fraction of a second; one that takes longer is
-/// read without them, as before they were awaited.
-const taskFoldersWaitLimit = Duration(seconds: 3);
-
 /// The ink bits of a TLA+ operator drawn as its symbol: its glyph is
 /// styled without them.
 const _symbolInks = MdInk.symbol | MdInk.symbolStart;
@@ -72,6 +64,44 @@ const _symbolInks = MdInk.symbol | MdInk.symbolStart;
 /// (`trackerPictureFill`), and the rings showed under the star of an
 /// offer's recommended press (task 249).
 const _brailleBlank = '⠀';
+
+/// The newest doc kept ([mdKeepParsed], [mdParsed]) that [test] takes,
+/// moved to the front; null when none does. Nothing is read.
+MdDoc? mdKeptWhere(bool Function(MdDoc doc) test) {
+  for (final (index, doc) in _parsed.indexed) {
+    if (!test(doc)) continue;
+    if (index > 0) _parsed.insert(0, _parsed.removeAt(index));
+    return doc;
+  }
+  return null;
+}
+
+/// The doc [mdParsed] gives for the same words when it is kept, without
+/// reading [text]; null when it would have to be read. A file's tab shown
+/// again takes its doc, and the doc's layout, rather than reading the file
+/// away from the window anew (the review of task 302's design).
+MdDoc? mdKnownParsed(
+  String text, {
+  List<MdFrame> frames = const [],
+  bool hideComments = false,
+  bool plain = false,
+  String? language,
+  Uint8List? tones,
+  bool symbols = false,
+  Uint16List? looks,
+  MdNumberLinks? numbers,
+}) => mdKeptWhere(
+  (doc) =>
+      doc.text == text &&
+      doc.numbers == numbers &&
+      (plain || doc.hidesComments == hideComments) &&
+      doc.plain == plain &&
+      doc.language == language &&
+      identical(doc.tones, tones) &&
+      doc.symbols == symbols &&
+      identical(doc.looks, looks) &&
+      listEquals(doc.frames, frames),
+);
 
 /// [text] read with [frames], its HTML comments hidden when
 /// [hideComments], as [MdDoc.parse] reads it, or as plain lines
@@ -88,20 +118,18 @@ MdDoc mdParsed(
   Uint16List? looks,
   MdNumberLinks? numbers,
 }) {
-  for (final (index, doc) in _parsed.indexed) {
-    if (doc.text == text &&
-        doc.numbers == numbers &&
-        (plain || doc.hidesComments == hideComments) &&
-        doc.plain == plain &&
-        doc.language == language &&
-        identical(doc.tones, tones) &&
-        doc.symbols == symbols &&
-        identical(doc.looks, looks) &&
-        listEquals(doc.frames, frames)) {
-      if (index > 0) _parsed.insert(0, _parsed.removeAt(index));
-      return doc;
-    }
-  }
+  final known = mdKnownParsed(
+    text,
+    frames: frames,
+    hideComments: hideComments,
+    plain: plain,
+    language: language,
+    tones: tones,
+    symbols: symbols,
+    looks: looks,
+    numbers: numbers,
+  );
+  if (known != null) return known;
   final doc = plain
       ? MdDoc.plain(
           text,
@@ -122,19 +150,22 @@ MdDoc mdParsed(
 }
 
 /// [doc] laid out [columns] wide, as [MdLayout] lays it, counting
-/// [atLeast] lines from the end first, or as it was laid out last.
+/// [atLeast] lines from the end first, or from the start ([fromStart]), or
+/// as it was laid out last.
 MdLayout mdLaidOut(
   MdDoc doc, {
   required MdLook look,
   required int columns,
   int? atLeast,
   int startLines = 0,
+  bool fromStart = false,
 }) {
   for (final (index, layout) in _laidOut.indexed) {
     if (identical(layout.doc, doc) &&
         layout.look == look &&
         layout.columns == columns &&
-        layout.startLines == startLines) {
+        layout.startLines == startLines &&
+        layout.fromStart == fromStart) {
       if (index > 0) _laidOut.insert(0, _laidOut.removeAt(index));
       return layout;
     }
@@ -145,6 +176,7 @@ MdLayout mdLaidOut(
     columns: columns,
     atLeast: atLeast,
     startLines: startLines,
+    fromStart: fromStart,
   );
   _laidOut.insert(0, layout);
   if (_laidOut.length > _kept) _laidOut.removeLast();
@@ -211,7 +243,7 @@ class MdGridView extends StatefulWidget {
   const MdGridView({
     super.key,
     required this.text,
-    required this.look,
+    required MdLook look,
     required this.links,
     this.folder,
     this.fileFolder,
@@ -258,9 +290,13 @@ class MdGridView extends StatefulWidget {
     this.symbols = false,
     this.looks,
     this.numbered = false,
-  });
+    this.diff,
+  }) : look = look == MdLook.changes ? MdLook.source : look;
 
   final String text;
+
+  /// How the text is drawn: [MdLook.changes] is drawn as the source, its
+  /// lines marked by [diff].
   final MdLook look;
   final ConsoleLinks links;
 
@@ -381,6 +417,14 @@ class MdGridView extends StatefulWidget {
   /// A code file's are numbered whatever it says. The owner on 2026-12-13:
   /// «в md в режиме исходника показывать номера строк».
   final bool numbered;
+
+  /// A file's changes since its last commit, when [text] is their
+  /// [MdDiff.text]: each source line on the ground of what it is, from the
+  /// left edge, under the numbers too, and numbered as the file's line it
+  /// is, none for a removed one, with a `+` or a `-` by the number
+  /// ([RenderMdGrid.gutter]), so that a change is seen without telling red
+  /// from green. The lines are numbered whatever [numbered] says.
+  final MdDiff? diff;
 
   /// Whether headings are in the window theme's green: a file's are, a
   /// session's answer's are not ([MdPaint.accentHeadings]).
@@ -1145,19 +1189,23 @@ class MdGridViewState extends State<MdGridView>
     final position = _scroll.position;
     final grid = _grid;
     final risen = grid?.risenBy ?? 0;
+    // Lines counted below since then, as a heading a link names far down
+    // a file, are past the scroll's end till the next layout too.
+    final grown = grid?.grownBy ?? 0;
     final to = offset.clamp(
       position.minScrollExtent,
-      position.maxScrollExtent + risen,
+      position.maxScrollExtent + risen + grown,
     );
     // Lines counted above since the last layout: the scroll goes the rest
     // of the way at the next one, and the view's top stands there till
     // then, for the listeners the jump tells.
-    if (grid != null && risen > 0) grid.goTo(to);
+    final waits = grid != null && (risen > 0 || grown > 0);
+    if (waits) grid.goTo(to);
     _scroll.jumpTo(
       (to - risen).clamp(position.minScrollExtent, position.maxScrollExtent),
     );
     // The layout tells no listener, and a jump that stood still told none.
-    if (grid != null && risen > 0) _tellAfterFrame();
+    if (waits) _tellAfterFrame();
   }
 
   /// Tells [_scrolled] after this frame's layout, which moves the view's
@@ -1799,42 +1847,21 @@ class MdGridViewState extends State<MdGridView>
   /// The session's folder, which bare paths are read from.
   String? get _session => widget.folder ?? widget.fileFolder;
 
-  /// The folder [text], a path a line names, is read from: the first of
-  /// [MdGridView.taskFolders] it names something inside
-  /// ([ConsoleLinks.targetIn]), or the session's ([_session]). A session in
-  /// a worktree names a file `put_file` laid in its task by the name alone,
-  /// and its project's search found another task's file of that name.
-  ///
-  /// A name alone, without a `/`, is the tasks' before the session's: the
-  /// project's `requirements.md` opened in the place of the task's (codex's
-  /// review of task 86, finding 1). A path with folders in it is the
-  /// session's when it names something there, as `lib/main.dart`.
-  String? _folderOf(String text) =>
-      _tasksOf(text).firstOrNull?.folder ?? _session;
+  /// Where a path a line names is read from: the folders of
+  /// [MdGridView.taskFolders], then the session's ([TaskFiles]), the rule
+  /// the summary and the console's terminal read by too (task 226).
+  TaskFiles get _taskFiles => TaskFiles(
+    widget.links,
+    session: _session,
+    tasks: widget.taskFolders,
+    pending: widget.taskFoldersPending,
+  );
 
-  /// The tasks of [MdGridView.taskFolders] [text] is read from, as
-  /// [_folderOf] reads it, in their order: each it names something inside,
-  /// one task a file; none when it is the session's. Two or more for a
-  /// name alone are offered by a Command-click to choose from: an epic's
-  /// lead holds a dozen tasks, and several of them have a `review-1.md`
-  /// (the owner, 2026-12-08, «#86 при нескольких задачах показывай меню
-  /// выбора»). A path with folders in it opens from the first, as before
-  /// the menu (codex's review of task 86's menu, finding 2).
-  List<MdTaskFolder> _tasksOf(String text) {
-    final tasks = widget.taskFolders?.call() ?? const <MdTaskFolder>[];
-    if (tasks.isEmpty) return const [];
-    if (text.contains('/') &&
-        widget.links.target(text, folder: _session) != null) {
-      return const [];
-    }
-    final named = <Uri>{};
-    return [
-      for (final task in tasks)
-        if (widget.links.targetIn(text, folder: task.folder) case final file?
-            when named.add(file))
-          task,
-    ];
-  }
+  /// The folder [text] is read from ([TaskFiles.folderOf]).
+  String? _folderOf(String text) => _taskFiles.folderOf(text);
+
+  /// The tasks [text] is read from ([TaskFiles.tasksOf]).
+  List<MdTaskFolder> _tasksOf(String text) => _taskFiles.tasksOf(text);
 
   /// The words of the code span that covers [index] of [line] when they
   /// name something inside one of [MdGridView.taskFolders]: a file
@@ -1847,13 +1874,8 @@ class MdGridViewState extends State<MdGridView>
   }
 
   /// Whether [code], the words of a code span, name something inside one
-  /// of [MdGridView.taskFolders] ([_taskCodeAt]).
-  bool _inTaskFolder(String code) {
-    final tasks = widget.taskFolders?.call() ?? const <MdTaskFolder>[];
-    return tasks.any(
-      (task) => widget.links.targetIn(code, folder: task.folder) != null,
-    );
-  }
+  /// of [MdGridView.taskFolders] ([_taskCodeAt], [TaskFiles.inTaskFolder]).
+  bool _inTaskFolder(String code) => _taskFiles.inTaskFolder(code);
 
   /// The words of the code span under [global] that are no link
   /// ([_linkAt]) while [MdGridView.taskFolders] still waits for folders
@@ -1983,30 +2005,11 @@ class MdGridViewState extends State<MdGridView>
     _menu.open(position: local);
   }
 
-  /// Opens [text] from the folder of [task], chosen in the menu [_openAt]
-  /// offered, while the session still holds [task] and [text] still names
-  /// something inside its folder; else the beep, and nothing opens. The
-  /// menu stays open while a task is let go or its file goes, and the
-  /// project's search then opened another file of the name (codex's review
-  /// of task 86's menu, finding 1).
-  void _openTaskFile(String text, MdTaskFolder task) {
-    if (!_stillInTask(text, task, press: 'cmd-click')) return;
-    unawaited(widget.links.open(text, folder: task.folder));
-  }
-
   /// Whether the session still holds [task] and [text] still names
-  /// something inside its folder, as when a menu offered its file; else
-  /// the beep, and the journal says what [press] chose.
-  bool _stillInTask(String text, MdTaskFolder task, {required String press}) {
-    final links = widget.links;
-    final held = widget.taskFolders?.call() ?? const <MdTaskFolder>[];
-    if (held.contains(task) &&
-        links.targetIn(text, folder: task.folder) != null) {
-      return true;
-    }
-    links.refuse("$press: a task's file, gone from it when chosen");
-    return false;
-  }
+  /// something inside its folder, as when a menu offered its file
+  /// ([TaskFiles.stillIn]).
+  bool _stillInTask(String text, MdTaskFolder task, {required String press}) =>
+      _taskFiles.stillIn(text, task, press: press);
 
   /// The file of [link] in each task it is in, for the right button's
   /// menu, when it is a name alone two or more tasks have, as a
@@ -2070,56 +2073,25 @@ class MdGridViewState extends State<MdGridView>
   }
 
   /// Opens [text], a path a line names, as a Command-click at [global]
-  /// does: from a task's folder or the session's ([_folderOf]), a name
-  /// alone two or more tasks have by a menu to choose the task. [above],
-  /// the text before it ([_textAbove]). [scrolled], the page scrolled
-  /// under the press while the tasks' folders were awaited: no menu, as
-  /// after a search (codex's review of task 86's menu, finding 3).
+  /// does ([TaskFiles.openNamed]). [above], the text before it
+  /// ([_textAbove]). [scrolled], the page scrolled under the press while
+  /// the tasks' folders were awaited.
   void _openNamed(
     String text,
     Offset global, {
     required String above,
     bool scrolled = false,
-  }) {
-    if (_tasksOf(text) case final tasks
-        when tasks.length > 1 && !text.contains('/')) {
-      if (scrolled) {
-        widget.links.journal(
-          "cmd-click: a task's file, no menu: the page scrolled",
-        );
-      } else if (!_seeker.choose([
-        for (final task in tasks)
-          (
-            label: '#${task.number} $text',
-            open: () => _openTaskFile(text, task),
-          ),
-      ], global)) {
-        widget.links.journal("cmd-click: a task's file, no menu to choose");
-      }
-    } else if (!_seeker.follow(
-      text,
-      global,
-      folder: _folderOf(text),
-      above: above,
-      scrolled: scrolled,
-    )) {
-      widget.links.journal('cmd-click: a link, no menu to follow it');
-    }
-  }
+  }) => _taskFiles.openNamed(
+    _seeker,
+    text,
+    global,
+    above: above,
+    scrolled: scrolled,
+  );
 
-  /// What [_openNamed] waits for before it reads [text]: the folders
-  /// [MdGridView.taskFolders] still waits for, when [text] may be read
-  /// from one, as [_tasksOf] reads it; null when there are none, or for a
-  /// path with folders that names something in the session's.
-  Future<void>? _foldersPendingFor(String text) {
-    final pending = widget.taskFoldersPending?.call();
-    if (pending == null) return null;
-    if (text.contains('/') &&
-        widget.links.target(text, folder: _session) != null) {
-      return null;
-    }
-    return pending;
-  }
+  /// What [_openNamed] waits for before it reads [text]
+  /// ([TaskFiles.pendingFor]).
+  Future<void>? _foldersPendingFor(String text) => _taskFiles.pendingFor(text);
 
   /// The page's text before what is under [global], a stretch of it back:
   /// where a conversation named the folder of a file it names after by its
@@ -2446,14 +2418,21 @@ class MdGridViewState extends State<MdGridView>
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
     final step = by ?? position.viewportDimension - _step;
+    // End in a text counted down, a file's, finds its end first: the end
+    // of the lines counted is not the text's. A text counted from its end,
+    // as a conversation, has its end, and its older frames stay waiting
+    // (the review of task 302's design).
+    final layout = _grid?.mdLayout;
+    if (end && down && layout != null && layout.countsDown) layout.countAll();
     // In the lines the layout has now, the lines counted above since the
     // last layout too: Home goes to the top there is, not the first line
-    // counted before.
+    // counted before; End, past the lines counted below.
     final risen = _grid?.risenBy ?? 0;
+    final grown = _grid?.grownBy ?? 0;
     final top = _grid?.viewTop ?? position.pixels;
     scrollTo(
       end
-          ? (down ? _textEnd + risen : position.minScrollExtent)
+          ? (down ? _textEnd + risen + grown : position.minScrollExtent)
           : top + (down ? step : -step),
     );
   }
@@ -2703,6 +2682,7 @@ class MdGridViewState extends State<MdGridView>
               doc: _doc,
               look: widget.look,
               numbered: widget.numbered,
+              diff: widget.diff,
               offset: offset,
               glyphs: glyphs,
               maxHeight: widget.maxHeight,
@@ -2780,6 +2760,7 @@ class _Grid extends LeafRenderObjectWidget {
     required this.doc,
     required this.look,
     this.numbered = false,
+    this.diff,
     required this.offset,
     required this.glyphs,
     required this.maxHeight,
@@ -2810,6 +2791,11 @@ class _Grid extends LeafRenderObjectWidget {
   final MdDoc doc;
   final MdLook look;
   final bool numbered;
+
+  /// A file's changes since its last commit, when its text is its lines
+  /// and the removed ones among them: each source line's ground and the
+  /// number of the file's line it is.
+  final MdDiff? diff;
   final ViewportOffset offset;
   final MdGlyphs glyphs;
   final double? maxHeight;
@@ -2855,6 +2841,7 @@ class _Grid extends LeafRenderObjectWidget {
     doc: doc,
     look: look,
     numbered: numbered,
+    diff: diff,
     offset: offset,
     glyphs: glyphs,
     maxHeight: maxHeight,
@@ -2889,6 +2876,7 @@ class _Grid extends LeafRenderObjectWidget {
     ..doc = doc
     ..look = look
     ..numbered = numbered
+    ..diff = diff
     ..offset = offset
     ..glyphs = glyphs
     ..maxHeight = maxHeight
@@ -2919,6 +2907,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     required this._doc,
     required this._look,
     this._numbered = false,
+    this._diff,
     required this._offset,
     required this._glyphs,
     this._maxHeight,
@@ -2960,17 +2949,36 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   double get side => _doc.frames.isEmpty ? inset : 0;
 
   /// The column of the source line numbers, on the left of its text: a
-  /// code file's, and a [numbered] markdown file's in the source look. As
-  /// wide as the last number and two cells after it, none for other text.
+  /// code file's, a [numbered] markdown file's in the source look, and a
+  /// file's changes' ([MdGridView.diff]). As wide as the last number and
+  /// two cells after it, four with the changes' sign in the second; none
+  /// for other text.
   /// The owner on 2026-11-22: «добавь номера строк в файлах с кодом». It
   /// does not scroll sideways, and no selection takes it.
   double get gutter => _numbersLines
-      ? ('${_doc.sourceLines.length}'.length + 2) * cellSize.width
+      ? ('${_doc.sourceLines.length}'.length + (_diff == null ? 2 : 4)) *
+            cellSize.width
       : 0;
+
+  /// A file's changes ([MdGridView.diff]).
+  MdDiff? _diff;
+  set diff(MdDiff? value) {
+    if (value == _diff) return;
+    final wide = (value == null) != (_diff == null);
+    _diff = value;
+    if (wide) {
+      _keepTop();
+      _layout = null;
+      markNeedsLayout();
+    } else {
+      markNeedsPaint();
+    }
+  }
 
   /// Whether [gutter] numbers the source lines.
   bool get _numbersLines =>
       _doc.language != null ||
+      _diff != null ||
       (_numbered && _look == MdLook.source && !_doc.plain);
 
   /// Where the text starts from the left edge: [side] and [gutter].
@@ -3032,6 +3040,20 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// How far the scroll stands short of the lines the layout has now, in
   /// points: the lines counted above since the last layout ([_risen]).
   double get risenBy => _risen * cellSize.height;
+
+  /// Lines a layout counting down counted below since it was laid out last,
+  /// by a node asked for (a heading a link names, the end End asks for):
+  /// past the end of the scroll till the next layout ([performLayout]).
+  int get _grown {
+    final layout = _layout;
+    return layout != null && identical(layout, _seen) && layout.countsDown
+        ? layout.lineCount - _seenLines
+        : 0;
+  }
+
+  /// The lines counted below since the last layout ([_grown]), in points:
+  /// how far past the scroll's end a place among them stands.
+  double get grownBy => _grown * cellSize.height;
 
   /// The view's top in the lines the layout has now, in points down from
   /// its first line: the scroll's, with the lines counted above since the
@@ -3540,12 +3562,16 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     super.attach(owner);
     _offset.addListener(markNeedsPaint);
     _glow?.addListener(markNeedsPaint);
+    // Moved here from elsewhere: the count let go of there goes on.
+    if (_layout?.complete == false) _countLater();
   }
 
   @override
   void detach() {
     _offset.removeListener(markNeedsPaint);
     _glow?.removeListener(markNeedsPaint);
+    _counting?.cancel();
+    _counting = null;
     super.detach();
   }
 
@@ -3554,8 +3580,12 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   MdLayout? _seen;
   var _seenAbove = 0;
 
-  /// Whether a count of the frames left is coming.
-  var _counting = false;
+  /// The lines [_seen] had at its last layout, for [_grown].
+  var _seenLines = 0;
+
+  /// The count of the frames left coming, if one is: let go with the grid
+  /// ([detach]), as a view gone leaves nothing to count.
+  Timer? _counting;
 
   /// How long a count of the frames left may take, between frames.
   static const _countFor = Duration(milliseconds: 6);
@@ -3639,10 +3669,9 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// long text shows its end at once and fills in above it; a file in the
   /// source look, its start, and fills in below.
   void _countLater() {
-    if (_counting) return;
-    _counting = true;
-    Timer.run(() {
-      _counting = false;
+    if (_counting != null) return;
+    _counting = Timer(Duration.zero, () {
+      _counting = null;
       final layout = _layout;
       if (!attached || layout == null || layout.complete) return;
       layout.countMore(_countFor);
@@ -3686,6 +3715,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
             startLines: _startLines,
             // Three screens, and a page of a small text whole.
             atLeast: rows == null ? null : math.max(3 * rows, 300),
+            fromStart: !startsAtEnd,
           );
     final hold = _hold;
     if (hold != null && layout.doc.text.isNotEmpty && _offset.hasPixels) {
@@ -3784,6 +3814,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       _seenAbove = layout.linesAbove;
       most = _measure(layout);
     }
+    _seenLines = layout.lineCount;
     _offset.applyContentDimensions(0, most);
     _settleSideways();
     onLaidOut?.call();
@@ -3820,15 +3851,58 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     final digits = '${_doc.sourceLines.length}'.length;
     final numbers = <String>[];
     var source = first < last ? layout.sourceLineOf(first) : first;
+    final diff = _diff;
     for (var i = first; i < last; i++) {
-      if (layout.line(i).continues) {
+      final continues = layout.line(i).continues;
+      if (i > first && !continues) source++;
+      final y = offset.dy + i * cell.height - top;
+      if (diff != null && source < diff.kinds.length) {
+        final kind = diff.kinds[source];
+        // Under the numbers too, and on each line it wraps into: the line
+        // is marked from the edge.
+        if (kind != MdChange.kept) {
+          canvas.drawRect(
+            Rect.fromLTWH(offset.dx, y, side + gutter, cell.height),
+            Paint()
+              ..isAntiAlias = false
+              ..color = kind == MdChange.added
+                  ? _glyphs.paint.added
+                  : _glyphs.paint.removed,
+          );
+        }
+        if (continues) {
+          numbers.add(' ' * (digits + 2));
+          continue;
+        }
+        final shown = diff.numbers[source];
+        final number = shown > 0 ? '$shown' : '';
+        final sign = switch (kind) {
+          MdChange.added => '+',
+          MdChange.removed => '-',
+          MdChange.kept => ' ',
+        };
+        numbers.add('${number.padLeft(digits)} $sign');
+        final x = offset.dx + side + (digits - number.length) * cell.width;
+        for (var d = 0; d < number.length; d++) {
+          canvas.drawParagraph(
+            _glyphs.of(number[d], MdInk.quiet),
+            Offset(x + d * cell.width, y),
+          );
+        }
+        if (kind != MdChange.kept) {
+          canvas.drawParagraph(
+            _glyphs.of(sign, MdInk.quiet),
+            Offset(offset.dx + side + (digits + 1) * cell.width, y),
+          );
+        }
+        continue;
+      }
+      if (continues) {
         numbers.add(' ' * digits);
         continue;
       }
-      if (i > first) source++;
       final number = '${source + 1}';
       numbers.add(number.padLeft(digits));
-      final y = offset.dy + i * cell.height - top;
       final x = offset.dx + side + (digits - number.length) * cell.width;
       for (var d = 0; d < number.length; d++) {
         canvas.drawParagraph(
@@ -3921,6 +3995,21 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           Rect.fromLTWH(offset.dx, y, size.width, cell.height),
           background..color = _glyphs.paint.groundOf(line.ground),
         );
+      }
+      if (_diff case final diff?) {
+        final source = layout.sourceLineOf(i);
+        final kind = source < diff.kinds.length
+            ? diff.kinds[source]
+            : MdChange.kept;
+        if (kind != MdChange.kept) {
+          canvas.drawRect(
+            Rect.fromLTWH(offset.dx, y, size.width, cell.height),
+            background
+              ..color = kind == MdChange.added
+                  ? _glyphs.paint.added
+                  : _glyphs.paint.removed,
+          );
+        }
       }
       final lit = flashOf(line);
       if (lit > 0) {
@@ -4072,9 +4161,11 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 /// whole from the folder, `.` and `..` gone, as Markdown reads it; anything
 /// else — an address, a path from `/` or `~` — as written.
 String mdLinkPath(String target, {required String folder}) {
+  // A file's name and its line, `notes.md:12`, has no scheme: read as the
+  // links read one (the review of task 226, round 2).
   if (target.startsWith('/') ||
       target.startsWith('~') ||
-      RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(target)) {
+      consoleLinkHasScheme(target)) {
     return target;
   }
   final parts = <String>[];

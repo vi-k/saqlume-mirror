@@ -44,6 +44,9 @@ BIN_DIR="$("${SWIFT_BUILD[@]}" --show-bin-path)"
 /usr/bin/install -m 755 "${BIN_DIR}/SaqlumeHelper" "${CONTENTS_DIR}/MacOS/SaqlumeHelper"
 /usr/bin/install -m 755 "${BIN_DIR}/saqlume-hook" "${CONTENTS_DIR}/Resources/bin/saqlume-hook"
 /usr/bin/install -m 755 "${BIN_DIR}/saqlume-mcp" "${CONTENTS_DIR}/Resources/bin/saqlume-mcp"
+# The load desk's wrapper (task 148): the helper publishes it beside the MCP
+# server, where scripts find it at a path no rebuild moves.
+/usr/bin/install -m 755 "${BIN_DIR}/saqlume-run" "${CONTENTS_DIR}/Resources/bin/saqlume-run"
 /usr/bin/install -m 644 "${SRCROOT}/Runner/LaunchAgents/com.saqlume.Saqlume.helper.plist" "${CONTENTS_DIR}/Library/LaunchAgents/com.saqlume.Saqlume.helper.plist"
 # The receiver's archive holds the app and three READMEs and no `scripts/`, so
 # the one thing he has to run by hand travels inside the app. Text, not Mach-O:
@@ -54,7 +57,7 @@ BIN_DIR="$("${SWIFT_BUILD[@]}" --show-bin-path)"
 /usr/bin/install -m 755 "${SRCROOT}/../scripts/agent-versions.sh" "${CONTENTS_DIR}/Resources/agent-versions.sh"
 
 chmod 755 "${CONTENTS_DIR}/MacOS/SaqlumeHelper" "${CONTENTS_DIR}/Resources/bin/saqlume-hook" \
-  "${CONTENTS_DIR}/Resources/bin/saqlume-mcp"
+  "${CONTENTS_DIR}/Resources/bin/saqlume-mcp" "${CONTENTS_DIR}/Resources/bin/saqlume-run"
 
 # Signed here because a universal binary arrives unsigned. The linker leaves an
 # ad-hoc signature on a single-architecture build, and `lipo` does not carry one
@@ -70,3 +73,4 @@ fi
 /usr/bin/codesign "${CODESIGN_FLAGS[@]}" "${CONTENTS_DIR}/MacOS/SaqlumeHelper"
 /usr/bin/codesign "${CODESIGN_FLAGS[@]}" "${CONTENTS_DIR}/Resources/bin/saqlume-hook"
 /usr/bin/codesign "${CODESIGN_FLAGS[@]}" "${CONTENTS_DIR}/Resources/bin/saqlume-mcp"
+/usr/bin/codesign "${CODESIGN_FLAGS[@]}" "${CONTENTS_DIR}/Resources/bin/saqlume-run"

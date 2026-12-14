@@ -5,8 +5,9 @@ import Foundation
 /// What a folder holds, file by file, as git stores it: every regular file
 /// and link by the hash of its blob, by path relative to the folder. A
 /// folder on disk and a folder in a commit compare equal only when each
-/// holds the same files with the same bytes; empty folders and `.DS_Store`
-/// files, which the history never holds, do not count.
+/// holds the same files with the same bytes; empty folders and the
+/// Finder's files (`TrackerHistory.isFinderFile`: `.DS_Store`, `._*`),
+/// which the history never holds, do not count.
 struct TrackerFolderContent: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case file

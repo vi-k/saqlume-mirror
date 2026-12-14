@@ -38,6 +38,7 @@ import 'package:saqlume/markdown/md_view.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart' show SectionHue;
 import 'package:saqlume/panel/compact_block.dart' show BlockAction;
 import 'package:saqlume/panel/panel_host.dart';
+import 'package:saqlume/project/file_base.dart';
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
@@ -93,6 +94,7 @@ void main() {
     ValueChanged<String>? onCloseItem,
     PanelHost Function(AppController controller)? host,
     TodoBook? todo,
+    FileBases? bases,
   }) async {
     tester.view.physicalSize = const Size(1000, 900);
     tester.view.devicePixelRatio = 1;
@@ -121,6 +123,7 @@ void main() {
         onCloseItem: onCloseItem,
         host: host?.call(controller),
         todo: todo,
+        bases: bases,
       ),
     );
     await tester.pumpAndSettle();
@@ -534,6 +537,7 @@ void main() {
       String job = '975e0f1b',
       Widget? aside,
       TrackerBook Function(AppController controller)? tracker,
+      FileBases? bases,
     }) async {
       final consoles = tabConsoles();
       final controller = await open(
@@ -542,6 +546,7 @@ void main() {
         window: window,
         aside: aside,
         tracker: tracker,
+        bases: bases,
         snapshot: snapshotJson(
           agents: [
             agentSessionJson(id: 'it', jobId: '975e0f1b'),
@@ -1127,6 +1132,83 @@ void main() {
         expect(window.layout.fileTabs['job:975e0f1b']?.shown, a);
         expect(slanted(tester, a), isFalse);
       });
+    });
+
+    // The owner on 2026-12-14: «Вкладка в виде «Изменения», редактор
+    // в меню», and «Обычный: «Изменения» ставит только блок «Изменения»».
+    testWidgets("a press in the Changes block shows the file's changes "
+        'against its last commit; a fleeting tab gone on to another file '
+        'leaves the look behind', (tester) async {
+      final asked = <String>[];
+      final bases = FileBases(
+        findGit: () => '/usr/bin/git',
+        runner: (_) => (arguments, {required folder}) async {
+          asked.add(arguments.join(' '));
+          return switch (arguments) {
+            ['rev-parse', ...] => (
+              code: 0,
+              out: utf8.encode('${room.path}/.git\n${room.path}/.git\n'),
+            ),
+            ['cat-file', _, 'HEAD:a.md'] => (
+              code: 0,
+              out: utf8.encode('# A0\n'),
+            ),
+            ['cat-file', _, 'HEAD:b.md'] => (
+              code: 0,
+              out: utf8.encode('# B\n'),
+            ),
+            _ => (code: 1, out: const <int>[]),
+          };
+        },
+        watch: (_) => const Stream.empty(),
+        exists: (path) => path == '${room.path}/.git',
+      );
+      addTearDown(bases.dispose);
+      final (_, consoles) = await console(tester, bases: bases);
+      MarkdownView view() =>
+          tester.widget<MarkdownView>(find.byType(MarkdownView));
+      Finder look(String name) => find.byKey(ValueKey('file-look-$name'));
+      // The file is read, and git asked, on the real loop.
+      Future<void> settled(bool Function() done) async {
+        await settleTodoIo(tester, done);
+        await tester.pumpAndSettle();
+      }
+
+      expect(consoles.links.preview!(a, keep: false, changes: true), isTrue);
+      await tester.pumpAndSettle();
+      await settled(() => view().look == MdLook.changes);
+      expect(view().base, '# A0\n');
+      expect(window.layout.fileTabs['job:975e0f1b']!.changes, {a});
+      expect(look('changes'), findsOneWidget);
+      // The look under it a press away, and back.
+      await tester.tap(look('source'));
+      await tester.pumpAndSettle();
+      expect(view().look, MdLook.source);
+      expect(view().base, isNull);
+      expect(look('changes'), findsOneWidget);
+      await tester.tap(look('changes'));
+      await tester.pumpAndSettle();
+      expect(view().look, MdLook.changes);
+
+      // Another file in the fleeting tab's place: the look of changes not
+      // carried there, the rest of the tab as ever.
+      expect(consoles.links.preview!(b, keep: false), isTrue);
+      await tester.pumpAndSettle();
+      await settled(
+        () =>
+            view().document.state is TodoReady &&
+            asked.contains('cat-file --filters HEAD:b.md'),
+      );
+      final tabs = window.layout.fileTabs['job:975e0f1b']!;
+      expect(tabs.files, [b]);
+      expect(tabs.shown, b);
+      expect(tabs.changes, isEmpty);
+      expect(view().look, MdLook.source);
+      expect(view().base, isNull);
+      // Its text is its commit's: no changes, and no look of them.
+      expect(look('changes'), findsNothing);
+      // Its changes, had it any, a press away: the base was read.
+      expect(bases.of(b)?.text, '# B\n');
     });
 
     // The Open Files block reads the tabs, shows and closes them through

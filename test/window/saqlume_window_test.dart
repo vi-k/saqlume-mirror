@@ -45,6 +45,7 @@ import 'package:saqlume/panel/blocks/git_block.dart';
 import 'package:saqlume/panel/blocks/incidents_block.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/session_sections.dart';
+import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/compact_panel.dart';
 import 'package:saqlume/project/git_watch.dart';
@@ -503,6 +504,39 @@ void main() {
           {'project': project, 'revision': revision},
         ],
       };
+
+      /// The list at [revision] without 13, its archive at [version].
+      Map<String, Object?> archived(int revision, String version) =>
+          listOf(revision)
+            ..['items'] = const <Object?>[]
+            ..['archive'] = {
+              'version': version,
+              'writable': true,
+              'epics': <String, Object?>{},
+            };
+
+      /// The archive's index holds 13, done, at the versions [holding].
+      void archiveHas13(Set<String> holding) => helper.replyBy(
+        'tracker_archive',
+        (payload) => {
+          'version': payload['version'],
+          'rows': [
+            if (holding.contains(payload['version']))
+              {
+                'number': 13,
+                'kind': 'task',
+                'status': 'done',
+                'title': 'Pinned',
+                'epic': null,
+                'path': '13-task',
+                'created': '2026-12-02T10:00:00+05:00',
+                'closed': '2026-12-03T10:00:00+05:00',
+                'commit': 'c0ffee12',
+              },
+          ],
+          'next': null,
+        },
+      );
 
       Future<(WindowCase, TodoBook)> openOn(
         WidgetTester tester,
@@ -1025,6 +1059,101 @@ void main() {
         await opened.consoles.conductor.releaseAll();
         await closeTodoBook(tester, book);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // Task 270: the page of a task deleted goes, as its tab over a
+      // console closes ([closeGoneTrackerTabs]), and the centre shows what
+      // was before it.
+      testWidgets('its page closes once the task is deleted', (tester) async {
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial.showing(DashboardSection.overview, item: task),
+        );
+        expect(opened.controller.centreItem, task);
+
+        helper.reply('tracker_list', listOf(2)..['items'] = const <Object?>[]);
+        helper.publish(snapshot(2, later(5)));
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreItem, isNull);
+        expect(opened.controller.section, DashboardSection.overview);
+        expect(opened.window.layout.centreItem, isNull);
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      });
+
+      // Task 270: a new item's words on the page keep it: its first tab's
+      // close asks before it drops them, and here no one is asked.
+      testWidgets("its page with a new item's words stays once the task is "
+          'deleted', (tester) async {
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial.showing(DashboardSection.overview, item: task),
+        );
+        final tracker = tester
+            .widget<FileTabsBar>(find.byType(FileTabsBar))
+            .tracker!;
+        final draft = trackerNewTabPath(project, tracker.newDraftId());
+        opened.window.openFileTab(trackerPageKey(task), draft);
+        await tester.pumpAndSettle();
+        tracker.keepNewDraft(draft, title: 'Pay by card', body: '');
+
+        helper.reply('tracker_list', listOf(2)..['items'] = const <Object?>[]);
+        helper.publish(snapshot(2, later(5)));
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreItem, task);
+        expect(tracker.newDraft(draft)?.title, 'Pay by card');
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      });
+
+      // Task 270: one gone into the archive keeps its page, which shows it
+      // from there, and so does one the list is without while the archive
+      // of its version is not read whole yet.
+      testWidgets('its page stays once the task goes into the archive', (
+        tester,
+      ) async {
+        archiveHas13(const {'v2'});
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial.showing(DashboardSection.overview, item: task),
+        );
+        expect(opened.controller.centreItem, task);
+
+        helper.hold('tracker_archive');
+        helper.reply('tracker_list', archived(2, 'v2'));
+        helper.publish(snapshot(2, later(5)));
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreItem, task, reason: 'not read yet');
+
+        helper.letGo('tracker_archive');
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreItem, task, reason: 'in the archive');
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      });
+
+      // Task 270: deleted from the archive, as its own page's bin does
+      // (task 157), the page goes too.
+      testWidgets('its page closes once the task is let out of the archive', (
+        tester,
+      ) async {
+        archiveHas13(const {'v2'});
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial.showing(DashboardSection.overview, item: task),
+        );
+        helper.reply('tracker_list', archived(2, 'v2'));
+        helper.publish(snapshot(2, later(5)));
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreItem, task);
+
+        helper.reply('tracker_list', archived(3, 'v3'));
+        helper.publish(snapshot(3, later(10)));
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreItem, isNull);
+        expect(opened.controller.section, DashboardSection.overview);
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      });
 
       testWidgets("a task of a project with no tracker left is no stop of "
           'Control-Tab', (tester) async {
@@ -3469,7 +3598,12 @@ void main() {
       at('status-bar-item-limits').top,
       greaterThanOrEqualTo(account.bottom),
     );
-    expect(machine.top, greaterThan(at('status-bar-item-limits').bottom));
+    // codex's limits after Claude's, in the same group (task 79).
+    expect(
+      at('status-bar-item-codexLimits').top,
+      greaterThanOrEqualTo(at('status-bar-item-limits').bottom),
+    );
+    expect(machine.top, greaterThan(at('status-bar-item-codexLimits').bottom));
     // The rest of the right end, in its order (requirement 11).
     const machineItems = [
       StatusBarItem.incidents,
@@ -3482,7 +3616,9 @@ void main() {
       StatusBarItem.heat,
     ];
     expect(
-      StatusBarItem.values.where((item) => item != StatusBarItem.limits),
+      StatusBarItem.values.where(
+        (item) => item.group == StatusBarGroup.machine,
+      ),
       machineItems,
     );
     var above = machine.bottom;
@@ -3564,6 +3700,111 @@ void main() {
     await openWindow(tester, helper, snapshot: snapshotJson(rateLimits: []));
     expect(find.byKey(const ValueKey('status-bar-cpu')), findsOneWidget);
     expect(find.byKey(const ValueKey('status-bar-limits')), findsNothing);
+  });
+
+  /// Task 79: codex's limits, from the `token_count` events of its
+  /// threads' files, stand as Claude's do (task 59): after Claude's logins,
+  /// a dot between, OpenAI's knot for the spark and no account, since the
+  /// helper knows one codex account; whichever session the centre shows,
+  /// with a codex session among the rows; taken off and back from the
+  /// bar's menu on their own.
+  testWidgets('the status bar shows codex\'s limits after Claude\'s logins, '
+      'with OpenAI\'s knot and no account', (tester) async {
+    Map<String, Object?> snapshot({bool claude = true}) => snapshotJson(
+      agents: [
+        agentSessionJson(
+          name: 'kj',
+          vendor: 'claude',
+          jobId: '975e0f1b',
+          accountSlot: 'c1',
+        ),
+        agentSessionJson(
+          id: 'codex-row',
+          name: 'outside',
+          vendor: 'codex',
+          threadId: '019b2c3d-4e5f-7a6b-8c7d-9e0f1a2b3c4d',
+        ),
+      ],
+      rateLimits: [if (claude) _limitsJson('c1')],
+      codexRateLimits: _codexLimitsJson(),
+    );
+    final opened = await openWindow(
+      tester,
+      helper,
+      size: const Size(3000, 900),
+      layout: WindowLayout.initial.showing(
+        DashboardSection.alerts,
+        job: '975e0f1b',
+      ),
+      snapshot: snapshot(),
+      signsFollowView: true,
+    );
+    final claude = find.byKey(const ValueKey('status-bar-limits'));
+    final codex = find.byKey(const ValueKey('status-bar-codex-limits'));
+    expect(claude, findsOneWidget);
+    expect(codex, findsOneWidget);
+    expect(
+      find.descendant(
+        of: codex,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is VendorMark && widget.vendor == AgentVendor.codex,
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: codex, matching: find.text('7d 34%')),
+      findsOneWidget,
+      reason: 'the week alone, no account before it',
+    );
+    final (left, right) = (tester.getRect(claude), tester.getRect(codex));
+    expect(left.right, lessThan(right.left));
+    final dots = [
+      for (final dot in find.text('  ·  ').evaluate())
+        tester.getRect(find.byWidget(dot.widget)),
+    ];
+    expect(
+      dots.where(
+        (dot) =>
+            (dot.left - left.right).abs() < 0.5 &&
+            (dot.right - right.left).abs() < 0.5,
+      ),
+      hasLength(1),
+      reason: 'a dot between Claude\'s login and codex',
+    );
+
+    // No Claude login heard: codex stands alone.
+    helper.publish(snapshot(claude: false));
+    await tester.pumpAndSettle();
+    expect(claude, findsNothing);
+    expect(codex, findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey('window-status-bar')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    final item = find.byKey(const ValueKey('status-bar-item-codexLimits'));
+    expect(
+      find.descendant(of: item, matching: find.textContaining('Codex')),
+      findsOneWidget,
+    );
+    expect(
+      tester.getRect(item).top,
+      greaterThanOrEqualTo(
+        tester
+            .getRect(find.byKey(const ValueKey('status-bar-item-limits')))
+            .bottom,
+      ),
+      reason: 'in the account\'s group, after Claude\'s',
+    );
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    expect(codex, findsNothing);
+    expect(opened.window.layout.sessionHeading.toJson()['hidden_items'], [
+      'codexLimits',
+    ]);
   });
 
   testWidgets('the status bar names the session whose console the centre '
@@ -11180,6 +11421,19 @@ Map<String, Object?> _limitsJson(String? slot, {Duration age = Duration.zero}) {
     },
     'seven_day': {
       'used_percentage': 57.0,
+      'resets_at': now.add(const Duration(days: 3)).toIso8601String(),
+    },
+    'received_at': now.subtract(age).toIso8601String(),
+  };
+}
+
+/// codex's limits as the helper sends them: the week alone, as on a plan
+/// with no five hours, its numbers changed [age] ago.
+Map<String, Object?> _codexLimitsJson({Duration age = Duration.zero}) {
+  final now = clock.now().toUtc();
+  return {
+    'seven_day': {
+      'used_percentage': 34.0,
       'resets_at': now.add(const Duration(days: 3)).toIso8601String(),
     },
     'received_at': now.subtract(age).toIso8601String(),

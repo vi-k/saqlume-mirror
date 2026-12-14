@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../tracker/tracker_feed.dart' show TrackerPictureSizes;
 import '../tracker/tracker_grid.dart';
+import 'app_buttons.dart' show PlainPress;
 
 /// A picture waiting over a field: its file, the name shown where it does
 /// not read, and what its × does.
@@ -20,25 +21,21 @@ Widget gridCross(
   required VoidCallback onTap,
 }) => Tooltip(
   message: tooltip,
-  child: MouseRegion(
-    cursor: SystemMouseCursors.click,
-    child: GestureDetector(
-      key: key,
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: SizedBox(
-        width: grid.across(2),
-        height: grid.cell.height,
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: SizedBox(
-            width: grid.cell.width,
-            child: Center(
-              child: AgentMark(
-                AgentSign.cross,
-                size: grid.cell.width,
-                color: colour,
-              ),
+  child: PlainPress(
+    key: key,
+    onPressed: onTap,
+    child: SizedBox(
+      width: grid.across(2),
+      height: grid.cell.height,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox(
+          width: grid.cell.width,
+          child: Center(
+            child: AgentMark(
+              AgentSign.cross,
+              size: grid.cell.width,
+              color: colour,
             ),
           ),
         ),

@@ -143,6 +143,16 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// runs it.
     let ownerCommands: any OwnerShellCommandReading
 
+    /// The errors codex turns ended on, read from the files of its threads
+    /// for History (`takeCodexTurnFailures`). Named here for the reason the
+    /// jobs are: a case must not read the conversations of whoever runs it.
+    let codexTurnFailures: any CodexTurnFailureReading
+
+    /// codex's counts of tokens and limits, read by the cycle from the files
+    /// of its threads (`takeCodexTokenCounts`). Named here for the reason the
+    /// jobs are: a case must not read the conversations of whoever runs it.
+    let codexTokenCounts: any CodexTokenCountReading
+
     /// When each Claude Code conversation's file was last written, for the
     /// contexts read back at the start (`SessionContextBook.forget(outrunBy:)`).
     /// Named here for the reason the jobs are.
@@ -239,6 +249,10 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// reason as the sender: a case that drives a stop over processes it invented
     /// must not ask the kernel about PIDs it does not own.
     let stopProcessGroup: @Sendable (Int32) -> StopProcessGroupResult
+    /// The files of the load desk's places: the file queue's by default
+    /// (`/tmp/check-slots-<uid>`). Named here so that no case looks at the
+    /// queue of the machine running it, where a real check may hold a file.
+    let loadPlaceFiles: any LoadPlaceFiles
     let clock: @Sendable () -> Date
     /// The machine's zone now: a tracker's desk writes its feed's times in
     /// it with their offset, and reads a time written without one in the
@@ -338,6 +352,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         codexThreads: any CodexThreadFactsReading = DarwinCodexThreadFacts(),
         sessionFiles: any AgentSessionMetadataReading = DarwinAgentSessionMetadataReader(),
         ownerCommands: any OwnerShellCommandReading = DarwinOwnerShellCommands(),
+        codexTurnFailures: any CodexTurnFailureReading = DarwinCodexTurnFailures(),
+        codexTokenCounts: any CodexTokenCountReading = DarwinCodexTokenCounts(),
         conversationWrites: any ConversationWritesReading = DarwinConversationWrites(),
         windowExecutable: String? = consoleApplicationExecutable(),
         privacyPrompts: any PrivacyPromptSource = LogStreamPrivacyPrompts(),
@@ -389,6 +405,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
             let groupID = getpgid(pid)
             return StopProcessGroupResult(groupID: groupID, errorCode: errno)
         },
+        loadPlaceFiles: any LoadPlaceFiles = DirectoryLoadPlaceFiles(),
         clock: @escaping @Sendable () -> Date = Date.init,
         timeZone: @escaping @Sendable () -> TimeZone = {
             // The system's zone is kept from its first asking: a change of
@@ -422,6 +439,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.codexThreads = codexThreads
         self.sessionFiles = sessionFiles
         self.ownerCommands = ownerCommands
+        self.codexTurnFailures = codexTurnFailures
+        self.codexTokenCounts = codexTokenCounts
         self.conversationWrites = conversationWrites
         self.windowExecutable = windowExecutable
         self.privacyPrompts = privacyPrompts
@@ -451,6 +470,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.stopSignals = stopSignals
         self.stopSleeper = stopSleeper
         self.stopProcessGroup = stopProcessGroup
+        self.loadPlaceFiles = loadPlaceFiles
         self.clock = clock
         self.timeZone = timeZone
         self.builtAt = builtAt
@@ -630,6 +650,14 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// The journal of installs the guard let through without a lease, made
     /// with persistence beside the desk.
     nonisolated var deviceLeaseJournal: DeviceLeaseJournal? { deviceLeaseState.journal }
+    /// Where heavy runs are given places, and what its routes read without
+    /// entering this actor: the desk and the connections that asked it. See
+    /// `LiveHelperDaemon+LoadDesk.swift`.
+    nonisolated let loadDeskWiring = LoadDeskWiring()
+    /// The desk as it last changed, shown by every snapshot published.
+    var loadDeskShown: LoadDeskState?
+    /// Shows the desk again whenever it changes.
+    var loadDeskWatch: Task<Void, Never>?
     /// Publishes the snapshot again whenever the desk changes a lease, the
     /// timer's hand-overs included, which no route is there to answer.
     var deviceLeaseWatch: Task<Void, Never>?
@@ -703,6 +731,19 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// paths are known and written back by the cycle after a change. See
     /// `takeRateLimits(_:)`.
     var sessionLimitsBook = SessionLimitsBook()
+    /// The last limits of the codex subscription its threads' files said.
+    /// Read from its file when the paths are known and written back by the
+    /// cycle after a change. See `takeCodexTokenCounts(of:)`.
+    var codexRateLimitBook = CodexRateLimitBook()
+    /// How full each codex thread's context is, as its file last said, by
+    /// the thread's id in lower case: the threads of the last cycle's codex
+    /// rows. Not kept on disk: the file says it again at the first cycle
+    /// after a restart. See `takeCodexTokenCounts(of:)`.
+    var codexContexts: [String: ContextWindow] = [:]
+    /// The codex rows of the last cycle whose window shows a thread nothing
+    /// names yet (`SessionDelta.rowsOnUnknownThreads`): their conversation
+    /// may still be the thread before `/new`, whose context they get none of.
+    var codexRowsOnUnknownThreads: Set<String> = []
     /// The hook configurations' stamp Codex's server state was last read
     /// at, and whether it gave Codex's sessions the lease tools. See
     /// `readCodexLeaseTools()`.
@@ -1025,6 +1066,10 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         baseDirectory.appendingPathComponent("session-limits.json")
     }
 
+    static func codexLimitsURL(in baseDirectory: URL) -> URL {
+        baseDirectory.appendingPathComponent("codex-limits.json")
+    }
+
     func requireStopCoordinator() throws -> StopCoordinator {
         guard let stopCoordinator else { throw LiveHelperDaemonError.stageUnavailable }
         return stopCoordinator
@@ -1063,6 +1108,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
             writes.lastWritten(ofClaude: $0)
         })
         sessionLimitsBook = SessionLimitsBook.load(from: Self.sessionLimitsURL(in: paths.baseDirectory))
+        codexRateLimitBook = CodexRateLimitBook.load(from: Self.codexLimitsURL(in: paths.baseDirectory))
         let source = dependencies.embeddedHookURL
             ?? bundle.bundleURL.appendingPathComponent("Contents/Resources/bin/saqlume-hook")
         foundation = RuntimeFoundation(
@@ -1165,6 +1211,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
             version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         )
         let server = dependencies.makeIPCServer(try requireFoundation().paths.socketURL, router)
+        // Before the socket listens: its routes come through it alone.
+        await startLoadDesk()
         try await server.start()
         trackerState.stopped = false
         socket = RuntimeSocket(
@@ -1196,6 +1244,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         // freed by nothing else.
         defer { stopTrackers() }
         await stopPrivacyPrompts()
+        // After the socket, whatever its stop threw: the connections it
+        // drained have left the desk by then.
+        defer { stopLoadDesk() }
         try await socket?.server.stop()
         socket = nil
     }

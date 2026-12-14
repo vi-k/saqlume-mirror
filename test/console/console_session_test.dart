@@ -9,6 +9,7 @@ import 'package:saqlume/console/console_launch.dart';
 import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/console_session.dart';
 import 'package:saqlume/console/sent_prompts.dart';
+import 'package:saqlume/core/model/conversation.dart';
 import 'package:xterm2/xterm.dart' show MouseMode, TerminalKey;
 
 import '../support/fake_console_pty.dart';
@@ -992,6 +993,142 @@ void main() {
           onSent: () => sent++,
         );
         return () => (dropped, sent);
+      }
+
+      // Task 205: the window wrote nothing of what it typed, and a word
+      // that went nowhere could not be followed.
+      test('is told in the journal by its print: given, pasted, and how it '
+          'went or why not', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say('\x1b[?2004h> ');
+          final before = world.journal.length;
+          final (a, b, c) = (wordPrint('A'), wordPrint('B'), wordPrint('C'));
+
+          given(console);
+          async.elapse(const Duration(milliseconds: 260));
+          async.elapse(const Duration(seconds: 2));
+          given(console, text: 'B');
+          async.elapse(const Duration(milliseconds: 260));
+          console.terminal.onOutput!('\x03');
+          pty.say('\x1b[?2004l Allow?');
+          async.elapse(const Duration(milliseconds: 10));
+          given(console, text: 'C', send: false);
+          async.elapse(const Duration(seconds: 11));
+
+          expect(world.journal.skip(before), [
+            'console aaaaaaaa: word $a given, to send',
+            'console aaaaaaaa: word $a pasted, its Enter to follow',
+            "console aaaaaaaa: word $a sent: the window's Enter",
+            'console aaaaaaaa: word $b given, to send',
+            'console aaaaaaaa: word $b pasted, its Enter to follow',
+            'console aaaaaaaa: word $b dropped: the line cleared',
+            'console aaaaaaaa: word $c given',
+            'console aaaaaaaa: word $c dropped: no prompt to paste into in '
+                '10 s',
+          ]);
+          console.dispose();
+        });
+      });
+
+      // The first review of task 205: a prompt sent is in the book from
+      // its `type`, its Enter later; the hook of the one before, come
+      // meanwhile, brought it, and the one that got there was said lost.
+      for (final otherWords in [false, true]) {
+        test('the hook of the word before does not bring one whose Enter '
+            'has not gone${otherWords ? ', of other words' : ''}', () {
+          fakeAsync((async) {
+            final world = FakeConsoleWorld();
+            DateTime clock() => _start.add(async.elapsed);
+            final book = world.sent = SentPrompts(clock: clock);
+            final console = _console(async, world);
+            final pty = _started(async, world, console);
+            pty.say('\x1b[?2004h> ');
+            final key = sentKeyOfJob('aaaaaaaa');
+            int enters() => pty.written.where((bytes) => bytes == '\r').length;
+
+            if (otherWords) console.terminal.onOutput!('draft ');
+            console.type('first', send: true);
+            final first = book.of(key).single;
+            async.elapse(const Duration(milliseconds: 750));
+            expect(enters(), 1);
+
+            console.type(otherWords ? 'second' : 'first', send: true);
+            final second = book.of(key).last;
+            async.elapse(const Duration(milliseconds: 280));
+            expect(console.typingWaits, isTrue);
+            expect(enters(), 1);
+
+            final came = ConversationEntry(
+              kind: ConversationEntryKind.prompt,
+              text: otherWords ? 'draft first' : 'first',
+              at: _start.add(const Duration(milliseconds: 550)),
+            );
+            book.confirm(key, [came]);
+            console.terminal.onOutput!('\x03');
+            async.elapse(const Duration(seconds: 31));
+            expect(enters(), 1);
+            expect(book.cameAs(first.entry), same(came));
+            expect(book.cameAs(second.entry), isNull);
+            expect(book.of(key), isNot(contains(first)));
+            console.dispose();
+          });
+        });
+      }
+
+      // The second review of task 205: the helper dates a prompt when it
+      // takes the hook, seconds after its Enter while Claude Code queues
+      // it; the first word's hook came after the second was in the book,
+      // and brought it. Dropped before its Enter, the second never went:
+      // the hook was the first's, and the first is not said lost.
+      for (final otherWords in [false, true]) {
+        test('a word dropped before its Enter gives the hook that brought it '
+            'to another${otherWords ? ', of other words' : ''}', () {
+          fakeAsync((async) {
+            final world = FakeConsoleWorld();
+            DateTime clock() => _start.add(async.elapsed);
+            final book = world.sent = SentPrompts(clock: clock);
+            final console = _console(async, world);
+            final pty = _started(async, world, console);
+            pty.say('\x1b[?2004h> ');
+            final key = sentKeyOfJob('aaaaaaaa');
+            int enters() => pty.written.where((bytes) => bytes == '\r').length;
+
+            if (otherWords) console.terminal.onOutput!('draft ');
+            console.type('repeat', send: true);
+            final first = book.of(key).single;
+            async.elapse(const Duration(milliseconds: 750));
+            expect(enters(), 1);
+
+            console.type(otherWords ? 'other' : 'repeat', send: true);
+            final second = book.of(key).last;
+            async.elapse(const Duration(milliseconds: 280));
+            expect(console.typingWaits, isTrue);
+            // A dialog: the second's paste waits.
+            pty.say('\x1b[?2004l');
+            async.elapse(const Duration(seconds: 5));
+            expect(console.typingWaits, isTrue);
+
+            final came = ConversationEntry(
+              kind: ConversationEntryKind.prompt,
+              text: otherWords ? 'draft repeat' : 'repeat',
+              at: second.at.add(const Duration(milliseconds: 150)),
+            );
+            book.confirm(key, [came]);
+            pty.say('\x1b[?2004h');
+            console.terminal.onOutput!('\x03');
+            expect(enters(), 1);
+            async.elapse(const Duration(seconds: 31));
+            book.confirm(key, [came]);
+
+            expect(book.cameAs(second.entry), isNull);
+            expect(book.cameAs(first.entry), same(came));
+            expect(book.of(key), isEmpty);
+            console.dispose();
+          });
+        });
       }
 
       test("is sent once the window's Enter goes, not at the paste", () {

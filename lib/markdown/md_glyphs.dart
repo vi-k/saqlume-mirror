@@ -232,6 +232,15 @@ final class MdPaint {
   late final flash = consoleTheme(Brightness.dark).brightYellow
       .withValues(alpha: brightness == Brightness.light ? 0.5 : 0.3);
 
+  /// The ground of a line added since the file's last commit
+  /// ([MdDiffMarks]): VS Code's `diffEditor.insertedLineBackground`, as
+  /// the console's colours are VS Code's.
+  final added = const Color(0x339BB955);
+
+  /// The ground of a line removed since the file's last commit: VS Code's
+  /// `diffEditor.removedLineBackground`.
+  final removed = const Color(0x33FF0000);
+
   /// The ground of a match of ⌘F ([RenderMdGrid.found]): VS Code's
   /// `editor.findMatchHighlightBackground`, as the console's colours are
   /// VS Code's.

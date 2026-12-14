@@ -29,8 +29,9 @@ struct ArchivingHeld: Error {
 /// (`TrackerDesk.archivingStuck`): the folder and each thing in it by
 /// path relative to it, as `lstat(2)` saw them. Asked on every
 /// preparation's quick way out, so no file is read (codex review
-/// 2026-12-01, round 3); `.DS_Store` files, which the history never
-/// holds, do not count. Nil when the folder cannot be listed.
+/// 2026-12-01, round 3); the Finder's files (`.DS_Store`, `._*`), which
+/// the history never holds, do not count. Nil when the folder cannot be
+/// listed.
 struct ArchivingStuck: Equatable {
     struct Stamp: Equatable {
         let mode: mode_t
@@ -205,7 +206,7 @@ extension TrackerDesk {
     /// highest the scan sees: folders, links and the file).
     private func startHistory() throws {
         guard !TrackerHistory.hasCommits(root) else {
-            // `.DS_Store` files an older build committed leave it.
+            // The Finder's files an older build committed leave it.
             TrackerHistory.untrackFinderFiles(root)
             return
         }
@@ -1015,7 +1016,7 @@ extension TrackerDesk {
                     if ended == .gone { walk.taken.modes[inner] = info.st_mode & 0o7777 }
                 }
                 close(child)
-            } else if TrackerHistory.isFinderName(name) {
+            } else if TrackerHistory.isFinderEntry(directory, name) {
                 // The history never holds it.
                 ended = unlinkat(directory, name, 0) == 0 || errno == ENOENT ? .gone : .failed
             } else {
@@ -1112,9 +1113,8 @@ extension TrackerDesk {
                 guard let names = names(in: folder) else { return .failed }
                 for left in names {
                     var info = stat()
-                    guard TrackerHistory.isFinderName(left),
-                        fstatat(folder, left, &info, AT_SYMLINK_NOFOLLOW) == 0,
-                        info.st_mode & S_IFMT != S_IFDIR
+                    guard fstatat(folder, left, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                        info.st_mode & S_IFMT != S_IFDIR, TrackerHistory.isFinderEntry(folder, left)
                     else { return .changed }
                     guard unlinkat(folder, left, 0) == 0 || errno == ENOENT else { return .failed }
                 }

@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/formatting.dart';
 import '../l10n/app_localizations.dart';
+import '../shared/whole_commands.dart' show wholeCommands;
 import 'tracker_analytics.dart';
 
 /// From this width of the page on, the blocks and the charts stand in two
@@ -540,7 +541,7 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
               onTap: openTask == null ? null : () => openTask(number),
               child: Text(
                 switch (data.titles[number]) {
-                  final title? => '#$number $title',
+                  final title? => wholeCommands('#$number $title'),
                   null => '#$number',
                 },
                 style: small?.copyWith(

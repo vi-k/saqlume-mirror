@@ -13,6 +13,7 @@ import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
 import '../panel/block_menu.dart' show panelMenuStyle;
 import '../panel/blocks/section_colours.dart' show SectionPaint;
 import '../panel/compact_block.dart' show headingBand;
+import '../shared/button_shape.dart' show smallButtonCorners;
 
 /// A drawer line's colours: the line, its handle's fill under it, and the
 /// handle's word. The line is the brighter: «сделай линии ярче.
@@ -582,7 +583,7 @@ final class _HandleButtonsState extends State<_HandleButtons> {
             decoration: held
                 ? BoxDecoration(
                     color: DrawerLine.brighter(widget.fill),
-                    borderRadius: BorderRadius.circular(3),
+                    borderRadius: smallButtonCorners,
                   )
                 : null,
             alignment: Alignment.center,

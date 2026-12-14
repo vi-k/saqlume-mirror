@@ -2893,7 +2893,7 @@
   "@todoTrackerTitleHint": {
     "description": "Hint of the title field at the top of a tracker task's tab, changed in place."
   },
-  "todoTrackerRequestHint": "What the task asks for",
+  "todoTrackerRequestHint": "What needs doing",
   "@todoTrackerRequestHint": {
     "description": "Hint of the request field of a tracker task's tab: the words of the task and its description, changed in place."
   },
@@ -3014,6 +3014,15 @@
     "placeholders": {
       "offer": {"type": "int"},
       "task": {"type": "String", "example": "#12"}
+    }
+  },
+  "trackerNoteOfferTaskQuoting": "session {name} made finding {offer} a task on the owner's words: “{quote}”",
+  "@trackerNoteOfferTaskQuoting": {
+    "description": "A service entry of a tracker task's feed (note offer … decided by … on the owner's word: in the file): the session named {name} decided the offer number {offer} a task for later on the owner's words {quote}, which it quoted, instead of the owner's press. The entry about the task itself follows it. The owner sees what the session took for his word.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "offer": {"type": "int"},
+      "quote": {"type": "String"}
     }
   },
   "trackerNoteOfferTaskIn": "the owner made task {task} of finding {offer} in the project {project}",
@@ -4648,6 +4657,10 @@
   "statusBarLimits": "Claude Limits",
   "@statusBarLimits": {
     "description": "Menu item of the window's status bar: how much of the Claude subscription's limits each of the owner's logins has used, in five hours and in a week, the first items of the bar's right end."
+  },
+  "statusBarCodexLimits": "Codex Limits",
+  "@statusBarCodexLimits": {
+    "description": "Menu item of the window's status bar: how much of the codex subscription's limits the owner has used, in five hours and in a week, read from codex's conversations; it stands after the Claude limits."
   },
   "limitFiveHour": "5h",
   "@limitFiveHour": {
@@ -7376,6 +7389,10 @@
   "markdownFindClose": "Close Esc",
   "@markdownFindClose": {
     "description": "Tooltip of the cross of the find bar, with its key: closes the bar, and the match shown stays selected."
+  },
+  "fileLookChanges": "Changes",
+  "@fileLookChanges": {
+    "description": "Switch on the right of the tabs over the window's centre, while a file with changes since its last commit is shown: shows the whole file with the lines added and removed since then on their grounds."
   },
   "markdownLookSource": "Source",
   "@markdownLookSource": {

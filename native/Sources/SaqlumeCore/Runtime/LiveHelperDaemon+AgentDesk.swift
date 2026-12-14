@@ -214,7 +214,7 @@ extension LiveHelperDaemon {
     /// at yet, and a caller in a foreign session would be taken for one in
     /// none: on 2026-10-20 one was answered `describe_app` in those seconds.
     /// Until then the helper says it is still starting (`stageUnavailable`).
-    func standing(of context: RequestContext) async throws -> (CallerStanding, JSONValue?) {
+    nonisolated func standing(of context: RequestContext) async throws -> (CallerStanding, JSONValue?) {
         let (standing, session, _, _) = try await standingWithJob(of: context)
         return (standing, session)
     }
@@ -225,7 +225,11 @@ extension LiveHelperDaemon {
     ///
     /// Such a caller with a thread named that no window shows stands in a
     /// foreign session: the thread is a session, just not one of the owner's.
-    private func standingWithJob(
+    ///
+    /// Outside this actor: it reads only what is kept under locks and the
+    /// scans' own actor, and the load desk asks it with a wrapper waiting
+    /// (`LiveHelperDaemon+LoadDesk.swift`).
+    private nonisolated func standingWithJob(
         of context: RequestContext
     ) async throws -> (CallerStanding, JSONValue?, String?, Bool) {
         guard shared.settings().monitoringEnabled else { return (.outside, nil, nil, false) }
@@ -297,7 +301,7 @@ extension LiveHelperDaemon {
     /// last cycle did not see stops the climb (`CallerSession.Place.unsettled`),
     /// and the routes say, as before the first cycle, ask again in a moment
     /// (`sessionUnsettled`).
-    func placeOfCaller(
+    nonisolated func placeOfCaller(
         _ context: RequestContext
     ) async throws -> (CallerSession.Place, [ProcessSnapshot])? {
         guard let caller = context.callerIdentity else { return nil }
@@ -325,7 +329,7 @@ extension LiveHelperDaemon {
     /// without a name. Until 2026-10-21 every nameless caller passed, on the
     /// belief that the socket names each peer it accepts: it answers one it
     /// cannot name as well.
-    func passesOwnersLocks(_ context: RequestContext) async throws -> Bool {
+    nonisolated func passesOwnersLocks(_ context: RequestContext) async throws -> Bool {
         if context.isInProcess { return true }
         guard let caller = context.callerIdentity else { return false }
         guard let window = dependencies.windowExecutable else { return false }

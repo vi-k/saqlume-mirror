@@ -4,8 +4,10 @@ import 'md_text.dart';
 
 /// How a markdown text is drawn: its [source] as written, every mark kept,
 /// or as [text], the marks gone. See
-/// `docs/records/2026-11-10-md-grid-design.md`.
-enum MdLook { source, text }
+/// `docs/records/2026-11-10-md-grid-design.md`. A file's [changes] since
+/// its last commit are its source with its lines marked (task 27): the
+/// grid draws them as [source].
+enum MdLook { source, text, changes }
 
 /// What a node of a markdown text is.
 enum MdNodeKind { paragraph, heading, code, rule, table }

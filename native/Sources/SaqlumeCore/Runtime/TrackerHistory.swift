@@ -20,11 +20,11 @@ struct TrackerGitRun: Sendable {
 /// variables, the repository named outright, and none of the user's hooks,
 /// signing, global excludes, line-ending conversions or attributes files,
 /// so what is committed, and whether, does not depend on how the user set
-/// git up. Only `.DS_Store` and the file of an atomic write
-/// (`atomicWriteFiles`) are left out, by the history's own excludes file
-/// (`excludesFile`); the repository's `info/exclude` is the owner's. A
-/// snapshot is laid out from the objects themselves
-/// (`unpack`), which no attribute reaches.
+/// git up. Only the Finder's files (`.DS_Store` and the AppleDouble `._*`)
+/// and the file of an atomic write (`atomicWriteFiles`) are left out, by
+/// the history's own excludes file (`excludesFile`); the repository's
+/// `info/exclude` is the owner's. A snapshot is laid out from the objects
+/// themselves (`unpack`), which no attribute reaches.
 ///
 /// The desk commits on its actor, a change or an edit made outside it found
 /// by a scan, so each commit holds what it says alone; every run of git in
@@ -35,16 +35,28 @@ enum TrackerHistory {
     /// The Finder's file, which the history leaves out.
     static let excluded = ".DS_Store"
 
+    /// The AppleDouble files macOS writes beside a file or a folder on a
+    /// volume without extended attributes (exFAT, FAT, a share): `._task.md`
+    /// for `task.md`, `._.git` for `.git`. The history leaves them out as
+    /// it does `.DS_Store`, and calls them the Finder's files too: `add -A`
+    /// took them, a snapshot held them, and a reopen laid them out as
+    /// files of the task's (task 175). No letter in it: git reads it alike
+    /// whether or not it tells case.
+    static let appleDoubleFiles = "._*"
+
     /// `excluded` in an excludes file's words, in any case, as git reads
     /// it whether or not it tells case (`core.ignorecase`): `isFinderFile`
     /// tells no case either (round 12, finding 3).
     static let finderFiles = ".[dD][sS]_[sS][tT][oO][rR][eE]"
 
-    /// Whether `name` is the Finder's file's, in any case of its ASCII
-    /// letters and only those, as the excludes line reads it: Foundation's
-    /// case folding takes `ſ` for `s`, which git's `[sS]` does not (round
-    /// 13, finding 1).
+    /// Whether `name` is the Finder's file's, by the name alone, as git's
+    /// excludes read it: an AppleDouble name (`isAppleDoubleName`), or
+    /// `.DS_Store` in any case of its ASCII letters and only those:
+    /// Foundation's case folding takes `ſ` for `s`, which git's `[sS]`
+    /// does not (round 13, finding 1). Whether a file on disk by an
+    /// AppleDouble name is one says `isFinderFile` (`isFinderEntry`).
     static func isFinderName(_ name: String) -> Bool {
+        if isAppleDoubleName(name) { return true }
         let bytes = Array(name.utf8)
         let wanted = Array(excluded.lowercased().utf8)
         guard bytes.count == wanted.count else { return false }
@@ -57,14 +69,58 @@ enum TrackerHistory {
         }
     }
 
-    /// Whether `path` (absolute) is the Finder's file: named `.DS_Store`
-    /// and no folder. A folder by that name, a repository of its own among
-    /// them, is a task's own, which the history takes and the archive
-    /// counts (round 11). One gone from the disk counts as the Finder's.
+    /// Whether `name` has the AppleDouble shape: `._`, then anything, what
+    /// `appleDoubleFiles` matches.
+    static func isAppleDoubleName(_ name: String) -> Bool {
+        name.utf8.starts(with: [0x2E, 0x5F])
+    }
+
+    /// Whether `path` (absolute) is the Finder's file: a Finder's name
+    /// (`isFinderName`) and no folder, and by an AppleDouble name an
+    /// AppleDouble file (`isAppleDoubleFile`). A folder by that name, a
+    /// repository of its own among them, is a task's own, which the history
+    /// takes and the archive counts (round 11); so is a file or a link by
+    /// an AppleDouble name that is no AppleDouble file: git leaves it out
+    /// by its name, and the archive, counting it, holds the task rather
+    /// than drop it (review of task 175, round 1, finding 1). One gone from
+    /// the disk counts as the Finder's.
     static func isFinderFile(_ path: String) -> Bool {
-        guard isFinderName((path as NSString).lastPathComponent) else { return false }
+        let name = (path as NSString).lastPathComponent
+        guard isFinderName(name) else { return false }
         var info = stat()
-        return lstat(path, &info) != 0 || info.st_mode & S_IFMT != S_IFDIR
+        guard lstat(path, &info) == 0 else { return true }
+        guard info.st_mode & S_IFMT != S_IFDIR else { return false }
+        return !isAppleDoubleName(name) || isAppleDoubleFile(AT_FDCWD, path)
+    }
+
+    /// As `isFinderFile`, for `name`, no folder, in the folder open at
+    /// `directory`: what the archive deletes as it takes a folder apart.
+    static func isFinderEntry(_ directory: Int32, _ name: String) -> Bool {
+        guard isFinderName(name) else { return false }
+        return !isAppleDoubleName(name) || isAppleDoubleFile(directory, name)
+    }
+
+    /// Whether `name` in the folder open at `directory` (or a path with
+    /// `AT_FDCWD`) is an AppleDouble file: a regular file that starts with
+    /// the format's magic number, `00 05 16 07`, or is empty, as macOS
+    /// makes one before it writes it. Opened without following a link: a
+    /// link is none. One that cannot be opened or read is none.
+    static func isAppleDoubleFile(_ directory: Int32, _ name: String) -> Bool {
+        let file = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard file >= 0 else { return false }
+        defer { close(file) }
+        var info = stat()
+        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
+        var magic = [UInt8](repeating: 0, count: 4)
+        var got = 0
+        while got < magic.count {
+            let read = magic.withUnsafeMutableBytes { Darwin.read(file, $0.baseAddress! + got, $0.count - got) }
+            if read < 0, errno == EINTR { continue }
+            guard read >= 0 else { return false }
+            if read == 0 { break }
+            got += read
+        }
+        return got == 0 || (got == magic.count && magic == [0x00, 0x05, 0x16, 0x07])
     }
 
     /// The file Foundation's atomic write puts beside one before it renames
@@ -83,12 +139,14 @@ enum TrackerHistory {
     /// order: a later line overrides an earlier one. A folder by the
     /// atomic write's shape is taken all the same: a task's folder named so
     /// would leave the history whole (codex review 2026-12-06, round 2,
-    /// finding 3). So is a folder named `.DS_Store` (`isFinderFile`). A
+    /// finding 3). So is a folder by a Finder's name (`isFinderFile`). A
     /// refused item's file the desk took aside is not left out: one that
     /// cannot go back holds another's bytes, which the history keeps and
     /// an archiving takes (round 20, finding 1).
-    static let excludes = [finderFiles, "!" + finderFiles + "/", atomicWriteFiles, "!" + atomicWriteFiles + "/"]
-        .map { $0 + "\n" }.joined()
+    static let excludes = [
+        finderFiles, "!" + finderFiles + "/", appleDoubleFiles, "!" + appleDoubleFiles + "/", atomicWriteFiles,
+        "!" + atomicWriteFiles + "/",
+    ].map { $0 + "\n" }.joined()
 
     /// The history's own excludes file, which every run names as
     /// `core.excludesFile`: written whole by the app alone, so that no line
@@ -423,11 +481,12 @@ enum TrackerHistory {
         queue.sync { untrackFinderFilesNow(root) }
     }
 
-    /// What the commit that stops tracking `.DS_Store` files says.
-    static let untrackedFinderFiles = "Stop tracking .DS_Store"
+    /// What the commit that stops tracking the Finder's files says.
+    static let untrackedFinderFiles = "Stop tracking .DS_Store and ._* files"
 
-    /// Takes the `.DS_Store` files a commit took before the history left
-    /// them out (builds of 2026-11-30 and before) out of it, alone in a
+    /// Takes the Finder's files (`isFinderName`) a commit took before the
+    /// history left them out (`.DS_Store`: builds of 2026-11-30 and before;
+    /// AppleDouble `._*`: before task 175) out of it, alone in a
     /// commit: git keeps a tracked file whatever leaves it out, and the
     /// archive, which never counts them on the disk, would not take a
     /// folder whose snapshot holds one. The files stay on the disk.
@@ -454,13 +513,18 @@ enum TrackerHistory {
         dropStagedFinderFiles(root)
     }
 
-    /// Lets the index go of the `.DS_Store` files it holds and `HEAD` does
+    /// Lets the index go of the Finder's files it holds and `HEAD` does
     /// not: staged only, before the history began or left by a run whose
-    /// last step failed. Every commit asks it before `add -A`, which would
-    /// take them (round 13, finding 3). Cheap when there are none: one
-    /// `ls-files`.
+    /// last step failed. Every commit asks it after `add -A`, which would
+    /// take them (round 13, finding 3), and before its `diff --cached`:
+    /// `add -A` takes back one a `.gitignore` among the task's files takes
+    /// back from the excludes (`!*.md` for `._notes.md`, `!.*` for
+    /// `.DS_Store`; review of task 175, round 1, finding 2). Cheap when
+    /// there are none: one `ls-files`.
     private static func dropStagedFinderFiles(_ root: String) {
-        let indexed = runNow(["ls-files", "-s", "-z", "--", ":(glob,icase)**/" + excluded], root: root)
+        let indexed = runNow(
+            ["ls-files", "-s", "-z", "--", ":(glob,icase)**/" + excluded, ":(glob)**/" + appleDoubleFiles],
+            root: root)
         guard indexed.status == 0 else { return }
         let staged = finderFiles(indexed.output)
         guard !staged.isEmpty else { return }
@@ -564,9 +628,9 @@ enum TrackerHistory {
         }
     }
 
-    /// The `.DS_Store` files, not repositories, of `ls-tree -z` or
-    /// `ls-files -s -z` output: each entry starts with its mode and ends
-    /// with a tab and its path.
+    /// The Finder's files (`isFinderName`), not repositories, of `ls-tree
+    /// -z` or `ls-files -s -z` output: each entry starts with its mode and
+    /// ends with a tab and its path.
     private static func finderFiles(_ output: Data) -> [String] {
         output.split(separator: 0).compactMap { entry in
             let line = String(decoding: entry, as: UTF8.self)
@@ -625,15 +689,15 @@ enum TrackerHistory {
 
     /// Six runs of git when something changed, four when nothing did (one
     /// is `dropStagedFinderFiles`'s `ls-files`, two more while the index
-    /// holds a `.DS_Store`): the tracker commits on every change, and each
+    /// holds a Finder's file): the tracker commits on every change, and each
     /// run costs a process (eight runs a commit had made git most of a
     /// tracker case's time, 2026-12-04).
     private static func commitNow(_ root: String, message: String) throws -> String {
         // A history started before the file came, or one changed since.
         try excludeFiles(root)
-        dropStagedFinderFiles(root)
         let added = runNow(["add", "-A"], root: root)
         guard added.status == 0 else { throw refusal(added, "add") }
+        dropStagedFinderFiles(root)
         // Against `HEAD`, or before the first commit against nothing.
         let staged = runNow(["diff", "--cached", "--quiet"], root: root)
         guard staged.status == 0 || staged.status == 1 else { throw refusal(staged, "diff") }
@@ -1226,7 +1290,7 @@ enum TrackerHistory {
     }
 
     /// Whether `path`, relative to `root`, is as `HEAD` has it: nothing
-    /// changed, untracked or ignored in it but `.DS_Store` files.
+    /// changed, untracked or ignored in it but the Finder's files.
     static func isClean(_ root: String, path: String) throws -> Bool {
         let asked = run(
             ["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all", "--", path],
@@ -1237,7 +1301,7 @@ enum TrackerHistory {
     }
 
     /// Whether git ignores a file under `path` (relative to `root`), the
-    /// Finder's `.DS_Store` aside: `isClean` counts it, and no commit takes
+    /// Finder's files aside: `isClean` counts it, and no commit takes
     /// it. False when git cannot say.
     static func holdsIgnored(_ root: String, path: String) -> Bool {
         let asked = run(
@@ -1486,8 +1550,11 @@ enum TrackerHistory {
     /// executable bit, a link is made a link, a repository of its own an
     /// empty folder. The path is taken literally, so a folder named with
     /// `*`, `?` or `[` brings no neighbour along; a name that would lead
-    /// out of the folder is refused. A commit, or a commit without the
-    /// folder, that the history does not have is `snapshotLost`.
+    /// out of the folder is refused. A file or a link by a Finder's name
+    /// (`isFinderName`) an older build's snapshot holds is left out: the
+    /// history leaves it out now, and laid out it would be a file of the
+    /// task's (task 175). A commit, or a commit without the folder, that
+    /// the history does not have is `snapshotLost`.
     static func unpack(_ row: TrackerArchiveRow, root: String, into: String) throws {
         guard git() != nil else { throw TrackerRefusal.noGit }
         let failed = TrackerRefusal.writeFailed("could not unpack the snapshot of \(row.path)")
@@ -1509,7 +1576,9 @@ enum TrackerHistory {
             }
             let base = into + "/" + row.path
             try makeFolders(into, row.path, failed)
-            let blobs = entries.filter { $0.mode != "160000" }
+            let blobs = entries.filter {
+                $0.mode != "160000" && !isFinderName(($0.path as NSString).lastPathComponent)
+            }
             try withBlobs(root: root, failed) { blob in
                 for entry in entries where entry.mode == "160000" {
                     try makeFolders(base, entry.path, failed)

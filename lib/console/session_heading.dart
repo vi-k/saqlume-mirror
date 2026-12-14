@@ -54,6 +54,10 @@ enum StatusBarItem {
   /// через среднюю точку» (the owner, 2026-12-04).
   limits,
 
+  /// How much of the codex subscription's limits the owner has used, as
+  /// codex's conversations last said (task 79), standing after Claude's.
+  codexLimits,
+
   /// The incidents open now, or a tick for none.
   incidents,
 
@@ -92,7 +96,7 @@ enum StatusBarGroup { session, account, machine }
 /// named, none by default: a new one has to be given its group.
 extension StatusBarItemGroup on StatusBarItem {
   StatusBarGroup get group => switch (this) {
-    StatusBarItem.limits => StatusBarGroup.account,
+    StatusBarItem.limits || StatusBarItem.codexLimits => StatusBarGroup.account,
     StatusBarItem.incidents ||
     StatusBarItem.agents ||
     StatusBarItem.sleep ||

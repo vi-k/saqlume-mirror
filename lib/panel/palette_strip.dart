@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
+import '../shared/button_shape.dart' show smallButtonCorners;
 import 'blocks/agent_marks.dart';
 import 'blocks/section_colours.dart';
 import 'compact_block.dart' show BlockAction;
@@ -93,7 +94,7 @@ class PaletteStrip extends StatelessWidget {
           // The sign chosen stands on a ground, as a colour chosen is ringed.
           decoration: BoxDecoration(
             color: source.chosen ? source.colour.withValues(alpha: 0.25) : null,
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: smallButtonCorners,
           ),
           child: Center(child: AgentMark(sign, color: source.colour, size: 12)),
         ),

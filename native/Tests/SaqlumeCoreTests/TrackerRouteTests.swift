@@ -1509,6 +1509,31 @@ final class TrackerRouteTests: XCTestCase {
         }
     }
 
+    /// set_offer as the sessions send it (task 204): the owner's words
+    /// always, the task made for the offer when there is one.
+    func testASetOfferIsStrictlyRead() throws {
+        func set(_ payload: [String: JSONValue]) throws -> HelperRouteRequest {
+            try HelperRouteRequest.decode(kind: .setOffer, payload: payload)
+        }
+        XCTAssertEqual(
+            try set(["task": .number(1), "offer": .number(2), "added": .number(7), "quote": .string("заводи")]),
+            .setOffer(.task(1), offer: 2, added: 7, quote: "заводи"))
+        XCTAssertEqual(
+            try set(["epic": .number(3), "offer": .number(1), "quote": .string("заводи")]),
+            .setOffer(.epic(3), offer: 1, added: nil, quote: "заводи"))
+        for bad: [String: JSONValue] in [
+            ["task": .number(1), "offer": .number(2)],
+            ["task": .number(1), "quote": .string("заводи")],
+            ["task": .number(1), "offer": .number(0), "quote": .string("заводи")],
+            ["task": .number(1), "offer": .number(2), "added": .number(0), "quote": .string("заводи")],
+            ["task": .number(1), "offer": .number(2), "quote": .string("заводи"), "decision": .string("drop")],
+            ["release": .number(1), "offer": .number(2), "quote": .string("заводи")],
+            ["offer": .number(2), "quote": .string("заводи")],
+        ] {
+            XCTAssertThrowsError(try set(bad), "\(bad)")
+        }
+    }
+
 
     /// post_review (task 269): a verdict or a fate the route does not know,
     /// a finding with a field it does not know, or no task, is refused
@@ -12233,6 +12258,79 @@ extension TrackerRouteTests {
         if let into { fields["project"] = .string(into) }
         _ = try await running.daemon.handle(try agent(.offerTask, fields), context: sessionCaller)
         _ = await notice(running)
+    }
+
+    /// set_offer through the helper (task 204): the owner said in words to
+    /// make tasks of two offers. The session marks one with the task it
+    /// added, and has the tracker make the other as the press does; the
+    /// list names both tasks, and no third one is made.
+    func testASessionMarksAnOfferAsATaskOnTheOwnersWord() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.heldWithAnOffer(project, into: nil, running)
+        _ = try await running.daemon.handle(
+            try Self.agent(.offerTask, [
+                "task": .number(1), "title": .string("Export drops the zone"), "text": .string("Not this task's."),
+                "verdict": .string("A defect."), "recommend": .string("task"),
+            ]),
+            context: Self.sessionCaller)
+        let setOffer = try XCTUnwrap(HelperRouteKind(rawValue: "set_offer"), "no set_offer route")
+        let unsaid = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(setOffer, ["task": .number(1), "offer": .number(2), "quote": .string("заводи задачами")]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(unsaid, "tracker_owner_word")
+        _ = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("comment"), "number": .number(1), "text": .string("1 и 2 заводи задачами"),
+            ]),
+            context: Self.windowCaller)
+        let added = try await running.daemon.handle(
+            try Self.agent(.addTask, [
+                "title": .string("Lib flips the arrow"), "deferred": .bool(true), "quote": .string("заводи задачами"),
+            ]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(added.payload["number"], .number(2))
+
+        let linked = try await running.daemon.handle(
+            try Self.agent(setOffer, [
+                "task": .number(1), "offer": .number(1), "added": .number(2), "quote": .string("заводи задачами"),
+            ]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(linked.type, "tracker_offer")
+        XCTAssertEqual(linked.payload["added"], .number(2))
+        guard case let .array(left)? = linked.payload["open_offers"] else { return XCTFail("no open_offers") }
+        XCTAssertEqual(left.map { $0.field("number") }, [.number(2)])
+        let made = try await running.daemon.handle(
+            try Self.agent(setOffer, ["task": .number(1), "offer": .number(2), "quote": .string("заводи задачами")]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(made.payload["added"], .number(3))
+        XCTAssertEqual(made.payload["open_offers"], .array([]))
+
+        let described = try await running.daemon.handle(
+            try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
+        guard case let .array(offers)? = described.payload["offers"] else { return XCTFail("no offers") }
+        XCTAssertEqual(offers.map { $0.field("state") }, [.string("task"), .string("task")])
+        XCTAssertEqual(offers.map { $0.field("task") }, [.number(2), .number(3)])
+        let desks = await running.daemon.trackerState.desks
+        let index = await try XCTUnwrap(desks[project]).index()
+        XCTAssertEqual(index.items.map(\.number).sorted(), [1, 2, 3], "no second task of an offer")
+        let third = try await XCTUnwrap(desks[project]).task(3)
+        XCTAssertEqual(third.item.status, .deferred)
+        XCTAssertEqual(
+            third.entries.first?.text.trimmingCharacters(in: .newlines), "added from offer 2 of #1 by the owner")
+        let again = await Self.failureCode {
+            try await running.daemon.handle(
+                try Self.agent(setOffer, [
+                    "task": .number(1), "offer": .number(1), "added": .number(3), "quote": .string("заводи задачами"),
+                ]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(again, "tracker_offer_decided")
+        await running.runtime.shutdown()
     }
 
     /// «Fix it here» sent as the window sends it, with no `delivered`: the

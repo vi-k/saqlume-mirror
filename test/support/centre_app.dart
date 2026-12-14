@@ -11,6 +11,7 @@ import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/dashboard/dashboard_theme.dart';
 import 'package:saqlume/launch/launch_controller.dart';
 import 'package:saqlume/panel/panel_host.dart';
+import 'package:saqlume/project/file_base.dart';
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/window/centre.dart';
@@ -42,6 +43,7 @@ class CentreApp extends StatefulWidget {
     this.tracker,
     this.onCloseItem,
     this.todo,
+    this.bases,
   });
 
   final AppController controller;
@@ -80,6 +82,10 @@ class CentreApp extends StatefulWidget {
   /// The To Do the right panel shows, for a case that reads which project
   /// it follows; one of the app's own otherwise.
   final TodoBook? todo;
+
+  /// The bases of the files shown, for a case about their changes; the
+  /// centre's own otherwise.
+  final FileBases? bases;
 
   @override
   State<CentreApp> createState() => _CentreAppState();
@@ -135,6 +141,7 @@ class _CentreAppState extends State<CentreApp> {
           links: _links,
           bottoms: _bottoms,
           todo: _todo,
+          bases: widget.bases,
           launches: _launches,
           chooseFolder: widget.chooseFolder ?? chooseNoFolder,
           host: _host,

@@ -73,6 +73,16 @@ final class DaemonFixture: @unchecked Sendable {
     /// machine running it.
     let ownerCommands = FixtureOwnerCommands()
 
+    /// The errors the turns of this case's codex threads ended on. None
+    /// unless a case says otherwise, so no case reads the conversations of
+    /// the machine running it.
+    let codexTurnFailures = FixtureCodexTurnFailures()
+
+    /// What the files of this case's codex threads last said of tokens and
+    /// limits. None unless a case says otherwise, so no case reads the
+    /// conversations of the machine running it.
+    let codexTokenCounts = FixtureCodexTokenCounts()
+
     /// When the conversations of this case were last written. None unless a
     /// case says otherwise, so no case reads the conversations of the machine
     /// running it.
@@ -87,6 +97,10 @@ final class DaemonFixture: @unchecked Sendable {
     /// The zone a tracker's desk writes its feed's times in; the machine's
     /// unless a case gives another (task 163).
     var timeZone: TimeZone = .current
+
+    /// The files of the load desk's places: a folder of the case's own by
+    /// default, never the file queue of the machine running it.
+    var loadPlaceFiles: (any LoadPlaceFiles)?
 
     /// The app's binary, by which the helper knows a caller as the window.
     var windowExecutable: String? = DaemonFixture.windowPath
@@ -343,6 +357,8 @@ final class DaemonFixture: @unchecked Sendable {
             codexThreads: codexThreads,
             sessionFiles: sessionFiles,
             ownerCommands: ownerCommands,
+            codexTurnFailures: codexTurnFailures,
+            codexTokenCounts: codexTokenCounts,
             conversationWrites: conversationWrites,
             windowExecutable: windowExecutable,
             privacyPrompts: privacyPrompts,
@@ -385,6 +401,8 @@ final class DaemonFixture: @unchecked Sendable {
             stopProcessGroup: { [processProvider] pid in
                 StopProcessGroupResult(groupID: processProvider.processGroup(of: pid), errorCode: 0)
             },
+            loadPlaceFiles: loadPlaceFiles ?? DirectoryLoadPlaceFiles(
+                directory: root.appendingPathComponent("check-slots").path),
             clock: clock.now,
             timeZone: { [timeZone] in timeZone },
             monotonicClock: clock.monotonic,
@@ -1202,9 +1220,19 @@ final class FixtureStopSignalSender: StopSignalSending, @unchecked Sendable {
         self.retire = retire
     }
 
+    /// Called at each signal, before it is recorded: a case about what the
+    /// world looked like at the moment of the first signal looks there.
+    func whenSent(_ body: @escaping @Sendable (StopSignalAttempt) -> Void) {
+        lock.withLock { onSend = body }
+    }
+
+    private var onSend: (@Sendable (StopSignalAttempt) -> Void)?
+
     func send(_ signal: StopSignal, to target: StopSignalTarget) -> StopSignalOutcome {
+        let attempt = StopSignalAttempt(signal: signal, target: target, outcome: .sent)
+        lock.withLock { onSend }?(attempt)
         lock.withLock {
-            recorded.append(StopSignalAttempt(signal: signal, target: target, outcome: .sent))
+            recorded.append(attempt)
         }
         switch target {
         case let .process(identity): retire(identity.pid)
@@ -1320,6 +1348,52 @@ final class FixtureOwnerCommands: OwnerShellCommandReading, @unchecked Sendable 
         lock.withLock {
             let said = waiting.removeValue(forKey: "\(vendor.rawValue):\(sessionID)") ?? []
             return said.filter { command in floor.map { command.at > $0 } ?? true }
+        }
+    }
+}
+
+/// The errors the files of codex threads say their turns ended on, set by a
+/// case between cycles, each said once.
+final class FixtureCodexTurnFailures: CodexTurnFailureReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [String: [CodexTurnFailure]] = [:]
+
+    /// A turn of [threadID] ended on [text] at [at].
+    func failed(_ text: String, at: Date, threadID: String) {
+        lock.withLock { waiting[threadID.lowercased(), default: []].append(.init(text: text, at: at)) }
+    }
+
+    func newFailures(threadID: String, after floor: Date?) -> [CodexTurnFailure] {
+        lock.withLock {
+            let said = waiting.removeValue(forKey: threadID.lowercased()) ?? []
+            return said.filter { failure in floor.map { failure.at > $0 } ?? true }
+        }
+    }
+}
+
+/// The counts the files of codex threads say, set by a case between cycles,
+/// and the threads each reading asked about.
+final class FixtureCodexTokenCounts: CodexTokenCountReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: [String: CodexTokenCount] = [:]
+    private var asked: [[String]] = []
+
+    /// The file of [thread] says [count] from now on.
+    func say(_ count: CodexTokenCount, thread: String) {
+        lock.withLock { counts[thread.lowercased()] = count }
+    }
+
+    /// The threads of each reading so far.
+    var readings: [[String]] { lock.withLock { asked } }
+
+    func tokenCounts(of threads: [String]) -> [String: CodexTokenCount] {
+        lock.withLock {
+            asked.append(threads)
+            var found: [String: CodexTokenCount] = [:]
+            for thread in threads {
+                if let count = counts[thread.lowercased()] { found[thread] = count }
+            }
+            return found
         }
     }
 }

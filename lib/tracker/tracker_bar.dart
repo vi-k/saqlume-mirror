@@ -4,6 +4,7 @@ import '../l10n/app_localizations.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart' show SectionPaint;
 import '../panel/compact_block.dart' show loudIn, tintedGround, tintedOutline;
+import '../shared/app_buttons.dart' show PlainPress;
 import 'tracker_model.dart' show TrackerMode;
 import 'tracker_pill.dart' show trackerPillInk;
 import 'tracker_row_parts.dart' show trackerQuiet;
@@ -299,22 +300,19 @@ class TrackerModeToggle extends StatelessWidget {
           button: press != null,
           selected: on,
           label: tip,
+          // Speech presses it as a pointer does: the press of what it holds
+          // goes with what this says, as `HeldViewButton`'s.
+          onTap: press,
           excludeSemantics: true,
-          child: MouseRegion(
-            cursor: press == null
-                ? MouseCursor.defer
-                : SystemMouseCursors.click,
-            child: GestureDetector(
-              key: ValueKey('$keyPrefix-mode-${of.name}'),
-              behavior: HitTestBehavior.opaque,
-              onTap: press,
-              child: Container(
-                width: 24,
-                height: 18,
-                alignment: Alignment.center,
-                color: on ? fill : null,
-                child: AgentMark(sign, size: 11, color: on ? ink : look.quiet),
-              ),
+          child: PlainPress(
+            key: ValueKey('$keyPrefix-mode-${of.name}'),
+            onPressed: press,
+            child: Container(
+              width: 24,
+              height: 18,
+              alignment: Alignment.center,
+              color: on ? fill : null,
+              child: AgentMark(sign, size: 11, color: on ? ink : look.quiet),
             ),
           ),
         ),

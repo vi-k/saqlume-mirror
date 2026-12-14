@@ -11,6 +11,7 @@ import 'package:saqlume/panel/blocks/agents_block.dart'
     show markCalling, markMoving;
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/hover_card.dart' show programMarkColour;
+import 'package:saqlume/shared/whole_commands.dart';
 import 'package:saqlume/tracker/tracker_card.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_page.dart' show trackerWhen;
@@ -1001,6 +1002,18 @@ void main() {
       await tester.pumpAndSettle();
       return (changes: changes, moves: moves);
     }
+
+    // A command in its title stays whole where it wraps (review of task
+    // 257, finding 4).
+    testWidgets('its title keeps a command whole', (tester) async {
+      await pumpRelease(tester, release(title: 'Ритуал /handoff-check'));
+      expect(
+        find.text(
+          'Ритуал $breakBefore/${wordJoiner}handoff-${wordJoiner}check',
+        ),
+        findsOneWidget,
+      );
+    });
 
     testWidgets('at its acceptance it lists the composition the owner sees, '
         'and accept stage sends it', (tester) async {

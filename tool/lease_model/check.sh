@@ -80,7 +80,7 @@ TRACE_SEED=5
 traces() {
   local out="${BUILD}/traces.out" dir="${BUILD}/traces"
   rm -rf "${dir}" "${BUILD}/states/traces" && mkdir -p "${dir}"
-  java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
+  model_java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
     -config trace.cfg -simulate "file=${dir}/tr,num=${TRACE_NUM}" -depth "${TRACE_DEPTH}" \
     -seed "${TRACE_SEED}" -workers 1 -deadlock \
     -metadir "${BUILD}/states/traces" Trace.tla >"${out}" 2>&1
@@ -112,7 +112,7 @@ traces() {
 lost() {
   local config="$1" out="${BUILD}/$1.out" found="${BUILD}/$1.counterexample"
   rm -rf "${BUILD}/states/${config}"
-  java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
+  model_java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
     -config "${config}.cfg" -workers 1 -deadlock \
     -metadir "${BUILD}/states/${config}" Lost.tla >"${out}" 2>&1
   local code=$?
@@ -143,7 +143,7 @@ lost() {
 coverage_two_callers() {
   local out="${BUILD}/coverage_two_callers.out"
   rm -rf "${BUILD}/states/coverage_two_callers"
-  java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
+  model_java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
     -config coverage_two_callers.cfg -workers "${MODEL_WORKERS}" -deadlock \
     -metadir "${BUILD}/states/coverage_two_callers" MC.tla >"${out}" 2>&1
   local code=$?
@@ -197,7 +197,7 @@ check_world() {
   broken="$(breaks "${config}")"
   if [[ -n "${broken}" ]]; then
     rm -rf "${BUILD}/states/${config}"
-    java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
+    model_java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
       -config "${config}.cfg" -workers "${MODEL_WORKERS}" -deadlock \
       -metadir "${BUILD}/states/${config}" MC.tla >"${BUILD}/${config}.out" 2>&1
     if grep -q "^Error: Invariant ${broken} is violated" "${BUILD}/${config}.out"; then
@@ -222,7 +222,7 @@ check_world() {
     module=Wide.tla
     flags=(-lncheck final)
   fi
-  java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
+  model_java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
     -config "${config}.cfg" -workers "${MODEL_WORKERS}" -deadlock "${flags[@]+"${flags[@]}"}" \
     -metadir "${BUILD}/states/${config}" "${module}" >"${out}" 2>&1
   code=$?

@@ -826,6 +826,15 @@ String trackerNoted(
       TrackerOfferDecision.drop => words.trackerNoteOfferDropped(decided.offer),
     };
   }
+  // A session's decision on the owner's words, beside the decision itself
+  // (task 204).
+  if (_offerOnTheOwnersWord.firstMatch(said) case final decided?) {
+    return words.trackerNoteOfferTaskQuoting(
+      decided.group(2)!,
+      int.parse(decided.group(1)!),
+      decided.group(3)!,
+    );
+  }
   if (trackerOfferNotDecidedOf(said) case final missed?) {
     return words.trackerNoteOfferNotDecided(
       missed.offer,
@@ -910,6 +919,14 @@ final _doneOnTheOwnersWord = RegExp(
 final _plannedOnTheOwnersWord = RegExp(
   r"^put back in the plan by (.+?) on the owner's word: (.+)$",
   dotAll: true,
+);
+
+/// A session deciding an offer a task for later on the owner's words, which
+/// it quoted (task 204), as its note says it:
+/// `offer <N> decided by <name> on the owner's word: <quote>`, the name
+/// running to the first « on the owner's word: ».
+final _offerOnTheOwnersWord = RegExp(
+  r"^offer ([0-9]+) decided by (.+?) on the owner's word: (.+)$",
 );
 
 /// A session making a task for later on the owner's words, which it quoted

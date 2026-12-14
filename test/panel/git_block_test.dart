@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_fold.dart';
@@ -179,6 +180,7 @@ void main() {
     bool editor = true,
     bool namesProject = true,
     bool changes = false,
+    ConsoleLinks? links,
     CommitPulls? pulls,
   }) async {
     opened = [];
@@ -209,6 +211,7 @@ void main() {
                         watch: watch,
                         onHover: showCard,
                         onOpenInEditor: editor ? opened.add : null,
+                        links: links,
                       )
                     else
                       GitBlock(
@@ -502,6 +505,61 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('changes-path-docs/')));
     await tester.tap(find.byKey(const ValueKey('changes-path-lib/gone.dart')));
     expect(opened, ['$near/lib/a.dart', '$near/docs']);
+  });
+
+  // The owner on 2026-12-14: «Вкладка в виде «Изменения», редактор в меню».
+  blockTest("a press on a file a tab shows opens its tab in the look of "
+      'changes, fleeting; anything else, the editor', (tester) async {
+    final previews = <(String, bool, bool)>[];
+    final links =
+        ConsoleLinks(
+            opener: _NoOpener(),
+            home: home,
+            hostNames: const {},
+            note: (_) {},
+            beep: () {},
+          )
+          ..preview = (path, {required keep, changes = false}) {
+            previews.add((path, keep, changes));
+            return true;
+          };
+    book.showProject(project, folder: near, job: 'aaaaaaaa');
+    await pumpBlock(tester, changes: true, links: links);
+    await tester.tap(find.byKey(const ValueKey('changes-path-lib/a.dart')));
+    await tester.tap(find.byKey(const ValueKey('changes-path-docs/')));
+    await tester.tap(find.byKey(const ValueKey('changes-path-lib/gone.dart')));
+    await tester.pump();
+    expect(previews, [('$near/lib/a.dart', false, true)]);
+    expect(opened, ['$near/docs']);
+  });
+
+  blockTest("the right button offers the file's menu; a path gone, none", (
+    tester,
+  ) async {
+    final links = ConsoleLinks(
+      opener: _NoOpener(),
+      home: home,
+      hostNames: const {},
+      note: (_) {},
+      beep: () {},
+    )..tab = (path, {line}) => true;
+    File('$near/lib/a.dart').createSync(recursive: true);
+    book.showProject(project, folder: near, job: 'aaaaaaaa');
+    await pumpBlock(tester, changes: true, links: links);
+    await tester.tap(
+      find.byKey(const ValueKey('changes-path-lib/gone.dart')),
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Open in Code Editor'), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey('changes-path-lib/a.dart')),
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Open in Tab'), findsOneWidget);
+    expect(find.text('Open in Code Editor'), findsOneWidget);
+    expect(find.text('Show in Finder'), findsOneWidget);
   });
 
   blockTest('no editor, and a path is no press', (tester) async {
@@ -850,4 +908,12 @@ void main() {
     expect(asked.where((each) => each.endsWith(' log')), hasLength(3));
     expect(find.byType(LazyTail), findsNothing);
   });
+}
+
+final class _NoOpener implements LinkOpener {
+  @override
+  Future<bool> open(Uri uri) async => true;
+
+  @override
+  Future<bool> select(String path) async => true;
 }

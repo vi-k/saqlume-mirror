@@ -77,7 +77,7 @@ void main() {
             note: (_) {},
             beep: () {},
           )
-          ..preview = (path, {required keep}) {
+          ..preview = (path, {required keep, changes = false}) {
             previews.add((path, keep));
             return true;
           }
@@ -527,7 +527,7 @@ void main() {
       browse: (path) async => false,
     );
     final taken = <(String, bool)>[];
-    paths.preview = (path, {required keep}) {
+    paths.preview = (path, {required keep, changes = false}) {
       taken.add((path, keep));
       return true;
     };
@@ -536,7 +536,7 @@ void main() {
     await paths.openFromTree('/p/page.html', keep: false);
     expect(taken, [('/p/a.md', false)]);
     expect(opened, [Uri.file('/p/a.zip'), Uri.file('/p/page.html')]);
-    paths.preview = (path, {required keep}) => false;
+    paths.preview = (path, {required keep, changes = false}) => false;
     await paths.openFromTree('/p/b.md', keep: false);
     expect(opened.last, Uri.file('/p/b.md'));
   });

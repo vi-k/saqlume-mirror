@@ -58,7 +58,7 @@ check_world() {
   # breadth-first in one order; these worlds stop within seconds.
   workers="${MODEL_WORKERS}"
   [[ -n "${want}" ]] && workers=1
-  java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
+  model_java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
     -config "${config}.cfg" -workers "${workers}" -deadlock -coverage 60 \
     -metadir "${BUILD}/states/${config}" MC.tla >"${out}" 2>&1
   code=$?

@@ -50,6 +50,20 @@ actor RequestRouter {
         self.version = version
     }
 
+    /// Passed on to the runtime; nonisolated, so a connection's start and end
+    /// never wait behind the router.
+    nonisolated func connectionOpened(_ connection: UInt64) {
+        runtimeHandler?.connectionOpened(connection)
+    }
+
+    nonisolated func connectionClosed(_ connection: UInt64) async {
+        await runtimeHandler?.connectionClosed(connection)
+    }
+
+    nonisolated func loadEvents(connection: UInt64) -> LoadEventOutlet? {
+        runtimeHandler?.loadEvents(connection: connection)
+    }
+
     /// Passed on to whoever keeps the journal; a router without one keeps none.
     func noteSlowRoute(_ route: SlowRoute) async {
         await runtimeHandler?.noteSlowRoute(route)

@@ -63,12 +63,6 @@ idle_actions() {
   esac
 }
 
-# The actions that fire but find no state of their own: the renewal puts the
-# bit back, and the state it gives is the one before powerd wiped it.
-returning_actions() {
-  echo "Renew"
-}
-
 # Both tiers run every world: none is long (task 144).
 FAST_WORLDS=(
   code nogrant retry_lower others_fail hung_write hung_trace
@@ -90,7 +84,7 @@ check_world() {
   # run of nogrant in four said TimerFire never found a state of its own.
   # One worker walks breadth-first in one order; every world here is done
   # within seconds.
-  java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
+  model_java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
     -config "${config}.cfg" -workers 1 -deadlock -coverage 60 \
     -metadir "${BUILD}/states/${config}" MC.tla >"${out}" 2>&1
   code=$?
@@ -109,16 +103,13 @@ check_world() {
     return 1
   fi
   # Every action of the next-state relation has fired: TLC's coverage
-  # prints <Action ...>: n:m, n the distinct states it found and m the states
-  # it generated.
+  # prints <Action ...>: n:m, n the distinct states it found first and m the
+  # times it fired. An action whose states others reach first counts n = 0
+  # and fires all the same, as the renewal does: it puts the bit back, and
+  # the state it gives is the one before powerd wiped it. m says it (task 215).
   never=""
-  for action in $(grep -E '^<[A-Za-z]+ line .*>: 0:' "${out}" | sed -E 's/^<([A-Za-z]+) .*/\1/'); do
-    [[ " $(idle_actions "${config}") " == *" ${action} "* ]] && continue
-    if [[ " $(returning_actions) " == *" ${action} "* ]] \
-      && ! grep -E -q "^<${action} line .*>: 0:0\$" "${out}"; then
-      continue
-    fi
-    never+="${action} "
+  for action in $(grep -E '^<[A-Za-z]+ line .*>: [0-9]+:0$' "${out}" | sed -E 's/^<([A-Za-z]+) .*/\1/'); do
+    [[ " $(idle_actions "${config}") " == *" ${action} "* ]] || never+="${action} "
   done
   if [[ -n "${never}" ]]; then
     echo "${config}: never fires: ${never}; full output: ${out}"

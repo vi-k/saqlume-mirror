@@ -184,11 +184,17 @@ native_tests() {
   "${ROOT}/scripts/prewarm_hook.sh"
   # In shards, one xctest each (task 145): the place's share of the machine,
   # as TLC's, so the run holding the other place keeps its half; every core
-  # when the run goes past the queue. SWIFT_TEST_SHARDS set by hand wins.
+  # when the run goes past the queue. The queue names the share
+  # (CHECK_SLOT_CPUS: the load desk's, or the cores over the places).
+  # SWIFT_TEST_SHARDS set by hand wins.
   local cores shards
   cores="$(sysctl -n hw.ncpu 2>/dev/null || echo 1)"
   shards="${cores}"
-  [[ -n "${CHECK_SLOTS_IN_USE:-}" ]] && shards=$((cores / CHECK_SLOTS_IN_USE))
+  if [[ "${CHECK_SLOT_CPUS:-}" =~ ^[1-9][0-9]*$ ]]; then
+    shards="${CHECK_SLOT_CPUS}"
+  elif [[ -n "${CHECK_SLOTS_IN_USE:-}" ]]; then
+    shards=$((cores / CHECK_SLOTS_IN_USE))
+  fi
   ((shards < 1)) && shards=1
   SWIFT_TEST_SHARDS="${SWIFT_TEST_SHARDS:-${shards}}" \
     "${ROOT}/scripts/swift_test_shards.sh" "${flags[@]+"${flags[@]}"}"
@@ -340,7 +346,7 @@ CHECK_WHERE="${ROOT}"
 
 # Nothing to check takes no place in the queue.
 if [[ "${RUN_QUEUE}" == 1 ]] && ((RUN_swift || RUN_dart || RUN_app)); then
-  take_check_slot "${CHECK_WHERE} (pid $$, since $(date +%H:%M))" "${LOG}"
+  take_check_slot "${CHECK_WHERE} (pid $$, since $(date +%H:%M))" "${LOG}" "scripts/check.sh${*:+ $*}"
 fi
 
 # A step of `part`: its failure keeps the part from being written down.

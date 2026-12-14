@@ -4648,6 +4648,136 @@ private final class HeldFile: @unchecked Sendable {
 }
 
 /// The path of `name` in the folder an archiving moved aside in `tracker`.
+// Task 175: the AppleDouble files macOS writes on a volume without
+// extended attributes (exFAT, FAT).
+extension TrackerArchivingTests {
+    /// A task with AppleDouble files beside its own goes into the archive
+    /// without them: no snapshot holds them, as none holds `.DS_Store`.
+    func testATaskWithAppleDoubleFilesGoesWithoutThem() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "One")
+        write("1-one/._task.md", appleDoubleText)
+        write("1-one/assets/._img.png", appleDoubleText)
+        write("._1-one", appleDoubleText)
+        await desk.rescan()
+
+        _ = try await desk.apply(.setStatus(number: 1, status: .done))
+        await desk.rescan()
+
+        XCTAssertEqual(rows().map(\.number), [1])
+        XCTAssertFalse(exists("1-one"))
+        let row = try XCTUnwrap(rows().first)
+        XCTAssertNotNil(show(row.commit, "1-one/task.md"))
+        XCTAssertNil(show(row.commit, "1-one/._task.md"))
+        XCTAssertNil(show(row.commit, "1-one/assets/._img.png"))
+        XCTAssertNil(show("HEAD", "._1-one"))
+    }
+
+    /// A snapshot an older build made with AppleDouble files in it: the
+    /// reopen lays the folder out without them, and it goes into the
+    /// archive again. The old snapshot keeps their bytes.
+    func testAReopenLeavesOutTheAppleDoubleFilesAnOldSnapshotHolds() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "One")
+        _ = try await desk.apply(.setStatus(number: 1, status: .done))
+        let closed = try XCTUnwrap(rows().first)
+        write("double", appleDoubleText)
+        let blob = git(["hash-object", "-w", "double"]).output
+        try fm.removeItem(atPath: tracker + "/double")
+        XCTAssertEqual(git(["read-tree", closed.commit]).status, 0)
+        for file in ["1-one/._task.md", "1-one/assets/._img.png"] {
+            XCTAssertEqual(git(["update-index", "--add", "--cacheinfo", "100644,\(blob),\(file)"]).status, 0)
+        }
+        let tree = git(["write-tree"]).output
+        let older = git(["commit-tree", tree, "-p", closed.commit, "-m", "An older snapshot"]).output
+        XCTAssertEqual(git(["read-tree", "HEAD"]).status, 0)
+        let index = try XCTUnwrap(read(TrackerArchive.fileName))
+        write(TrackerArchive.fileName, index.replacingOccurrences(of: closed.commit, with: older))
+        XCTAssertEqual(git(["commit", "-q", "-a", "-m", "An older index"]).status, 0)
+        await desk.rescan()
+        let first = try XCTUnwrap(rows().first)
+        XCTAssertEqual(first.commit, older)
+
+        _ = try await desk.apply(.reopen(number: 1))
+        XCTAssertTrue(exists("1-one/task.md"))
+        XCTAssertFalse(exists("1-one/._task.md"))
+        XCTAssertFalse(exists("1-one/assets/._img.png"))
+        _ = try await desk.apply(.setStatus(number: 1, status: .done))
+
+        XCTAssertEqual(rows().map(\.number), [1])
+        XCTAssertFalse(exists("1-one"))
+        XCTAssertNotNil(show(first.commit, "1-one/._task.md"))
+    }
+}
+
+// Round 1 of the review of task 175.
+extension TrackerArchivingTests {
+    /// A file named `._…` that is no AppleDouble file (no header) is the
+    /// owner's: git leaves it out by its name, so the close holds the task
+    /// rather than drop the file. The real AppleDouble file beside it goes
+    /// with the folder once the owner's file is gone.
+    func testReview175RealFilesAndLinks() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "One")
+        write("1-one/._work.txt", "ordinary text\n")
+        write("1-one/._task.md", appleDoubleText)
+        await desk.rescan()
+
+        _ = try? await desk.apply(.setStatus(number: 1, status: .done))
+        await desk.rescan()
+
+        XCTAssertEqual(rows(), [])
+        XCTAssertEqual(read("1-one/._work.txt"), "ordinary text\n")
+        XCTAssertTrue(exists("1-one/task.md"))
+        XCTAssertTrue(exists("1-one/._task.md"))
+
+        try fm.removeItem(atPath: tracker + "/1-one/._work.txt")
+        await desk.rescan()
+
+        XCTAssertEqual(rows().map(\.number), [1])
+        XCTAssertFalse(exists("1-one"))
+    }
+
+    /// A `.gitignore` among a task's files that takes back `*.md` takes
+    /// back `._notes.md` from the history's excludes: the commit still
+    /// leaves it out, and the close goes.
+    func testReview175TaskGitignoreBringsAppleDoubleBack() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "One")
+        write("1-one/assets/.gitignore", "*\n!*.md\n!.gitignore\n")
+        write("1-one/assets/notes.md", "real document\n")
+        write("1-one/assets/._notes.md", appleDoubleText)
+        try await addTask(desk, "Two")
+        XCTAssertNotNil(show("HEAD", "1-one/assets/notes.md"))
+        XCTAssertNil(show("HEAD", "1-one/assets/._notes.md"))
+
+        _ = try await desk.apply(.setStatus(number: 1, status: .done))
+        await desk.rescan()
+
+        XCTAssertEqual(rows().map(\.number), [1])
+        XCTAssertFalse(exists("1-one"))
+        let row = try XCTUnwrap(rows().first)
+        XCTAssertNil(show(row.commit, "1-one/assets/._notes.md"))
+    }
+
+    /// The same for `.DS_Store` and a `.gitignore` that takes back `.*`.
+    func testReview175TaskGitignoreBringsFindersFileBack() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "One")
+        write("1-one/assets/.gitignore", "*\n!.*\n")
+        write("1-one/assets/.DS_Store", "finder\n")
+        try await addTask(desk, "Two")
+        XCTAssertNotNil(show("HEAD", "1-one/assets/.gitignore"))
+        XCTAssertNil(show("HEAD", "1-one/assets/.DS_Store"))
+
+        _ = try await desk.apply(.setStatus(number: 1, status: .done))
+        await desk.rescan()
+
+        XCTAssertEqual(rows().map(\.number), [1])
+        XCTAssertFalse(exists("1-one"))
+    }
+}
+
 private func asideFile(_ tracker: String, _ name: String) -> String {
     let names = (try? FileManager.default.contentsOfDirectory(atPath: tracker)) ?? []
     let aside = names.first { $0.hasPrefix(".archiving-") && !$0.hasSuffix(".place") && !$0.hasSuffix(".trash") }

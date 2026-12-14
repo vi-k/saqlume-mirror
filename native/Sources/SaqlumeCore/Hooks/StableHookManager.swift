@@ -199,16 +199,38 @@ struct StableHookManager: @unchecked Sendable {
     /// file it started from when a new one is renamed over it. A build that
     /// ships none — the helper alone, as the cases build it — publishes none.
     func publishMCP() throws -> Bool {
-        let shipped = sourceURL.deletingLastPathComponent().appendingPathComponent("saqlume-mcp")
+        try publishCompanion(at: mcpURL)
+    }
+
+    /// Where scripts find `saqlume-run`, the load desk's wrapper (task 148):
+    /// beside the bridge, at a path no rebuild or move of the app changes.
+    /// Its name and place are what other projects' scripts lean on, so they
+    /// stay as they are.
+    var runURL: URL {
+        bridgeURL.deletingLastPathComponent().appendingPathComponent("saqlume-run")
+    }
+
+    /// Publishes this build's `saqlume-run` at `runURL` when the copy there is
+    /// not it, as `publishMCP` does the server: a wrapper that is running
+    /// keeps the file it started from. True when something was published.
+    func publishRun() throws -> Bool {
+        try publishCompanion(at: runURL)
+    }
+
+    /// A program the bundle ships beside the bridge, published under its own
+    /// name beside the published bridge: atomically, by a rename over the old
+    /// copy, and only when the copy there is another build's.
+    private func publishCompanion(at publishedURL: URL) throws -> Bool {
+        let shipped = sourceURL.deletingLastPathComponent().appendingPathComponent(publishedURL.lastPathComponent)
         guard sourceURL != bridgeURL, let sourceIdentity = try optionalIdentity(at: shipped) else {
             return false
         }
-        if try optionalIdentity(at: mcpURL) != nil, try fingerprint(shipped) == fingerprint(mcpURL) {
+        if try optionalIdentity(at: publishedURL) != nil, try fingerprint(shipped) == fingerprint(publishedURL) {
             return false
         }
-        let stagedURL = try stage(shipped, as: mcpURL, sourceIdentity: sourceIdentity)
+        let stagedURL = try stage(shipped, as: publishedURL, sourceIdentity: sourceIdentity)
         defer { _ = unlink(stagedURL.path) }
-        guard Darwin.rename(stagedURL.path, mcpURL.path) == 0 else { throw StableHookError.copyFailed }
+        guard Darwin.rename(stagedURL.path, publishedURL.path) == 0 else { throw StableHookError.copyFailed }
         return true
     }
 

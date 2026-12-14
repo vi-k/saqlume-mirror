@@ -79,7 +79,7 @@ check_world() {
   # one order; these worlds stop within seconds.
   workers="${MODEL_WORKERS}"
   [[ -n "${want}" ]] && workers=1
-  java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
+  model_java -XX:+UseParallelGC ${MODEL_TLC_HEAP:+"-Xmx${MODEL_TLC_HEAP}"} -cp "${JAR}" tlc2.TLC \
     -config "${config}.cfg" -workers "${workers}" -deadlock -coverage 60 \
     -metadir "${BUILD}/states/${config}" "${root}" >"${out}" 2>&1
   code=$?
@@ -99,9 +99,11 @@ check_world() {
     return 1
   fi
   # Every action of Next has fired: TLC's coverage prints <Action ...>: n:m,
-  # n the distinct states it found. A world without a restart of the helper
-  # never restarts it, and one without a Codex window has no thread to write.
-  never=$(grep -E '^<[A-Za-z][A-Za-z0-9_]* line .*>: 0:' "${out}" | sed -E 's/^<([A-Za-z][A-Za-z0-9_]*) .*/\1/' | tr '\n' ' ')
+  # n the distinct states it found first, m the times it fired; an action
+  # whose states others reach first counts n = 0 and fires all the same: m
+  # says it (task 215). A world without a restart of the helper never
+  # restarts it, and one without a Codex window has no thread to write.
+  never=$(grep -E '^<[A-Za-z][A-Za-z0-9_]* line .*>: [0-9]+:0$' "${out}" | sed -E 's/^<([A-Za-z][A-Za-z0-9_]*) .*/\1/' | tr '\n' ' ')
   # An action of the model with no line in the coverage never fires either,
   # and a line of an action the list does not know means the list is old.
   expected="$(model_actions "${root}")" || {

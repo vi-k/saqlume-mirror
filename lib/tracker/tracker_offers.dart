@@ -6,6 +6,7 @@ import '../core/ipc/helper_client.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_text.dart' show mdColumns;
 import '../panel/blocks/section_colours.dart' show SectionHue, sectionHueColour;
+import '../shared/whole_commands.dart' show wholeCommands;
 import 'tracker_book.dart';
 import 'tracker_model.dart';
 import 'tracker_row_parts.dart' show trackerTasksIn;
@@ -659,11 +660,14 @@ class _OffersDialogState extends State<_OffersDialog> {
         for (final offer in widget.offers) ...[
           const SizedBox(height: 10),
           Text(
-            [
-              if (several) '#${offer.item}',
-              words.trackerOfferNumber(offer.offer),
-              ?offer.title,
-            ].join(' · '),
+            // A command in it whole where it wraps (the owner's task 257).
+            wholeCommands(
+              [
+                if (several) '#${offer.item}',
+                words.trackerOfferNumber(offer.offer),
+                ?offer.title,
+              ].join(' · '),
+            ),
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: 4),

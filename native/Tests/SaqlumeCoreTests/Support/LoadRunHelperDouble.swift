@@ -1,0 +1,212 @@
+import Darwin
+import Foundation
+@testable import SaqlumeCore
+
+/// A helper for `saqlume-run` on a real Unix socket: every request is
+/// recorded and answered by the case's `reply`, and the case writes the
+/// desk's events into a connection, or closes it, when it likes.
+final class LoadRunHelperDouble: @unchecked Sendable {
+    struct Request: Sendable {
+        let connection: Int
+        let id: String
+        let type: String
+        let payload: [String: JSONValue]
+    }
+
+    enum Reply: Sendable {
+        case payload([String: JSONValue])
+        case error(String)
+        /// No answer at all.
+        case silence
+        /// The connection is closed instead of answered.
+        case close
+    }
+
+    let socketPath: String
+    private let lock = NSLock()
+    private var listener: Int32 = -1
+    private var stopping = false
+    private var connections: [Int: Int32] = [:]
+    private var ended: Set<Int> = []
+    private var recorded: [Request] = []
+    private var nextConnection = 0
+    private var replying: @Sendable (Request) -> Reply = { _ in .silence }
+
+    init(socketPath: String) throws {
+        self.socketPath = socketPath
+        ignoreSIGPIPEInThisProcess()
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw POSIXError(.EIO) }
+        _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+        unlink(socketPath)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+            buffer.copyBytes(from: socketPath.utf8)
+            buffer[socketPath.utf8.count] = 0
+        }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bound == 0, listen(descriptor, 16) == 0 else {
+            Darwin.close(descriptor)
+            throw POSIXError(.EADDRINUSE)
+        }
+        listener = descriptor
+        Thread.detachNewThread { [self] in accepting() }
+    }
+
+    deinit {
+        shutdown()
+    }
+
+    /// How every request from now on is answered.
+    func reply(_ answer: @escaping @Sendable (Request) -> Reply) {
+        lock.withLock { replying = answer }
+    }
+
+    var requests: [Request] { lock.withLock { recorded } }
+
+    func requests(_ type: String) -> [Request] { requests.filter { $0.type == type } }
+
+    /// Whether the client has closed connection `number`, or the double did.
+    func isClosed(_ number: Int) -> Bool { lock.withLock { ended.contains(number) } }
+
+    /// Writes an event of the desk into connection `number`.
+    func send(event payload: [String: JSONValue], to number: Int) {
+        let object: JSONValue = .object([
+            "protocol_version": .number(1), "request_id": .null, "type": .string("load_place"),
+            "payload": .object(payload),
+        ])
+        write(object, to: number)
+    }
+
+    func close(connection number: Int) {
+        let descriptor: Int32? = lock.withLock {
+            ended.insert(number)
+            return connections.removeValue(forKey: number)
+        }
+        if let descriptor {
+            Darwin.shutdown(descriptor, SHUT_RDWR)
+            Darwin.close(descriptor)
+        }
+    }
+
+    func shutdown() {
+        let (open, listening): ([Int32], Int32) = lock.withLock {
+            stopping = true
+            defer {
+                connections = [:]
+                listener = -1
+            }
+            return (Array(connections.values), listener)
+        }
+        for descriptor in open {
+            Darwin.shutdown(descriptor, SHUT_RDWR)
+            Darwin.close(descriptor)
+        }
+        if listening >= 0 { Darwin.close(listening) }
+        unlink(socketPath)
+    }
+
+    /// Waits up to `timeout` seconds for `condition`.
+    @discardableResult
+    func wait(_ timeout: Double = 5, for condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return true }
+            usleep(10_000)
+        }
+        return condition()
+    }
+
+    // MARK: - The socket
+
+    private func accepting() {
+        while true {
+            let listening: Int32? = lock.withLock { stopping ? nil : listener }
+            guard let listening else { return }
+            var poller = pollfd(fd: listening, events: Int16(POLLIN), revents: 0)
+            guard poll(&poller, 1, 50) > 0 else { continue }
+            let accepted = accept(listening, nil, nil)
+            guard accepted >= 0 else { continue }
+            var on: Int32 = 1
+            setsockopt(accepted, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            let number: Int = lock.withLock {
+                let number = nextConnection
+                nextConnection += 1
+                connections[number] = accepted
+                return number
+            }
+            Thread.detachNewThread { [self] in reading(number, accepted) }
+        }
+    }
+
+    private func reading(_ number: Int, _ descriptor: Int32) {
+        var pending = Data()
+        var chunk = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let open: Bool = lock.withLock { !stopping && connections[number] == descriptor }
+            guard open else { return }
+            var poller = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            guard poll(&poller, 1, 50) > 0 else { continue }
+            let count = read(descriptor, &chunk, chunk.count)
+            guard count > 0 else {
+                let mine: Int32? = lock.withLock {
+                    ended.insert(number)
+                    return connections[number] == descriptor ? connections.removeValue(forKey: number) : nil
+                }
+                if let mine { Darwin.close(mine) }
+                return
+            }
+            pending.append(contentsOf: chunk[0..<count])
+            while let end = pending.firstIndex(of: UInt8(ascii: "\n")) {
+                let frame = Data(pending[pending.startIndex..<end])
+                pending = Data(pending[pending.index(after: end)...])
+                guard let request = try? ProtocolCodec.decodeRequestAllowingUnsupportedVersion(frame) else { continue }
+                let recordedRequest = Request(
+                    connection: number, id: request.requestID, type: request.type, payload: request.payload)
+                let answer: @Sendable (Request) -> Reply = lock.withLock {
+                    recorded.append(recordedRequest)
+                    return replying
+                }
+                switch answer(recordedRequest) {
+                case let .payload(payload):
+                    write(.object([
+                        "protocol_version": .number(1), "request_id": .string(request.requestID),
+                        "type": .string(request.type), "payload": .object(payload),
+                    ]), to: number)
+                case let .error(code):
+                    write(.object([
+                        "protocol_version": .number(1), "request_id": .string(request.requestID),
+                        "type": .string(request.type),
+                        "error": .object(["code": .string(code), "message": .string("refused by the double")]),
+                    ]), to: number)
+                case .silence:
+                    break
+                case .close:
+                    close(connection: number)
+                    return
+                }
+            }
+        }
+    }
+
+    private func write(_ object: JSONValue, to number: Int) {
+        guard var data = try? JSONEncoder().encode(object) else { return }
+        data.append(UInt8(ascii: "\n"))
+        lock.withLock {
+            guard let descriptor = connections[number] else { return }
+            data.withUnsafeBytes { bytes in
+                var offset = 0
+                while offset < bytes.count {
+                    let written = Darwin.write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
+                    guard written > 0 else { return }
+                    offset += written
+                }
+            }
+        }
+    }
+}

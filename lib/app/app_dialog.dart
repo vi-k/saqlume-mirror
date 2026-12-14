@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../shared/button_shape.dart';
+import '../shared/whole_commands.dart' show CopiedAsWritten, wholeCommands;
 
 /// Dialogs share their content and actions across both windows. The dashboard
 /// arranges actions in a row; the narrow panel keeps full-width stacked actions.
@@ -53,61 +54,65 @@ class AppDialog extends StatelessWidget {
     // Every word of a dialog can be selected and copied, title and body in one
     // sweep, as the words of the panel's cards can — the owner's word of
     // 2026-11-06, «добавь выделение текста во всех диалоговых окнах».
+    // Copied as written: without the joiners that keep a command whole as
+    // drawn (the owner's task 257).
     return SelectionArea(
-      child: Theme(
-        data: theme.copyWith(
-          textButtonTheme: TextButtonThemeData(style: compact),
-          filledButtonTheme: FilledButtonThemeData(style: compact),
-          outlinedButtonTheme: OutlinedButtonThemeData(style: compact),
-        ),
-        child: AlertDialog(
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 10,
-            vertical: 12,
+      child: CopiedAsWritten(
+        child: Theme(
+          data: theme.copyWith(
+            textButtonTheme: TextButtonThemeData(style: compact),
+            filledButtonTheme: FilledButtonThemeData(style: compact),
+            outlinedButtonTheme: OutlinedButtonThemeData(style: compact),
           ),
-          // The framework's own floor of 280 stays: the panel is narrower than
-          // that, and there the inset wins anyway.
-          constraints: const BoxConstraints(
-            minWidth: 280,
-            maxWidth: maxWidth,
-            maxHeight: maxHeight,
-          ),
-          titlePadding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-          contentPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-          actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-          title: Text(
-            title,
-            style: desktop
-                ? theme.textTheme.titleMedium
-                : theme.textTheme.titleSmall,
-          ),
-          content: SingleChildScrollView(
-            child: DefaultTextStyle.merge(
-              style: theme.textTheme.bodySmall,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: children,
+          child: AlertDialog(
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 12,
+            ),
+            // The framework's own floor of 280 stays: the panel is narrower than
+            // that, and there the inset wins anyway.
+            constraints: const BoxConstraints(
+              minWidth: 280,
+              maxWidth: maxWidth,
+              maxHeight: maxHeight,
+            ),
+            titlePadding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+            contentPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            title: Text(
+              wholeCommands(title),
+              style: desktop
+                  ? theme.textTheme.titleMedium
+                  : theme.textTheme.titleSmall,
+            ),
+            content: SingleChildScrollView(
+              child: DefaultTextStyle.merge(
+                style: theme.textTheme.bodySmall,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: children,
+                ),
               ),
             ),
+            actions: desktop
+                ? buttons
+                : [
+                    // One column, full width: a row of three buttons does not fit 246
+                    // points, and Flutter's overflow layout only rescues the ones that
+                    // already ran out of room.
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final action in buttons)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: action,
+                          ),
+                      ],
+                    ),
+                  ],
           ),
-          actions: desktop
-              ? buttons
-              : [
-                  // One column, full width: a row of three buttons does not fit 246
-                  // points, and Flutter's overflow layout only rescues the ones that
-                  // already ran out of room.
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final action in buttons)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: action,
-                        ),
-                    ],
-                  ),
-                ],
         ),
       ),
     );

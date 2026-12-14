@@ -394,6 +394,12 @@ struct SessionDelta: Equatable, Sendable {
     /// will show, for a silence on that thread's row to stand on it at once.
     let resumedThreads: [String: String]
 
+    /// The rows of codex windows known to show a thread nothing names yet,
+    /// by row id: after `/new`, or in a fresh window, until the thread's
+    /// first turn. Such a row may still hold the binding of the thread it
+    /// was on, and that thread's numbers are not on its screen.
+    let rowsOnUnknownThreads: Set<String>
+
     init(
         sessions: [TrackedAgentSession],
         started: [TrackedAgentSession],
@@ -408,7 +414,8 @@ struct SessionDelta: Equatable, Sendable {
         viewers: [TrackedViewer] = [],
         threads: [String: RowThread] = [:],
         shownThreads: [String: String] = [:],
-        resumedThreads: [String: String] = [:]
+        resumedThreads: [String: String] = [:],
+        rowsOnUnknownThreads: Set<String> = []
     ) {
         self.sessions = sessions
         self.started = started
@@ -424,6 +431,7 @@ struct SessionDelta: Equatable, Sendable {
         self.threads = threads
         self.shownThreads = shownThreads
         self.resumedThreads = resumedThreads
+        self.rowsOnUnknownThreads = rowsOnUnknownThreads
     }
 }
 
@@ -2811,7 +2819,11 @@ final class SessionTracker: @unchecked Sendable {
                 },
                 uniquingKeysWith: { first, _ in first }
             ),
-            resumedThreads: resumedByRows
+            resumedThreads: resumedByRows,
+            rowsOnUnknownThreads: Set(entries.compactMap { identity, entry in
+                entry.session.vendor == .codex && publishedByIdentity[identity]?.showsUnknownThread == true
+                    ? entry.session.id : nil
+            })
         )
     }
 

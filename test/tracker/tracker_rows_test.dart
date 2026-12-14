@@ -2300,6 +2300,23 @@ void main() {
       find.descendant(of: here(5), matching: find.text('Task 5')),
       findsOneWidget,
     );
+    final frame = hereFrame(Theme.of(tester.element(here(5))));
+    // The frame's blue under the row, fainter than the Agents block's 0.16:
+    // «сделай 0.08» (the owner, task 301). The number
+    // itself, so that the code's constant going back would fail it.
+    Color tintUnder(int number) =>
+        (tester
+                    .widget<DecoratedBox>(
+                      find.descendant(
+                        of: here(number),
+                        matching: find.byKey(const Key('here-tint')),
+                      ),
+                    )
+                    .decoration
+                as BoxDecoration)
+            .color!;
+    expect(tintUnder(5).a, closeTo(0.08, 0.002));
+    expect(tintUnder(5).withValues(alpha: 1), frame);
 
     // An epic's page, its task shown on it.
     window.showTrackerHere({
@@ -2335,10 +2352,24 @@ void main() {
       find.descendant(of: here(2), matching: find.text('Task 2')),
       findsOneWidget,
     );
+    expect(tintUnder(2).a, closeTo(0.08, 0.002));
+    // The section's ground: the same faint blue over the epic's own ground
+    // (task 301).
+    Color sectionGround() =>
+        (tester.widget<DecoratedBox>(_key('tracker-epic-1-epic')).decoration
+                as BoxDecoration)
+            .color!;
+    final framedGround = sectionGround();
 
     window.showTrackerHere(const {});
     await tester.pump();
     expect(find.byType(HereRowGround), findsNothing);
+    expect(
+      framedGround,
+      isSameColorAs(
+        Color.alphaBlend(frame.withValues(alpha: 0.08), sectionGround()),
+      ),
+    );
   });
 
   group('archived rows (tasks 82 and 125)', () {

@@ -45,6 +45,19 @@ extension LiveHelperDaemon {
         _ request: HelperRouteRequest,
         context: RequestContext = .unknown
     ) async throws -> HelperRouteResponse {
+        if request.isTheLoadDesks {
+            // Outside this actor too: `saqlume-run` gives up on an answer
+            // after five seconds and runs outside the queue, while a cycle
+            // holds this actor up to eight under load. The desk is an actor of
+            // its own, and the routes read only what is kept under locks.
+            RouteTiming.markEntered()
+            do {
+                return try await loadRoute(request, context: context)
+            } catch {
+                Task { await self.logFailure(component: "ipc", operation: request.kind.rawValue, error: error) }
+                throw error
+            }
+        }
         guard case let .checkDeviceCommand(check) = request else {
             return try await handleOnActor(request, context: context)
         }
@@ -177,6 +190,11 @@ extension LiveHelperDaemon {
             // stands before the steps of the turn it started; not at its end,
             // when nothing more is said.
             if event.vendor != .agy, event.subagentID == nil, event.event != "SessionEnd" {
+                // The error the turn before ended on stands before the
+                // prompt that follows it.
+                if event.vendor == .codex {
+                    takeCodexTurnFailures(threadID: event.sessionID, cwdBasename: event.cwdBasename)
+                }
                 takeOwnerCommands(vendor: event.vendor, sessionID: event.sessionID)
             }
             if let answer = event.answer {
@@ -551,6 +569,10 @@ extension LiveHelperDaemon {
             return try await setStage(target, stage: stage, skip: skip, rework: rework, context: context)
         case let .postReview(task, review):
             return try await postReview(task: task, review: review, context: context)
+        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .setLoadHold, .stopLoadRun:
+            // `handle` sends these past this actor; a call made here goes the
+            // same way.
+            return try await loadRoute(request, context: context)
         case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote):
             return try await addTask(
                 epic: epic, title: title, text: text, slug: slug, type: type, tags: tags, deferred: deferred,
@@ -564,6 +586,8 @@ extension LiveHelperDaemon {
                 target, question: question, optional: optional, show: show, unfit: unfit, context: context)
         case let .setQuestion(target, number, end):
             return try await setQuestion(target, question: number, end: end, context: context)
+        case let .setOffer(target, offer, added, quote):
+            return try await setOffer(target, offer: offer, added: added, quote: quote, context: context)
         case let .putFile(target, name, source, project):
             return try await putFile(target, name: name, source: source, project: project, context: context)
         case let .trackerChange(project, change, delivered, typing, typingProcess):

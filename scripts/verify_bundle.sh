@@ -83,12 +83,13 @@ MAIN="${BUNDLE}/Contents/MacOS/${EXECUTABLE}"
 HELPER="${BUNDLE}/Contents/MacOS/SaqlumeHelper"
 HOOK="${BUNDLE}/Contents/Resources/bin/saqlume-hook"
 MCP="${BUNDLE}/Contents/Resources/bin/saqlume-mcp"
+RUN="${BUNDLE}/Contents/Resources/bin/saqlume-run"
 AGENT="${BUNDLE}/Contents/Library/LaunchAgents/com.saqlume.Saqlume.helper.plist"
 # Required, not merely observed: the archive carries no scripts/, so a bundle
 # without this one promises a closed-lid hold the receiver has no way to make
 # firm.
 GRANT="${BUNDLE}/Contents/Resources/install-lid-grant.sh"
-for required in "${MAIN}" "${HELPER}" "${HOOK}" "${MCP}" "${AGENT}" "${GRANT}"; do
+for required in "${MAIN}" "${HELPER}" "${HOOK}" "${MCP}" "${RUN}" "${AGENT}" "${GRANT}"; do
   if [[ -f "${required}" ]]; then
     pass "${required#"${BUNDLE}"/}"
   else

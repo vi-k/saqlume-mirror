@@ -122,8 +122,12 @@ extension LiveHelperDaemon {
         // the session's answer to; none when the message does not say one.
         // Read from the message whole: the field's cut may end inside a
         // quote, and a quote is not the owner's words (task 57's review).
+        // A message mostly in Latin with words in another system keeps the
+        // system held before (`WritingScript.owners`, task 154).
         if vendor != .agy {
-            if let script = WritingScript.dominant(in: whole ?? prompt) {
+            let held = ownerScriptBox?.read(vendor: vendor, sessionID: sessionID)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let script = WritingScript.owners(in: whole ?? prompt, held: held) {
                 try? ownerScriptBox?.put(script, vendor: vendor, sessionID: sessionID)
             } else {
                 ownerScriptBox?.remove(vendor: vendor, sessionID: sessionID)
@@ -221,6 +225,46 @@ extension LiveHelperDaemon {
                 .prompt, text: "!" + command.text, vendor: vendor, sessionID: sessionID, at: command.at
             )
         }
+    }
+
+    /// The errors codex turns of the thread [threadID] ended on, read from
+    /// its file (`DarwinCodexTurnFailures`), into its conversation as
+    /// failures, of the moments codex wrote them: codex calls no hook on such
+    /// a turn, where Claude Code's `StopFailure` brings its error («в Беседе
+    /// codex нет ни строки с ошибкой», the owner's task 228). The window's
+    /// ways under an error come with it (task 208). Read and written with no
+    /// wait between, as the owner's commands are (`takeOwnerCommands`), and
+    /// before them: an error read once is past, and the next reading of a
+    /// file seen anew takes only those after the last prompt, answer or
+    /// error, so the helper started again writes none twice. The book keeps
+    /// whole seconds and codex writes fractions (task 239 kept it so): an
+    /// error the conversation already ends on in the same second, in the
+    /// same words, is the one read before the restart.
+    ///
+    /// The turn the error ended ends: its row waits for the owner, as after
+    /// `Stop`, from the error's moment, and the summary's turn ends with it
+    /// ([endTheTurn(_:)]). The row had stood working ten minutes, and the
+    /// window's ways under the error with it, quiet and not sent at a click
+    /// (the review of task 228, round 1). A `Stop`, not a `StopFailure`: the
+    /// row's own mark of a failure is not this task's (task 153). A word of
+    /// the session's after the error, its next prompt, is the newer one, and
+    /// the tracker keeps it. [cwdBasename] is the session's, as its row or
+    /// its event names it.
+    func takeCodexTurnFailures(threadID: String, cwdBasename: String) {
+        let floor = sessionConversations.lastSaid(
+            vendor: .codex, sessionID: threadID, of: [.prompt, .answer, .failure]
+        )
+        let failures = dependencies.codexTurnFailures.newFailures(threadID: threadID, after: floor)
+        for failure in failures where !sessionConversations.endsOn(
+            failure.text, kind: .failure, inTheSecondOf: failure.at, vendor: .codex, sessionID: threadID
+        ) {
+            sessionConversations.add(.failure, text: failure.text, vendor: .codex, sessionID: threadID, at: failure.at)
+        }
+        guard let last = failures.last else { return }
+        _ = sessions?.acceptHookEvent(HookEvent(
+            vendor: .codex, event: "Stop", sessionID: threadID, cwdBasename: cwdBasename, timestamp: last.at
+        ))
+        endTheTurn(PermissionDesk.Key(vendor: .codex, sessionID: threadID))
     }
 
     /// A session's conversation as the window reads it, by the key its row

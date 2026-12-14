@@ -394,7 +394,8 @@ final class UnixSocketServerTests: XCTestCase {
         XCTAssertNil(response.error)
         let seen = await route.contexts()
         // No one's, and not the helper's own: the owner's locks stay shut to it.
-        XCTAssertEqual(seen, [.unknown])
+        // Each request carries its connection's number; that aside, nobody.
+        XCTAssertEqual(seen.map { $0.on(connection: 0) }, [RequestContext.unknown.on(connection: 0)])
     }
 
     /// A pid with no start time to go with it names nobody: the request is still
@@ -427,7 +428,8 @@ final class UnixSocketServerTests: XCTestCase {
         XCTAssertNil(response.error)
         let seen = await route.contexts()
         // No one's, and not the helper's own: the owner's locks stay shut to it.
-        XCTAssertEqual(seen, [.unknown])
+        // Each request carries its connection's number; that aside, nobody.
+        XCTAssertEqual(seen.map { $0.on(connection: 0) }, [RequestContext.unknown.on(connection: 0)])
     }
 
     /// The pid is read with the connection, the start time a moment later. If
@@ -461,7 +463,8 @@ final class UnixSocketServerTests: XCTestCase {
         let response = try ProtocolCodec.decodeResponse(Data(try readLine(from: client).utf8))
         XCTAssertNil(response.error)
         let seen = await route.contexts()
-        XCTAssertEqual(seen, [.unknown])
+        // Each request carries its connection's number; that aside, nobody.
+        XCTAssertEqual(seen.map { $0.on(connection: 0) }, [RequestContext.unknown.on(connection: 0)])
     }
 
     func testRemovesRefusedStaleSocketBeforeBinding() async throws {

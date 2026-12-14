@@ -1,0 +1,661 @@
+import Darwin
+import Foundation
+import XCTest
+@testable import SaqlumeCore
+
+/// The load desk's routes from the socket's side (task 148): whose run is let
+/// in, where a run inside a run goes, what the owner's window alone may do,
+/// what a waiter hears on its connection, what the snapshot shows, and what
+/// the owner's stop signals and in which order.
+final class LoadDeskRouteTests: XCTestCase {
+    private static let now = Date(timeIntervalSince1970: 2_000_000_000)
+
+    /// A Codex session, recognised by the fixture's signature provider.
+    private static let agent = process(
+        pid: 4_242, parent: 1, ago: 3_600,
+        path: "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/bin/codex",
+        basename: "codex")
+    /// `saqlume-run` in the session, its command, and the command's step.
+    private static let wrapper = process(pid: 5_151, parent: 4_242, ago: 60, path: wrapperPath, basename: "saqlume-run")
+    private static let command = process(pid: 5_252, parent: 5_151, ago: 50, path: "/bin/zsh", basename: "zsh")
+    private static let step = process(pid: 5_353, parent: 5_252, ago: 40, path: "/usr/bin/swift", basename: "swift")
+    /// `check.sh` in the session, its holder (`--hold --owner 8080`) and a step.
+    private static let script = process(pid: 8_080, parent: 4_242, ago: 30, path: "/bin/bash", basename: "bash")
+    private static let holder = process(pid: 8_181, parent: 8_080, ago: 20, path: wrapperPath, basename: "saqlume-run")
+    private static let scriptStep = process(pid: 8_282, parent: 8_080, ago: 10, path: "/usr/bin/swift", basename: "swift")
+    /// A program of the owner's in no session at all.
+    private static let stranger = process(pid: 6_161, parent: 1, ago: 60, path: "/usr/bin/python3", basename: "python3")
+    private static let window = process(pid: 7_070, parent: 1, ago: 600, path: DaemonFixture.windowPath, basename: "saqlume")
+    private static let wrapperPath = "/Users/me/Library/Application Support/Saqlume/bin/saqlume-run"
+    private static let table = [agent, wrapper, command, step, script, holder, scriptStep, stranger, window]
+
+    private var nextConnection: UInt64 = 1_000
+
+    // MARK: - Decoding
+
+    func testARequestIsReadSoftlyAndCutShort() throws {
+        let words: [JSONValue] = (1...25).map { .string("w\($0)") } + [.string(String(repeating: "x", count: 300))]
+        let read = try HelperRouteRequest.decode(kind: .takeLoadPlace, payload: [
+            "label": .string("check\nall"), "command": .array([.string(String(repeating: "y", count: 250))] + words),
+            "cwd": .string("/private/project"), "class": .string("urgent"),
+            "since": .string("2026-12-13T10:00:00Z"), "field_from_a_newer_build": .number(1),
+            "holding": .object(["place": .number(2), "token": .string("t")]), "owner": .number(8_080),
+        ])
+        guard case let .takeLoadPlace(place) = read else { return XCTFail("\(read)") }
+        XCTAssertEqual(place.label, "check all")
+        XCTAssertEqual(place.command.count, 20)
+        XCTAssertEqual(place.command.first?.count, 200)
+        XCTAssertEqual(place.loadClass, .default)
+        XCTAssertEqual(place.since, ProtocolCodec.moment(from: "2026-12-13T10:00:00Z"))
+        XCTAssertEqual(place.holding, LoadTake.Holding(place: 2, token: "t"))
+        XCTAssertEqual(place.owner, 8_080)
+        for bad: [String: JSONValue] in [
+            ["command": .array([]), "cwd": .string("/")],
+            ["label": .string("l"), "command": .string("swift test"), "cwd": .string("/")],
+            ["label": .string("l"), "command": .array([]), "cwd": .string("/"), "owner": .number(1)],
+            ["label": .string("l"), "command": .array([]), "cwd": .string("/"),
+             "holding": .object(["place": .number(0), "token": .string("t")])],
+        ] {
+            XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .takeLoadPlace, payload: bad), "\(bad)")
+        }
+        XCTAssertTrue(HelperRouteKind.takeLoadPlace.namesAThread)
+        XCTAssertTrue(HelperRouteKind.stopLoadRun.leavesTheLine)
+        XCTAssertThrowsError(try HelperRouteRequest.decode(
+            kind: .stopLoadRun, payload: ["token": .string("t"), "kill": .bool(true)]))
+    }
+
+    // MARK: - Whose run
+
+    func testTheFirstRequestIsLetInOnlyFromAnOwnSession() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+
+        let foreign = try await running.daemon.handle(Self.place(), context: caller(Self.wrapper, running))
+        let stranger = try await running.daemon.handle(Self.place(), context: caller(Self.stranger, running))
+        let row = try await Self.makeTheSessionOwn(running.daemon)
+        let own = try await running.daemon.handle(Self.place(), context: caller(Self.wrapper, running))
+
+        XCTAssertEqual(foreign.type, "load_place")
+        XCTAssertEqual(foreign.payload, ["outcome": .string("outside"), "reason": .string("not_own")])
+        XCTAssertEqual(stranger.payload, ["outcome": .string("outside"), "reason": .string("not_own")])
+        XCTAssertEqual(own.payload["outcome"], .string("granted"))
+        XCTAssertEqual(own.payload["place"], .number(1))
+        XCTAssertEqual(own.payload["places"], .number(2))
+        let machine = LiveHelperDaemon.loadMachine()
+        let share = LoadShare.of(ncpu: machine.ncpu, memsize: machine.memsize, places: 2)
+        XCTAssertEqual(own.payload["share"], .object([
+            "cpus": .number(Double(share.cpus)), "memory_mb": .number(Double(share.memoryMB)),
+        ]))
+        let state = await running.daemon.loadDeskWiring.desk?.state()
+        let desk = try XCTUnwrap(state)
+        XCTAssertEqual(desk.holders.map(\.session), [row.id])
+        XCTAssertEqual(desk.holders.map(\.label), ["check"])
+        await running.runtime.shutdown()
+    }
+
+    func testWithMonitoringOffAFirstRequestGoesOutsideAndAReturningOneIsTaken() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        _ = try await running.daemon.handle(
+            .updateSettings(Settings(sleepMode: .off, monitoringEnabled: false)), context: .inProcess)
+
+        let first = try await running.daemon.handle(Self.place(), context: caller(Self.wrapper, running))
+        let back = try await running.daemon.handle(
+            Self.place(since: Self.now), context: caller(Self.wrapper, running))
+
+        XCTAssertEqual(first.payload, ["outcome": .string("outside"), "reason": .string("monitoring_off")])
+        XCTAssertEqual(back.payload["outcome"], .string("granted"))
+        await running.runtime.shutdown()
+    }
+
+    /// A run that holds its file came back after its connection broke: its
+    /// command runs whatever the helper says, so its session is not asked.
+    func testARunHoldingItsFileIsTakenBackWithoutItsSession() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let token = String(repeating: "ab", count: 16)
+
+        let back = try await running.daemon.handle(
+            Self.place(holding: LoadTake.Holding(place: 2, token: token)), context: caller(Self.stranger, running))
+
+        XCTAssertEqual(back.payload["outcome"], .string("holding"))
+        XCTAssertEqual(back.payload["token"], .string(token))
+        XCTAssertEqual(back.payload["place"], .number(2))
+        await running.runtime.shutdown()
+    }
+
+    /// A wrapper under a run that holds a place goes at once in its share; a
+    /// caller showing the same token from outside the run's tree stands in
+    /// the queue like anyone.
+    func testARunInsideAHeldPlaceGoesAtOnceAndOnlyFromInsideItsTree() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        let outer = caller(Self.wrapper, running)
+        let granted = try await running.daemon.handle(Self.place(), context: outer)
+        let token = try XCTUnwrap(Self.string(granted.payload["token"]))
+        let locked = try await running.daemon.handle(.loadPlaceLocked(token: token), context: outer)
+
+        let inner = try await running.daemon.handle(
+            Self.place(inside: token), context: caller(Self.step, running))
+        let outsider = try await running.daemon.handle(
+            Self.place(since: Self.now, inside: token), context: caller(Self.stranger, running))
+
+        XCTAssertEqual(locked.payload, ["counted": .bool(true)])
+        XCTAssertEqual(inner.payload["outcome"], .string("nested"))
+        XCTAssertNotNil(inner.payload["share"])
+        XCTAssertEqual(outsider.payload["outcome"], .string("granted"))
+        XCTAssertEqual(outsider.payload["place"], .number(2))
+        await running.runtime.shutdown()
+    }
+
+    /// Just after a new helper began, a wrapper inside a run that has not
+    /// come back yet is asked to ask again, not queued for a place its own
+    /// outer run holds; once the run is back it goes at once. Past the
+    /// grace, a token nobody holds is no reason to wait.
+    func testARunInsideARunNotBackYetAsksAgainUntilTheRunIsBack() async throws {
+        let (fixture, running) = try await start(graceOver: false)
+        defer { fixture.remove() }
+        let token = String(repeating: "cd", count: 16)
+
+        var early: Error?
+        do {
+            _ = try await running.daemon.handle(
+                Self.place(since: Self.now, inside: token), context: caller(Self.step, running))
+        } catch {
+            early = error
+        }
+        let back = try await running.daemon.handle(
+            Self.place(holding: LoadTake.Holding(place: 1, token: token)), context: caller(Self.wrapper, running))
+        let inner = try await running.daemon.handle(
+            Self.place(since: Self.now, inside: token), context: caller(Self.step, running))
+        fixture.clock.advance(by: LoadBook.grace + 1)
+        let stranger = try await running.daemon.handle(
+            Self.place(since: Self.now, inside: String(repeating: "ef", count: 16)),
+            context: caller(Self.stranger, running))
+
+        XCTAssertEqual(early as? LiveHelperDaemonError, .stageUnavailable)
+        XCTAssertEqual(back.payload["outcome"], .string("holding"))
+        XCTAssertEqual(inner.payload["outcome"], .string("nested"))
+        XCTAssertEqual(stranger.payload["outcome"], .string("granted"))
+        await running.runtime.shutdown()
+    }
+
+    func testAHolderNamesItsOwnerOnlyIfItIsItsParent() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+
+        let wrong = await Self.failureCode {
+            try await running.daemon.handle(Self.place(owner: Self.agent.identity.pid), context: self.caller(Self.holder, running))
+        }
+        let right = try await running.daemon.handle(
+            Self.place(owner: Self.script.identity.pid), context: caller(Self.holder, running))
+
+        XCTAssertEqual(wrong, "not_the_owner")
+        XCTAssertEqual(right.payload["outcome"], .string("granted"))
+        await running.runtime.shutdown()
+    }
+
+    func testTheOwnersRoutesAreTheWindowsAlone() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        let granted = try await running.daemon.handle(Self.place(), context: caller(Self.wrapper, running))
+        let token = try XCTUnwrap(Self.string(granted.payload["token"]))
+
+        var refused: [String?] = []
+        for context in [caller(Self.wrapper, running), caller(Self.stranger, running), .unknown] {
+            for route: HelperRouteRequest in [.setLoadHold(held: true), .stopLoadRun(token: token)] {
+                refused.append(await Self.failureCode { try await running.daemon.handle(route, context: context) })
+            }
+        }
+        let held = try await running.daemon.handle(.setLoadHold(held: true), context: caller(Self.window, running))
+        let unknown = await Self.failureCode {
+            try await running.daemon.handle(.stopLoadRun(token: "nobody"), context: self.caller(Self.window, running))
+        }
+
+        XCTAssertEqual(refused, Array(repeating: "owner_only", count: 6))
+        XCTAssertEqual(fixture.stopSignals.attempts(), [])
+        XCTAssertEqual(held.payload, ["held": .bool(true), "changed": .bool(true), "saved": .bool(true)])
+        let state = await running.daemon.loadDeskWiring.desk?.state()
+        XCTAssertEqual(state?.held, true)
+        XCTAssertEqual(unknown, "unknown_load_run")
+        await running.runtime.shutdown()
+    }
+
+    // MARK: - Snapshot
+
+    func testTheSnapshotShowsTheDeskAndReadsBack() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let row = try await Self.makeTheSessionOwn(running.daemon)
+        let granted = try await running.daemon.handle(Self.place(), context: caller(Self.wrapper, running))
+        let token = try XCTUnwrap(Self.string(granted.payload["token"]))
+        // The name a waiter reads is the one the window shows, else the
+        // vendor and process: the id is a key nobody reads.
+        let drawn = try ProtocolCodec.encodeDomain(row)
+        let name = try XCTUnwrap(
+            Self.string(drawn["name"]).flatMap { $0.isEmpty ? nil : $0 }
+                ?? row.pid.map { "\(row.vendor.rawValue) \($0)" })
+
+        let shown = await DaemonFixture.poll {
+            await running.daemon.shared.snapshot()?.loadDesk?.holders.first?.token == token
+        }
+        XCTAssertTrue(shown, "the snapshot never showed the place")
+        let published = await running.daemon.shared.snapshot()
+        let snapshot = try XCTUnwrap(published)
+        let payload = try ProtocolCodec.encodeDomain(snapshot)
+        guard case let .object(desk)? = payload["load_desk"], case let .array(holders)? = desk["holders"],
+              case let .object(first)? = holders.first, case let .object(share)? = desk["share"]
+        else { return XCTFail("no load_desk in \(payload.keys.sorted())") }
+        XCTAssertEqual(desk["places"], .number(2))
+        XCTAssertEqual(desk["held"], .bool(false))
+        XCTAssertNotNil(share["memory_mb"])
+        XCTAssertEqual(first["token"], .string(token))
+        XCTAssertEqual(first["command"], .array([.string("scripts/check.sh")]))
+        XCTAssertEqual(first["session"], .string(row.id))
+        XCTAssertEqual(first["session_name"], .string(name))
+        XCTAssertEqual(try Snapshot(payload: payload), snapshot)
+        await running.runtime.shutdown()
+    }
+
+    // MARK: - On the socket
+
+    /// Two wrappers, one free place (the other file is locked by a run
+    /// outside the desk): the second waits, and is granted the place the
+    /// moment the first one's connection ends. A waiter whose connection
+    /// ends leaves the queue.
+    func testASecondWrapperWaitsAndIsGrantedWhenTheFirstLeaves() async throws {
+        let (fixture, running) = try await start(socket: true)
+        defer { fixture.remove() }
+        let outsideRun = try Self.lockPlace(2, in: fixture)
+        defer { Darwin.close(outsideRun) }
+        let socket = try ApplicationPaths(baseDirectory: fixture.root).socketURL.path
+
+        let first = try Self.connect(socket)
+        try Self.writeLine(Self.takeLine("take-1"), to: first)
+        let firstAnswer = try ProtocolCodec.decodeResponse(Data(try Self.readLine(from: first).utf8))
+        let second = try Self.connect(socket)
+        defer { Darwin.close(second) }
+        try Self.writeLine(Self.takeLine("take-2"), to: second)
+        let secondAnswer = try ProtocolCodec.decodeResponse(Data(try Self.readLine(from: second).utf8))
+        Darwin.close(first)
+        let event = try ProtocolCodec.decodeEvent(Data(try Self.readLine(from: second).utf8))
+
+        XCTAssertEqual(firstAnswer.requestID, "take-1")
+        XCTAssertEqual(firstAnswer.payload?["outcome"], .string("granted"))
+        XCTAssertEqual(firstAnswer.payload?["place"], .number(1))
+        XCTAssertEqual(secondAnswer.payload?["outcome"], .string("queued"))
+        XCTAssertEqual(secondAnswer.payload?["position"], .number(1))
+        guard case let .array(holders)? = secondAnswer.payload?["holders"] else {
+            return XCTFail("no holders in \(String(describing: secondAnswer.payload))")
+        }
+        XCTAssertEqual(holders.count, 2, "the first wrapper's place and the one outside the desk")
+        XCTAssertEqual(event.type, "load_place")
+        XCTAssertEqual(event.payload["outcome"], .string("granted"))
+        XCTAssertEqual(event.payload["place"], .number(1))
+        XCTAssertEqual(event.payload["token"], secondAnswer.payload?["token"])
+
+        let third = try Self.connect(socket)
+        try Self.writeLine(Self.takeLine("take-3"), to: third)
+        let thirdAnswer = try ProtocolCodec.decodeResponse(Data(try Self.readLine(from: third).utf8))
+        XCTAssertEqual(thirdAnswer.payload?["outcome"], .string("queued"))
+        Darwin.close(third)
+        let left = await DaemonFixture.poll {
+            await running.daemon.loadDeskWiring.desk?.state().waiting.isEmpty == true
+        }
+        XCTAssertTrue(left, "a waiter whose connection ended still stands in the queue")
+        await running.runtime.shutdown()
+    }
+
+    /// An event the desk told the stream before the socket wrote the answer
+    /// goes after the answer: the wrapper reads its first answer first.
+    func testAnEventBornBeforeTheAnswerIsWrittenComesAfterIt() async throws {
+        let root = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("ld-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = try ApplicationPaths(baseDirectory: root)
+        let handler = EarlyEventHandler()
+        let server = UnixSocketServer(socketURL: paths.socketURL, router: RequestRouter(runtimeHandler: handler))
+        try await server.start()
+        let client = try Self.connect(paths.socketURL.path)
+        defer { Darwin.close(client) }
+
+        try Self.writeLine(Self.takeLine("take-1"), to: client)
+        let first = try Self.readLine(from: client)
+        let second = try Self.readLine(from: client)
+
+        let answer = try ProtocolCodec.decodeResponse(Data(first.utf8))
+        XCTAssertEqual(answer.requestID, "take-1")
+        XCTAssertEqual(answer.payload?["outcome"], .string("queued"))
+        let event = try ProtocolCodec.decodeEvent(Data(second.utf8))
+        XCTAssertEqual(event.payload["outcome"], .string("stop"))
+        try await server.stop()
+    }
+
+    // MARK: - The owner's stop
+
+    /// The wrapper's run: the stop's line is in the wrapper's socket before
+    /// the first signal, every process of its command's tree is signalled
+    /// and the wrapper itself is not; the second stop is KILL.
+    func testTheStopIsWrittenBeforeTheSignalsAndSparesTheWrapper() async throws {
+        let (fixture, running) = try await start(socket: true, peer: Self.wrapper)
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        let client = try Self.connect(try ApplicationPaths(baseDirectory: fixture.root).socketURL.path)
+        defer { Darwin.close(client) }
+        let token = try Self.takeAndLock(on: client, first: true)
+        let seen = Seen()
+        fixture.stopSignals.whenSent { _ in seen.note(Self.peek(client)) }
+
+        let term = try await running.daemon.handle(.stopLoadRun(token: token), context: caller(Self.window, running))
+        let termEvent = try ProtocolCodec.decodeEvent(Data(try Self.readLine(from: client).utf8))
+        let termSignals = fixture.stopSignals.attempts()
+        let kill = try await running.daemon.handle(.stopLoadRun(token: token), context: caller(Self.window, running))
+        let killEvent = try ProtocolCodec.decodeEvent(Data(try Self.readLine(from: client).utf8))
+        let killSignals = Array(fixture.stopSignals.attempts().dropFirst(termSignals.count))
+
+        XCTAssertEqual(term.payload, ["kill": .bool(false), "told": .bool(true), "signalled": .number(2)])
+        XCTAssertEqual(termEvent.payload, ["outcome": .string("stop"), "by": .string("owner"), "kill": .bool(false)])
+        XCTAssertEqual(termSignals.map(\.target), [.process(Self.step.identity), .process(Self.command.identity)])
+        XCTAssertEqual(termSignals.map(\.signal), [.terminate, .terminate])
+        // At the first signal of each stop its line waits unread in the socket.
+        let atFirstSignals = [seen.at(0), seen.at(termSignals.count)]
+        XCTAssertEqual(atFirstSignals.map { $0?.contains(#""outcome":"stop""#) }, [true, true], "\(atFirstSignals)")
+        XCTAssertEqual(kill.payload["kill"], .bool(true))
+        XCTAssertEqual(killEvent.payload["kill"], .bool(true))
+        XCTAssertEqual(killSignals.map(\.signal), [.kill, .kill])
+        XCTAssertEqual(killSignals.map(\.target), termSignals.map(\.target))
+        await running.runtime.shutdown()
+    }
+
+    /// A holder's run: the owner's script and its steps are signalled, the
+    /// holder keeping the place is not.
+    func testAHoldersStopReachesItsScriptAndStepsButNotTheHolder() async throws {
+        let (fixture, running) = try await start(socket: true, peer: Self.holder)
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        let client = try Self.connect(try ApplicationPaths(baseDirectory: fixture.root).socketURL.path)
+        defer { Darwin.close(client) }
+        let token = try Self.takeAndLock(on: client, first: true, owner: Self.script.identity.pid)
+
+        _ = try await running.daemon.handle(.stopLoadRun(token: token), context: caller(Self.window, running))
+
+        XCTAssertEqual(
+            fixture.stopSignals.attempts().map(\.target),
+            [.process(Self.scriptStep.identity), .process(Self.script.identity)])
+        await running.runtime.shutdown()
+    }
+
+    /// A request answered only after its connection ended stands nowhere:
+    /// one that begins after the end is refused, and one the end came in the
+    /// middle of is not kept.
+    func testARequestOutlivingItsConnectionLeavesNothingAtTheDesk() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        let wrapper = caller(Self.wrapper, running)
+        await running.daemon.connectionClosed(try XCTUnwrap(wrapper.connection))
+
+        let late = await Self.failureCode { try await running.daemon.handle(Self.place(), context: wrapper) }
+        let wiring = LoadDeskWiring()
+        wiring.opened(9)
+        let began = wiring.begin(9, peer: nil)
+        XCTAssertTrue(wiring.closed(9))
+        let kept = wiring.keep(9, events: AsyncStream { $0.finish() })
+
+        XCTAssertEqual(late, "no_connection")
+        let state = await running.daemon.loadDeskWiring.desk?.state()
+        XCTAssertEqual(state?.holders, [])
+        XCTAssertEqual(state?.waiting, [])
+        XCTAssertTrue(began)
+        XCTAssertFalse(kept)
+        XCTAssertNil(wiring.takeEvents(9))
+        await running.runtime.shutdown()
+    }
+
+    /// A wrapper whose line is never written (here no socket writes it) is
+    /// signalled all the same, once the stop has waited for the line.
+    func testAStopWhoseLineIsNeverWrittenSignalsAfterItsWait() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        let wrapper = caller(Self.wrapper, running)
+        let granted = try await running.daemon.handle(Self.place(), context: wrapper)
+        let token = try XCTUnwrap(Self.string(granted.payload["token"]))
+        _ = try await running.daemon.handle(.loadPlaceLocked(token: token), context: wrapper)
+
+        let began = ContinuousClock.now
+        let stopped = try await running.daemon.handle(.stopLoadRun(token: token), context: caller(Self.window, running))
+
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - began, LiveHelperDaemon.loadStopTold)
+        XCTAssertEqual(stopped.payload, ["kill": .bool(false), "told": .bool(false), "signalled": .number(2)])
+        await running.runtime.shutdown()
+    }
+
+    /// The wait the stop makes before its signals: it ends when the stop's
+    /// line is written, not on another event, and gives up on a line never
+    /// written and on a connection that ends.
+    func testAStopWaitsForItsOwnLineToBeWritten() async throws {
+        let wiring = LoadDeskWiring()
+        wiring.opened(1)
+        let done = Seen()
+        let number = wiring.toldStop(1)
+        let waiting = Task {
+            let told = await wiring.waitForStop(1, number: number, timeout: .seconds(60))
+            done.note("\(told)")
+            return told
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        wiring.written(1, .granted(LoadGranted(
+            token: "t", place: 1, places: 2, share: LoadShare(cpus: 1, memoryMB: 1))))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(done.at(0), "the stop went on before its line was written")
+        wiring.written(1, .stop(kill: false))
+        let told = await waiting.value
+        let late = await wiring.waitForStop(1, number: wiring.toldStop(1), timeout: .milliseconds(20))
+        let gone = Task { await wiring.waitForStop(1, number: wiring.toldStop(1), timeout: .seconds(60)) }
+        try await Task.sleep(for: .milliseconds(50))
+        _ = wiring.closed(1)
+        let afterClose = await gone.value
+
+        XCTAssertTrue(told)
+        XCTAssertFalse(late)
+        XCTAssertFalse(afterClose)
+    }
+
+    // MARK: - Helpers
+
+    private func start(
+        socket: Bool = false, peer: ProcessSnapshot? = nil, graceOver: Bool = true
+    ) async throws -> (DaemonFixture, RunningDaemon) {
+        let credentials: PeerCredentials = peer.map { peer in
+            PeerCredentials(
+                uid: { _ in getuid() },
+                peer: { _ in PeerToken(pid: peer.identity.pid, version: 7) },
+                identity: { _ in peer.identity },
+                version: { _ in 7 })
+        } ?? .system
+        let server: LiveHelperDaemonDependencies.IPCServerFactory
+        if socket {
+            server = { url, router in UnixSocketServer(socketURL: url, router: router, peerCredentials: credentials) }
+        } else {
+            server = { _, _ in FixtureNoopIPCServer() }
+        }
+        let fixture = try DaemonFixture(
+            clock: FixtureClock(Self.now),
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [Self.table],
+            signalsRetireProcesses: false,
+            makeIPCServer: server)
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        // The first cycle ran as the helper came up; its grace is over,
+        // unless the case is about the grace.
+        if graceOver { fixture.clock.advance(by: LoadBook.grace + 1) }
+        return (fixture, running)
+    }
+
+    private func caller(_ process: ProcessSnapshot, _ running: RunningDaemon) -> RequestContext {
+        nextConnection += 1
+        running.daemon.connectionOpened(nextConnection)
+        return RequestContext(callerIdentity: process.identity, connection: nextConnection)
+    }
+
+    private static func place(
+        since: Date? = nil, holding: LoadTake.Holding? = nil, inside: String? = nil, owner: Int32? = nil
+    ) -> HelperRouteRequest {
+        .takeLoadPlace(LoadPlaceRequest(
+            label: "check", command: ["scripts/check.sh"], cwd: "/private/project",
+            since: since, holding: holding, inside: inside, owner: owner))
+    }
+
+    private static func takeLine(_ id: String, first: Bool = false, owner: Int32? = nil) -> String {
+        let since = first ? "" : #","since":"2033-05-18T03:33:20Z""#
+        let owner = owner.map { #","owner":\#($0)"# } ?? ""
+        return #"{"protocol_version":1,"request_id":"\#(id)","type":"take_load_place","payload":{"label":"check","command":["scripts/check.sh"],"cwd":"/private/project"\#(since)\#(owner)}}"#
+    }
+
+    /// Takes a place on `client` and locks it; the token.
+    private static func takeAndLock(on client: Int32, first: Bool, owner: Int32? = nil) throws -> String {
+        try writeLine(takeLine("take", first: first, owner: owner), to: client)
+        let answer = try ProtocolCodec.decodeResponse(Data(try readLine(from: client).utf8))
+        XCTAssertEqual(answer.payload?["outcome"], .string("granted"), "\(String(describing: answer))")
+        let token = try XCTUnwrap(string(answer.payload?["token"]))
+        try writeLine(
+            #"{"protocol_version":1,"request_id":"lock","type":"load_place_locked","payload":{"token":"\#(token)"}}"#,
+            to: client)
+        let locked = try ProtocolCodec.decodeResponse(Data(try readLine(from: client).utf8))
+        XCTAssertEqual(locked.payload, ["counted": .bool(true)])
+        return token
+    }
+
+    @discardableResult
+    private static func makeTheSessionOwn(_ daemon: LiveHelperDaemon) async throws -> AgentSession {
+        let drawn = await daemon.shared.snapshot()?.agents.first
+        let row = try XCTUnwrap(drawn)
+        _ = try await daemon.handle(.setSessionOwn(.session(row.id), own: true), context: .inProcess)
+        return row
+    }
+
+    /// A run outside the desk holding the lock of place `place`: another open
+    /// of the file, which the desk's own look cannot take.
+    private static func lockPlace(_ place: Int, in fixture: DaemonFixture) throws -> Int32 {
+        let folder = fixture.root.appendingPathComponent("check-slots")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let descriptor = open(folder.appendingPathComponent("\(place)").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard descriptor >= 0, flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw POSIXError(.EBUSY) }
+        _ = "perl check.sh\n".withCString { write(descriptor, $0, strlen($0)) }
+        return descriptor
+    }
+
+    private static func string(_ value: JSONValue?) -> String? {
+        if case let .string(text)? = value { return text }
+        return nil
+    }
+
+    private static func failureCode(_ body: () async throws -> HelperRouteResponse) async -> String? {
+        do {
+            _ = try await body()
+            return nil
+        } catch {
+            return (error as? any HelperRouteFailure)?.routeFailureCode ?? "\(error)"
+        }
+    }
+
+    private static func process(
+        pid: Int32, parent: Int32, ago: TimeInterval, path: String, basename: String
+    ) -> ProcessSnapshot {
+        ProcessSnapshot(
+            identity: ProcessIdentity(
+                pid: pid, startTime: UInt64(now.addingTimeInterval(-ago).timeIntervalSince1970 * 1_000_000),
+                uid: getuid()),
+            parentPID: parent, resolvedExecutablePath: path, cwd: "/private/project",
+            cpuPercent: MachineCPUShare(percent: 0), residentBytes: 1_024, basename: basename)
+    }
+
+    // MARK: - Socket
+
+    private static func connect(_ path: String) throws -> Int32 {
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw POSIXError(.EIO) }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let capacity = MemoryLayout.size(ofValue: address.sun_path)
+        path.withCString { source in
+            withUnsafeMutablePointer(to: &address.sun_path) {
+                $0.withMemoryRebound(to: CChar.self, capacity: capacity) { _ = strlcpy($0, source, capacity) }
+            }
+        }
+        let length = socklen_t(MemoryLayout.offset(of: \sockaddr_un.sun_path)! + path.utf8.count + 1)
+        address.sun_len = UInt8(length)
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(descriptor, $0, length) }
+        }
+        guard result == 0 else {
+            Darwin.close(descriptor)
+            throw POSIXError(.ECONNREFUSED)
+        }
+        var noSigPipe: Int32 = 1
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        return descriptor
+    }
+
+    private static func writeLine(_ line: String, to descriptor: Int32) throws {
+        let bytes = Array("\(line)\n".utf8)
+        var offset = 0
+        while offset < bytes.count {
+            let count = bytes[offset...].withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+            guard count > 0 else { throw POSIXError(.EPIPE) }
+            offset += count
+        }
+    }
+
+    /// One line, or a failure after ten seconds of nothing.
+    private static func readLine(from descriptor: Int32) throws -> String {
+        var bytes: [UInt8] = []
+        while true {
+            var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            guard Darwin.poll(&ready, 1, 10_000) > 0 else { throw POSIXError(.ETIMEDOUT) }
+            var byte: UInt8 = 0
+            guard Darwin.read(descriptor, &byte, 1) == 1 else { throw POSIXError(.ECONNRESET) }
+            if byte == 0x0A { return String(decoding: bytes, as: UTF8.self) }
+            bytes.append(byte)
+        }
+    }
+
+    /// What waits unread in the socket, without reading it.
+    private static func peek(_ descriptor: Int32) -> String {
+        var buffer = [UInt8](repeating: 0, count: 4_096)
+        let count = buffer.withUnsafeMutableBytes { recv(descriptor, $0.baseAddress, $0.count, MSG_PEEK | MSG_DONTWAIT) }
+        return count > 0 ? String(decoding: buffer.prefix(count), as: UTF8.self) : ""
+    }
+}
+
+/// What the socket held at the first signal.
+private final class Seen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: [String] = []
+
+    func note(_ text: String) { lock.withLock { held.append(text) } }
+    func at(_ index: Int) -> String? { lock.withLock { held.indices.contains(index) ? held[index] : nil } }
+}
+
+/// A runtime whose take tells its stream an event before its answer is
+/// written: the socket must write the answer first.
+private final class EarlyEventHandler: HelperRequestHandling, @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: [UInt64: AsyncStream<LoadEvent>] = [:]
+
+    func handle(_ request: HelperRouteRequest, context: RequestContext) async throws -> HelperRouteResponse {
+        let (events, continuation) = AsyncStream<LoadEvent>.makeStream()
+        continuation.yield(.stop(kill: false))
+        lock.withLock { pending[context.connection ?? 0] = events }
+        return HelperRouteResponse(type: "load_place", payload: ["outcome": .string("queued")])
+    }
+
+    func loadEvents(connection: UInt64) -> LoadEventOutlet? {
+        lock.withLock { pending.removeValue(forKey: connection) }.map { LoadEventOutlet(events: $0, written: { _ in }) }
+    }
+}

@@ -390,6 +390,7 @@ actor UnixSocketServer {
             let task = Task.detached {
                 await handleClient(
                     client,
+                    id: clientID,
                     router: router,
                     peerCredentials: peerCredentials,
                     expectedUID: expectedUID,
@@ -421,6 +422,7 @@ actor UnixSocketServer {
 
     private nonisolated static func handleClient(
         _ descriptor: Int32,
+        id connectionID: UInt64,
         router: RequestRouter,
         peerCredentials: PeerCredentials,
         expectedUID: uid_t,
@@ -464,15 +466,24 @@ actor UnixSocketServer {
         // peer passed the locks as a request from no socket would.
         let context: RequestContext
         do {
-            context = RequestContext(callerIdentity: try peerCredentials.identity(for: descriptor))
+            context = RequestContext(
+                callerIdentity: try peerCredentials.identity(for: descriptor), connection: connectionID)
         } catch {
             log.notice("peer not named: \(String(describing: error), privacy: .public)")
-            context = .unknown
+            context = RequestContext.unknown.on(connection: connectionID)
         }
+        // Before the first request is read, so the load desk takes no request
+        // of a connection it was not told of; and told of its end on every
+        // way out of the loop below.
+        router.connectionOpened(connectionID)
 
         let writer = SocketLineWriter(descriptor: descriptor)
         let aside = RoutesOutOfLine()
         var eventTasks: [Task<Void, Never>] = []
+        // The load desk's events, one stream at a time: a second
+        // `take_load_place` on the connection ends the first stream, and its
+        // task with it.
+        var loadTasks: [Task<Void, Never>] = []
         var framer = BoundedJSONLFramer(maximumLineByteCount: maximumLineByteCount)
         var buffer = [UInt8](repeating: 0, count: 8_192)
         // Said after the answer is written, so the journal never delays it;
@@ -572,6 +583,14 @@ actor UnixSocketServer {
                 let streams = subscribes
                     ? [await router.snapshotEvents(), await router.appCallEvents()]
                     : []
+                // The desk made the request and its stream in one call; what
+                // it told the stream before this answer is written waits in
+                // the stream's buffer and goes after the answer, in order.
+                let load = request.protocolVersion == SaqlumeCore.protocolVersion
+                    && request.type == HelperRouteKind.takeLoadPlace.rawValue
+                    && response.error == nil
+                    ? router.loadEvents(connection: connectionID)
+                    : nil
                 guard var encoded = try? ProtocolCodec.encodeResponse(response) else {
                     break connectionLoop
                 }
@@ -594,8 +613,24 @@ actor UnixSocketServer {
                         }
                     })
                 }
+                if let load {
+                    loadTasks.append(Task {
+                        for await event in load.events {
+                            guard let envelope = LoadPlaceWire.envelope(event),
+                                  var encoded = try? ProtocolCodec.encodeEvent(envelope)
+                            else { return }
+                            encoded.append(0x0A)
+                            guard await writer.write(encoded) else { return }
+                            load.written(event)
+                        }
+                    })
+                }
             }
         }
+        // At once, before the routes aside are waited for: a wrapper's place
+        // goes to the next in line the moment its connection ends, and the
+        // desk drops a request whose route is answered only after this.
+        await router.connectionClosed(connectionID)
         // Before the descriptor is closed by the caller: an answer written after
         // that would go into whatever the number was handed to next. The routes
         // aside are tasks of their own, so the stop that cancels this
@@ -610,8 +645,8 @@ actor UnixSocketServer {
         } onCancel: {
             Task { await aside.cancelAll() }
         }
-        for task in eventTasks { task.cancel() }
-        for task in eventTasks { await task.value }
+        for task in eventTasks + loadTasks { task.cancel() }
+        for task in eventTasks + loadTasks { await task.value }
         // A route let go may still be running; its answer must not reach the
         // number this descriptor is handed to next.
         await writer.seal()

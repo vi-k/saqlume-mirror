@@ -113,11 +113,25 @@ List<(RateLimitWindowKind, RateLimitWindow)> _running(
 /// each of its windows with when it resets, «при наведении на лимиты
 /// показывай дату сброса» (the owner, 2026-12-03), and when its numbers last
 /// changed. VoiceOver reads the same lines from the item.
+///
+/// codex's limits (task 79) stand the same way, after Claude's logins:
+/// OpenAI's knot for the spark, in the bar's quiet colour as a codex
+/// session's name has it in the words' colour, and no account, since the
+/// helper knows one codex account; its card names codex where Claude's
+/// names the login.
 final class StatusBarLimits extends StatelessWidget {
-  const StatusBarLimits({super.key, required this.login, required this.now});
+  const StatusBarLimits({
+    super.key,
+    required this.login,
+    required this.now,
+    this.vendor = AgentVendor.claude,
+  });
 
   /// The login the item says, with a window still running at [now].
   final LoginRateLimits login;
+
+  /// Whose subscription the limits are: Claude's, a login each, or codex's.
+  final AgentVendor vendor;
 
   /// When the windows are read: one whose reset is not after it is over.
   final DateTime now;
@@ -133,19 +147,26 @@ final class StatusBarLimits extends StatelessWidget {
     // The spark at the size it has beside a session's name set at the
     // bar's type: «у уменьшенных названий сессий пусть и значок будет
     // меньше. это общее правило» (the owner, 2026-11-06).
-    final spark =
-        VendorMark.sideOf(AgentVendor.claude) * VendorMark.scaleBeside(_size);
+    final scale = VendorMark.scaleBeside(_size);
     final facts = _facts(words);
     final row = Row(
-      key: const ValueKey('status-bar-limits'),
+      key: ValueKey(
+        vendor == AgentVendor.claude
+            ? 'status-bar-limits'
+            : 'status-bar-${vendor.name}-limits',
+      ),
       mainAxisSize: MainAxisSize.min,
       children: [
         SignBeside(
           style: quiet,
+          // The spark's width for either sign, as beside a session's name.
+          width: VendorMark.sideOf(AgentVendor.claude) * scale,
           child: VendorMark(
-            AgentVendor.claude,
-            size: spark,
-            color: claudeColour,
+            vendor,
+            size: VendorMark.sideOf(vendor) * scale,
+            color: vendor == AgentVendor.claude
+                ? claudeColour
+                : statusBarQuiet(theme),
           ),
         ),
         const SizedBox(width: 3),
@@ -153,7 +174,8 @@ final class StatusBarLimits extends StatelessWidget {
         Text.rich(
           TextSpan(
             children: [
-              TextSpan(text: '${facts.account} '),
+              if (vendor == AgentVendor.claude)
+                TextSpan(text: '${facts.account} '),
               for (final (index, (kind, window)) in _running(
                 login,
                 now,
@@ -186,7 +208,10 @@ final class StatusBarLimits extends StatelessWidget {
   /// The card's words for [login]: its account, each of its windows' number
   /// and reset, and when its numbers changed.
   _CardLogin _facts(AppLocalizations words) => (
-    account: login.accountSlot ?? words.loginShared,
+    account: vendor == AgentVendor.claude
+        ? login.accountSlot ?? words.loginShared
+        : null,
+    vendor: vendorLabel(words, vendor),
     windows: [
       for (final (kind, window) in _running(login, now))
         (
@@ -203,10 +228,13 @@ final class StatusBarLimits extends StatelessWidget {
     changed: _received(words, login.receivedAt),
   );
 
-  /// [login] as VoiceOver reads it: a line each, the account as the card
-  /// heads it, a window's number before its reset.
+  /// [login] as VoiceOver reads it: a line each, the account or codex as
+  /// the card heads it, a window's number before its reset.
   static String _said(AppLocalizations words, _CardLogin login) => [
-    words.sessionAccount(login.account),
+    switch (login.account) {
+      final account? => words.sessionAccount(account),
+      null => login.vendor,
+    },
     for (final window in login.windows) ...[window.used, window.resets],
     login.changed,
   ].join('\n');
@@ -255,9 +283,11 @@ final class StatusBarLimits extends StatelessWidget {
 typedef _CardWindow = ({String used, double percent, String resets});
 
 /// The login's words in the card of [StatusBarLimits]: its word, c1 or the
-/// shared login's, its windows, and when its numbers changed.
+/// shared login's, none for codex's one account, whose program's name
+/// heads the card instead; its windows, and when its numbers changed.
 typedef _CardLogin = ({
-  String account,
+  String? account,
+  String vendor,
   List<_CardWindow> windows,
   String changed,
 });
@@ -476,14 +506,17 @@ final class _LimitsFacts extends StatelessWidget {
     );
     return HoverCardSurface(
       children: [
-        Text.rich(
-          sentenceAround(
-            words.sessionAccount,
-            login.account,
-            valueStyle: TextStyle(color: cardLabelColour(theme)),
+        switch (login.account) {
+          final account? => Text.rich(
+            sentenceAround(
+              words.sessionAccount,
+              account,
+              valueStyle: TextStyle(color: cardLabelColour(theme)),
+            ),
+            style: body,
           ),
-          style: body,
-        ),
+          null => Text(login.vendor, style: body),
+        },
         Table(
           defaultColumnWidth: const IntrinsicColumnWidth(),
           children: [

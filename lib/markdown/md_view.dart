@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -9,6 +10,7 @@ import '../highlight/code_tones.dart';
 import '../l10n/app_localizations.dart';
 import '../todo/todo_book.dart';
 import 'md_ansi.dart';
+import 'md_diff.dart';
 import 'md_doc.dart';
 import 'md_grid_view.dart';
 import 'md_inline.dart' show MdRange;
@@ -37,6 +39,7 @@ class MarkdownView extends StatefulWidget {
     required this.links,
     this.folder,
     this.look = MdLook.text,
+    this.base,
     this.plain = false,
     this.language,
     this.symbols = false,
@@ -62,6 +65,18 @@ class MarkdownView extends StatefulWidget {
 
   /// How the file is drawn; a tab opens as its source.
   final MdLook look;
+
+  /// The file's text in its last commit, which [MdLook.changes] draws it
+  /// against ([MdDiff]): the file's lines and the commit's removed ones
+  /// among them, each on the ground of what it is, as written — a
+  /// markdown file's too, in the tones of its marks — numbered as the
+  /// file's lines, a code file's in its tones, a log without its escape
+  /// codes, on both sides. Found away from the window for a long text;
+  /// till it is, and with none, the file is drawn as its source.
+  ///
+  /// The place told and given, and a line a link names, are the file's
+  /// still: each look carries what is at the top into the other.
+  final String? base;
 
   /// Whether the file is plain text, `.txt` or `.log`, and not markdown:
   /// its lines are drawn as written, no mark read in them ([MdDoc.plain]),
@@ -106,9 +121,39 @@ class MarkdownView extends StatefulWidget {
   State<MarkdownView> createState() => _MarkdownViewState();
 }
 
-/// From how long a text file's text is read away from the window
-/// ([mdPlainAway]): a shorter one takes it less than a frame.
+/// From how long a file's text is read away from the window, a text file's
+/// ([mdPlainAway]) and a markdown file's ([mdMarkdownAway]): a shorter one
+/// takes it less than a frame.
 const mdReadAwayFrom = 256 * 1024;
+
+/// What each doc [mdPlainAway] read was read from, its raw text with its
+/// ANSI codes, and the language found in its lines: a tab shown again
+/// finds its doc by the file's text ([mdPlainKnown]).
+final _readFrom = Expando<({String raw, String? held})>();
+
+/// The doc [mdPlainAway] read from [raw] and the language it found, when
+/// the grid still keeps it ([mdKeptWhere]); null when it is to be read
+/// again. A tab shown again takes it, and its layout with it, rather than
+/// reading the file away from the window anew and laying it out from its
+/// start (the review of task 302's design).
+({MdDoc doc, String? held})? mdPlainKnown(String raw) {
+  final doc = mdKeptWhere((doc) => _readFrom[doc]?.raw == raw);
+  if (doc == null) return null;
+  return (doc: doc, held: _readFrom[doc]!.held);
+}
+
+/// A markdown file's [raw] text read away from the window, in an isolate,
+/// as its tab reads it ([MdDoc.parse], its HTML comments hidden), and kept
+/// for the grid to find ([mdKeepParsed]). Reading `docs/architecture.md`,
+/// 728 KB, its blocks held the window a tenth of a second in the tests'
+/// VM, more on a debug build (task 302).
+Future<MdDoc> mdMarkdownAway(String raw) async {
+  final doc = await Isolate.run(() => _parseMarkdown(raw));
+  mdKeepParsed(doc);
+  return doc;
+}
+
+MdDoc _parseMarkdown(String raw) => MdDoc.parse(raw, hideComments: true);
 
 /// A text file's [raw] text read away from the window, in an isolate: its
 /// ANSI escape codes ([mdAnsiRead]), the language its lines hold when it
@@ -123,6 +168,7 @@ Future<({MdDoc doc, String? held})> mdPlainAway(String raw) async {
     mdAnsiAdopt(known.length, read.found, looks);
   }
   mdKeepParsed(read.doc);
+  _readFrom[read.doc] = (raw: raw, held: read.held);
   return (doc: read.doc, held: read.held);
 }
 
@@ -144,8 +190,8 @@ class _MarkdownViewState extends State<MarkdownView> {
   String _text = '';
 
   /// The reads of the document asked for and the last one shown, by
-  /// number: a read away from the window ([mdPlainAway]) shows when no
-  /// later one has. One goes at a time, the text read last ([_next]) after
+  /// number: a read away from the window ([mdPlainAway], [mdMarkdownAway])
+  /// shows when no later one has. One goes at a time, the text read last ([_next]) after
   /// it.
   var _asked = 0, _shown = 0;
   String? _next;
@@ -175,6 +221,34 @@ class _MarkdownViewState extends State<MarkdownView> {
   MdRange? _flash;
   var _grid = 0;
 
+  /// The changes drawn in [MdLook.changes], once found, and the base they
+  /// were found against, as read: a log's without its escape codes, their
+  /// looks apart. The ones found last stay while the next are found.
+  MdDiff? _diff;
+  Uint16List? _baseLooks;
+  String? _baseText;
+
+  /// The base and the text the changes were asked for last, and the
+  /// number of the ask: an answer for an older one is dropped.
+  String? _askedBase, _askedText;
+  var _comparing = 0;
+
+  /// The changes the grid was given last, null for the file's own text:
+  /// a new [MdDiff] or none carries the place at the top through them.
+  MdDiff? _gridDiff;
+
+  /// Tones cut for [MdLook.changes] by text and language, the last few,
+  /// and those being cut.
+  final _cutTones = <(String, String), Uint8List?>{};
+  final _cutting = <(String, String)>{};
+
+  /// The tones and the looks of [_diff]'s text, and what they were joined
+  /// of.
+  Uint8List? _jointTones;
+  Object? _jointTonesOf;
+  Uint16List? _jointLooks;
+  Object? _jointLooksOf;
+
   @override
   void initState() {
     super.initState();
@@ -187,6 +261,7 @@ class _MarkdownViewState extends State<MarkdownView> {
     super.didUpdateWidget(old);
     if (identical(old.document, widget.document)) {
       _aim();
+      _compare();
       return;
     }
     old.document.removeListener(_changed);
@@ -208,46 +283,94 @@ class _MarkdownViewState extends State<MarkdownView> {
     final document = widget.document;
     if (document.state is TodoLoading) return;
     _asked++;
-    if (widget.plain &&
-        widget.language == null &&
-        document.text.length >= mdReadAwayFrom) {
-      _next = document.text;
-      if (!_away) _readAway();
-      return;
+    final raw = document.text;
+    if (widget.language == null && raw.length >= mdReadAwayFrom) {
+      // A text read before, kept with its layout, shows at once.
+      if (widget.plain) {
+        if (mdPlainKnown(raw) case final known?) {
+          _shown = _asked;
+          _take(known.doc, known.held);
+          return;
+        }
+      }
+      if (widget.plain ||
+          mdKnownParsed(raw, hideComments: true, symbols: widget.symbols) ==
+              null) {
+        _next = raw;
+        if (!_away) _readAway();
+        return;
+      }
     }
     _shown = _asked;
+    _readHere(raw);
+  }
+
+  /// Reads [raw] in the window: a text file's ANSI codes and the language
+  /// its lines hold; a markdown file's doc is read by the grid.
+  void _readHere(String raw) {
     final read = widget.plain && widget.language == null
-        ? mdAnsiRead(document.text)
+        ? mdAnsiRead(raw)
         : null;
-    _text = read?.text ?? document.text;
+    _text = read?.text ?? raw;
     _looks = read?.looks;
     _held = widget.plain && widget.language == null && read == null
         ? codeLanguageOfText(_text)
         : null;
     _tone();
     _aim();
+    _compare();
+  }
+
+  /// Takes the text of [doc], read away from the window, and the language
+  /// found in its lines.
+  void _take(MdDoc doc, String? held) {
+    _text = doc.text;
+    _looks = doc.looks;
+    _held = held;
+    _tone();
+    _aim();
+    _compare();
   }
 
   /// Reads the texts [_read] left for it away from the window, one at a
-  /// time, the last one asked for next.
+  /// time, the last one asked for next. One whose reading fails is read in
+  /// the window: the reads after it still show.
   Future<void> _readAway() async {
     _away = true;
-    for (var raw = _next; raw != null; raw = _next) {
-      _next = null;
-      final number = _asked;
-      final read = await mdPlainAway(raw);
-      if (!mounted) return;
-      if (number <= _shown) continue;
-      setState(() {
-        _shown = number;
-        _text = read.doc.text;
-        _looks = read.doc.looks;
-        _held = read.held;
-        _tone();
-        _aim();
-      });
+    try {
+      for (var next = _next; next != null; next = _next) {
+        final raw = next;
+        _next = null;
+        final number = _asked;
+        ({MdDoc doc, String? held})? read;
+        try {
+          read = widget.plain
+              ? await mdPlainAway(raw)
+              : (doc: await mdMarkdownAway(raw), held: null);
+        } catch (error, stack) {
+          FlutterError.reportError(
+            FlutterErrorDetails(
+              exception: error,
+              stack: stack,
+              library: 'markdown',
+              context: ErrorDescription('reading a file away from the window'),
+            ),
+          );
+        }
+        if (!mounted) return;
+        if (number <= _shown) continue;
+        setState(() {
+          _shown = number;
+          if (read == null) {
+            _readHere(raw);
+          } else {
+            _take(read.doc, read.held);
+          }
+        });
+      }
+    } finally {
+      _away = false;
     }
-    _away = false;
   }
 
   /// Asks for the text's tones when it is in a language, a code file's or
@@ -278,6 +401,99 @@ class _MarkdownViewState extends State<MarkdownView> {
     });
   }
 
+  /// Whether the file's escape codes are read: a text file's, not in a
+  /// language.
+  bool get _readsAnsi => widget.plain && widget.language == null;
+
+  /// Asks for the file's changes against [MarkdownView.base], in
+  /// [MdLook.changes], unless they are asked for this base and text
+  /// already: here for a short text, away from the window for a long one.
+  void _compare() {
+    final base = widget.look == MdLook.changes ? widget.base : null;
+    if (base == null || _shown == 0) return;
+    final text = _text;
+    if (base == _askedBase && text == _askedText) return;
+    _askedBase = base;
+    _askedText = text;
+    final number = ++_comparing;
+    final readsAnsi = _readsAnsi;
+    if (base.length < mdReadAwayFrom && text.length < mdReadAwayFrom) {
+      final read = readsAnsi ? mdAnsiRead(base) : null;
+      final baseText = read?.text ?? base;
+      _took(baseText, read?.looks, MdDiff.of(baseText, text));
+      return;
+    }
+    unawaited(() async {
+      var baseText = base;
+      Uint16List? looks;
+      if (readsAnsi) {
+        final read = await mdPlainAway(base);
+        baseText = read.doc.text;
+        looks = read.doc.looks;
+      }
+      final diff = await mdDiffAway(baseText, text);
+      if (!mounted || number != _comparing) return;
+      setState(() => _took(baseText, looks, diff));
+    }());
+  }
+
+  void _took(String baseText, Uint16List? looks, MdDiff diff) {
+    _baseText = baseText;
+    _baseLooks = looks;
+    _diff = diff;
+  }
+
+  /// The tones of [text] in [language] for [MdLook.changes]: cut away from
+  /// the window when first asked, null till they are.
+  Uint8List? _tonesFor(String text, String language) {
+    final key = (text, language);
+    if (_cutTones.containsKey(key)) return _cutTones[key];
+    if (_cutting.add(key)) {
+      widget.tonesOf(text, language).then((tones) {
+        if (!mounted) return;
+        setState(() {
+          _cutting.remove(key);
+          _cutTones[key] = tones;
+          while (_cutTones.length > 4) {
+            _cutTones.remove(_cutTones.keys.first);
+          }
+        });
+      });
+    }
+    return null;
+  }
+
+  /// [diff]'s text's tones: of the file and of the base, each cut whole,
+  /// so that a comment or a string over lines is right on either side.
+  Uint8List? _tonesOfDiff(MdDiff diff, String? language) {
+    final baseText = _baseText;
+    if (language == null || baseText == null) return null;
+    final file = language == (widget.language ?? _held) && _toned == _text
+        ? _tones
+        : _tonesFor(_text, language);
+    final base = _tonesFor(baseText, language);
+    if (file == null && base == null) return null;
+    final of = (diff, file, base);
+    if (_jointTonesOf != of) {
+      _jointTonesOf = of;
+      _jointTones = diff.joined(file, base, Uint8List.new);
+    }
+    return _jointTones;
+  }
+
+  /// [diff]'s text's looks of a log's escape codes, of the file and of
+  /// the base.
+  Uint16List? _looksOfDiff(MdDiff diff) {
+    final file = _looks, base = _baseLooks;
+    if (file == null && base == null) return null;
+    final of = (diff, file, base);
+    if (_jointLooksOf != of) {
+      _jointLooksOf = of;
+      _jointLooks = diff.joined(file, base, Uint16List.new);
+    }
+    return _jointLooks;
+  }
+
   /// To the line [MarkdownView.jump] names, once the text is read.
   void _aim() {
     final jump = widget.jump;
@@ -290,6 +506,83 @@ class _MarkdownViewState extends State<MarkdownView> {
     _flash = (start: place, end: end < 0 ? _text.length : end);
     _grid++;
     widget.onPlace?.call(place);
+  }
+
+  /// The grid of the file's text, or of its changes in [MdLook.changes]
+  /// once they are found.
+  Widget _gridView() {
+    final diff = widget.look == MdLook.changes && widget.base != null
+        ? _diff
+        : null;
+    final before = _gridDiff;
+    _gridDiff = diff;
+    // What was at the top of the text drawn before, in the one drawn now:
+    // a line removed above it would take the place to another's words
+    // (the review of task 27's design, finding 10).
+    final moved = before == null && diff == null
+        ? null
+        : (int source) {
+            final file = before == null ? source : before.fileOf(source);
+            return diff == null ? file : diff.jointOf(file);
+          };
+    final place = _jumped ?? widget.place;
+    final flash = _flash;
+    final onPlace = widget.onPlace;
+    if (diff == null) {
+      return MdGridView(
+        key: ValueKey(_grid),
+        text: _text,
+        look: widget.plain || widget.look == MdLook.changes
+            ? MdLook.source
+            : widget.look,
+        hideComments: true,
+        plain: widget.plain,
+        language: widget.language,
+        tones: _toned == _text ? _tones : null,
+        symbols: widget.symbols,
+        looks: _looks,
+        links: widget.links,
+        folder: widget.folder ?? _folder,
+        fileFolder: _folder,
+        place: place,
+        flash: flash,
+        onPlace: onPlace,
+        moved: moved,
+        onDismiss: widget.onDismiss,
+        accentHeadings: true,
+        findable: true,
+        pastEnd: true,
+        numbered: true,
+      );
+    }
+    final language = widget.language ?? (widget.plain ? _held : 'markdown');
+    return MdGridView(
+      key: ValueKey(_grid),
+      text: diff.text,
+      look: MdLook.source,
+      hideComments: true,
+      plain: true,
+      language: language,
+      tones: _tonesOfDiff(diff, language),
+      looks: _looksOfDiff(diff),
+      diff: diff,
+      links: widget.links,
+      folder: widget.folder ?? _folder,
+      fileFolder: _folder,
+      place: place == null ? null : diff.jointOf(place),
+      flash: flash == null
+          ? null
+          : (start: diff.jointOf(flash.start), end: diff.jointOf(flash.end)),
+      onPlace: onPlace == null
+          ? null
+          : (source) => onPlace(diff.fileOf(source)),
+      moved: moved,
+      onDismiss: widget.onDismiss,
+      accentHeadings: true,
+      findable: true,
+      pastEnd: true,
+      numbered: true,
+    );
   }
 
   /// The file's own folder: a relative path in a link is read from it.
@@ -327,30 +620,7 @@ class _MarkdownViewState extends State<MarkdownView> {
                 ),
               ),
             ),
-          Expanded(
-            child: MdGridView(
-              key: ValueKey(_grid),
-              text: _text,
-              look: widget.plain ? MdLook.source : widget.look,
-              hideComments: true,
-              plain: widget.plain,
-              language: widget.language,
-              tones: _toned == _text ? _tones : null,
-              symbols: widget.symbols,
-              looks: _looks,
-              links: widget.links,
-              folder: widget.folder ?? _folder,
-              fileFolder: _folder,
-              place: _jumped ?? widget.place,
-              flash: _flash,
-              onPlace: widget.onPlace,
-              onDismiss: widget.onDismiss,
-              accentHeadings: true,
-              findable: true,
-              pastEnd: true,
-              numbered: true,
-            ),
-          ),
+          Expanded(child: _gridView()),
         ],
       ),
     );

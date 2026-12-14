@@ -18,6 +18,7 @@ import '../core/model/ios_facts.dart';
 import '../core/model/snapshot.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/sign_beside.dart';
+import '../shared/whole_commands.dart' show wholeCommands;
 import 'blocks/agent_marks.dart';
 import 'blocks/agents_block.dart';
 import 'blocks/session_sections.dart' show sessionNameColour;
@@ -2678,7 +2679,9 @@ final class _SaidFrame extends StatelessWidget {
                   label,
                   style: small?.copyWith(color: cardQuietColour(theme)),
                 ),
-              Text(text, key: ValueKey(frameKey), style: small),
+              // A command in them whole where they wrap (the owner's
+              // task 257); the card copies them as written.
+              Text(wholeCommands(text), key: ValueKey(frameKey), style: small),
             ],
           ),
         ),

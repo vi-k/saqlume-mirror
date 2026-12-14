@@ -11,6 +11,8 @@ import 'package:saqlume/agents/desk/run_log.dart';
 import 'package:saqlume/console/console_launch.dart';
 import 'package:saqlume/core/model/settings.dart';
 
+import '../../support/real_shell.dart';
+
 void main() {
   late Directory root;
   late Directory runs;
@@ -511,6 +513,7 @@ void main() {
         ['ZDOTDIR=${home.path}', 'HOME=${home.path}', shell, ...arguments],
         patience: patience,
       ),
+      patience: shellPatience,
     );
 
     expect(environment['PATH'], startsWith('/from/zshrc:'));

@@ -11,6 +11,7 @@ import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/project_files.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_copy.dart';
+import 'package:saqlume/markdown/md_diff.dart';
 import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/markdown/md_grid_selection.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
@@ -48,6 +49,7 @@ void main() {
     bool endHolds = false,
     String? language,
     bool plain = false,
+    MdDiff? diff,
     Duration? after,
   }) async {
     tester.view
@@ -71,6 +73,7 @@ void main() {
       endHolds: endHolds,
       plain: plain || language != null,
       language: language,
+      diff: diff,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -395,6 +398,77 @@ void main() {
     // The font's box lines join from line to line and are as light or as
     // heavy as the face chosen; only the quote's bar is painted.
     expect(render, isNot(paints..rect()));
+  });
+
+  group("a file's changes", () {
+    testWidgets('number the file\'s lines, a sign by a change, none on a '
+        'removed line', (tester) async {
+      final diff = MdDiff.of('one\ntwo\nthree\n', 'one\nTWO\nthree\nfour\n');
+      await show(
+        tester,
+        diff.text,
+        look: MdLook.source,
+        plain: true,
+        diff: diff,
+      );
+      expect(mdGridDrawn(tester, grid), ['one', 'two', 'TWO', 'three', 'four']);
+      expect(mdGridUnder(tester, grid).numbers, [
+        '1  ',
+        '  -',
+        '2 +',
+        '3  ',
+        '4 +',
+      ]);
+    });
+
+    testWidgets('an empty line added or removed is on its ground, from the '
+        'edge, under its number too', (tester) async {
+      // The review of task 27's design, finding 9: a line's ground is its
+      // source line's, not its characters'.
+      final diff = MdDiff.of('a\n\nb\n', 'a\nb\n\n');
+      await show(
+        tester,
+        diff.text,
+        look: MdLook.source,
+        plain: true,
+        diff: diff,
+      );
+      expect(diff.kinds, [
+        MdChange.kept,
+        MdChange.removed,
+        MdChange.kept,
+        MdChange.added,
+      ]);
+      final rows = await groundsOf(tester, rows: 4, at: [2, 30]);
+      final kept = rows[0];
+      for (final column in [0, 1]) {
+        final removed = rows[1][column], added = rows[3][column];
+        expect(removed, isNot(kept[column]));
+        expect(added, isNot(kept[column]));
+        expect(red(removed), greaterThan(green(removed)), reason: 'red');
+        expect(green(added), greaterThan(red(added)), reason: 'green');
+      }
+      expect(rows[2], kept, reason: 'a kept line has no ground');
+    });
+
+    testWidgets('a line wrapped is on its ground on each of its lines', (
+      tester,
+    ) async {
+      final long = List.filled(40, 'word').join(' ');
+      final diff = MdDiff.of('a\n', 'a\n$long\n');
+      await show(
+        tester,
+        diff.text,
+        look: MdLook.source,
+        plain: true,
+        diff: diff,
+        size: const Size(300, 400),
+      );
+      expect(mdGridUnder(tester, grid).numbers.take(3), ['1  ', '2 +', '   ']);
+      final rows = await groundsOf(tester, rows: 3, at: [2]);
+      expect(rows[2], rows[1], reason: 'the line it wraps into');
+      expect(rows[2], isNot(rows[0]));
+    });
   });
 
   testWidgets("a title's underline runs on under its spaces", (tester) async {
@@ -2013,6 +2087,29 @@ void main() {
       expect(tabbed, ['$dir/docs/b.md']);
     }, variant: macOS);
 
+    // A file's name and its line, `notes.md:12`, has no scheme: the link
+    // is read from the file's folder, as the links read a scheme (the
+    // review of task 226, round 2). `notes.md:` was taken for one, and the
+    // address was read from the session's folder.
+    testWidgets("a link to a name and line opens the file's at the line", (
+      tester,
+    ) async {
+      File('$dir/docs/notes.md').createSync(recursive: true);
+      File('$dir/notes.md').createSync(recursive: true);
+      final lines = <(String, int?)>[];
+      fileLinks.tab = (path, {line}) {
+        lines.add((path, line));
+        return true;
+      };
+      await showFile(
+        tester,
+        'see [x](notes.md:12) here\n',
+        fileFolder: '$dir/docs',
+      );
+      await cmdTap(tester, at(tester, 0, 4.5));
+      expect(lines, [('$dir/docs/notes.md', 12)]);
+    }, variant: macOS);
+
     testWidgets('a link in the source opens from any of its marks', (
       tester,
     ) async {
@@ -3142,6 +3239,117 @@ void main() {
     expect(render.drawn.first, top);
     expect(render.topSource, source);
   });
+
+  // Task 302: a markdown file's Text look was counted whole before its first
+  // lines showed, `docs/architecture.md` 1.4 s on a debug build; now both
+  // looks count down from the start, and what asks for a place below the
+  // lines counted counts down to it.
+  group('a long markdown file counted from its start', () {
+    final macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
+    // Each case its own text: a layout kept for a text is the next case's.
+    String long(String tag) => '$tag\n\n${paragraphs(2000, 'line')}';
+    const small = Size(600, 300);
+
+    /// The grid gone, its count between frames left with nothing to count.
+    Future<void> gone(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(Duration.zero);
+    }
+
+    testWidgets("a long file's text shows its start at once and fills in "
+        'below it', (tester) async {
+      await show(tester, long('start'), size: small);
+      final render = mdGridUnder(tester, grid);
+      final layout = render.mdLayout!;
+      expect(layout.complete, isFalse);
+      expect(layout.countsDown, isTrue);
+      expect(render.drawn.first, 'start');
+      for (var i = 0; i < 5000 && !layout.complete; i++) {
+        await tester.pump(Duration.zero);
+      }
+      await tester.pump();
+      expect(layout.complete, isTrue);
+      expect(layout.lineCount, 4001);
+      expect(render.drawn.first, 'start');
+    });
+
+    for (final look in MdLook.values) {
+      testWidgets('Cmd-click on #anchor below the lines counted scrolls to '
+          'its heading, $look', (tester) async {
+        await show(
+          tester,
+          '${long('[go](#far-away)')}\n\n# Far away\n\nafter',
+          size: small,
+          look: look,
+        );
+        final layout = mdGridUnder(tester, grid).mdLayout!;
+        expect(layout.complete, isFalse);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(at(tester, 0, 1.5), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        // At the top, or as near as the end lets it.
+        expect(
+          mdGridDrawn(tester, grid),
+          contains(look == MdLook.text ? 'Far away' : '# Far away'),
+        );
+        await gone(tester);
+      }, variant: macOS);
+
+      testWidgets('Cmd-A, Cmd-C before the count ends copies the whole file, '
+          '$look', (tester) async {
+        catchCopies(tester);
+        final text = long('copy $look');
+        await show(tester, text, size: small, look: look);
+        final layout = mdGridUnder(tester, grid).mdLayout!;
+        expect(layout.complete, isFalse);
+        await chord(tester, LogicalKeyboardKey.keyA);
+        await chord(tester, LogicalKeyboardKey.keyC);
+        expect(copied, text);
+        await gone(tester);
+      }, variant: macOS);
+
+      testWidgets('End before the count ends goes to the end, $look', (
+        tester,
+      ) async {
+        await show(tester, long('end $look'), size: small, look: look);
+        final layout = mdGridUnder(tester, grid).mdLayout!;
+        expect(layout.complete, isFalse);
+        await tester.tap(grid);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.end);
+        await tester.pump();
+        expect(mdGridDrawn(tester, grid).last, 'line 1999');
+        await gone(tester);
+      }, variant: macOS);
+    }
+
+    // The review of task 302's design: a conversation has its end, and End
+    // counting it all would count its older frames too, the count of a long
+    // conversation #55 and #95 took away.
+    testWidgets('End in framed Text keeps older frames lazy', (tester) async {
+      final text = long('framed');
+      final frames = <MdFrame>[const MdFrame(start: 0, mark: '⏺')];
+      var start = 'framed'.length + 2;
+      for (var i = 0; i < 2000; i++) {
+        frames.add(MdFrame(start: start, mark: '⏺'));
+        start += 'line $i'.length + 2;
+      }
+      await show(tester, text, size: small, frames: frames, followEnd: true);
+      final layout = mdGridUnder(tester, grid).mdLayout!;
+      expect(layout.complete, isFalse);
+      expect(layout.countsDown, isFalse);
+      await tester.tap(grid);
+      await tester.pump();
+      scrolled(tester).jumpTo(0);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      await tester.pump();
+      expect(layout.complete, isFalse);
+      expect(mdGridDrawn(tester, grid).last, contains('line 1999'));
+      await gone(tester);
+    }, variant: macOS);
+  });
 }
 
 final class _Opener implements LinkOpener {
@@ -3179,4 +3387,39 @@ final class _Editor implements ConsoleFileEditor {
     asked.add(path);
     return null;
   }
+}
+
+int red(int pixel) => pixel >> 24 & 0xFF;
+int green(int pixel) => pixel >> 16 & 0xFF;
+
+/// The colour of the grid's first [rows] lines, in the middle of each,
+/// at the cells [at]: the cell 2 is in the column of the numbers.
+Future<List<List<int>>> groundsOf(
+  WidgetTester tester, {
+  required int rows,
+  required List<int> at,
+}) async {
+  final grid = find.byType(MdGridView);
+  final cell = mdGridUnder(tester, grid).cellSize;
+  final origin = tester.getTopLeft(grid);
+  final layer = tester.binding.renderViews.first.debugLayer! as OffsetLayer;
+  final bounds = Offset.zero & tester.view.physicalSize;
+  final pixels = (await tester.runAsync(() async {
+    final image = await layer.toImage(bounds);
+    final data = await image.toByteData();
+    image.dispose();
+    return data;
+  }))!;
+  final width = bounds.width.toInt();
+  return [
+    for (var row = 0; row < rows; row++)
+      [
+        for (final column in at)
+          pixels.getUint32(
+            ((origin.dy + (row + 0.5) * cell.height).toInt() * width +
+                    (origin.dx + (column + 0.5) * cell.width).toInt()) *
+                4,
+          ),
+      ],
+  ];
 }

@@ -603,6 +603,11 @@ void main() {
     final made = <int>[];
     await tester.pumpWidget(app(book, path, made: made));
     await tester.pumpAndSettle();
+    // Its field's hint fits an epic as a task, and is the request's own in
+    // a task's feed (codex review of task 217).
+    expect(find.text(words.trackerNewBodyHint), findsOneWidget);
+    expect(words.trackerNewBodyHint, isNot(contains('task')));
+    expect(words.trackerNewBodyHint, words.todoTrackerRequestHint);
     await tester.enterText(_key('tracker-new-title'), 'Payments');
     await tester.enterText(_key('tracker-new-body'), 'Cards and refunds.');
     await tester.pump();

@@ -1,0 +1,435 @@
+import Darwin
+import XCTest
+
+@testable import SaqlumeCore
+
+/// Place files a case sets by hand: which places runs outside the desk hold,
+/// and whether the folder is there at all.
+private final class HandPlaceFiles: LoadPlaceFiles, @unchecked Sendable {
+    private let lock = NSLock()
+    private var outside: [Int: String?] = [:]
+    private var seen = true
+
+    func take(_ place: Int, label: String?) { lock.withLock { outside[place] = label } }
+
+    func free(_ place: Int) { lock.withLock { _ = outside.removeValue(forKey: place) } }
+
+    func vanish() { lock.withLock { seen = false } }
+
+    func probe(_ places: [Int]) -> LoadPlaceProbe {
+        lock.withLock {
+            guard seen else { return .unavailable }
+            let sorted = places.sorted()
+            return LoadPlaceProbe(
+                available: true, free: sorted.filter { outside[$0] == nil },
+                taken: sorted.compactMap { place in
+                    outside[place].map { LoadTakenPlace(place: place, label: $0) }
+                })
+        }
+    }
+}
+
+private final class HandClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ start: Date) { current = start }
+
+    var now: Date { lock.withLock { current } }
+
+    func advance(_ seconds: TimeInterval) { lock.withLock { current += seconds } }
+}
+
+private final class HandTokens: @unchecked Sendable {
+    private let lock = NSLock()
+    private var issued = 0
+
+    func next() -> String {
+        lock.withLock {
+            issued += 1
+            return Self.name(issued)
+        }
+    }
+
+    static func name(_ n: Int) -> String { String(format: "%032x", n) }
+}
+
+/// A sleep that ends only when the case lets it, so no case waits a second.
+private actor HandSleeper {
+    private var pending: [Int: CheckedContinuation<Void, Error>] = [:]
+    private var cancelledEarly: Set<Int> = []
+    private var nextID = 0
+
+    func sleep(_ duration: Duration) async throws {
+        let id = nextID
+        nextID += 1
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if cancelledEarly.remove(id) != nil {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    pending[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { await self.cancel(id) }
+        }
+    }
+
+    private func cancel(_ id: Int) {
+        if let continuation = pending.removeValue(forKey: id) {
+            continuation.resume(throwing: CancellationError())
+        } else {
+            cancelledEarly.insert(id)
+        }
+    }
+
+    func releaseAll() {
+        let all = pending
+        pending = [:]
+        for continuation in all.values { continuation.resume() }
+    }
+
+    var sleeping: Bool { !pending.isEmpty }
+}
+
+final class LoadDeskTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private let one = LoadConnection(1)
+    private let two = LoadConnection(2)
+    private let three = LoadConnection(3)
+    private let share = LoadShare(cpus: 4, memoryMB: 4096)
+    private var folder: URL!
+    private var clock: HandClock!
+    private var sleeper: HandSleeper!
+    private var tokens: HandTokens!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("load-desk-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        clock = HandClock(start)
+        sleeper = HandSleeper()
+        tokens = HandTokens()
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func makeDesk(files: any LoadPlaceFiles, state: URL? = nil) -> LoadDesk {
+        let clock = self.clock!
+        let sleeper = self.sleeper!
+        let tokens = self.tokens!
+        return LoadDesk(
+            files: files, stateDirectory: state ?? folder.appendingPathComponent("helper"),
+            ncpu: 8, memsize: 16 << 30, clock: { clock.now },
+            sleeper: { try await sleeper.sleep($0) }, makeToken: { tokens.next() })
+    }
+
+    /// A desk past its grace.
+    private func readyDesk(files: any LoadPlaceFiles = HandPlaceFiles()) async -> LoadDesk {
+        let desk = makeDesk(files: files)
+        await desk.cycle()
+        clock.advance(LoadBook.grace)
+        return desk
+    }
+
+    private func ask(_ label: String, root: ProcessIdentity? = nil) -> LoadAsk {
+        LoadAsk(
+            label: label, command: ["scripts/check.sh", label], cwd: "/w/\(label)",
+            session: "claude \(label)", root: root)
+    }
+
+    /// Everything the connection was told after its first answer: the
+    /// connection leaves, which ends its stream.
+    private func told(
+        _ desk: LoadDesk, _ connection: LoadConnection, _ events: AsyncStream<LoadEvent>
+    ) async -> [LoadEvent] {
+        await desk.leave(connection)
+        var all: [LoadEvent] = []
+        for await event in events { all.append(event) }
+        return all
+    }
+
+    private func granted(_ n: Int, place: Int) -> LoadGranted {
+        LoadGranted(token: HandTokens.name(n), place: place, places: 2, share: share)
+    }
+
+    // MARK: - Granting
+
+    func testAFreePlaceIsGrantedInTheFirstAnswer() async {
+        let desk = await readyDesk()
+        let (answer, events) = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        XCTAssertEqual(answer, .granted(granted(1, place: 1)))
+        let lockedByOther = await desk.locked(HandTokens.name(1), connection: two)
+        XCTAssertFalse(lockedByOther)
+        let locked = await desk.locked(HandTokens.name(1), connection: one)
+        XCTAssertTrue(locked)
+        let state = await desk.state()
+        XCTAssertEqual(state.holders.map(\.token), [HandTokens.name(1)])
+        XCTAssertEqual(state.holders.first?.command, ["scripts/check.sh", "a"])
+        XCTAssertEqual(state.holders.first?.heldSince, clock.now)
+        let rest = await told(desk, one, events)
+        XCTAssertEqual(rest, [], "the grant went as the answer, not again as an event")
+    }
+
+    func testAWaiterIsToldWhoIsAheadAndIsGrantedWhenAPlaceGoes() async {
+        let files = HandPlaceFiles()
+        files.take(2, label: "perl run")
+        let desk = await readyDesk(files: files)
+        _ = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        await desk.locked(HandTokens.name(1), connection: one)
+        let (answer, events) = await desk.take(LoadTake(ask: ask("b")), connection: two)
+        XCTAssertEqual(answer, .queued(LoadQueued(
+            token: HandTokens.name(2), position: 1, ahead: [],
+            holders: [
+                LoadParty(place: 1, session: "claude a", label: "a", command: ["scripts/check.sh", "a"]),
+                LoadParty(place: 2, session: nil, label: "perl run", command: []),
+            ],
+            held: false)))
+        let (third, _) = await desk.take(LoadTake(ask: ask("c")), connection: three)
+        guard case .queued(let line) = third else { return XCTFail("\(third)") }
+        XCTAssertEqual(line.position, 2)
+        XCTAssertEqual(line.ahead.map(\.label), ["b"])
+        let state = await desk.state()
+        XCTAssertEqual(state.waiting.map(\.position), [1, 2])
+        XCTAssertEqual(state.outside, [LoadTakenPlace(place: 2, label: "perl run")])
+
+        await desk.leave(one)
+        let seen = await told(desk, two, events)
+        XCTAssertEqual(seen, [.granted(granted(2, place: 1))])
+    }
+
+    func testAMissedLockIsGrantedAgainAndToldEvenForTheSameFile() async {
+        let files = HandPlaceFiles()
+        let desk = await readyDesk(files: files)
+        let (answer, events) = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        XCTAssertEqual(answer, .granted(granted(1, place: 1)))
+        // Perl took file 1 in the gap and let it go again before the desk
+        // heard of the miss: the same file is granted again, and said again.
+        let missed = await desk.missed(HandTokens.name(1), connection: one)
+        XCTAssertTrue(missed)
+        // Now perl holds file 1: the next grant is file 2.
+        files.take(1, label: "perl")
+        await desk.missed(HandTokens.name(1), connection: one)
+        let seen = await told(desk, one, events)
+        XCTAssertEqual(seen, [.granted(granted(1, place: 1)), .granted(granted(1, place: 2))])
+    }
+
+    func testFilesNotSeenAreNoReasonToWait() async {
+        let files = HandPlaceFiles()
+        files.vanish()
+        let desk = await readyDesk(files: files)
+        let (answer, _) = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        XCTAssertEqual(answer, .granted(granted(1, place: 1)))
+        let state = await desk.state()
+        XCTAssertFalse(state.files)
+    }
+
+    func testTheShareIsThisMachinesDividedByThePlaces() async {
+        let desk = makeDesk(files: HandPlaceFiles())
+        let share = await desk.share
+        XCTAssertEqual(share, self.share)
+    }
+
+    // MARK: - Grace and the poll
+
+    func testNothingIsGrantedWithinTheGraceAndThePollGrantsAfterIt() async throws {
+        let sleeper = self.sleeper!
+        let desk = makeDesk(files: HandPlaceFiles())
+        let (answer, events) = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        guard case .queued = answer else { return XCTFail("\(answer)") }
+        await desk.cycle()
+        clock.advance(LoadBook.grace - 1)
+        await desk.poll()
+        clock.advance(1)
+        // The poll sleeps for a second while anyone waits; let it wake.
+        try await waitUntil { await sleeper.sleeping }
+        await sleeper.releaseAll()
+        try await waitUntil { await desk.pollTurns >= 1 }
+        let seen = await told(desk, one, events)
+        XCTAssertEqual(seen, [.granted(granted(1, place: 1))])
+    }
+
+    func testThePollEndsWhenNobodyWaits() async throws {
+        let sleeper = self.sleeper!
+        let desk = await readyDesk()
+        _ = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        let sleeping = await sleeper.sleeping
+        XCTAssertFalse(sleeping, "a grant at once leaves nobody waiting")
+        _ = await desk.take(LoadTake(ask: ask("b")), connection: two)
+        _ = await desk.take(LoadTake(ask: ask("c")), connection: three)
+        try await waitUntil { await sleeper.sleeping }
+        await desk.leave(two)
+        await desk.leave(three)
+        await sleeper.releaseAll()
+        try await waitUntil { await desk.pollTurns >= 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        let again = await sleeper.sleeping
+        XCTAssertFalse(again)
+    }
+
+    // MARK: - Reclaim and restart
+
+    func testAHoldingRunKeepsItsTokenAndItsPlace() async {
+        let files = HandPlaceFiles()
+        let desk = makeDesk(files: files)
+        let shown = String(repeating: "a", count: 32)
+        let root = ProcessIdentity(pid: 4242, startTime: 7, uid: 501)
+        let (answer, _) = await desk.take(
+            LoadTake(ask: ask("run", root: root), holding: .init(place: 1, token: shown)),
+            connection: one)
+        XCTAssertEqual(answer, .holding(LoadGranted(token: shown, place: 1, places: 2, share: share)))
+        let (nested, _) = await desk.take(
+            LoadTake(ask: ask("model"), inside: shown, ancestry: [root]), connection: two)
+        XCTAssertEqual(nested, .nested(share))
+        let (stranger, _) = await desk.take(
+            LoadTake(ask: ask("other"), inside: shown, ancestry: []), connection: three)
+        guard case .queued = stranger else { return XCTFail("\(stranger)") }
+        let state = await desk.state()
+        XCTAssertEqual(state.holders.map(\.token), [shown])
+        XCTAssertEqual(state.waiting.map(\.label), ["other"])
+    }
+
+    /// A new desk on the same files is a helper restart: the run holding
+    /// file 1 keeps its lock, a newcomer waits out the grace and gets file 2,
+    /// and the run comes back under its own token.
+    func testANewDeskOnTheSameFilesHandsOutOnlyWhatIsFree() async throws {
+        let directory = folder.appendingPathComponent("slots")
+        let files = DirectoryLoadPlaceFiles(directory: directory.path)
+        let before = await readyDesk(files: files)
+        let (answer, _) = await before.take(LoadTake(ask: ask("a")), connection: one)
+        guard case .granted(let given) = answer else { return XCTFail("\(answer)") }
+        let lock = open(directory.appendingPathComponent("\(given.place)").path, O_RDWR)
+        defer { close(lock) }
+        XCTAssertEqual(flock(lock, LOCK_EX | LOCK_NB), 0)
+        _ = "a\n".withCString { write(lock, $0, 2) }
+        await before.locked(given.token, connection: one)
+
+        let after = makeDesk(files: files)
+        let (newcomer, events) = await after.take(LoadTake(ask: ask("b")), connection: two)
+        guard case .queued = newcomer else { return XCTFail("\(newcomer)") }
+        await after.cycle()
+        clock.advance(LoadBook.grace)
+        await after.poll()
+        var state = await after.state()
+        XCTAssertEqual(state.outside, [LoadTakenPlace(place: 1, label: "a")])
+        XCTAssertEqual(state.holders.map(\.place), [2])
+
+        let (back, _) = await after.take(
+            LoadTake(ask: ask("a"), holding: .init(place: 1, token: given.token)), connection: three)
+        XCTAssertEqual(back, .holding(given))
+        state = await after.state()
+        XCTAssertEqual(state.outside, [])
+        XCTAssertEqual(state.holders.map(\.token), [given.token, HandTokens.name(2)])
+        let seen = await told(after, two, events)
+        XCTAssertEqual(seen, [.granted(granted(2, place: 2))])
+    }
+
+    func testAWaiterBackWithItsSinceIsServedBeforeLaterComers() async {
+        let desk = makeDesk(files: HandPlaceFiles())
+        _ = await desk.take(LoadTake(ask: ask("late")), connection: one)
+        _ = await desk.take(
+            LoadTake(ask: ask("early"), since: start.addingTimeInterval(-120)), connection: two)
+        let state = await desk.state()
+        XCTAssertEqual(state.waiting.map(\.label), ["early", "late"])
+    }
+
+    // MARK: - The owner's hand
+
+    func testTheHoldOutlivesTheDeskAndHoldsBackNewPlaces() async throws {
+        let first = await readyDesk()
+        let changed = try await first.setHeld(true)
+        XCTAssertTrue(changed)
+        let again = try await first.setHeld(true)
+        XCTAssertFalse(again)
+
+        let desk = makeDesk(files: HandPlaceFiles())
+        var state = await desk.state()
+        XCTAssertTrue(state.held, "read from load-desk.json")
+        await desk.cycle()
+        clock.advance(LoadBook.grace)
+        let (answer, events) = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        guard case .queued(let line) = answer else { return XCTFail("\(answer)") }
+        XCTAssertTrue(line.held)
+        try await desk.setHeld(false)
+        state = await desk.state()
+        XCTAssertFalse(state.held)
+        let seen = await told(desk, one, events)
+        XCTAssertEqual(seen, [.granted(granted(1, place: 1))])
+        let third = makeDesk(files: HandPlaceFiles())
+        let held = await third.state().held
+        XCTAssertFalse(held)
+    }
+
+    func testStopTellsTheHolderTermThenKill() async {
+        let desk = await readyDesk()
+        let (_, events) = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        await desk.locked(HandTokens.name(1), connection: one)
+        _ = await desk.take(LoadTake(ask: ask("b")), connection: two)
+        _ = await desk.take(LoadTake(ask: ask("c")), connection: three)
+        let waiter = await desk.stop(HandTokens.name(3))
+        XCTAssertNil(waiter)
+        let first = await desk.stop(HandTokens.name(1))
+        let second = await desk.stop(HandTokens.name(1))
+        XCTAssertEqual([first, second], [.term, .kill])
+        let stopping = await desk.state().holders.first { $0.token == HandTokens.name(1) }?.stopping
+        XCTAssertEqual(stopping, true)
+        let seen = await told(desk, one, events)
+        XCTAssertEqual(seen, [.stop(kill: false), .stop(kill: true)])
+    }
+
+    // MARK: - Streams and changes
+
+    /// The route writes the first answer after `take` returns; what happens
+    /// in between waits in the stream and comes after the answer.
+    func testAnEventBornBeforeTheFirstAnswerIsWrittenWaitsInTheStream() async {
+        let desk = await readyDesk()
+        _ = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        _ = await desk.take(LoadTake(ask: ask("b")), connection: two)
+        let (answer, events) = await desk.take(LoadTake(ask: ask("c")), connection: three)
+        guard case .queued(let line) = answer else { return XCTFail("\(answer)") }
+        XCTAssertEqual(line.position, 1)
+        // Before anyone reads the stream, a place goes.
+        await desk.leave(one)
+        var iterator = events.makeAsyncIterator()
+        let first = await iterator.next()
+        XCTAssertEqual(first, .granted(granted(3, place: 1)))
+    }
+
+    func testChangesWakeOnAChangeAndNotOnAPollThatChangesNothing() async {
+        let desk = await readyDesk()
+        let changes = await desk.changes()
+        var iterator = changes.makeAsyncIterator()
+        _ = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        let woke: Void? = await iterator.next()
+        XCTAssertNotNil(woke)
+        await desk.poll()
+        await desk.leave(one)
+        let next: Void? = await iterator.next()
+        XCTAssertNotNil(next)
+        // A poll that changes nothing leaves nothing in the stream, which
+        // asking for changes again ends.
+        await desk.poll()
+        _ = await desk.changes()
+        let none: Void? = await iterator.next()
+        XCTAssertNil(none)
+    }
+
+    // MARK: - Helpers
+
+    private func waitUntil(
+        _ condition: @escaping @Sendable () async -> Bool, file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !(await condition()) {
+            guard Date() < deadline else {
+                XCTFail("never came", file: file, line: line)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+}

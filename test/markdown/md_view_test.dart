@@ -80,6 +80,7 @@ void main() {
     ValueChanged<int>? onPlace,
     bool plain = false,
     String? language,
+    String? base,
     Future<Uint8List?> Function(String code, String language)? tonesOf,
   }) async {
     File(path).writeAsStringSync(text);
@@ -105,6 +106,7 @@ void main() {
             onPlace: onPlace,
             plain: plain || language != null,
             language: language,
+            base: base,
             tonesOf: tonesOf ?? codeTonesAway,
           ),
         ),
@@ -134,6 +136,141 @@ void main() {
   }
 
   final macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+  group('changes', () {
+    /// The view of `a.md` again, its [document] the same, in [look]
+    /// against [base].
+    Future<void> again(
+      WidgetTester tester,
+      TodoDocument document, {
+      required MdLook look,
+      String? base,
+      ValueChanged<int>? onPlace,
+      ({int line, int number})? jump,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: MarkdownView(
+              path: path,
+              document: document,
+              links: links,
+              look: look,
+              base: base,
+              onPlace: onPlace,
+              jump: jump,
+              tonesOf: (_, _) async => null,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    viewTest("a markdown file's lines as written, the removed ones among "
+        'them, numbered as the file\'s', (tester) async {
+      await show(
+        tester,
+        '# Title\n\n**new** words\n',
+        look: MdLook.changes,
+        base: '# Title\n\nold words\n',
+        tonesOf: (_, _) async => null,
+      );
+      expect(drawn(tester), ['# Title', '', 'old words', '**new** words']);
+      expect(mdGridUnder(tester, grid).numbers, ['1  ', '2  ', '  -', '3 +']);
+    });
+
+    viewTest('with no base, the source', (tester) async {
+      await show(tester, '# Title\n\n**b**\n', look: MdLook.changes);
+      expect(drawn(tester), ['# Title', '', '**b**']);
+      expect(tester.widget<MdGridView>(grid).diff, isNull);
+    });
+
+    viewTest('a switch to the changes keeps the line at the top, lines '
+        'removed above it', (tester) async {
+      // The review of task 27's design, finding 10: kept at the same offset,
+      // the top went to the lines removed above it.
+      final lines = [for (var i = 1; i <= 80; i++) 'line $i'];
+      final text = '${lines.join('\n')}\n';
+      final base =
+          '${[for (var i = 1; i <= 10; i++) 'gone $i', ...lines].join('\n')}\n';
+      final told = <int>[];
+      final document = await show(
+        tester,
+        text,
+        place: text.indexOf('line 40\n'),
+        onPlace: told.add,
+        plain: true,
+      );
+      expect(drawn(tester).first, 'line 40');
+      await again(
+        tester,
+        document,
+        look: MdLook.changes,
+        base: base,
+        onPlace: told.add,
+      );
+      expect(drawn(tester).first, 'line 40');
+      await again(tester, document, look: MdLook.source, onPlace: told.add);
+      expect(drawn(tester).first, 'line 40');
+    });
+
+    viewTest('the place told is in the file, a removed line at the top '
+        "the file's line under it", (tester) async {
+      final told = <int>[];
+      const text = 'a\nb\nc\n';
+      final document = await show(tester, text, plain: true);
+      await again(
+        tester,
+        document,
+        look: MdLook.changes,
+        base: 'a\nx\nb\nc\n',
+        onPlace: told.add,
+      );
+      final render = mdGridUnder(tester, grid);
+      // Scrolled a line down: the removed `x` at the top.
+      await tester.drag(grid, Offset(0, -render.cellSize.height));
+      await tester.pump();
+      expect(drawn(tester).first, 'x');
+      expect(told.last, text.indexOf('b'));
+    });
+
+    viewTest("a link's line is the file's line", (tester) async {
+      final lines = [for (var i = 1; i <= 80; i++) 'line $i'];
+      final text = '${lines.join('\n')}\n';
+      final base = '${['gone', ...lines].join('\n')}\n';
+      final document = await show(tester, text, plain: true);
+      await again(
+        tester,
+        document,
+        look: MdLook.changes,
+        base: base,
+        jump: (line: 30, number: 1),
+      );
+      expect(drawn(tester).first, 'line 30');
+    });
+
+    viewTest('the file written anew is drawn against the base again', (
+      tester,
+    ) async {
+      final document = await show(
+        tester,
+        'a\nb\n',
+        plain: true,
+        look: MdLook.changes,
+        base: 'a\nb\n',
+      );
+      expect(mdGridUnder(tester, grid).numbers, ['1  ', '2  ']);
+      File(path).writeAsStringSync('a\nB\n');
+      await settleTodoIo(tester, () => document.text == 'a\nB\n');
+      await tester.pump();
+      expect(drawn(tester), ['a', 'b', 'B']);
+      expect(mdGridUnder(tester, grid).numbers, ['1  ', '  -', '2 +']);
+    });
+  });
 
   // TODO.md, the owner's, 2026-11-17: «мы умеем открывать ссылки с номерами
   // строк file.md:12 на нужной строке?».
@@ -612,6 +749,71 @@ void main() {
     }
     expect(last.complete, isTrue);
   });
+
+  // Task 302: `docs/architecture.md`, 728 KB, held the window reading its
+  // blocks before its first lines; a markdown file from 256 KiB is read away
+  // from the window, as a long log is.
+  viewTest('a long markdown file is read away from the window', (tester) async {
+    final text = [
+      for (var i = 0; i < 3000; i++) '# Part $i\n\nwords ${'x' * 80}',
+    ].join('\n\n');
+    expect(text.length, greaterThan(mdReadAwayFrom));
+    await show(tester, text, size: const Size(1000, 400), look: MdLook.text);
+    await settleTodoIo(
+      tester,
+      () => drawn(tester).isNotEmpty && drawn(tester).first == 'Part 0',
+    );
+    final layout = mdGridUnder(tester, grid).mdLayout!;
+    expect(layout.doc.text, text);
+    expect(layout.doc.hidesComments, isTrue);
+    expect(layout.countsDown, isTrue);
+    // Gone, its count between frames left with nothing to count.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(Duration.zero);
+  });
+
+  // The review of task 302's design: a tab shown again read its file away
+  // from the window anew, and its doc and the layout counted for it were
+  // left behind: an empty frame, and a count down to its place again.
+  for (final plain in [false, true]) {
+    viewTest('a long ${plain ? 'log' : 'markdown file'} shown again takes '
+        'its doc and its layout at once', (tester) async {
+      final text = plain
+          ? [for (var i = 0; i < 4000; i++) 'line $i ${'x' * 80}\n'].join()
+          : [for (var i = 0; i < 3000; i++) '# Part $i\n\nwords ${'x' * 80}']
+                .join('\n\n');
+      final first = plain ? 'line 0' : 'Part 0';
+      await show(
+        tester,
+        text,
+        size: const Size(1000, 400),
+        look: MdLook.text,
+        plain: plain,
+      );
+      await settleTodoIo(
+        tester,
+        () => drawn(tester).isNotEmpty && drawn(tester).first.startsWith(first),
+      );
+      final layout = mdGridUnder(tester, grid).mdLayout!;
+
+      // Another page over it, then the tab again, its file read anew.
+      await tester.pumpWidget(const SizedBox());
+      await show(
+        tester,
+        text,
+        size: const Size(1000, 400),
+        look: MdLook.text,
+        plain: plain,
+      );
+      expect(drawn(tester), isNotEmpty, reason: 'no empty frame');
+      expect(drawn(tester).first, startsWith(first));
+      final again = mdGridUnder(tester, grid).mdLayout!;
+      expect(again.doc, same(layout.doc));
+      expect(again, same(layout));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(Duration.zero);
+    });
+  }
 
   viewTest('a file saved by rename shows its new text', (tester) async {
     final document = await show(tester, 'old\n');

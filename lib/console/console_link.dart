@@ -51,6 +51,11 @@ Uri? consoleLinkTarget(
 
 final _scheme = RegExp('^([A-Za-z][A-Za-z0-9+-]*):');
 
+/// Whether [text] starts with an address's scheme, as [consoleLinkTarget]
+/// reads one: a dot before the first colon is a path's, and
+/// `requirements.md:12` is a file and its line.
+bool consoleLinkHasScheme(String text) => _scheme.hasMatch(text);
+
 // Spaces and tabs, as Foundation's `.whitespaces` has them, and no newline.
 final _edgeSpaces = RegExp(r'^[\t\p{Zs}]+|[\t\p{Zs}]+$', unicode: true);
 
@@ -656,8 +661,9 @@ final class ConsoleLinks {
 
   /// The window's tabs for a file pressed in the Explorer, set while the
   /// window is up: true when a tab took the file at [path], fleeting in the
-  /// place of a fleeting tab shown, or, with [keep], a tab like any.
-  bool Function(String path, {required bool keep})? preview;
+  /// place of a fleeting tab shown, or, with [keep], a tab like any; with
+  /// [changes], shown as its changes ([openFromTree]).
+  bool Function(String path, {required bool keep, bool changes})? preview;
 
   /// The file a tab shows over the console in the centre, none for the
   /// console itself; set while the window is up.
@@ -873,8 +879,21 @@ final class ConsoleLinks {
   /// in a tab of the window when one shows it ([preview]), a page in the
   /// browser, anything else in the code editor or by the system. The file
   /// is the project's, and the editor takes it without asking.
-  Future<void> openFromTree(String path, {required bool keep}) async {
-    if (consoleLinkInTab(path) && (preview?.call(path, keep: keep) ?? false)) {
+  ///
+  /// With [changes], a press in the Changes block: a text file's tab shows
+  /// its changes against its last commit, a picture's itself.
+  Future<void> openFromTree(
+    String path, {
+    required bool keep,
+    bool changes = false,
+  }) async {
+    if (consoleLinkInTab(path) &&
+        (preview?.call(
+              path,
+              keep: keep,
+              changes: changes && !consoleLinkIsImage(path),
+            ) ??
+            false)) {
       return;
     }
     if (consoleLinkIsPage(path) && _exists(path) && await _browse(path)) {

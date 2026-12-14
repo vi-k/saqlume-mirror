@@ -65,7 +65,9 @@ case " \$* " in
 esac
 ''')
       ..createSync();
-    // xcrun xctest -XCTest <spec> <bundle>: a file a call, named by its pid.
+    // xcrun xctest -XCTest <spec> <bundle>: a file a call, named by its pid,
+    // written whole and then renamed: a case watching the folder never reads
+    // half of one.
     // A case named Fail fails it; FAKE_SHORT runs one case fewer; FAKE_HANG
     // keeps it running.
     File('${fakes.path}/xcrun')
@@ -73,7 +75,8 @@ esac
 #!/bin/bash
 [[ "\$1" == xctest && "\$2" == -XCTest ]] || { echo "unexpected xcrun \$*" >&2; exit 9; }
 spec="\$3"
-printf '%s\\n%s\\n%s\\n' "\$spec" "\${LLVM_PROFILE_FILE:-unset}" "\$4" >"$calls/xctest-\$\$"
+printf '%s\\n%s\\n%s\\n' "\$spec" "\${LLVM_PROFILE_FILE:-unset}" "\$4" >"$calls/.part-\$\$"
+mv "$calls/.part-\$\$" "$calls/xctest-\$\$"
 echo "start \$spec" >>"$calls/order"
 [[ -n "\${FAKE_HANG:-}" ]] && sleep 30
 sleep 0.2

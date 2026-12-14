@@ -36,6 +36,8 @@ import 'package:saqlume/console/history_list.dart';
 import 'package:saqlume/console/history_slot.dart';
 import 'package:saqlume/console/project_history.dart';
 import 'package:saqlume/console/sent_prompts.dart';
+import 'package:saqlume/console/session_words.dart'
+    show ClosedTask, HeldTask, HeldTasks;
 import 'package:saqlume/console/shell_place.dart';
 import 'package:saqlume/console/shell_terminal.dart';
 import 'package:saqlume/console/shell_view.dart';
@@ -174,6 +176,10 @@ final class _Rig {
   /// [history] set.
   var historyFull = false;
 
+  /// The tasks the session holds, as History hands them down with
+  /// [history] set ([HistorySlot.held]).
+  HeldTasks? held;
+
   /// History's own prompt at its foot over the whole agent
   /// ([HistorySlot.prompt]), a stand-in that takes the keys by
   /// [promptKeys].
@@ -261,6 +267,7 @@ final class _Rig {
       centre = StatefulBuilder(
         builder: (context, _) => HistorySlot(
           full: historyFull,
+          held: held,
           show: shown.add,
           chosen: historyChosen,
           rule: historyRule,
@@ -411,6 +418,27 @@ Matcher _wholeRowsOf(double share) {
     greaterThan(share - row - 1),
     predicate<double>((height) => height % row < 0.02, 'whole rows of $row'),
   );
+}
+
+/// The folders of the tasks a session holds, and no tasks to draw.
+final class _TaskFolders extends ChangeNotifier implements HeldTasks {
+  _TaskFolders(this.folders);
+
+  @override
+  List<MdTaskFolder> folders;
+
+  @override
+  Future<void>? get foldersPending => pending;
+
+  /// The snapshots of tasks held before still coming
+  /// ([HeldTasks.foldersPending]).
+  Future<void>? pending;
+
+  @override
+  List<HeldTask> get tasks => const [];
+
+  @override
+  List<ClosedTask> get closed => const [];
 }
 
 void main() {
@@ -617,6 +645,298 @@ void main() {
     );
     expect(pty.written.join(), '');
   }, variant: _macOS);
+
+  // Task 226: a session names a file `put_file` laid in its task by its
+  // name alone, as History's page reads it (task 86): from the folders of
+  // the tasks it holds before its own, a path with folders from its own
+  // first. A Command-click in the console's terminal read it from the
+  // session's folder alone, and the task's `requirements.md` did not open.
+  group("a task's file named alone in the terminal", () {
+    const task = '/Users/owner/work/tracker/226-task';
+    const other = '/Users/owner/work/tracker/86-other';
+
+    _Rig rigOf() =>
+        _Rig(
+            FakeConsoleWorld()
+              ..folders = {'aaaaaaaa': '/Users/owner/work/panel'},
+          )
+          ..history = true
+          ..held = _TaskFolders(const [
+            (number: 226, folder: task),
+            (number: 86, folder: other),
+          ])
+          ..folders.addAll(const {
+            task,
+            '$task/requirements.md',
+            '$task/REVIEWREADME',
+            '$task/review-1.md',
+            '$task/docs/handoff.md',
+            other,
+            '$other/review-1.md',
+          });
+
+    testWidgets("a name alone opens the held task's file, a path with "
+        "folders the session's", (tester) async {
+      final rig = rigOf();
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(
+        '\x1b[?1049h\x1b[?1002h\x1b[?1006h'
+        'Wrote requirements.md\r\n'
+        'see docs/handoff.md\r\n'
+        'and nowhere.md\r\n'
+        'code \x1b[34mREVIEWREADME\x1b[39m',
+      );
+      await tester.pump();
+
+      await rig.click(tester, rig.cell(tester, 8, 0), command: true);
+      await rig.click(tester, rig.cell(tester, 6, 1), command: true);
+      await tester.pumpAndSettle();
+      await rig.click(tester, rig.cell(tester, 6, 2), command: true);
+      await tester.pumpAndSettle();
+      await rig.click(tester, rig.cell(tester, 7, 3), command: true);
+      await tester.pumpAndSettle();
+
+      expect(rig.opener.opened, [
+        Uri.file('$task/requirements.md'),
+        Uri.file('/Users/owner/work/panel/docs/handoff.md'),
+        Uri.file('$task/REVIEWREADME'),
+      ]);
+      expect(rig.beeps, 1, reason: 'a name in no task and not in the folder');
+    }, variant: _macOS);
+
+    // The review of task 226, round 1, finding 1: Claude Code writes a
+    // Markdown link as OSC 8, its address the name alone, and the terminal
+    // opened it from the session's folder.
+    testWidgets("an OSC 8 link's name alone opens the held task's file", (
+      tester,
+    ) async {
+      final rig = rigOf()
+        ..folders.add('/Users/owner/work/panel/requirements.md');
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(
+        '\x1b[?1049hWrote \x1b]8;;requirements.md\x1b\\plan\x1b]8;;\x1b\\ and '
+        '\x1b]8;;https://example.com/TT-1\x07TT-1\x1b]8;;\x07',
+      );
+      await tester.pump();
+
+      await rig.click(tester, rig.cell(tester, 7, 0), command: true);
+      await tester.pumpAndSettle();
+      await rig.click(tester, rig.cell(tester, 16, 0), command: true);
+      await tester.pumpAndSettle();
+
+      expect(rig.opener.opened, [
+        Uri.file('$task/requirements.md'),
+        Uri.parse('https://example.com/TT-1'),
+      ]);
+    }, variant: _macOS);
+
+    // The same review, finding 3: a run of the terminal's colour with no
+    // extension is a link only once a task's folder has it, as History's
+    // page waits for words in backticks.
+    testWidgets('a name with no extension waits for the snapshots', (
+      tester,
+    ) async {
+      final gate = Completer<void>();
+      final rig = rigOf();
+      final held = rig.held! as _TaskFolders;
+      final folders = held.folders;
+      held
+        ..folders = []
+        ..pending = gate.future;
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say('\x1b[?1049hcode \x1b[34mREVIEWREADME\x1b[39m');
+      await tester.pump();
+
+      await rig.click(tester, rig.cell(tester, 7, 0), command: true);
+      await tester.pump(const Duration(milliseconds: 250));
+      held
+        ..folders = folders
+        ..pending = null;
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(rig.opener.opened, [Uri.file('$task/REVIEWREADME')]);
+    }, variant: _macOS);
+
+    /// The snapshots of tasks held before still coming: no folders yet.
+    Completer<void> coming(_TaskFolders held) {
+      final gate = Completer<void>();
+      held
+        ..folders = []
+        ..pending = gate.future;
+      return gate;
+    }
+
+    void came(
+      _TaskFolders held,
+      Completer<void> gate,
+      List<MdTaskFolder> folders,
+    ) {
+      held
+        ..folders = folders
+        ..pending = null;
+      gate.complete();
+    }
+
+    String osc(String address, [String text = 'link']) =>
+        '\x1b]8;;$address\x1b\\$text\x1b]8;;\x1b\\';
+
+    // The review of task 226, round 2, finding 1: a file's name and its
+    // line, `requirements.md:12`, is no scheme: the address was read from
+    // the session's folder.
+    testWidgets("an OSC 8 link's name and line opens the task's file there", (
+      tester,
+    ) async {
+      final rig = rigOf()
+        ..folders.add('/Users/owner/work/panel/requirements.md');
+      final tabs = <(String, int?)>[];
+      rig.links.tab = (path, {line}) {
+        tabs.add((path, line));
+        return true;
+      };
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say('\x1b[?1049h${osc('requirements.md:12')}');
+      await tester.pump();
+
+      await rig.click(tester, rig.cell(tester, 1, 0), command: true);
+      await tester.pumpAndSettle();
+
+      expect(tabs, [('$task/requirements.md', 12)]);
+      expect(rig.opener.opened, isEmpty);
+    }, variant: _macOS);
+
+    // The control of the same finding: what the tasks do not read opens
+    // from the session's folder at once, while the snapshots are coming.
+    testWidgets(
+      'OSC 8 addresses outside the tasks open once from the session',
+      (tester) async {
+        const root = '/Users/owner/work/panel';
+        const addresses = [
+          'https://example.com/TT-1',
+          'file://localhost$root/docs/handoff.md',
+          '$root/docs/handoff.md',
+          '~/work/panel/docs/handoff.md',
+          'docs/handoff.md',
+          'local.md',
+        ];
+        final rig = rigOf()..folders.add('$root/local.md');
+        final held = rig.held! as _TaskFolders;
+        final folders = held.folders;
+        final gate = coming(held);
+        await rig.pump(tester);
+        final pty = await rig.open(tester, 'aaaaaaaa');
+        pty.say('\x1b[?1049h${addresses.map(osc).join('\r\n')}');
+        await tester.pump();
+        for (var row = 0; row < addresses.length; row++) {
+          await rig.click(tester, rig.cell(tester, 1, row), command: true);
+        }
+        final early = rig.opener.opened.toList();
+        came(held, gate, folders);
+        await tester.pumpAndSettle();
+
+        expect(early, hasLength(5), reason: 'the name alone waits');
+        expect(rig.opener.opened, [
+          Uri.parse(addresses.first),
+          for (var i = 0; i < 4; i++) Uri.file('$root/docs/handoff.md'),
+          Uri.file('$root/local.md'),
+        ]);
+      },
+      variant: _macOS,
+    );
+
+    // The same review, finding 2: in a table the console made out, a press
+    // on a coloured name took the cell, and did not wait for the snapshots.
+    testWidgets('a coloured name in a table waits for the snapshots', (
+      tester,
+    ) async {
+      final rig = rigOf();
+      final held = rig.held! as _TaskFolders;
+      final folders = held.folders;
+      final gate = coming(held);
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(
+        '\x1b[?1049h'
+        '┌──────┬──────────────┐\r\n'
+        '│ file │ artifact     │\r\n'
+        '├──────┼──────────────┤\r\n'
+        '│ read │ \x1b[34mREVIEWREADME\x1b[39m │\r\n'
+        '└──────┴──────────────┘',
+      );
+      await tester.pump();
+
+      await rig.click(tester, rig.cell(tester, 11, 3), command: true);
+      came(held, gate, folders);
+      await tester.pumpAndSettle();
+
+      expect(rig.opener.opened, [Uri.file('$task/REVIEWREADME')]);
+    }, variant: _macOS);
+
+    testWidgets('a name two held tasks have offers a menu of the tasks', (
+      tester,
+    ) async {
+      final rig = rigOf();
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say('\x1b[?1049h\x1b[?1002h\x1b[?1006hreview in review-1.md');
+      await tester.pump();
+
+      await rig.click(tester, rig.cell(tester, 12, 0), command: true);
+      await tester.pumpAndSettle();
+      expect(rig.opener.opened, isEmpty);
+      expect(find.text('#226 review-1.md'), findsOneWidget);
+      await tester.tap(find.text('#86 review-1.md'));
+      await tester.pumpAndSettle();
+
+      expect(rig.opener.opened, [Uri.file('$other/review-1.md')]);
+    }, variant: _macOS);
+
+    testWidgets("codex's terminal opens the held task's file too", (
+      tester,
+    ) async {
+      final rig = rigOf();
+      rig.codex = rig.conductor.openTerminal('/Users/owner/work/panel');
+      await rig.pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+      final shell = rig.world.ptys.last;
+      // Over the shell's greeting, from the top left.
+      shell.say('\x1b[2J\x1b[HWrote requirements.md');
+      await tester.pump();
+
+      await rig.click(tester, rig.cell(tester, 8, 0), command: true);
+      await tester.pumpAndSettle();
+
+      expect(rig.opener.opened, [Uri.file('$task/requirements.md')]);
+      shell.leave();
+      await tester.pump();
+    }, variant: _macOS);
+
+    testWidgets("codex's terminal opens an OSC 8 link's held task's file", (
+      tester,
+    ) async {
+      final rig = rigOf()
+        ..folders.add('/Users/owner/work/panel/requirements.md');
+      rig.codex = rig.conductor.openTerminal('/Users/owner/work/panel');
+      await rig.pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+      final shell = rig.world.ptys.last;
+      shell.say(
+        '\x1b[2J\x1b[HWrote \x1b]8;;requirements.md\x1b\\plan\x1b]8;;\x1b\\',
+      );
+      await tester.pump();
+
+      await rig.click(tester, rig.cell(tester, 7, 0), command: true);
+      await tester.pumpAndSettle();
+
+      expect(rig.opener.opened, [Uri.file('$task/requirements.md')]);
+      shell.leave();
+      await tester.pump();
+    }, variant: _macOS);
+  });
 
   // The owner's question of 2026-11-11, «можем сделать правой кнопкой на
   // файлах открывать меню: открыть во вкладке, открыть в редакторе, показать

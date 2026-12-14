@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/shell_place.dart';
 
+import '../test/support/real_shell.dart';
+
 /// The bottom terminal's zsh under its place, as a real process.
 ///
 /// The stubs are text a case can read, but whether zsh reads them in the
@@ -69,20 +71,12 @@ void main() {
 
   String history() => '$root/jobs/1234abcd/.zsh_history';
 
-  Future<bool> soon(bool Function() test) async {
-    for (var tick = 0; tick < 40; tick++) {
-      if (test()) return true;
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
-    return test();
-  }
-
   test("zsh reads the home's .zshrc under the place", () async {
     final shell = await zsh();
     unawaited(shell.stderr.drain<void>());
     final said = shell.stdout.transform(utf8.decoder).join();
     shell.stdin.writeln('exit');
-    expect(await shell.exitCode.timeout(const Duration(seconds: 5)), 0);
+    expect(await shell.exitCode.timeout(shellPatience), 0);
     await said;
     expect(File('$home/zshrc-was-read').readAsStringSync(), 'read\n');
   });
@@ -92,13 +86,13 @@ void main() {
     unawaited(shell.stderr.drain<void>());
     unawaited(shell.stdout.drain<void>());
     shell.stdin.writeln('echo saqlume-one');
-    final written = await soon(
+    final written = await shellSoon(
       () =>
           File(history()).existsSync() &&
           File(history()).readAsStringSync().contains('echo saqlume-one'),
     );
     shell.stdin.writeln('exit');
-    await shell.exitCode.timeout(const Duration(seconds: 5));
+    await shell.exitCode.timeout(shellPatience);
     expect(written, isTrue);
   });
 
@@ -109,7 +103,7 @@ void main() {
     first.stdin
       ..writeln('echo saqlume-one')
       ..writeln('exit');
-    await first.exitCode.timeout(const Duration(seconds: 5));
+    await first.exitCode.timeout(shellPatience);
 
     final second = await zsh();
     unawaited(second.stderr.drain<void>());
@@ -117,7 +111,7 @@ void main() {
     second.stdin
       ..writeln('fc -ln 1')
       ..writeln('exit');
-    await second.exitCode.timeout(const Duration(seconds: 5));
+    await second.exitCode.timeout(shellPatience);
     expect(await said, contains('echo saqlume-one'));
   });
 
@@ -126,7 +120,7 @@ void main() {
     unawaited(shell.stderr.drain<void>());
     unawaited(shell.stdout.drain<void>());
     shell.stdin.writeln('exit');
-    expect(await shell.exitCode.timeout(const Duration(seconds: 2)), 0);
+    expect(await shell.exitCode.timeout(shellPatience), 0);
   });
 }
 

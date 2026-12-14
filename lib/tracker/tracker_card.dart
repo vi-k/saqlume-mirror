@@ -5,6 +5,8 @@ import '../l10n/app_localizations.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/compact_block.dart' show panelRule;
 import '../panel/hover_card.dart';
+import '../shared/app_buttons.dart' show PlainPress;
+import '../shared/whole_commands.dart' show wholeCommands;
 import 'tracker_model.dart';
 import 'tracker_page.dart' show trackerWhen;
 import 'tracker_pill.dart';
@@ -280,7 +282,8 @@ class TrackerTaskCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 2),
-            Expanded(child: Text(item.title, style: titleStyle)),
+            // A command in it whole where it wraps (the owner's task 257).
+            Expanded(child: Text(wholeCommands(item.title), style: titleStyle)),
           ],
         ),
         Text('#${item.number} · ${item.folder}', style: cardPathStyle(theme)),
@@ -427,36 +430,32 @@ class TrackerTaskCard extends StatelessWidget {
                 for (final offered in trackerOwnersStatusesFrom(status))
                   Padding(
                     padding: const EdgeInsets.only(right: 4, bottom: 4),
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        key: ValueKey('tracker-card-status-${offered.name}'),
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => onStatus(offered),
-                        child:
-                            offered == TrackerStatus.waiting ||
-                                status == TrackerStatus.waiting &&
-                                    offered == TrackerStatus.open
-                            ? TrackerPill(
-                                words: trackerOwnersStatusWords(
-                                  words,
-                                  status,
-                                  offered,
-                                ).toUpperCase(),
-                                colour: trackerStatusColour(
-                                  outer,
-                                  offered,
-                                  tint: tint,
-                                ),
-                                outlined: true,
-                              )
-                            : TrackerPill.status(
-                                outer,
+                    child: PlainPress(
+                      key: ValueKey('tracker-card-status-${offered.name}'),
+                      onPressed: () => onStatus(offered),
+                      child:
+                          offered == TrackerStatus.waiting ||
+                              status == TrackerStatus.waiting &&
+                                  offered == TrackerStatus.open
+                          ? TrackerPill(
+                              words: trackerOwnersStatusWords(
                                 words,
+                                status,
+                                offered,
+                              ).toUpperCase(),
+                              colour: trackerStatusColour(
+                                outer,
                                 offered,
                                 tint: tint,
                               ),
-                      ),
+                              outlined: true,
+                            )
+                          : TrackerPill.status(
+                              outer,
+                              words,
+                              offered,
+                              tint: tint,
+                            ),
                     ),
                   ),
               ],
@@ -621,7 +620,10 @@ class TrackerEpicCard extends StatelessWidget {
             ),
             const SizedBox(width: 2),
             Expanded(
-              child: Text(epic.title, style: theme.textTheme.titleSmall),
+              child: Text(
+                wholeCommands(epic.title),
+                style: theme.textTheme.titleSmall,
+              ),
             ),
           ],
         ),
@@ -830,7 +832,8 @@ class TrackerReleaseCard extends StatelessWidget {
       ground: ground,
       children: [
         Text(
-          trackerReleaseName(words, release),
+          // A command in it whole where it wraps (the owner's task 257).
+          wholeCommands(trackerReleaseName(words, release)),
           style: theme.textTheme.titleSmall,
         ),
         Text(

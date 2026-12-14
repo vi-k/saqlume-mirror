@@ -2813,6 +2813,9 @@ void main() {
         tester.widget<DecoratedBox>(tint).decoration as BoxDecoration;
     expect(tintDecoration.color, hereTint(theme));
     expect(hereTint(theme).a, lessThan(0.25));
+    // The Agents block keeps its 0.16, the tracker's going to 0.08 (task
+    // 301): the number itself, not the shared constant.
+    expect(tintDecoration.color!.a, closeTo(0.16, 0.002));
     expect(framed.frame, hereFrame(theme));
     final line = tester.getRect(
       find.descendant(

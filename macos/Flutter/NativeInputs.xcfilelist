@@ -20,6 +20,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AgentSession.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AppLanguage.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/CPUShare.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ClaudeRowConversations.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/CodexRateLimits.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/CodexTokenCount.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/CodexWindowThreads.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/DeviceLease.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/DeviceLeaseBook.swift
@@ -34,6 +36,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ImportantEvent.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/Incident.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LeasablePhone.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LidDisplayState.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadBook.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadDeskState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/OwnSessions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PhoneSpelling.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PickerQuestion.swift
@@ -99,11 +103,17 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/AppCallBroker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/Envelope.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/HelperRouteDecoding.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/HelperRouteFailure.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/IPC/LoadPlaceWire.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/PeerCredentials.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/ProtocolCodec.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/RequestContext.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/RequestRouter.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/UnixSocketServer.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/LoadRunClient.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/LoadRunCommand.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/LoadRunLine.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/LoadRunOptions.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/SaqlumeRunMain.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/MCP/HelperLine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/MCP/MCPProtocol.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/MCP/MCPServer.swift
@@ -175,8 +185,11 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeViewerReader.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexSessionName.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexThreadMemory.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexThreadTable.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexTokenCounts.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexTurnFailures.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ConfiguredModelReader.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ConversationStarts.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ConversationTail.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ConversationWrites.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/DescendantMembership.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/FreshScans.swift
@@ -216,6 +229,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Adb.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+AgentDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+DeviceLease.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ios.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+OwnSessions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Permission.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Picker.swift
@@ -233,6 +247,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveStopAdapters.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveTelegramRuntime.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadDesk.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadPlaceFiles.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ObservedTelegramCredentialStore.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PickerDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetDisplaySleepCommand.swift
@@ -266,6 +282,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Telegram/TelegramPoller.swift
 $(SRCROOT)/../native/Sources/SaqlumeHelper/SaqlumeHelperMain.swift
 $(SRCROOT)/../native/Sources/SaqlumeHook/main.swift
 $(SRCROOT)/../native/Sources/SaqlumeMCP/main.swift
+$(SRCROOT)/../native/Sources/SaqlumeRun/main.swift
 $(SRCROOT)/../scripts/build_native.sh
 $(SRCROOT)/../scripts/install-lid-grant.sh
 $(SRCROOT)/../scripts/agent-versions.sh

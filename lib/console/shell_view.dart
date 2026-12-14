@@ -22,7 +22,12 @@ import 'console_link.dart';
 import 'console_metrics.dart' show consoleCell;
 import 'console_palette.dart';
 import 'console_view.dart'
-    show consoleLinkTextAt, consoleTextAbove, openPlainLink;
+    show
+        consoleLinkTextAt,
+        consoleTaskFiles,
+        consoleTextAbove,
+        openConsoleHyperlink,
+        openPlainLink;
 import 'conversation_prompt.dart' show ConversationPromptChose;
 import 'history_list.dart';
 import 'history_slot.dart';
@@ -568,8 +573,15 @@ final class _ShellViewState extends State<ShellView> {
             autofocus: true,
             hardwareKeyboardOnly: false,
             onKeyEvent: _key,
-            onHyperlinkTap: (uri) => unawaited(
-              widget.links.open(uri, folder: widget.terminal.folder),
+            onHyperlinkTap: (uri) => openConsoleHyperlink(
+              widget.links,
+              uri,
+              folder: widget.terminal.folder,
+              files: consoleTaskFiles(
+                context,
+                widget.links,
+                widget.terminal.folder,
+              ),
             ),
             onTapUp: (details, cell) => openPlainLink(
               widget.links,
@@ -578,6 +590,11 @@ final class _ShellViewState extends State<ShellView> {
               folder: widget.terminal.folder,
               menu: _fileMenu,
               position: details.globalPosition,
+              files: consoleTaskFiles(
+                context,
+                widget.links,
+                widget.terminal.folder,
+              ),
             ),
             onContextPress: (cell, position) => _fileMenu.offer(
               consoleLinkTextAt(

@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/model/agent_session.dart';
 import '../core/model/incident.dart';
 import '../l10n/app_localizations.dart';
-import '../shared/button_shape.dart';
+import '../shared/app_buttons.dart';
 import '../shared/oklch.dart';
 import '../shared/path_cut_text.dart';
 import '../shared/saqlume_rule.dart';
@@ -22,9 +22,7 @@ import 'blocks/section_colours.dart';
 import 'blocks/vendor_mark.dart';
 import 'side_fit.dart';
 
-/// One row of a compact block: a label, a mark before it, a value after it.
-/// How tall a row's action marks are, and therefore how tall every row is.
-const double rowActionHeight = 18;
+export '../shared/app_buttons.dart';
 
 /// The air under each row, inside its ground.
 const double _rowGapBelow = 2;
@@ -71,6 +69,7 @@ sealed class CompactEntry {
   const CompactEntry();
 }
 
+/// One row of a compact block: a label, a mark before it, a value after it.
 class CompactRow extends CompactEntry {
   const CompactRow({
     this.key,
@@ -1049,140 +1048,6 @@ int placeAmongHeld<T>(List<T> held, int movingRank, int? Function(T row) rank) {
   return best;
 }
 
-/// One thing the owner can do to a row. It stands on the row for a button that
-/// is always there, and in the row's card, as a sign in a column, for one
-/// that appears under the pointer.
-///
-/// Shared by every block: a button on the row has the pointer already on it,
-/// and one in the card is reached along the path that keeps the card open.
-/// Sized to [rowActionHeight] so that a row with buttons is exactly as tall as
-/// one without, and the list does not jump as the pointer runs down it.
-class RowAction extends StatelessWidget {
-  /// A button that wears a sign its block draws itself rather than a glyph of
-  /// the icon font. Where a press changes what the row is, the sign is the
-  /// one the row will wear once it is pressed, so that the row says back what
-  /// he did. The last glyph, the hooks' repair, left on 2026-10-14.
-  const RowAction.sign({
-    super.key,
-    required this.sign,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  final Widget sign;
-
-  /// What the press does, in the owner's language, by his word of
-  /// 2026-10-19: «давай добавим тултипы ко всем кнопкам в рядах». Required, so
-  /// that no button comes to a row without one; the wait is the heading's
-  /// [BlockAction]'s, so that a hand running down the rows raises none.
-  final String tooltip;
-
-  /// What a press does; `null` leaves the button dead, on a row and in a card.
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    if (context.getInheritedWidgetOfExactType<_InCard>() != null) {
-      return _cardButton(context);
-    }
-    return Tooltip(
-      message: tooltip,
-      waitDuration: const Duration(milliseconds: 600),
-      child: SizedBox(
-        width: 22,
-        height: rowActionHeight,
-        child: IconButton(
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(),
-          style: smallIconButtonStyle,
-          iconSize: 14,
-          // The row under it does the row's own thing; a press on the button
-          // is not a press on the row.
-          onPressed: onPressed,
-          icon: sign,
-        ),
-      ),
-    );
-  }
-
-  /// The button as the card shows it: the sign alone, with its word in the
-  /// tooltip as on a row. The word left the card on the owner's word of
-  /// 2026-10-19, «кнопки без подписей (но с тултипами)»: a column of words
-  /// was a wide strip the hand had to cross. The frame it wore for an hour
-  /// left the same evening: the line between the column and the facts says
-  /// that these are the buttons.
-  Widget _cardButton(BuildContext context) {
-    final theme = Theme.of(context);
-    final resting = onPressed == null;
-    // The sign at rest is drawn faint rather than in the disabled colour: a
-    // sign that brings its own, as the red bin does, would keep it.
-    final sign = IconTheme.merge(
-      data: IconThemeData(size: 14, color: theme.colorScheme.onSurfaceVariant),
-      child: this.sign,
-    );
-    return Tooltip(
-      message: tooltip,
-      waitDuration: const Duration(milliseconds: 600),
-      child: IconButton(
-        onPressed: onPressed,
-        iconSize: 14,
-        style: IconButton.styleFrom(
-          foregroundColor: theme.colorScheme.onSurfaceVariant,
-          padding: EdgeInsets.zero,
-          minimumSize: const Size.square(_cardButtonSize),
-          fixedSize: const Size.square(_cardButtonSize),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.compact,
-        ),
-        icon: resting ? Opacity(opacity: _resting, child: sign) : sign,
-      ),
-    );
-  }
-}
-
-/// How strongly the sign of a button in a card is drawn while it rests: the
-/// strength Material gives what is disabled.
-const _resting = 0.38;
-
-/// How wide and tall a button in a card stands: larger than one on a row,
-/// which keeps to the row's height, so that the hand has a target worth
-/// aiming at.
-const _cardButtonSize = 26.0;
-
-/// Lays the buttons of a row out in the panel's card: one column, along the
-/// card's edge that faces the side, each right under the one before — four
-/// points apart until the owner's word of 2026-10-23, «в карточках сделаем
-/// кнопки ближе друг к другу. можно, думаю, вообще убрать расстояние между
-/// ними».
-///
-/// The mark that tells a [RowAction] it is in a card rather than on a row.
-class CardActions extends StatelessWidget {
-  const CardActions({super.key, required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return _InCard(
-      // Still, whatever the row's own sign does: a button says what a press
-      // does, and one that blinks only draws the eye from the words.
-      child: SignMotion.still(
-        child: Padding(
-          padding: const EdgeInsets.all(4),
-          child: Column(mainAxisSize: MainAxisSize.min, children: children),
-        ),
-      ),
-    );
-  }
-}
-
-class _InCard extends InheritedWidget {
-  const _InCard({required super.child});
-
-  @override
-  bool updateShouldNotify(_InCard oldWidget) => false;
-}
-
 /// What a block hands the panel's card for one of its rows: the buttons the row
 /// would show under the pointer, now shown in the card beside it.
 ///
@@ -1195,124 +1060,6 @@ class RowCardActions {
 
   final List<Widget> Function(BuildContext context) build;
   final bool Function()? keepsOpen;
-}
-
-/// The colour of a control on a block's heading: the heading's words where
-/// it stands on a section's band ([_HeadingWords]), quiet otherwise. A
-/// control of words, not only a sign, wears it too.
-Color? blockActionColour(BuildContext context) =>
-    _HeadingWords.of(context) ??
-    quieted(Theme.of(context), Theme.of(context).textTheme.labelSmall)?.color;
-
-/// A control on a block's heading: quiet, small, and the same size whichever way
-/// it points, so the heading does not move when it is pressed.
-///
-/// Its own widget rather than a [RowAction]: that one is sized to a row of the
-/// list, and a button that tall in a heading would push the whole block down by
-/// as much as it has of its own.
-class BlockAction extends StatelessWidget {
-  const BlockAction({
-    super.key,
-    required IconData this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  }) : sign = null;
-
-  /// A control that wears a sign its block draws itself rather than a glyph
-  /// of the icon font. The sign takes its colour and size from the icon theme
-  /// the control puts around it, as a glyph would.
-  const BlockAction.sign({
-    super.key,
-    required Widget this.sign,
-    required this.tooltip,
-    required this.onPressed,
-  }) : icon = null;
-
-  /// The cell every control takes, whatever its sign.
-  static const size = Size(18, 14);
-
-  final IconData? icon;
-  final Widget? sign;
-
-  /// What the press does, in the owner's language: the icon is 12 points, and
-  /// twelve points of arrow cannot say «half the height» on its own.
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      waitDuration: const Duration(milliseconds: 600),
-      child: InkWell(
-        // The block behind it opens a section; a press on the button is not a
-        // press on the block.
-        onTap: onPressed,
-        borderRadius: smallButtonCorners,
-        child: SizedBox.fromSize(
-          size: size,
-          child: IconTheme(
-            data: IconThemeData(size: 12, color: blockActionColour(context)),
-            child: Center(child: sign ?? Icon(icon)),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A button of the rows on a ground of its own while the pointer is on it:
-/// the owner's word of 2026-11-02, «в ToDo выделяй кнопки при наведении».
-/// The ink of the button's own [InkWell] is drawn on the [Material] under
-/// the rows, and the ground of a lit row and of its tab hides it; this one
-/// stands over them. The button at the end of a session's heading under its
-/// console wears it too: «у нас уже много кнопок. не изобретай новую. возьми
-/// пример в карточках или на ручке задач ToDo» (the owner, 2026-11-07).
-class HoverGround extends StatefulWidget {
-  const HoverGround({super.key, required this.child});
-
-  final Widget child;
-
-  /// The ground's colour: the words' a little stronger than the lit row's,
-  /// so that it shows on the tab too.
-  static Color colour(ThemeData theme) =>
-      theme.colorScheme.onSurface.withValues(alpha: 0.14);
-
-  @override
-  State<HoverGround> createState() => _HoverGroundState();
-}
-
-class _HoverGroundState extends State<HoverGround> {
-  var _over = false;
-
-  @override
-  Widget build(BuildContext context) => MouseRegion(
-    onEnter: (_) => setState(() => _over = true),
-    onExit: (_) => setState(() => _over = false),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: _over ? HoverGround.colour(Theme.of(context)) : null,
-        borderRadius: smallButtonCorners,
-      ),
-      child: widget.child,
-    ),
-  );
-}
-
-/// The colour of the words of a section's heading, which the controls on it
-/// wear too: the owner's word of 2026-10-21, «кнопки в заголовке раздела
-/// такого же цвета, как текст заголовка». A sign given a colour of its own,
-/// the circle and the set under it, keeps it.
-class _HeadingWords extends InheritedWidget {
-  const _HeadingWords({required this.color, required super.child});
-
-  final Color? color;
-
-  static Color? of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_HeadingWords>()?.color;
-
-  @override
-  bool updateShouldNotify(_HeadingWords old) => old.color != color;
 }
 
 /// The mark at the end of a heading that folds: a chevron down while what
@@ -2211,18 +1958,14 @@ class CompactBlock extends StatelessWidget {
     // A press of its own, the way the fold of a heading of To Do is: the
     // heading of a block with a section opens it.
     final foldMark = switch (fold) {
-      final fold? => GestureDetector(
+      final fold? => PlainPress(
         key: const ValueKey('block-fold'),
-        behavior: HitTestBehavior.opaque,
-        onTap: fold.turn,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: SizedBox(
-            width: _markWidth + _markGap,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: BlockFoldMark(folded: folded, color: titleStyle?.color),
-            ),
+        onPressed: fold.turn,
+        child: SizedBox(
+          width: _markWidth + _markGap,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: BlockFoldMark(folded: folded, color: titleStyle?.color),
           ),
         ),
       ),
@@ -2528,20 +2271,16 @@ class CompactBlock extends StatelessWidget {
             ],
             Expanded(child: _titleWords(named)),
             if (titleAction case final action?)
-              _HeadingWords(color: named?.color, child: action),
+              HeadingWords(color: named?.color, child: action),
             // A press of its own, so that it folds where the heading opens a
             // section.
-            GestureDetector(
+            PlainPress(
               key: const ValueKey('block-fold'),
-              behavior: HitTestBehavior.opaque,
-              onTap: fold.turn,
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: BlockFoldMark(
-                  folded: folded,
-                  color: named?.color,
-                  centred: true,
-                ),
+              onPressed: fold.turn,
+              child: BlockFoldMark(
+                folded: folded,
+                color: named?.color,
+                centred: true,
               ),
             ),
           ],
@@ -2825,7 +2564,7 @@ class CompactBlock extends StatelessWidget {
           children: [
             ...name,
             for (final action in section.actions)
-              _HeadingWords(color: named?.color, child: action),
+              HeadingWords(color: named?.color, child: action),
             if (section.folds)
               _fadedIf(
                 section.faded,
@@ -3435,7 +3174,8 @@ Widget _onTheGroundOfTheRow({
 /// of 2026-11-09: «активную сессию в панели помечай только синим контуром.
 /// убери синий фон». The blue ground under the frame went with that, and
 /// the dark name and words it took to read on it; a faint one came back
-/// under the row the same day ([hereTint]), the row in its own colours.
+/// under the row the same day ([hereTint]), the row in its own colours. Its
+/// strength is [strength]: the tracker's rows lay a fainter one (task 301).
 ///
 /// A row with no air of its own at its sides, as a tracker's, has the frame
 /// [around] it: on its very edges, where its ground lit under the pointer
@@ -3452,11 +3192,16 @@ class HereRowGround extends StatelessWidget {
     required this.frame,
     required this.child,
     this.around = false,
+    this.strength = hereTintStrength,
   });
 
   final Color frame;
   final Widget child;
   final bool around;
+
+  /// How strong the faint blue under the row is: [hereTintStrength], or the
+  /// tracker's fainter one (`trackerHereTintStrength`, task 301).
+  final double strength;
 
   @override
   Widget build(BuildContext context) {
@@ -3464,7 +3209,7 @@ class HereRowGround extends StatelessWidget {
     final bottom = around ? 0.0 : _hereLift;
     return Stack(
       children: [
-        // A faint blue under the row, inside the frame ([hereTint]).
+        // A faint blue under the row, inside the frame: [strength] of it.
         Positioned.fill(
           left: side,
           right: side,
@@ -3472,7 +3217,7 @@ class HereRowGround extends StatelessWidget {
           child: DecoratedBox(
             key: const Key('here-tint'),
             decoration: BoxDecoration(
-              color: frame.withValues(alpha: hereTintStrength),
+              color: frame.withValues(alpha: strength),
               borderRadius: const BorderRadius.all(_hereRadius),
             ),
           ),
