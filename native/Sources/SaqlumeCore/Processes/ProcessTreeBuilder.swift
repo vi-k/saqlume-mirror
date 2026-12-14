@@ -48,18 +48,26 @@ struct ProcessTreeShape: Equatable, Sendable {
     /// it (`CallerSession`).
     let rowByThread: [String: ProcessIdentity]
 
+    /// What the walk down from the servers read of each process it passed:
+    /// the direct children of a server and what is under one that names no
+    /// thread. The watch of runs tells a command from a service by it
+    /// (task 150) and reads nothing of these again.
+    let environments: [ProcessIdentity: RunEnvironment]
+
     init(
         detached: Set<ProcessIdentity> = [],
         adoptions: [ProcessIdentity: ProcessIdentity] = [:],
         threadServers: Set<ProcessIdentity> = [],
         rootByThread: [String: ProcessIdentity] = [:],
-        rowByThread: [String: ProcessIdentity] = [:]
+        rowByThread: [String: ProcessIdentity] = [:],
+        environments: [ProcessIdentity: RunEnvironment] = [:]
     ) {
         self.detached = detached
         self.adoptions = adoptions
         self.threadServers = threadServers
         self.rootByThread = rootByThread
         self.rowByThread = rowByThread
+        self.environments = environments
     }
 
     /// The tree as the kernel draws it.

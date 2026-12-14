@@ -2030,6 +2030,164 @@ void main() {
         expect(lead.removed, 1);
       });
 
+      // Task 233, requirement 6: «Закрытие эпика, кто бы его ни закрыл,
+      // заканчивает работу лида: уборка, затем выход сессии». The lead
+      // closes its epic itself on the owner's verdict (`set_task done`):
+      // the window sees it in the list it reads at the snapshot, the epic
+      // gone into the archive.
+      group('closed by the lead itself', () {
+        Future<(TrackerBook, FakeSessionInput)> closedByLead({
+          required bool archived,
+        }) async {
+          final lead = FakeSessionInput();
+          final book = await over([
+            epic(),
+            itemJson(2, epic: 1, status: 'review'),
+          ], fakeSessions(inputs: {'claude l1': lead}));
+          helper
+            ..reply(
+              'tracker_list',
+              listJson(project, revision: 2, archive: archiveJson('v2')),
+            )
+            ..replyBy(
+              'tracker_archive',
+              (_) => {
+                'version': 'v2',
+                'rows': [
+                  if (archived) rowJson(1, title: 'Icons', kind: 'epic'),
+                  rowJson(2, epic: 1),
+                ],
+                'next': null,
+              },
+            );
+          helper.publish(snapshotWith({project: 2}));
+          await pumpEventQueue();
+          return (book, lead);
+        }
+
+        test('is told to wrap up, and removed once it says it has and its '
+            'turn is over', () async {
+          final (book, lead) = await closedByLead(archived: true);
+
+          expect(lead.sent, [
+            told(en.trackerToldEnd('led', 1, 'Icons')),
+          ], reason: 'the window tells it to wrap up');
+          expect(lead.removed, 0);
+
+          lead.readyToEndAt = DateTime.now();
+          helper.publish(snapshotWith({project: 2}));
+          await pumpEventQueue();
+          expect(lead.removed, 1);
+          expect(lead.ended, 0, reason: 'removed, not unloaded');
+          expect(lead.sent, hasLength(1));
+          expect(book.wrappingUp(project, 1), isFalse);
+        });
+
+        // The first review of task 233: the list the answer to another
+        // change of the owner's brings is the first to show the epic gone.
+        test(
+          'seen first in the answer to another change, is told once',
+          () async {
+            final lead = FakeSessionInput();
+            final book = await over([
+              epic(),
+              itemJson(2, epic: 1, status: 'review'),
+              itemJson(4, title: 'Other'),
+            ], fakeSessions(inputs: {'claude l1': lead}));
+            final gone = listJson(
+              project,
+              revision: 2,
+              items: [itemJson(4, title: 'Other')],
+              archive: archiveJson('v2'),
+            );
+            helper
+              ..reply('tracker_list', gone)
+              ..reply('tracker_change', gone)
+              ..replyBy(
+                'tracker_archive',
+                (_) => {
+                  'version': 'v2',
+                  'rows': [
+                    rowJson(1, title: 'Icons', kind: 'epic'),
+                    rowJson(2, epic: 1),
+                  ],
+                  'next': null,
+                },
+              );
+
+            await book.change(
+              project,
+              const TrackerComment(number: 4, text: 'Later.'),
+              words: en,
+            );
+            await pumpEventQueue();
+            helper.publish(snapshotWith({project: 2}));
+            await pumpEventQueue();
+
+            expect(lead.sent, [told(en.trackerToldEnd('led', 1, 'Icons'))]);
+          },
+        );
+
+        // The owner's close read back in a list before its own answer comes
+        // is the owner's: told once, as the owner's close tells it.
+        test('the owner closing it is not taken for its close', () async {
+          final lead = FakeSessionInput();
+          final book = await over([
+            epic(),
+            itemJson(2, epic: 1, status: 'review'),
+          ], fakeSessions(inputs: {'claude l1': lead}));
+          final gone = listJson(
+            project,
+            revision: 2,
+            archive: archiveJson('v2'),
+          );
+          helper
+            ..reply('tracker_list', gone)
+            ..reply('tracker_change', {
+              ...gone,
+              'archived': [1, 2],
+            })
+            ..replyBy(
+              'tracker_archive',
+              (_) => {
+                'version': 'v2',
+                'rows': [
+                  rowJson(1, title: 'Icons', kind: 'epic'),
+                  rowJson(2, epic: 1),
+                ],
+                'next': null,
+              },
+            )
+            ..hold('tracker_change');
+          final closing = book.change(
+            project,
+            const TrackerSetStatus(number: 1, status: TrackerStatus.done),
+            words: en,
+          );
+          await pumpEventQueue();
+          helper.publish(snapshotWith({project: 2}));
+          await pumpEventQueue();
+          helper.letGo('tracker_change');
+          await closing;
+          await pumpEventQueue();
+
+          expect(lead.sent, [told(en.trackerToldEnd('closed', 1, 'Icons'))]);
+        });
+
+        // Out of the list and not in the archive: taken away by other
+        // means (deleted, deferred), not closed, and its lead goes on.
+        test('an epic gone but not into the archive leaves it going', () async {
+          final (_, lead) = await closedByLead(archived: false);
+
+          lead.readyToEndAt = DateTime.now();
+          helper.publish(snapshotWith({project: 2}));
+          await pumpEventQueue();
+          expect(lead.sent, isEmpty);
+          expect(lead.removed, 0);
+          expect(lead.ended, 0);
+        });
+      });
+
       // The tracker's probe of 2026-11-27: the snapshot `ready_to_end` went
       // out in still had the row of the turn before the window's words, a
       // turn over, and the lead was removed 0.6 s after its word, before it
@@ -4288,6 +4446,30 @@ void main() {
         '$folder release_holder codex t1',
         '$folder release_holder codex k1',
         '$folder release_holder codex k2',
+      ]);
+    });
+
+    test('lets go of a codex window after /new by the thread it left too '
+        '(task 308)', () async {
+      helper.reply('tracker_change', listJson(folder, revision: 2));
+      final (_, book) = await connected();
+      final holding = BookTrackerHolding(book, home: home.path);
+
+      await holding.release([
+        AgentSession.fromJson({
+          ...agentSessionJson(
+            id: 'r',
+            vendor: 'codex',
+            conversationId: 'thread-b',
+            cwd: '~/app',
+          ),
+          'previous_thread_id': 'thread-a',
+        }),
+      ]);
+
+      expect(changes(), [
+        '$folder release_holder codex thread-b',
+        '$folder release_holder codex thread-a',
       ]);
     });
 

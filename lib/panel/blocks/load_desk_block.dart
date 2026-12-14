@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:intl/intl.dart' show NumberFormat;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/formatting.dart';
@@ -19,9 +20,40 @@ import 'session_sections.dart' show sessionNameColour;
 import 'vendor_mark.dart';
 
 /// The memory a place's share gives, as the heading's hint and the card say
-/// it: the number and its unit never on two lines.
-String loadShareMemory(AppLocalizations words, LoadShare share) =>
-    formatBytes(words, share.memoryMb * 1048576).replaceAll(' ', '\u00a0');
+/// it: «16 ГБ», «7,5 ГБ» — in the language's numbers beside «6,9 ядра» on the
+/// card, with no empty tenth, and the number and its unit never on two lines.
+/// «16.0 ГБ» put its number on a line of its own on the card (task 150,
+/// review 1). The unit and the digits are [formatBytes]'s.
+String loadShareMemory(AppLocalizations words, LoadShare share) {
+  final units = words.bytePrefixes.split(' ');
+  var value = share.memoryMb * 1048576.0;
+  var unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  final number = NumberFormat(
+    value >= 100 || unit == 0 ? '0' : '0.#',
+    words.localeName,
+  ).format(value);
+  return '$number\u00a0${units[unit]}';
+}
+
+/// How long a run of the block goes, as its row says it: «59 мин» under an
+/// hour, past it in the larger unit alone, «1 ч», «23 ч», «2 д». At the
+/// narrowest panel «1240% · 1 ч 12 мин» is wider than half the row (task 150,
+/// review 1, finding 7); the whole time is the card's ([formatDuration]),
+/// and the row's is the card's with its smaller unit dropped.
+String loadRowLength(AppLocalizations words, Duration length) {
+  // Whole minutes as [formatDuration] counts them, so that the row is never
+  // an hour ahead of its card.
+  final minutes = (length.inSeconds / Duration.secondsPerMinute).round();
+  if (minutes < Duration.minutesPerHour) return formatDuration(words, length);
+  if (minutes < Duration.minutesPerDay) {
+    return words.durationHours(minutes ~/ Duration.minutesPerHour);
+  }
+  return words.durationDays(minutes ~/ Duration.minutesPerDay);
+}
 
 /// How a place's number is drawn in the mark column of the runs block.
 enum LoadPlaceKind {
@@ -91,8 +123,22 @@ class LoadPlaceMark extends StatelessWidget {
 }
 
 /// The line a row stands under: the first waiter's, the first place's
-/// outside the queue.
-enum _Group { waiting, outside }
+/// outside the queue, and the first session's run past the queue of each
+/// reason (task 150).
+enum _Group { waiting, outside, noWrapper, sandbox, notQueued }
+
+/// The line of the sessions' runs past the queue for one reason.
+_Group _groupOf(LoadRunWhy why) => switch (why) {
+  LoadRunWhy.noWrapper => _Group.noWrapper,
+  LoadRunWhy.sandbox => _Group.sandbox,
+  LoadRunWhy.notQueued => _Group.notQueued,
+};
+
+/// Cores as words say them, with the language's decimal mark: «12,4».
+String loadCores(BuildContext context, double cores) => NumberFormat(
+  '0.0',
+  Localizations.localeOf(context).toString(),
+).format(cores);
 
 /// The heavy runs the helper's load desk hands places to (task 151): who
 /// holds a place, who waits for one, what holds a place outside the queue,
@@ -183,7 +229,10 @@ class LoadDeskBlock extends StatefulWidget {
 
   /// Whether [key] is the key of a row of this block.
   static bool ownsKey(String? key) =>
-      key != null && (key.startsWith('run:') || key.startsWith('outside:'));
+      key != null &&
+      (key.startsWith('run:') ||
+          key.startsWith('outside:') ||
+          key.startsWith('session_run:'));
 
   bool get cardOpen => ownsKey(cardFor);
 
@@ -241,24 +290,30 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     _drawn = {for (final entry in shown) entry.row.key};
     if (widget.cardOpen && !_drawn.contains(widget.cardFor)) _lookAtCard();
     final rows = _rows(context, words, desk, shown);
-    final heading = (
-      // «Free» only for an idle desk the owner does not hold: beside
-      // «held» the count says the same in fewer words, and the longer one
-      // was never measured there.
-      end: desk.taken == 0 && desk.waiting.isEmpty && !desk.held
-          ? words.loadDeskFree(desk.free, desk.places)
-          : words.loadDeskTaken(desk.taken, desk.places) +
-                (desk.waiting.isEmpty
-                    ? ''
-                    : words.loadDeskWaiting(desk.waiting.length)),
-      hint: switch (desk.share) {
-        final share? => words.loadDeskShareHint(
+    final bypassing = desk.bypassing;
+    final hints = [
+      if (desk.share case final share?)
+        words.loadDeskShareHint(
           desk.places,
           share.cpus,
           loadShareMemory(words, share),
         ),
-        null => null,
-      },
+      if (bypassing > 0) words.loadDeskBypassingHint(bypassing),
+    ];
+    final heading = (
+      // «Free» only for an idle desk the owner does not hold: beside
+      // «held» the count says the same in fewer words, and the longer one
+      // was never measured there. The runs past the queue are counted
+      // whole after it: the block's name is cut instead (task 150).
+      end:
+          (desk.taken == 0 && desk.waiting.isEmpty && !desk.held
+              ? words.loadDeskFree(desk.free, desk.places)
+              : words.loadDeskTaken(desk.taken, desk.places) +
+                    (desk.waiting.isEmpty
+                        ? ''
+                        : words.loadDeskWaiting(desk.waiting.length))) +
+          (bypassing == 0 ? '' : words.loadDeskBypassing(bypassing)),
+      hint: hints.isEmpty ? null : hints.join('\n'),
       action: _holdAction(context, words, desk),
     );
     return rows.isEmpty
@@ -295,18 +350,36 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   }
 
   /// The rows to draw, in order: holders by place, the waiting by position,
-  /// the places outside the queue; each with the line it stands under.
+  /// the places outside the queue, then the sessions' runs past it by reason,
+  /// the heaviest first; each with the line it stands under. Built anew on
+  /// every desk, under the pointer too: a run of a new reason stands under
+  /// its own line at once.
   List<({LoadDeskRow row, _Group? group})> _shown(LoadDesk desk) {
     final holders = [...desk.holders]
       ..sort((a, b) => a.place.compareTo(b.place));
     final waiting = [...desk.waiting]
       ..sort((a, b) => a.position.compareTo(b.position));
+    final bypassing = desk.outside.whereType<LoadSessionRun>().toList()
+      ..sort((a, b) {
+        final byWhy = a.why.index.compareTo(b.why.index);
+        if (byWhy != 0) return byWhy;
+        final byCores = b.cores.compareTo(a.cores);
+        return byCores != 0 ? byCores : a.runKey.compareTo(b.runKey);
+      });
     return [
       for (final holder in holders) (row: holder, group: null),
       for (final (index, waiter) in waiting.indexed)
         (row: waiter, group: index == 0 ? _Group.waiting : null),
-      for (final (index, row) in desk.outside.indexed)
+      for (final (index, row)
+          in desk.outside.whereType<LoadTakenPlace>().indexed)
         (row: row, group: index == 0 ? _Group.outside : null),
+      for (final (index, run) in bypassing.indexed)
+        (
+          row: run,
+          group: index == 0 || bypassing[index - 1].why != run.why
+              ? _groupOf(run.why)
+              : null,
+        ),
     ];
   }
 
@@ -376,6 +449,9 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     final groupLabel = switch (group) {
       _Group.waiting => words.loadDeskWaitingGroup,
       _Group.outside => words.loadDeskOutsideGroup,
+      _Group.noWrapper => words.loadRunGroup(words.loadRunWhyNoWrapper),
+      _Group.sandbox => words.loadRunGroup(words.loadRunWhySandbox),
+      _Group.notQueued => words.loadRunGroup(words.loadRunWhyNotQueued),
       null => null,
     };
     final key = row.key;
@@ -406,7 +482,92 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
         lit: widget.cardFor == key,
         onHover: hover,
       ),
+      LoadSessionRun() => _bypassRow(
+        context,
+        words,
+        desk,
+        row,
+        groupLabel: groupLabel,
+        onHover: hover,
+      ),
     };
+  }
+
+  /// A session's heavy run past the queue (task 150, R9): its sign, its
+  /// session, what it runs and where, and on the right what it uses and how
+  /// long it runs. No button: it is stopped where the session is.
+  CompactRow _bypassRow(
+    BuildContext context,
+    AppLocalizations words,
+    LoadDesk desk,
+    LoadSessionRun run, {
+    required String? groupLabel,
+    required void Function(bool inside, Rect rect)? onHover,
+  }) {
+    final theme = Theme.of(context);
+    final quiet = quieted(theme, theme.textTheme.bodySmall);
+    final known = _sessionRowOf(run.session);
+    final key = run.key;
+    final (:project, :copy) = _whereOf(run.cwd);
+    return CompactRow(
+      key: ValueKey(key),
+      mark: Tooltip(
+        message: words.loadRunBypassHint,
+        waitDuration: buttonTooltipWait,
+        child: AgentMark(AgentSign.bypass, size: 12, color: quiet?.color),
+      ),
+      lead: _nameOf(words, run.session, run.sessionName),
+      leadIsSession: true,
+      leadColour: run.session == null && run.sessionName == null
+          ? quiet?.color
+          : sessionNameColour(context, run.session),
+      nameMark: _programMark(theme, known),
+      label: words.loadRunWhat(
+        run.command.join(' '),
+        copy == null ? project : words.loadRunWhere(project, copy),
+      ),
+      startsGroup: groupLabel != null,
+      groupLabel: groupLabel,
+      lit: widget.cardFor == key,
+      onTap: _openSession(known),
+      onHover: onHover,
+      trailing: _uses(
+        context,
+        words,
+        desk,
+        run.cores,
+        loadRowLength(words, clock.now().difference(run.since)),
+        quiet,
+      ),
+    );
+  }
+
+  /// «1240% · 9 мин»: what a run's tree uses, in percents of one core as
+  /// «Agents» says it, and how long it runs; the cores in words under the
+  /// pointer.
+  Widget _uses(
+    BuildContext context,
+    AppLocalizations words,
+    LoadDesk desk,
+    double cores,
+    String length,
+    TextStyle? style,
+  ) {
+    final said = Text(
+      words.loadRunCores(formatCoreShare(cores), length),
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    final cpus = desk.cpus;
+    return cpus == null
+        ? said
+        : Tooltip(
+            message: words.loadRunCoresHint(loadCores(context, cores), cpus),
+            waitDuration: buttonTooltipWait,
+            child: said,
+          );
   }
 
   CompactRow _runRow(
@@ -422,6 +583,15 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     final now = clock.now();
     final known = _sessionRow(run);
     final name = _name(words, run);
+    // What the holder's tree uses, beside its time, when the helper measured
+    // it (task 150, R8).
+    final uses = switch (run) {
+      LoadHolder(:final cores?, :final heldSince?, stopping: false) => (
+        cores: cores,
+        length: loadRowLength(words, now.difference(heldSince)),
+      ),
+      _ => null,
+    };
     final (mark, said, sayStyle) = switch (run) {
       LoadHolder(:final place, :final heldSince, :final stopping) => (
         LoadPlaceMark(
@@ -436,12 +606,12 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
             ? words.loadRunStopping
             : heldSince == null
             ? words.loadRunTaking
-            : formatDuration(words, now.difference(heldSince)),
+            : loadRowLength(words, now.difference(heldSince)),
         stopping ? quiet?.copyWith(color: theme.colorScheme.error) : quiet,
       ),
       LoadWaiter(:final position, :final since) => (
         LoadPlaceMark(position, kind: LoadPlaceKind.queue),
-        formatDuration(words, now.difference(since)),
+        loadRowLength(words, now.difference(since)),
         quiet,
       ),
     };
@@ -458,26 +628,12 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       leadColour: run.session == null && run.sessionName == null
           ? quiet?.color
           : sessionNameColour(context, run.session),
-      nameMark: switch (known) {
-        final row? when VendorMark.draws(row.vendor) => VendorMark(
-          row.vendor,
-          color: programMarkColour(theme, row.vendor),
-          size:
-              VendorMark.sideOf(row.vendor) *
-              VendorMark.scaleBeside(
-                smaller(theme, theme.textTheme.bodySmall)?.fontSize,
-              ),
-        ),
-        _ => null,
-      },
+      nameMark: _programMark(theme, known),
       label: _what(words, run),
       startsGroup: groupLabel != null,
       groupLabel: groupLabel,
       lit: widget.cardFor == key,
-      onTap: switch ((known, widget.link)) {
-        (final row?, final link?) => () => link.open(row.id),
-        _ => null,
-      },
+      onTap: _openSession(known),
       onHover: onHover,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -499,17 +655,27 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
             const SizedBox(width: 3),
           ],
           Flexible(
-            child: Text(
-              said,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.ellipsis,
-              style: sayStyle,
-            ),
+            child: switch (uses) {
+              (:final cores, :final length) => _uses(
+                context,
+                words,
+                desk,
+                cores,
+                length,
+                sayStyle,
+              ),
+              null => Text(
+                said,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: sayStyle,
+              ),
+            },
           ),
-          ?button,
         ],
       ),
+      trailingAction: button,
     );
   }
 
@@ -613,7 +779,9 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     ),
   );
 
-  AgentSession? _sessionRow(LoadRun run) => switch (run.session) {
+  AgentSession? _sessionRow(LoadRun run) => _sessionRowOf(run.session);
+
+  AgentSession? _sessionRowOf(String? session) => switch (session) {
     final id? => widget.sessionOf?.call(id),
     null => null,
   };
@@ -621,9 +789,34 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   /// The session's name as the window calls it: its row's, the helper's when
   /// the panel has no row, or that it is not known.
   String _name(AppLocalizations words, LoadRun run) =>
-      switch (_sessionRow(run)) {
+      _nameOf(words, run.session, run.sessionName);
+
+  String _nameOf(AppLocalizations words, String? session, String? named) =>
+      switch (_sessionRowOf(session)) {
         final row? => panelLabel(row),
-        null => run.sessionName ?? words.loadRunUnknownSession,
+        null => named ?? words.loadRunUnknownSession,
+      };
+
+  /// The sign of the session's program beside its name, when the panel has
+  /// its row.
+  Widget? _programMark(ThemeData theme, AgentSession? known) => switch (known) {
+    final row? when VendorMark.draws(row.vendor) => VendorMark(
+      row.vendor,
+      color: programMarkColour(theme, row.vendor),
+      size:
+          VendorMark.sideOf(row.vendor) *
+          VendorMark.scaleBeside(
+            smaller(theme, theme.textTheme.bodySmall)?.fontSize,
+          ),
+    ),
+    _ => null,
+  };
+
+  /// A press on a run's row is a press on its session's row.
+  VoidCallback? _openSession(AgentSession? known) =>
+      switch ((known, widget.link)) {
+        (final row?, final link?) => () => link.open(row.id),
+        _ => null,
       };
 
   /// «label · command · project · copy»: the command only when it is not the
@@ -686,14 +879,21 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       row: row,
       places: desk.places,
       share: desk.share,
+      cpus: desk.cpus,
       waitsForHold: desk.held && desk.free > 0,
       who: switch (row) {
         LoadRun() => _name(words, row),
-        LoadOutsideRow() => null,
+        LoadSessionRun(:final session, :final sessionName) => _nameOf(
+          words,
+          session,
+          sessionName,
+        ),
+        LoadTakenPlace() => null,
       },
       session: switch (row) {
         LoadRun() => _sessionRow(row)?.id,
-        LoadOutsideRow() => null,
+        LoadSessionRun(:final session) => _sessionRowOf(session)?.id,
+        LoadTakenPlace() => null,
       },
       link: widget.link,
       home: widget.home,
@@ -714,7 +914,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
           inCard: true,
         ),
       ],
-      LoadWaiter() || LoadTakenPlace() || null => const [],
+      LoadWaiter() || LoadOutsideRow() || null => const [],
     };
   });
 }

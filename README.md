@@ -526,30 +526,36 @@ again.
 ▶ on an epic starts a session in the project's folder that leads the epic, and
 asks how it works: **With me** (it waits for your word at every gate of the
 workflow, see **Stages** above) or **On its own** (it passes the gates in
-between, and each task's work still waits for you). What you
-type into the lead's console, other than its `/` and `!` commands, goes into the
-epic's feed as your entry, and the lead writes there what it decided or is
-doing, so the epic keeps the story once the session is gone. The epic's ⋯
-switches between the two and releases the session. **Close the epic** in the
-same menu waits until none of its tasks is open or at work, and closes the tasks
-still on review with the epic. Once you close an epic, or press **End the
-session** in its ⋯, the window waits for the lead's turn to be over and tells it
-to wrap up: to clean up after itself as its project's rules say and then call
-saqlume's `ready_to_end`. Once it has and its turn is over, the window ends it.
-A Claude Code lead is deleted the way the red bin on its row deletes it; one
-whose worktree holds work on no remote is unloaded instead, the way the red stop
-square unloads it. A codex lead loses the terminal the window opened for it, and
-codex unloads the conversation itself. A lead that does not say so keeps going:
-while it wraps up, the ⋯ offers **End the session now**, which unloads it at
-once and keeps its conversation. A lead already open in the window is opened
-instead. ▶ on a task outside an epic sends it **To the current session** or **To
-a new session…**, which asks how it works, as ▶ on an epic does; the ⋯ of the
-task's card switches between the two, and a task of an epic works the way its
-epic does. An epic or a task outside an epic working on its own says **on its
-own** on its row, after its stages. A session started on a task or an epic is named after the
-project's folder and the number, as `saqlume#12`. What you write in a task's or an epic's conversation reaches
-the session that works on it: typed into its console when the window shows it,
-otherwise as a note the session gets before its next command.
+between, and each task's work still waits for you). What you type into the
+lead's console, other than its `/` and `!` commands, goes into the epic's feed
+as your entry, and the lead writes there what it decided or is doing, so the
+epic keeps the story once the session is gone. The epic's ⋯ switches between
+the two and releases the session. **Close the epic** in the same menu waits
+until none of its tasks is open or at work, and closes the tasks still on
+review with the epic. At the epic's Summary your verdict is **Accept** or the
+phrase its lead names ("#12 accept epic"), as on a task: the lead cleans up
+after itself and closes the epic, its tasks on review with it, and with no lead
+live the epic closes at once. Until then the lead keeps its session and offers
+you no `/end` or `/clear`. Once the epic is closed, by you or by its lead on
+your verdict, or you press **End the session** in its ⋯, the window waits for
+the lead's turn to be over and tells it to wrap up: to clean up after itself as
+its project's rules say and then call saqlume's `ready_to_end`. Once it has and
+its turn is over, the window ends it. A Claude Code lead is deleted the way the
+red bin on its row deletes it; one whose worktree holds work on no remote is
+unloaded instead, the way the red stop square unloads it. A codex lead loses
+the terminal the window opened for it, and codex unloads the conversation
+itself. A lead that does not say so keeps going: while it wraps up, the ⋯
+offers **End the session now**, which unloads it at once and keeps its
+conversation. A lead already open in the window is opened instead. ▶ on a task
+outside an epic sends it **To the current session** or **To a new session…**,
+which asks how it works, as ▶ on an epic does; the ⋯ of the task's card
+switches between the two, and a task of an epic works the way its epic does. An
+epic or a task outside an epic working on its own says **on its own** on its
+row, after its stages. A session started on a task or an epic is named after
+the project's folder and the number, as `saqlume#12`. What you write in a
+task's or an epic's conversation reaches the session that works on it: typed
+into its console when the window shows it, otherwise as a note the session gets
+before its next command.
 
 **Periodic tasks.** A periodic task is a task the tracker runs on a schedule
 and never closes by itself: a look at the mail for new issues every half hour,
@@ -735,7 +741,9 @@ does not take comes back into the prompt with a note under it. A prompt you send
 the window, by the prompt or a suggestion, stands at the end of the page at
 once, dimmed until the session's hook brings it; if the agent has been quiet
 for half a minute and it still has not come, its mark turns red and **not
-delivered** stands in place of its time. A command (`/…` or `!…`) stands there
+delivered** stands in place of its time. Under the pointer, the red mark says
+what the window knows: the prompt has not appeared in the conversation, why is
+not known, and you can send it again. A command (`/…` or `!…`) stands there
 too, but one that has not come goes quietly instead: Claude Code's own commands
 never reach the Conversation. While the session waits for your permission, the
 question stands last on the page: **Waiting for permission:** and the tool's
@@ -1476,6 +1484,16 @@ Where the variable is not set, the line does nothing and the script goes on as
 usual. Whether a run waits is the wrapper's to decide: one you start by hand,
 outside saqlume's sessions, goes at once, and one inside a run that already
 holds a place takes no second place.
+
+saqlume also notices a heavy run of one of its own sessions that goes past the
+queue: started without the wrapper, kept off the socket by a sandbox, or gone
+at once because the helper did not answer. When such a command keeps more than
+three quarters of a place's share of cores busy for two minutes, the Runs block
+shows it under "outside the queue" with its reason, its session, the command
+and the cores it uses, and the session is left one note about it, which it
+reads with its next command. saqlume neither stops such a run nor lowers its
+priority; it can be stopped in the Processes block or by stopping the session.
+Beside a run that holds a place, the block shows the cores its whole tree uses.
 
 ## Agent requests
 

@@ -1715,6 +1715,33 @@ final class WindowLayout {
     );
   }
 
+  /// The tracker's tabs of the row [from] gone to the places [moves] names
+  /// for them, by path, as [withTrackerTabMoved] moves one: last there, a
+  /// tab there already not doubled. One whose place is its item's own page
+  /// leaves only: that page's first tab is its own. The tab [shown], if it
+  /// moved, is shown at its place, its own page on its own tab. Task 234:
+  /// the tabs of a row that left the window, and the centre's with them,
+  /// in one change.
+  WindowLayout withTrackerTabsLeft(
+    String from,
+    Map<String, String> moves, {
+    String? shown,
+  }) {
+    var layout = this;
+    for (final MapEntry(key: path, value: to) in moves.entries) {
+      layout = trackerPageOf(to) == path
+          ? layout.withFileClosed(from, path)
+          : layout.withTrackerTabMoved(from, path, to);
+    }
+    if (moves[shown] case final to? when shown != null) {
+      layout = layout.withFileShown(
+        to,
+        trackerPageOf(to) == shown ? null : shown,
+      );
+    }
+    return layout;
+  }
+
   WindowLayout _withFileTabs(String key, FileTabs? tabs) {
     if (fileTabs[key] == tabs) return this;
     return copyWith(

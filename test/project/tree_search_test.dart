@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/project/tree_search.dart';
+import 'package:saqlume/project/worktree_facts.dart' show findGit;
 
 void main() {
   test('the rows a filter leaves: names holding it, either case, the '
@@ -104,4 +105,37 @@ void main() {
     final found = await everyFileOnDisk()(root.path);
     expect(found?..sort(), ['a.md', 'lib/b.dart']);
   });
+
+  // Task 307: the filter looks through what the tree would show, without
+  // the Finder's files the tree leaves out.
+  test('the filter leaves out what the tree never shows: AppleDouble files '
+      'and .DS_Store, in git and outside it', () async {
+    void lay(Directory root) {
+      for (final path in [
+        'main.dart',
+        '._main.dart',
+        '.DS_Store',
+        '.._x',
+        'a._b',
+        'lib/b.dart',
+        'lib/._b.dart',
+      ]) {
+        File('${root.path}/$path').createSync(recursive: true);
+      }
+    }
+
+    const kept = ['.._x', 'a._b', 'lib/b.dart', 'main.dart'];
+    final bare = Directory.systemTemp.createTempSync('tree_search_test');
+    addTearDown(() => bare.deleteSync(recursive: true));
+    lay(bare);
+    expect((await everyFileOnDisk()(bare.path))?..sort(), kept);
+
+    final git = findGit();
+    if (git == null) return markTestSkipped('no git on this Mac');
+    final checkout = Directory.systemTemp.createTempSync('tree_search_git');
+    addTearDown(() => checkout.deleteSync(recursive: true));
+    await Process.run(git, ['init', '-q'], workingDirectory: checkout.path);
+    lay(checkout);
+    expect((await everyFileOnDisk(git: git)(checkout.path))?..sort(), kept);
+  }, tags: 'macos');
 }

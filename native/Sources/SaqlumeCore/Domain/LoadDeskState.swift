@@ -4,6 +4,11 @@ import Foundation
 /// waits, which places runs outside the desk hold, and whether the owner
 /// holds the queue. The window (task 151) and MCP (task 149) read it; the
 /// tokens are those `stop_load_run` takes.
+///
+/// With the sampling cycle's measures laid over it (task 150): the cores of
+/// this Mac, what each holder's tree uses, and the sessions' heavy runs past
+/// the queue. `LoadDesk.state()` has none of them, so `describe_load`, which
+/// reads it, says nothing of them.
 struct LoadDeskState: Codable, Equatable, Sendable {
     let held: Bool
     let places: Int
@@ -17,6 +22,106 @@ struct LoadDeskState: Codable, Equatable, Sendable {
     let waiting: [LoadDeskWaiter]
     /// The places locked by runs the desk does not count, by place.
     let outside: [LoadTakenPlace]
+    /// `hw.ncpu` of this Mac, for «of 14 cores»; nil before a cycle measured.
+    var cpus: Int? = nil
+    /// The sessions' heavy runs past the queue, the heaviest first. On the
+    /// wire they follow the places in `outside`, each with `kind:
+    /// "session_run"`: a window of task 151 reads a row without `kind` as a
+    /// place and passes by one of a kind it does not know.
+    var sessionRuns: [LoadSessionRun] = []
+}
+
+extension LoadDeskState {
+    private enum CodingKeys: String, CodingKey {
+        case held, places, share, files, holders, waiting, outside, cpus
+    }
+
+    /// One row of `outside`: a place, a session's run, or a row of a kind
+    /// this build does not know, which is passed by.
+    private enum Outside: Decodable {
+        case place(LoadTakenPlace)
+        case run(LoadSessionRun)
+        case unknown
+
+        private enum Keys: String, CodingKey { case kind }
+
+        init(from decoder: any Decoder) throws {
+            switch try decoder.container(keyedBy: Keys.self).decodeIfPresent(String.self, forKey: .kind) {
+            case nil: self = .place(try LoadTakenPlace(from: decoder))
+            case LoadSessionRun.kind: self = .run(try LoadSessionRun(from: decoder))
+            default: self = .unknown
+            }
+        }
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let outside = try container.decode([Outside].self, forKey: .outside)
+        self.init(
+            held: try container.decode(Bool.self, forKey: .held),
+            places: try container.decode(Int.self, forKey: .places),
+            share: try container.decode(LoadShare.self, forKey: .share),
+            files: try container.decode(Bool.self, forKey: .files),
+            holders: try container.decode([LoadDeskHolder].self, forKey: .holders),
+            waiting: try container.decode([LoadDeskWaiter].self, forKey: .waiting),
+            outside: outside.compactMap { if case let .place(place) = $0 { place } else { nil } },
+            cpus: try container.decodeIfPresent(Int.self, forKey: .cpus),
+            sessionRuns: outside.compactMap { if case let .run(run) = $0 { run } else { nil } })
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(held, forKey: .held)
+        try container.encode(places, forKey: .places)
+        try container.encodeIfPresent(cpus, forKey: .cpus)
+        try container.encode(share, forKey: .share)
+        try container.encode(files, forKey: .files)
+        try container.encode(holders, forKey: .holders)
+        try container.encode(waiting, forKey: .waiting)
+        var rows = container.nestedUnkeyedContainer(forKey: .outside)
+        for place in outside { try rows.encode(place) }
+        for run in sessionRuns { try rows.encode(run) }
+    }
+}
+
+extension LoadSessionRun: Codable {
+    /// The `kind` of a session's run in `outside`.
+    static let kind = "session_run"
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, key, session, sessionName, cwd, command, since, noticedAt, cores, why, told
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            key: try container.decode(String.self, forKey: .key),
+            session: try container.decodeIfPresent(String.self, forKey: .session),
+            sessionName: try container.decodeIfPresent(String.self, forKey: .sessionName),
+            cwd: try container.decode(String.self, forKey: .cwd),
+            command: try container.decode([String].self, forKey: .command),
+            since: try container.decode(Date.self, forKey: .since),
+            noticedAt: try container.decode(Date.self, forKey: .noticedAt),
+            cores: try container.decode(Double.self, forKey: .cores),
+            // A reason a newer helper adds reads as the wrapper's other one.
+            why: LoadRunWhy(rawValue: try container.decode(String.self, forKey: .why)) ?? .notQueued,
+            told: try container.decode(Bool.self, forKey: .told))
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.kind, forKey: .kind)
+        try container.encode(key, forKey: .key)
+        try container.encodeIfPresent(session, forKey: .session)
+        try container.encodeIfPresent(sessionName, forKey: .sessionName)
+        try container.encode(cwd, forKey: .cwd)
+        try container.encode(command, forKey: .command)
+        try container.encode(since, forKey: .since)
+        try container.encode(noticedAt, forKey: .noticedAt)
+        try container.encode(cores, forKey: .cores)
+        try container.encode(why, forKey: .why)
+        try container.encode(told, forKey: .told)
+    }
 }
 
 /// A request given a place.
@@ -35,6 +140,9 @@ struct LoadDeskHolder: Codable, Equatable, Sendable {
     let stopping: Bool
     /// The session's name as the window shows it.
     var sessionName: String? = nil
+    /// Cores the holder's tree used on average over the last 30 s, the runs
+    /// nested in it included (task 150); nil with no measure.
+    var cores: Double? = nil
 }
 
 /// A request in the queue.

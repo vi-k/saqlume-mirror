@@ -27,7 +27,8 @@ import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/tracker/tracker_model.dart' show TrackerTaskType;
-import 'package:saqlume/tracker/tracker_row_parts.dart' show trackerTypeColour;
+import 'package:saqlume/tracker/tracker_row_parts.dart'
+    show trackerPeriodicColour, trackerTypeColour;
 import 'package:saqlume/window/heat_sign.dart';
 import 'package:saqlume/window/status_bar.dart' show heatColour, statusBarQuiet;
 
@@ -119,6 +120,8 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.failed => [('', markFailedSeen(t.colorScheme), markDrop(b))],
     AgentSign.asleep => [('', markSleeping(b), markDropAsleep(b))],
     AgentSign.ended => [('', quieter, null)],
+    // A session's run past the queue, quiet in the Runs block (task 150).
+    AgentSign.bypass => [('', quiet, null)],
     AgentSign.viewer => [('', headingByTheOwner(b), null)],
     AgentSign.shell => [('', quieter, null)],
     AgentSign.shellSolid => [('', sectionHueColour(SectionHue.grey, b), null)],
@@ -199,8 +202,10 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.finder ||
     AgentSign.finderSolid ||
     AgentSign.undo ||
-    AgentSign.redo => [('', grey, null)],
-    AgentSign.repeat || AgentSign.alarm => [('', grey, null)],
+    AgentSign.redo ||
+    AgentSign.repeat => [('', grey, null)],
+    // A periodic task's alarm clock in its violet (task 324).
+    AgentSign.alarm => [('', trackerPeriodicColour(b), null)],
     AgentSign.bin => [('', grey, null), ('на ряду', red, null)],
     // The kinds of task (task 101), filling their box (task 324); the
     // wrench of a row's button stays its size, tech debt is its own sign.
@@ -211,9 +216,7 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     // An epic, in its colour: here a blue one, of its own section (task 245).
     AgentSign.peak => [('', sectionHueColour(SectionHue.blue, b), null)],
     AgentSign.wrench => [('', grey, null)],
-    AgentSign.debt => [
-      ('', trackerTypeColour(TrackerTaskType.debt, b), null),
-    ],
+    AgentSign.debt => [('', trackerTypeColour(TrackerTaskType.debt, b), null)],
   };
 }
 

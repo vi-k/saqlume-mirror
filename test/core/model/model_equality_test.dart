@@ -39,6 +39,7 @@ void main() {
       ancestorTty: 'ttys040',
       jobId: 'bb0b8993',
       threadId: '01a164ad-82ff-7c60-b8ab-944bee4e580a',
+      previousThreadId: '01a164ad-82ff-7c60-b8ab-944bee4e5809',
       forgottenName: 'renamed',
       jobDetail: 'Running tests',
       model: 'opus',

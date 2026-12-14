@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 27
+    static let version = 28
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -40,6 +40,10 @@ Handing a stage over to the owner with set_task review, say why you advise
 them to accept: recommend accept with recommend_reason, one line. To advise
 skipping the next stage, ask them with ask_owner, optional, and the
 judge's verdict: the stage then is not held by it.
+
+Leaving a stage forward with set_stage, or handing it over with set_task
+review, say in outcome what was done on it, one or two sentences in the
+owner's words: the window shows it on the stage's card.
 
 A deferred task the owner puts back into the plan, or you do on their order
 typed into your console since it was deferred: set_task open with quote,
@@ -233,8 +237,10 @@ with put_file.
 
 Once the findings are judged, before fixing, hand the round's result with
 post_review: the round set_stage named, who reviewed and on which model,
-each finding with its verdict, the point of the bar and its fate, and
-every point of the bar; a clean round is findings: []. The task goes on
+each finding with its verdict, the point of the bar and its fate, a
+defect with its severity (p1, p2, minor) and from_fix when a fix of an
+earlier round brought it in, and every point of the bar; a clean round is
+findings: []. The task goes on
 from this stage only after it. When a verdict or a fate changes later,
 hand the last round again with corrected: true. A round begun that is
 none, such as a small fix closed by a test, says why in no_round.
@@ -342,11 +348,19 @@ first, and the offer carries the judge's verdict and recommendation.
 
 ## Summary {id: summary, gate}
 Sum up for the owner: what was done, what was not and why, what is left for
-later. Post it into the epic's feed and wait for the owner's verdict.
+later. Post it into the epic's feed, hand the epic over with set_task review
+and wait for the owner's verdict as a live session: their Accept on the epic
+or the phrase the answer's accept_word names; give them both. Until the epic
+is closed, do not end, clear or leave the session, do not offer the owner
+/end or /clear and do not say the session may be closed. Once they accept,
+clean up after yourself and after its tasks (your work's notes, worktrees,
+branches, temporary files), post what came of it into the epic's feed and
+close the epic with set_task done.
 
 ## Done {on: done}
-The epic is closed. Clean up after yourself and after its tasks: worktrees,
-branches, temporary files.
+The epic is closed, and your work as its lead is over.
+Clean up after yourself and after its tasks whatever is left: worktrees,
+branches, temporary files. Then end the session as the project's rules say.
 
 # Release {releases: accumulate}
 
@@ -407,6 +421,10 @@ with set_release.
 принять: recommend accept и recommend_reason — строкой. Пропустить
 следующий этап советуй вопросом через ask_owner с optional и вердиктом
 судьи: этап он тогда не держит.
+
+Уходя с этапа вперёд через set_stage или сдавая его через set_task review,
+напиши в outcome, что на нём сделано, — одну-две фразы словами владельца:
+окно показывает их в карточке этапа.
 
 Отложенную задачу возвращает в план владелец или ты по его распоряжению,
 набранному в твоей консоли после откладывания: set_task open с quote — его
@@ -593,8 +611,9 @@ Minor. Отчёты ревьюера и судьи положи в задачу 
 
 Когда находки рассужены, до правок, сдай итог круга через post_review:
 номер круга из ответа set_stage, кто ревьюил и на какой модели, каждую
-находку с вердиктом, пунктом планки и судьбой, и все пункты планки;
-чистый круг — findings: []. Дальше этапа задача идёт только после итога.
+находку с вердиктом, пунктом планки и судьбой, дефект — с тяжестью
+(p1, p2, minor) и с from_fix, если его внесла правка прошлого круга,
+и все пункты планки; чистый круг — findings: []. Дальше этапа задача идёт только после итога.
 Изменился потом вердикт или судьба находки — сдай последний круг заново
 с corrected: true. Начатый круг, которого не будет, например мелкая
 правка закрыта тестом, — no_round с причиной.
@@ -696,11 +715,18 @@ take_task. Сначала прочти комментарий владельца
 
 ## Итог {id: summary, gate}
 Подведи итог для владельца: что сделано, что нет и почему, что осталось
-на потом. Напиши его в ленту эпика и жди вердикта владельца.
+на потом. Напиши его в ленту эпика, сдай эпик через set_task review и жди
+вердикта владельца живой сессией: его «Принять» на эпике или фразу
+из accept_word ответа — назови ему и то и другое. Пока эпик не закрыт,
+не завершай, не очищай сессию и не выходи из неё, не предлагай владельцу
+/end и /clear и не говори, что сессию можно закрыть. Принял — убери за собой
+и за его задачами (записи своей работы, worktree, ветки, временные файлы),
+напиши в ленту эпика, чем кончилось, и закрой эпик через set_task done.
 
 ## Закрыли {on: done}
-Эпик закрыт. Убери за собой и за его задачами: worktree, ветки, временные
-файлы.
+Эпик закрыт, и работа ведущей окончена. Убери, что осталось за тобой и его
+задачами: worktree, ветки, временные файлы, — затем заверши сессию
+по правилам проекта.
 
 # Выпуск {releases: accumulate}
 

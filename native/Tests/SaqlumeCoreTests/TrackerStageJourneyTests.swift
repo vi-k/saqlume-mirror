@@ -420,4 +420,106 @@ final class TrackerStageJourneyTests: XCTestCase {
         let today = TrackerStageJourney.read(lines, cycle: cycle, zone: zone)
         XCTAssertEqual(today.returns.map(\.to), ["trial", "build"])
     }
+
+    // MARK: What a stay was (task 322)
+
+    // The outcome goes to the stay of the stage it names, the file to the
+    // stay under way, the round to the last stay on its stage: here handed
+    // after the step back. A corrected result stands in for its round.
+    func testAStayKeepsItsOutcomesFilesAndRounds() {
+        let journey = read([
+            "10:00 note stage build by a",
+            "10:30 note file plan-notes.md by a",
+            "11:00 note outcome of stage build by a: Сделал карточку.",
+            "11:00 note stage review by a",
+            "11:01 note round 1 of stage review by a",
+            "11:40 note stage build by a",
+            "11:41 note findings of round 1 at stage review by a: codex\nmodels: reviewer gpt-6.2-sol xhigh\n- defect Д1 fix P2: Счёт врёт",
+            "12:00 note findings corrected of round 1 at stage review by a: codex\nmodels: reviewer gpt-6.2-sol xhigh\n- defect Д1 fix P1: Счёт врёт",
+            "12:10 note no round at stage review by a: мелочь закрыта тестом",
+        ])
+        XCTAssertEqual(journey.visits.map(\.stage), ["build", "review", "build"])
+        let first = journey.visits[0]
+        XCTAssertEqual(first.files.map(\.text), ["plan-notes.md"])
+        XCTAssertEqual(first.outcomes.map(\.text), ["Сделал карточку."])
+        XCTAssertEqual(first.outcomes.first?.at, at("11:00"))
+        XCTAssertEqual(first.outcomes.first?.stamp, "2026-12-05 11:00")
+        let review = journey.visits[1]
+        XCTAssertEqual(review.rounds.count, 2)
+        XCTAssertEqual(review.rounds[0].result?.findings.first?.severity, .p1)
+        XCTAssertEqual(review.rounds[0].result?.corrected, true)
+        XCTAssertEqual(review.rounds[1].noRound, "мелочь закрыта тестом")
+        XCTAssertEqual(journey.visits[2].rounds, [])
+        XCTAssertEqual(journey.visits[2].cameBack?.from, "review")
+        XCTAssertNil(review.cameBack)
+        // None of them is a step: the stays stand as the steps made them.
+        XCTAssertEqual(journey.visits[1].left, at("11:40"))
+    }
+
+    // A round numbered again after the limits counted anew is a new round
+    // of the stay it is handed in, and a corrected one stands in for the
+    // last of its number.
+    func testARoundAgainAfterAnewIsANewRound() {
+        let journey = read([
+            "10:00 note stage review by a",
+            "10:10 note findings of round 1 at stage review by a: codex\nmodels: reviewer x",
+            "10:20 note stage review limits anew by owner (was 1 of 1)",
+            "10:30 note findings of round 1 at stage review by a: codex\nmodels: reviewer y",
+            "10:40 note findings corrected of round 1 at stage review by a: codex\nmodels: reviewer z",
+        ])
+        let rounds = journey.visits[0].rounds.compactMap { $0.result?.models.reviewer }
+        XCTAssertEqual(rounds, ["x", "z"])
+    }
+
+    // The owner's answer to a stop at a stage's limit ends the wait for
+    // them: before task 322 it ran on to the session's next step.
+    func testTheOwnersAnswerToAStopEndsTheWait() {
+        for answer in [
+            "stage review one more round by owner",
+            "stage review half an hour more by owner",
+            "stage review limits anew by owner (was 3 of 3)",
+            "stage review goes on by owner",
+        ] {
+            let journey = read([
+                "10:00 note stage review by a",
+                "10:30 note ready for review by a: stage review reached its limit of 3 rounds",
+                "11:00 note \(answer)",
+                "12:00 note stage verify by a",
+            ])
+            XCTAssertEqual(
+                journey.visits[0].waits,
+                [TrackerStageWait(from: at("10:30"), to: at("11:00"), end: .answered)], answer)
+        }
+    }
+
+    // A rework at a gate is kept with its stay.
+    func testAReworkIsKeptWithItsStay() {
+        let journey = read([
+            "10:00 note stage trial by a",
+            "10:10 note ready for review by a",
+            "10:20 owner карточка мигает",
+            "10:21 note review withdrawn for rework by a",
+        ])
+        XCTAssertEqual(journey.visits[0].reworks.map(\.words), [["карточка мигает"]])
+    }
+
+    // An epic's journey: its handing over is `at gate`, and the owner's
+    // words naming another item are not its own.
+    func testAnEpicsJourneyReadsItsGateAndItsOwnWords() {
+        let order = ["plan", "work", "outcome"]
+        let journey = TrackerStageJourney.readEpic(feed([
+            "10:00 note stage plan by a",
+            "10:10 note at gate plan by a",
+            "10:20 owner #12 поправь заголовок",
+            "10:30 owner #7 план принимаю",
+            "10:30 note stage plan accepted by a on the owner's word: #7 план принимаю",
+            "10:31 note outcome of stage plan by a: Десять задач.",
+            "10:31 note stage work by a",
+        ]), epic: 7, order: order, zone: zone)
+        XCTAssertEqual(journey.visits.map(\.stage), ["plan", "work"])
+        XCTAssertEqual(journey.visits[0].handovers, 1)
+        XCTAssertEqual(journey.visits[0].waits, [TrackerStageWait(from: at("10:10"), to: at("10:30"), end: .word)])
+        XCTAssertEqual(journey.visits[0].passed, .words)
+        XCTAssertEqual(journey.visits[0].outcomes.map(\.text), ["Десять задач."])
+    }
 }

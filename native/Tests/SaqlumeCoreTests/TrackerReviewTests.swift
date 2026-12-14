@@ -40,6 +40,35 @@ final class TrackerReviewTests: XCTestCase {
         XCTAssertEqual(TrackerFormat.reviewResult(in: note(again)), corrected)
     }
 
+    // Task 322: a defect's severity and the mark of a fix that brought it in
+    // follow the fate; a line written before them still reads, and a title
+    // whose words look like them stays the title.
+    func testASeverityAndFromFixAreWrittenAndReadBack() {
+        var rated = result
+        rated.findings = [
+            TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: "Д1", fate: .fix, severity: .p1),
+            TrackerFinding(title: "P2: заголовок", verdict: .defect, rule: nil, fate: .offer, severity: .p2,
+                fromFix: true),
+            TrackerFinding(title: "Мелочь", verdict: .defect, rule: "Д1", fate: .task, severity: .minor),
+            TrackerFinding(title: "Без тяжести", verdict: .defect, rule: "Д1", fate: .fix, fromFix: true),
+            TrackerFinding(title: "Ниже планки", verdict: .notDefect, rule: "Н6", fate: .none),
+        ]
+        let text = TrackerFormat.reviewNote(rated)
+        XCTAssertTrue(text.hasSuffix(
+            """
+            - defect Д1 fix P1: Счёт врёт
+            - defect - offer P2 from-fix: P2: заголовок
+            - defect Д1 task Minor: Мелочь
+            - defect Д1 fix from-fix: Без тяжести
+            - not_defect Н6 none: Ниже планки
+
+            """), text)
+        XCTAssertEqual(TrackerFormat.reviewResult(in: note(text)), rated)
+        let old = TrackerFormat.reviewResult(in: note(
+            "findings of round 1 at stage review by a: codex\nmodels: reviewer x\n- defect Д1 fix: Старая\n"))
+        XCTAssertEqual(old?.findings, [TrackerFinding(title: "Старая", verdict: .defect, rule: "Д1", fate: .fix)])
+    }
+
     // A clean round with only the reviewer's model, unknown too, and no bar.
     func testACleanRoundReadsWithItsModelAlone() {
         let clean = TrackerReviewResult(

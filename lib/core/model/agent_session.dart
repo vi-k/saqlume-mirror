@@ -180,6 +180,7 @@ class AgentSession {
     this.ancestorTty,
     this.jobId,
     this.threadId,
+    this.previousThreadId,
     this.forgottenName,
     this.jobDetail,
     this.summary,
@@ -452,6 +453,13 @@ class AgentSession {
   /// the thread its shared server holds, gone on in the background.
   bool get isThreadRow => threadId != null && pid == null;
 
+  /// The thread a codex window's row still holds its leases and tasks
+  /// under, when it is not the one the row shows: the thread the window
+  /// left by `/new` or `/resume`, until the helper hands what it held on to
+  /// the new one. Nothing on any other row. What the row's holdings are
+  /// found by in the trackers, and its phones' notes (task 308).
+  final String? previousThreadId;
+
   /// The name the owner gave this job's conversation and Claude Code did not
   /// keep: a `/rename` typed in a window before the conversation went to the
   /// background, which Claude Code 2.1.302 writes into the transcript alone.
@@ -620,6 +628,7 @@ class AgentSession {
     ancestorTty: ancestorTty,
     jobId: jobId,
     threadId: threadId,
+    previousThreadId: previousThreadId,
     forgottenName: forgottenName,
     jobDetail: jobDetail,
     summary: summary,
@@ -735,6 +744,7 @@ class AgentSession {
         : requiredString(json, 'ancestor_tty'),
     jobId: json['job_id'] == null ? null : requiredString(json, 'job_id'),
     threadId: optionalString(json, 'thread_id'),
+    previousThreadId: optionalString(json, 'previous_thread_id'),
     forgottenName: optionalString(json, 'forgotten_name'),
     jobDetail: optionalString(json, 'job_detail'),
     summary: switch (json['summary']) {
@@ -794,6 +804,7 @@ class AgentSession {
       other.ancestorTty == ancestorTty &&
       other.jobId == jobId &&
       other.threadId == threadId &&
+      other.previousThreadId == previousThreadId &&
       other.forgottenName == forgottenName &&
       other.jobDetail == jobDetail &&
       other.summary == summary &&
@@ -850,6 +861,7 @@ class AgentSession {
     ancestorTty,
     jobId,
     threadId,
+    previousThreadId,
     forgottenName,
     jobDetail,
     summary,

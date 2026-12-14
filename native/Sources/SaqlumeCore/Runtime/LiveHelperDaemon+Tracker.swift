@@ -295,7 +295,14 @@ extension LiveHelperDaemon {
         let (view, near) = try await desk.windowTask(number, workflow: workflow)
         let index = await desk.index()
         var payload = try Self.taskAnswer(view, mode: Self.workingMode(of: view.item, in: index)).payload
-        payload.merge(Self.windowStageFields(of: view, by: workflow)) { $1 }
+        payload.merge(Self.windowStageFields(of: view, by: workflow, zone: desk.zone)) { $1 }
+        // The stays on its stages for the card of a stage (task 322).
+        let root = desk.root
+        let zone = desk.zone
+        payload.merge(
+            await Task.detached {
+                Self.visitFields(of: view, index: index, root: root, workflow: workflow, zone: zone)
+            }.value) { $1 }
         // A periodic task's rule, memory, runs and the tasks its runs added
         // (task 84): its tab shows them over the feed.
         if view.item.isPeriodic {
@@ -344,7 +351,7 @@ extension LiveHelperDaemon {
                 ])
             })
         }
-        return HelperRouteResponse(type: "tracker_task", payload: payload)
+        return try Self.fittingALine(type: "tracker_task", payload: payload, number: number)
     }
 
     /// The window printed events into their holders' consoles: the helper
@@ -463,8 +470,16 @@ extension LiveHelperDaemon {
         // Where it stopped: the closed card's one source of its stage, as
         // the list carries no archived rows (coupling after the archive,
         // ruling 12).
+        let workflow = trackerWorkflow(project: index.project)
+        payload.merge(Self.windowStageFields(of: view, by: workflow, went: row.cycle, zone: desk.zone)) { $1 }
+        // The stays on its stages, by the order it went (task 322).
+        let root = desk.root
+        let zone = desk.zone
+        let went = row.cycle
         payload.merge(
-            Self.windowStageFields(of: view, by: trackerWorkflow(project: index.project), went: row.cycle)) { $1 }
+            await Task.detached {
+                Self.visitFields(of: view, index: index, root: root, workflow: workflow, went: went, zone: zone)
+            }.value) { $1 }
         payload["archived"] = .bool(true)
         payload["row"] = Self.archiveRowObject(row)
         if row.kind == .epic {
@@ -481,12 +496,14 @@ extension LiveHelperDaemon {
     /// answer repeats, and the fields around the payload.
     private static let trackerLineEnvelopeBytes = 16 * 1_024
 
-    /// An answer about one archived item, made to fit a line: an epic's
-    /// `tasks` cut to the first rows that fit, with `tasks_truncated`; an
-    /// answer too long without any of them, as a feed longer than a line,
-    /// refused as `answerTooLarge` (codex review 2026-12-01, finding 17).
+    /// An answer about one item, made to fit a line: the stays of its
+    /// stages and an epic's rows for the card of a stage go first (task
+    /// 322), then an epic's `tasks` cut to the first rows that fit, with
+    /// `tasks_truncated`; an answer too long without any of them, as a feed
+    /// longer than a line, refused as `answerTooLarge` (codex review
+    /// 2026-12-01, finding 17).
     static func fittingALine(
-        type: String, payload: [String: JSONValue], number: Int
+        type: String, payload given: [String: JSONValue], number: Int
     ) throws -> HelperRouteResponse {
         let budget = trackerLineBytes - trackerLineEnvelopeBytes
         func size(_ payload: [String: JSONValue]) -> Int {
@@ -495,7 +512,13 @@ extension LiveHelperDaemon {
             else { return Int.max }
             return encoded.count
         }
-        if size(payload) <= budget { return HelperRouteResponse(type: type, payload: payload) }
+        if size(given) <= budget { return HelperRouteResponse(type: type, payload: given) }
+        var payload = given
+        if payload["stage_visits"] != nil || payload["epic_tasks"] != nil {
+            payload["stage_visits"] = nil
+            payload["epic_tasks"] = nil
+            if size(payload) <= budget { return HelperRouteResponse(type: type, payload: payload) }
+        }
         guard case let .array(tasks)? = payload["tasks"] else { throw TrackerRefusal.answerTooLarge(number) }
         var cut = payload
         cut["tasks"] = .array([])
@@ -1297,18 +1320,43 @@ extension LiveHelperDaemon {
     /// reason the feed gives for each stage it skips now, by key. A stage
     /// skipped again after a step back has the reason of the latest skip.
     static func windowStageFields(
-        of view: TrackerTaskView, by choice: TrackerWorkflowChoice, went: [TrackerArchiveStage]? = nil
+        of view: TrackerTaskView, by choice: TrackerWorkflowChoice, went: [TrackerArchiveStage]? = nil,
+        zone: TimeZone = .current
     ) -> [String: JSONValue] {
         var fields = stageFields(of: view.item, by: choice, texts: false, went: went)
         let skipped = Set(view.item.skipped)
         var reasons: [String: JSONValue] = [:]
+        var skippers: [String: JSONValue] = [:]
         for entry in view.entries {
             guard let (key, reason) = skipReason(entry), skipped.contains(key) else { continue }
             reasons[key] = .string(reason)
+            // Who skipped it and when, for the card of a stage (task 322).
+            var by: [String: JSONValue] = [:]
+            if let name = skipper(entry) { by["by"] = .string(name) }
+            if let at = TrackerFormat.moment(entry.at, zone: zone) { by["at"] = .string(isoMoment(at)) }
+            skippers[key] = .object(by)
         }
         // Built by hand, as `aliases`: the keys are the workflow's.
         fields["skip_reasons"] = .object(reasons)
+        fields["skip_by"] = .object(skippers)
         return fields
+    }
+
+    /// The name of the session that wrote a note of a skip ([skipReason]):
+    /// all between `by ` and the first `: ` after it; nil for any other
+    /// entry.
+    static func skipper(_ entry: TrackerEntry) -> String? {
+        guard skipReason(entry) != nil else { return nil }
+        let text = entry.text.trimmingCharacters(in: .newlines)
+        for by in [" skipped as accepted before by ", " skipped by "] {
+            guard let start = text.range(of: by),
+                let colon = text[start.upperBound...].range(of: ": ")
+            else { continue }
+            let name = text[start.upperBound..<colon.lowerBound]
+            let word = " on the owner's word"
+            return String(name.hasSuffix(word) ? name.dropLast(word.count) : name)
+        }
+        return nil
     }
 
     /// The stage and the reason of a note `stage <key> skipped by <name>:
@@ -1566,7 +1614,8 @@ extension LiveHelperDaemon {
                 // A line naming no task is said to it, though another
                 // names one (task 170, the codex review, round 4).
                 if !TrackerDesk.everyLineNamesATask(text), let epic = before.item(number),
-                   let one = TrackerDesk.epicAddressee(of: epic, in: before.items, workflow: workflow),
+                   let one = TrackerDesk.epicAddressee(
+                       of: epic, in: before.items, workflow: workflow, text: text, language: trackerLanguage()()),
                    one != number,
                    let task = index.item(one) {
                     tellTheHolder(of: task, saidTo: "in a comment on epic \(number)", in: index)

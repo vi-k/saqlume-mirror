@@ -292,9 +292,12 @@ void main() {
     expect(actions.acceptStage, isTrue);
     expect(
       actions.byWord,
-      isFalse,
-      reason: 'on its last stage the owner closes the epic',
+      isTrue,
+      reason:
+          'on its last stage the owner\'s words are their verdict too, '
+          'and its lead closes the epic on them (task 233)',
     );
+    expect(actions.phrase, 'accept epic');
     expect(actions.accept, isFalse, reason: 'an epic has no acceptance');
     expect(actions.returnTo, ['plan', 'work', 'summary']);
     expect(actions.stage, 'summary');
@@ -351,8 +354,8 @@ void main() {
     final alone = trackerStageActions(epic, _ref, around: [epic]);
     expect(alone.byNumber, isFalse);
     expect(trackerStageByWordLine(en, alone), 'or write “accept plan”');
-    // The epic on its last stage takes no words: the task's phrase without
-    // the number accepts, as the helper says them to it.
+    // The epic on its last stage takes words too since task 233: beside
+    // it the task's phrase asks for the number, and so does the epic's.
     final last = _item(
       isEpic: true,
       stage: 'summary',
@@ -360,9 +363,17 @@ void main() {
       atGate: 'summary',
       waitSince: 2,
     );
+    expect(trackerEpicWaitsOnWords(last, _ref), isTrue);
     final beside = trackerStageActions(task, _ref, around: [last, task]);
-    expect(beside.byNumber, isFalse);
-    expect(trackerStageByWordLine(en, beside), 'or write “accept design”');
+    expect(beside.byNumber, isTrue);
+    expect(trackerStageByWordLine(en, beside), 'or write “#8 accept design”');
+    final summary = trackerStageActions(last, _ref, around: [last, task]);
+    expect(summary.byNumber, isTrue);
+    expect(trackerStageByWordLine(en, summary), 'or write “#7 accept epic”');
+    expect(
+      trackerStageByWordLine(en, trackerStageActions(last, _ref)),
+      'or write “accept epic”',
+    );
     // Another epic's task, or one closed, is no rival.
     final other = _item(number: 9, epic: 5);
     final closed = _item(number: 10, epic: 7, closed: '2026-12-09');

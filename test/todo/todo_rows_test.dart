@@ -87,7 +87,7 @@ void main() {
   }) {
     testWidgets(description, (tester) async {
       File(file).writeAsStringSync(text);
-      try {
+      await closingTodoBook(tester, () => book, () async {
         // Opened on the real loop, so that it hears the file change between
         // frames.
         final document = (await tester.runAsync(() async => book.open(file)))!;
@@ -133,9 +133,7 @@ void main() {
           ),
         );
         await body(tester, document);
-      } finally {
-        await closeTodoBook(tester, book);
-      }
+      });
     }, variant: _macOS);
   }
 
@@ -682,6 +680,49 @@ void main() {
       await tester.pump();
       expect(opened, ['s1']);
       expect(document.text, '- [ ] a\n- [ ] b\n', reason: 'the file as it was');
+    },
+    onSend: (_, {required send, onDropped}) => true,
+    sessions: sessions,
+  );
+
+  /// «в ToDo выделяй кнопки при наведении» (the owner, 2026-11-02): the sign
+  /// of a task sent that a press brings up is lit under the pointer as the
+  /// buttons of the tab are ([HoverGround]); task 309.
+  rowsTest(
+    'the sign of a task sent stands on a ground of its own under the pointer',
+    '- [ ] a\n- [ ] b\n',
+    (tester, document) async {
+      shownSession
+        ..clear()
+        ..add((id: 's1', name: 'fix bugs'));
+      Color? ground() => tester
+          .widgetList<DecoratedBox>(
+            find.descendant(
+              of: _sentMark(1),
+              matching: find.byType(DecoratedBox),
+            ),
+          )
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .firstOrNull
+          ?.color;
+      final mouse = await hover(tester, _item(1));
+      await tester.tap(_send(1));
+      await tester.pump();
+      expect(_sentMark(1), findsOneWidget);
+      expect(ground(), isNull, reason: 'the pointer on the triangle');
+
+      await mouse.moveTo(tester.getCenter(_sentMark(1)));
+      await tester.pump();
+      expect(
+        ground(),
+        HoverGround.colour(Theme.of(tester.element(_sentMark(1)))),
+        reason: 'the pointer on the sign',
+      );
+
+      await mouse.moveTo(tester.getCenter(_item(0)));
+      await tester.pump();
+      expect(ground(), isNull, reason: 'the pointer gone');
     },
     onSend: (_, {required send, onDropped}) => true,
     sessions: sessions,
@@ -3765,7 +3806,7 @@ void main() {
     final other = '${root.resolveSymbolicLinksSync()}/other.md';
     File(file).writeAsStringSync('- [ ] a\n\n  old\n');
     File(other).writeAsStringSync('- [ ] a\n\n  old\n');
-    try {
+    await closingTodoBook(tester, () => book, () async {
       final (one, two) = (await tester.runAsync(
         () async => (book.open(file), book.open(other)),
       ))!;
@@ -3792,9 +3833,7 @@ void main() {
       expect(one.text, '- [ ] a\n\n  new\n');
       expect(two.text, '- [ ] a\n\n  old\n');
       expect(keysInRows(), isTrue);
-    } finally {
-      await closeTodoBook(tester, book);
-    }
+    });
   }, variant: _macOS);
 
   testWidgets('words typed for one file go to it when the rows show another', (
@@ -3803,7 +3842,7 @@ void main() {
     final other = '${root.resolveSymbolicLinksSync()}/other.md';
     File(file).writeAsStringSync('- [ ] a\n');
     File(other).writeAsStringSync('- [ ] z\n');
-    try {
+    await closingTodoBook(tester, () => book, () async {
       final (one, two) = (await tester.runAsync(
         () async => (book.open(file), book.open(other)),
       ))!;
@@ -3830,14 +3869,12 @@ void main() {
       expect(one.text, '- [ ] aye\n');
       expect(two.text, '- [ ] z\n');
       expect(keysInRows(), isTrue);
-    } finally {
-      await closeTodoBook(tester, book);
-    }
+    });
   }, variant: _macOS);
 
   testWidgets('the conflict bar offers both sides', (tester) async {
     File(file).writeAsStringSync('- [ ] a\n');
-    try {
+    await closingTodoBook(tester, () => book, () async {
       final document = (await tester.runAsync(() async => book.open(file)))!;
       await settleTodoIo(tester, () => document.state is TodoReady);
       await tester.pumpWidget(
@@ -3860,9 +3897,7 @@ void main() {
       await tester.tap(find.text('Оставить моё'));
       expect(document.state, isA<TodoReady>());
       expect(document.text, '- [ ] mine\n');
-    } finally {
-      await closeTodoBook(tester, book);
-    }
+    });
   }, variant: _macOS);
 
   group('sections', () {
@@ -4328,7 +4363,7 @@ void main() {
         'on $which', (tester) async {
       File(file)
           .writeAsStringSync('- [ ] a\n\n  old\n- [ ] b\n- [ ] c\n- [ ] b\n');
-      try {
+      await closingTodoBook(tester, () => book, () async {
         final document = (await tester.runAsync(() async => book.open(file)))!;
         await settleTodoIo(tester, () => document.state is TodoReady);
         Widget view(String name) => SizedBox(
@@ -4371,9 +4406,7 @@ void main() {
             ('b', pressed == 5),
           ],
         );
-      } finally {
-        await closeTodoBook(tester, book);
-      }
+      });
     }, variant: _macOS);
   }
 }

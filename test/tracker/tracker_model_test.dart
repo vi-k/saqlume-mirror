@@ -331,9 +331,170 @@ void main() {
       'entries': <Object?>[],
       'files': <Object?>[],
       'skip_reasons': {'b': 'Not needed at all.', 'c': 7},
+      'skip_by': {
+        'b': {'by': 'sq-#5', 'at': '2026-12-14T16:02:30+05:00'},
+        'c': {'at': '2026-12-14T16:02:30+05:00'},
+      },
     });
 
     expect(task.skipReasons, {'b': 'Not needed at all.'});
+    // Who skipped it and when (task 322); one without a name is passed over.
+    expect(task.skippers.keys, ['b']);
+    expect(task.skippers['b']!.by, 'sq-#5');
+    expect(task.skippers['b']!.at, DateTime.parse('2026-12-14T11:02:30Z'));
+  });
+
+  // Task 322: the stays of its stages and an epic's rows, as the helper's
+  // `visitObject` and `epicTaskRow` write them.
+  test('the answer about one task carries the stays of its stages', () {
+    final task = TrackerTask.fromJson({
+      'item': _row(5),
+      'folder': '/Users/owner/dev/app/.tracker/5-pay',
+      'body': '',
+      'entries': <Object?>[],
+      'files': <Object?>[],
+      'stage_visits': [
+        {
+          'stage': 'review',
+          'entered': '2026-12-14T10:00:00+05:00',
+          'left': '2026-12-14T12:10:00+05:00',
+          'away': 0,
+          'handovers': 1,
+          'waited': 2400,
+          'waiting_since': null,
+          'passed': 'words',
+          'outcomes': [
+            {'at': '2026-12-14T12:10:00+05:00', 'text': 'Два круга.'},
+          ],
+          'files': [
+            {'at': '2026-12-14T11:00:00+05:00', 'name': 'review-r1.md'},
+          ],
+          'came_back': {
+            'at': '2026-12-14T10:00:00+05:00',
+            'from': 'verify',
+            'by_owner': true,
+            'words': ['переделай'],
+          },
+          'reworks': <Object?>[],
+          'rounds': [
+            {
+              'at': '2026-12-14T10:30:00+05:00',
+              'round': 1,
+              'reviewer': 'codex',
+              'corrected': false,
+              'models': {'reviewer': 'gpt-6.2-sol', 'effort': 'xhigh'},
+              'findings': [
+                {
+                  'title': 'Карточка мигает',
+                  'verdict': 'defect',
+                  'fate': 'fix',
+                  'rule': 'Д1',
+                  'severity': 'p2',
+                  'from_fix': false,
+                },
+                {
+                  'title': 'Старая',
+                  'verdict': 'defect',
+                  'fate': 'fix',
+                  'rule': null,
+                  'severity': null,
+                  'from_fix': true,
+                },
+                {
+                  'title': 'Серый',
+                  'verdict': 'not_defect',
+                  'fate': 'none',
+                  'rule': 'Н1',
+                  'severity': null,
+                  'from_fix': false,
+                },
+                {'title': 'Чужая', 'verdict': 'odd'},
+              ],
+            },
+            {
+              'at': '2026-12-14T11:30:00+05:00',
+              'no_round': 'мелкая правка',
+              'findings': <Object?>[],
+            },
+          ],
+        },
+        {'stage': 'verify'},
+        {
+          'stage': 'verify',
+          'entered': '2026-12-14T12:10:00+05:00',
+          'left': null,
+          'waiting_since': '2026-12-14T12:30:00+05:00',
+        },
+      ],
+      'epic_tasks': [
+        {
+          'number': 4,
+          'title': 'Задача',
+          'status': 'working',
+          'stage': 'build',
+          'archived': false,
+          'rounds': 2,
+          'returns': 1,
+          'p1': 0,
+          'p2': 1,
+          'minor': 1,
+          'unrated': 1,
+          'not_defect': 1,
+          'unconfirmed': 1,
+          'from_fix': 1,
+        },
+        {'title': 'без номера'},
+      ],
+    });
+
+    expect(task.visits.map((visit) => visit.stage), ['review', 'verify']);
+    final review = task.visits.first;
+    expect(review.left, DateTime.parse('2026-12-14T07:10:00Z'));
+    expect(review.waited, const Duration(minutes: 40));
+    expect(review.handovers, 1);
+    expect(review.passed, TrackerGatePass.words);
+    expect(review.outcomes.single.text, 'Два круга.');
+    expect(review.files.single.name, 'review-r1.md');
+    expect(review.cameBack?.from, 'verify');
+    expect(review.cameBack?.byOwner, isTrue);
+    expect(review.cameBack?.words, ['переделай']);
+    final round = review.rounds.first;
+    expect(round.round, 1);
+    expect(round.models, {'reviewer': 'gpt-6.2-sol', 'effort': 'xhigh'});
+    // A finding of a verdict this build does not know is passed over.
+    expect(round.findings, hasLength(3));
+    expect(round.defects(TrackerFindingSeverity.p2), 1);
+    expect(round.defects(null), 1);
+    expect(round.count(TrackerFindingVerdict.notDefect), 1);
+    expect(round.fromFix, 1);
+    expect(round.findings.first.rule, 'Д1');
+    expect(review.rounds.last.noRound, 'мелкая правка');
+    expect(review.rounds.last.round, isNull);
+    final verify = task.visits.last;
+    expect(verify.left, isNull);
+    expect(verify.waitingSince, DateTime.parse('2026-12-14T07:30:00Z'));
+    expect(verify.passed, isNull);
+
+    final row = task.epicTasks.single;
+    expect(row.number, 4);
+    expect(row.stage, 'build');
+    expect(
+      [row.rounds, row.returns, row.p1, row.p2, row.minor, row.unrated],
+      [2, 1, 0, 1, 1, 1],
+    );
+    expect([row.notDefect, row.unconfirmed, row.fromFix], [1, 1, 1]);
+  });
+
+  test('an answer without stays has none', () {
+    final task = TrackerTask.fromJson({
+      'item': _row(5),
+      'folder': '',
+      'body': '',
+      'entries': <Object?>[],
+      'files': <Object?>[],
+    });
+    expect(task.visits, isEmpty);
+    expect(task.epicTasks, isEmpty);
   });
 
   test('the events of a change answer read with what each needs', () {

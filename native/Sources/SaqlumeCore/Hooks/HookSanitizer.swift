@@ -253,7 +253,7 @@ enum HookSanitizer {
     /// too, `<pasted_content id="…">` ([pastedTag]): «#48 принимаю» pasted
     /// so went into no feed (task 58's review).
     static func ownersWords(_ text: String?) -> String? {
-        guard let text else { return nil }
+        guard let text, !opensWithNoticeMark(text) else { return nil }
         if let tag = openingTag(text), tag != pastedTag { return nil }
         return SessionSummary.answerText(text)
     }
@@ -265,12 +265,30 @@ enum HookSanitizer {
     /// a turn of its own: a background task done, a subagent's report.
     static let noticeTags: Set<String> = ["task-notification", "agent-message"]
 
-    /// Whether [text] is one of those notices ([noticeTags]), not the
-    /// owner's words nor another text of the program's, such as a caveat
-    /// about a local command.
+    /// The marks that open a notice of the agent's program with no tag:
+    /// Claude Code's word that a session another one asked about went idle,
+    /// or sent no sign of it, `[Cross-session idle notice] "…", which you
+    /// asked to be notified about, is idle now…` (2.1.337, 2026-12-07). Its
+    /// transcript keeps it as Claude Code's own (`isMeta`), but its hook
+    /// says nothing of the kind: read as the owner's, it held the owner's
+    /// writing system to Latin and stood in a task's feed as the owner's
+    /// words (task 311).
+    static let noticeMarks = ["[Cross-session idle notice] "]
+
+    /// Whether [text] is one of those notices ([noticeTags], [noticeMarks]),
+    /// not the owner's words nor another text of the program's, such as a
+    /// caveat about a local command.
     static func startsWithNotice(_ text: String?) -> Bool {
-        guard let text, let tag = openingTag(text) else { return false }
+        guard let text else { return false }
+        if opensWithNoticeMark(text) { return true }
+        guard let tag = openingTag(text) else { return false }
         return noticeTags.contains(String(tag))
+    }
+
+    /// Whether [text] opens with one of [noticeMarks], after any whitespace.
+    private static func opensWithNoticeMark(_ text: String) -> Bool {
+        let start = text.drop { $0.isWhitespace }
+        return noticeMarks.contains { start.hasPrefix($0) }
     }
 
     /// The name of the tag [text] opens with, after any whitespace: `<name>`

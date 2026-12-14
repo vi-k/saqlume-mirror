@@ -1053,6 +1053,9 @@ final _noRound = RegExp('^no round at stage $_stageKey by (.+?): (.+)\$');
 final _gatePassed = RegExp('^gate $_stageKey passed: mode auto\$');
 final _closedAtStage = RegExp('^closed at stage $_stageKey\$');
 final _atGate = RegExp('^at gate $_stageKey by (.+)\$');
+// What a session said of the stage it left or handed over (task 322):
+// the name runs to the first «: », a «: » in it written « - ».
+final _outcome = RegExp('^outcome of stage $_stageKey by (.+?): (.+)\$');
 
 /// What a note of the stages says, `stage <key> by <session>` and the
 /// rest of «Общие требования» of the stages' design, in [words]; none for
@@ -1143,6 +1146,9 @@ String? _stageNoted(
   if (_waitOverAt.firstMatch(said) case final m?) {
     return words.trackerNoteWaitOverAt(name(m[1]!));
   }
+  if (_outcome.firstMatch(said) case final m?) {
+    return words.trackerNoteOutcome(name(m[1]!), m[3]!);
+  }
   if (_stageBy.firstMatch(said) case final m?) {
     return words.trackerNoteStage(m[2]!, name(m[1]!));
   }
@@ -1156,8 +1162,11 @@ final _reviewHead = RegExp(
   '^findings( corrected)? of round ([1-9][0-9]{0,3}) at stage $_stageKey '
   'by (.+?): (.+)\$',
 );
-// A finding of it: `- <verdict> <rule or -> <fate>: <title>`.
-final _reviewFinding = RegExp(r'^- (\S+) (\S+) (\S+): (.+)$');
+// A finding of it: `- <verdict> <rule or -> <fate>[ <severity>][ from-fix]:
+// <title>`, the severity and the mark of a fix since task 322.
+final _reviewFinding = RegExp(
+  r'^- (\S+) (\S+) (\S+)(?: (P1|P2|Minor))?(?: (from-fix))?: (.+)$',
+);
 
 /// What a note of a round's result says (task 269), in [words]: a line
 /// with what the findings came to, the models under it, and the findings
@@ -1203,8 +1212,14 @@ String? _reviewNoted(AppLocalizations words, String said) {
       'offer' => words.trackerNoteFindingOffer,
       _ => null,
     };
-    final marks = [verdict, if (m[2] != '-') m[2]!, ?fate].join(', ');
-    findings.add('- $marks: ${m[4]!}');
+    final marks = [
+      verdict,
+      ?m[4],
+      if (m[2] != '-') m[2]!,
+      ?fate,
+      if (m[5] != null) words.trackerNoteFindingFromFix,
+    ].join(', ');
+    findings.add('- $marks: ${m[6]!}');
   }
   final counts = [
     if (defects > 0) words.trackerNoteReviewDefects(defects),

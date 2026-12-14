@@ -52,6 +52,17 @@ class ConsoleFileMenu extends StatefulWidget {
 /// words, and what choosing it does.
 typedef ConsoleMenuChoice = ({String label, void Function() open});
 
+/// A file the menu offers by a label of its own, its items a submenu
+/// under it: a task's file by its task's number, `#86 review-1.md`, where
+/// a session names a file two or more of the tasks it holds have
+/// ([consoleLabelledFileMenus]). [still] is asked again by each item
+/// chosen, which does nothing when it says no.
+typedef ConsoleLabelledFile = ({
+  String label,
+  ConsoleFile file,
+  bool Function() still,
+});
+
 /// How long a search goes before it is shown: a quick one does not blink.
 const consoleSearchShownAfter = Duration(milliseconds: 150);
 
@@ -64,13 +75,25 @@ class ConsoleFileMenuController {
   /// names, read from [folder] when it is a relative path, or for what a
   /// search of the project finds for it; false, and no menu, when it is
   /// neither. [above], the text before [text], puts first the files found
-  /// in a folder it names ([consoleFilesNamedAbove]).
+  /// in a folder it names ([consoleFilesNamedAbove]). [orElse], when a
+  /// search finds nothing, unless it was let go or the page scrolled under
+  /// it: the view's own menu, which the press would have opened without a
+  /// file's name under it (the review of task 310, round 1, finding 1).
   bool offer(
     String? text,
     Offset position, {
     String? folder,
     String above = '',
-  }) => _menu?._offer(text, position, folder: folder, above: above) ?? false;
+    void Function()? orElse,
+  }) =>
+      _menu?._offer(
+        text,
+        position,
+        folder: folder,
+        above: above,
+        orElse: orElse,
+      ) ??
+      false;
 
   /// Opens [text] as a Command-click does, read from [folder]; a name
   /// without its folders is looked for in its project first, and several
@@ -144,6 +167,17 @@ class ConsoleFileMenuController {
     return true;
   }
 
+  /// Opens the menu at the global [position] for [files], a submenu of
+  /// each file's items under its label, in their order: the right button
+  /// on a name two or more tasks have, as History's page offers it (task
+  /// 86, proposal 3; task 310). False when no menu is there to do it.
+  bool offerFiles(List<ConsoleLabelledFile> files, Offset position) {
+    final menu = _menu;
+    if (menu == null) return false;
+    menu._offerLabelled(files, position);
+    return true;
+  }
+
   /// The page under the menu scrolled: closes the menu open, choosing
   /// none, and a search under way offers no menu when it ends; a
   /// Command-click's one file found still opens. The menu would stand over
@@ -181,6 +215,10 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
   /// The items [ConsoleFileMenuController.choose] gave the menu; none when
   /// it offers files.
   List<ConsoleMenuChoice>? _choices;
+
+  /// The files [ConsoleFileMenuController.offerFiles] gave the menu, by
+  /// their labels; none when it offers others.
+  List<ConsoleLabelledFile>? _labelled;
 
   /// Set by the press that opened the menu, which reaches the terminal
   /// before the listener around it that closes the menu at every press.
@@ -233,6 +271,7 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     Offset position, {
     String? folder,
     String above = '',
+    void Function()? orElse,
   }) {
     if (text == null) return false;
     final links = widget.links;
@@ -244,7 +283,16 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     }
     if (!links.searchable(text, folder: folder)) return false;
     _opening = true;
-    unawaited(_seek(text, position, folder: folder, above: above, open: false));
+    unawaited(
+      _seek(
+        text,
+        position,
+        folder: folder,
+        above: above,
+        open: false,
+        orElse: orElse,
+      ),
+    );
     return true;
   }
 
@@ -275,7 +323,8 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
 
   /// Looks for [text] in its project, its name by the pointer while it
   /// takes: [open] for a Command-click, which opens one file found, else
-  /// for the menu, which offers it, those in a folder [above] names first.
+  /// for the menu, which offers it, those in a folder [above] names first,
+  /// or does [orElse] when none is found and the page stayed.
   ///
   /// Each search ends in a line of the journal, its kinds and counts: the
   /// owner on 2026-11-30, after a Command-click on `linkedin.txt` that
@@ -288,6 +337,7 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     required String above,
     required bool open,
     bool scrolled = false,
+    void Function()? orElse,
   }) async {
     final links = widget.links;
     final press = open ? 'cmd-click' : 'right click';
@@ -310,7 +360,13 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     if (found == null || found.files.isEmpty) {
       links.journal('$press: a name, none found in $ms ms');
       // The no a path that names nothing gives.
-      if (open) unawaited(links.open(text, folder: folder));
+      if (open) {
+        unawaited(links.open(text, folder: folder));
+      } else if (orElse != null && _movedUnder != mine) {
+        // What the press would have opened, with no name under it.
+        _opening = false;
+        orElse();
+      }
       return;
     }
     if (open && found.files.length == 1) {
@@ -398,6 +454,15 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     _show(const [], at: at, choices: choices);
   }
 
+  void _offerLabelled(List<ConsoleLabelledFile> files, Offset at) {
+    widget.links.journal(
+      'right click: a name in ${files.length} folders, a menu',
+    );
+    // The press that opened it reaches the menu after this, as [_offer]'s.
+    _opening = true;
+    _show(const [], at: at, labelled: files);
+  }
+
   void _scrolledAway() {
     _movedUnder = _search;
     if (!_menu.isOpen && _lookingFor == null) return;
@@ -452,6 +517,7 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
     ConsoleFound? found,
     bool choose = false,
     List<ConsoleMenuChoice>? choices,
+    List<ConsoleLabelledFile>? labelled,
   }) {
     final box = context.findRenderObject();
     if (box is! RenderBox) {
@@ -463,6 +529,7 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
       _found = found;
       _choose = choose;
       _choices = choices;
+      _labelled = labelled;
     });
     _menu.open(position: box.globalToLocal(at));
   }
@@ -509,6 +576,9 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
             child: Text(label),
           ),
       ];
+    }
+    if (_labelled case final labelled?) {
+      return consoleLabelledFileMenus(context, links, labelled);
     }
     final found = _found;
     if (found == null || _files.length == 1 && !_choose) {
@@ -670,6 +740,37 @@ List<Widget> consoleFileMenuItems(
           () => unawaited(Clipboard.setData(ClipboardData(text: relative))),
         ),
         child: Text(words.menuCopyRelativePath),
+      ),
+  ];
+}
+
+/// The menus of [files], a submenu of each file's items
+/// ([consoleFileMenuItems]) under its label, in their order; [wrap], when
+/// given, around each item of a submenu: History's page keeps its
+/// selection while its menu is pressed.
+List<Widget> consoleLabelledFileMenus(
+  BuildContext context,
+  ConsoleLinks links,
+  List<ConsoleLabelledFile> files, {
+  Widget Function(Widget item)? wrap,
+}) {
+  final theme = Theme.of(context);
+  final item = panelMenuItemStyle(theme);
+  return [
+    for (final (:label, :file, :still) in files)
+      SubmenuButton(
+        style: item,
+        menuStyle: panelMenuStyle(theme),
+        menuChildren: [
+          for (final entry in consoleFileMenuItems(
+            context,
+            links,
+            file,
+            still: still,
+          ))
+            wrap?.call(entry) ?? entry,
+        ],
+        child: Text(label),
       ),
   ];
 }

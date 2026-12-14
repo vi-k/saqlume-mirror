@@ -357,6 +357,34 @@ void main() {
       expect(beats.live(_halfMinute), 0);
     });
 
+    test('moves while a session\'s run goes past the queue alone, its time '
+        'on the row (task 150)', () async {
+      final controller = await connected(desk(), disposedByTheCase: true);
+      expect(beats.live(_halfMinute), 0);
+      await show({
+        ...desk(),
+        'cpus': 14,
+        'outside': [
+          {
+            'kind': 'session_run',
+            'key': '6000-1',
+            'cwd': '/tmp',
+            'command': ['flutter', 'test'],
+            'since': '2026-08-20T00:00:00Z',
+            'noticed_at': '2026-08-20T00:02:00Z',
+            'cores': 12.4,
+            'why': 'no_wrapper',
+            'told': false,
+          },
+        ],
+      });
+      expect(controller.loadDesk!.bypassing, 1);
+      expect(beats.live(_halfMinute), 1);
+      await show(desk());
+      expect(beats.live(_halfMinute), 0);
+      controller.dispose();
+    });
+
     test('starts with the first run and stops with the window', () async {
       final controller = await connected(desk(), disposedByTheCase: true);
       expect(beats.live(_halfMinute), 0);

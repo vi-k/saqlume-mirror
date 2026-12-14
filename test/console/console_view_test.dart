@@ -936,6 +936,145 @@ void main() {
       shell.leave();
       await tester.pump();
     }, variant: _macOS);
+
+    // Task 310: the right button reads a name as the Command-click does,
+    // and as History's page offers it (task 86, proposal 3): the task's
+    // file, a task each when two have the name. It offered the session's
+    // file of the name, or the project's.
+    Future<void> rightAt(WidgetTester tester, Offset at) async {
+      await tester.tapAt(
+        at,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> choose(WidgetTester tester, String item) async {
+      await tester.tap(find.text(item));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("the right button offers the held task's file", (tester) async {
+      final rig = rigOf()
+        ..folders.add('/Users/owner/work/panel/requirements.md');
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(
+        '\x1b[?1049h\x1b[?1002h\x1b[?1006h'
+        'Wrote requirements.md\r\n'
+        'code \x1b[34mREVIEWREADME\x1b[39m\r\n'
+        'see ${osc('requirements.md', 'plan')}',
+      );
+      await tester.pump();
+      pty.written.clear();
+
+      await rightAt(tester, rig.cell(tester, 8, 0));
+      await choose(tester, 'Open in Code Editor');
+      await rightAt(tester, rig.cell(tester, 7, 1));
+      await choose(tester, 'Open in Code Editor');
+      await rightAt(tester, rig.cell(tester, 5, 2));
+      await choose(tester, 'Open in Code Editor');
+
+      expect(rig.opener.opened, [
+        Uri.file('$task/requirements.md'),
+        Uri.file('$task/REVIEWREADME'),
+        Uri.file('$task/requirements.md'),
+      ]);
+      expect(pty.written.join(), '', reason: 'the program hears nothing');
+    }, variant: _macOS);
+
+    testWidgets('the right button on a name two held tasks have offers a '
+        'task each', (tester) async {
+      final rig = rigOf();
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say('\x1b[?1049h\x1b[?1002h\x1b[?1006hreview in review-1.md');
+      await tester.pump();
+
+      await rightAt(tester, rig.cell(tester, 12, 0));
+      final first = find.text('#226 review-1.md');
+      final second = find.text('#86 review-1.md');
+      expect(first, findsOneWidget);
+      expect(second, findsOneWidget);
+      expect(tester.getRect(first).top, lessThan(tester.getRect(second).top));
+      expect(find.text('Open in Code Editor'), findsNothing);
+      await choose(tester, '#86 review-1.md');
+      await choose(tester, 'Open in Code Editor');
+
+      expect(rig.opener.opened, [Uri.file('$other/review-1.md')]);
+    }, variant: _macOS);
+
+    testWidgets("the right button's task let go, its file's item does "
+        'nothing', (tester) async {
+      final rig = rigOf();
+      final held = rig.held! as _TaskFolders;
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say('\x1b[?1049h\x1b[?1002h\x1b[?1006hreview in review-1.md');
+      await tester.pump();
+
+      await rightAt(tester, rig.cell(tester, 12, 0));
+      await choose(tester, '#86 review-1.md');
+      held.folders = const [(number: 226, folder: task)];
+      await choose(tester, 'Open in Code Editor');
+
+      expect(rig.opener.opened, isEmpty);
+      expect(rig.beeps, 1);
+    }, variant: _macOS);
+
+    testWidgets('the right button waits for the snapshots', (tester) async {
+      final rig = rigOf();
+      final held = rig.held! as _TaskFolders;
+      final folders = held.folders;
+      final gate = coming(held);
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(
+        '\x1b[?1049h\x1b[?1002h\x1b[?1006hcode \x1b[34mREVIEWREADME\x1b[39m',
+      );
+      await tester.pump();
+      pty.written.clear();
+
+      await tester.tapAt(
+        rig.cell(tester, 7, 0),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Open in Code Editor'), findsNothing);
+      came(held, gate, folders);
+      await tester.pumpAndSettle();
+      await choose(tester, 'Open in Code Editor');
+
+      expect(rig.opener.opened, [Uri.file('$task/REVIEWREADME')]);
+      expect(pty.written.join(), '', reason: 'the program hears nothing');
+    }, variant: _macOS);
+
+    testWidgets("codex's terminal's right button offers the held task's file", (
+      tester,
+    ) async {
+      final rig = rigOf();
+      rig.codex = rig.conductor.openTerminal('/Users/owner/work/panel');
+      await rig.pump(tester);
+      await tester.pump(const Duration(seconds: 1));
+      final shell = rig.world.ptys.last;
+      shell.say('\x1b[2J\x1b[Hreview in review-1.md and requirements.md');
+      await tester.pump();
+
+      await rightAt(tester, rig.cell(tester, 28, 0));
+      await choose(tester, 'Open in Code Editor');
+      await rightAt(tester, rig.cell(tester, 12, 0));
+      await choose(tester, '#86 review-1.md');
+      await choose(tester, 'Open in Code Editor');
+
+      expect(rig.opener.opened, [
+        Uri.file('$task/requirements.md'),
+        Uri.file('$other/review-1.md'),
+      ]);
+      shell.leave();
+      await tester.pump();
+    }, variant: _macOS);
   });
 
   // The owner's question of 2026-11-11, «можем сделать правой кнопкой на

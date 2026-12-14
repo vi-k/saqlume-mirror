@@ -10,6 +10,22 @@ and this project uses
 
 ### Added
 
+- **Periodic tasks.** A tracker task can run on a schedule and never close by
+  itself: a look at the mail for new issues every half hour, the models run at
+  night. The **+** of the new **Periodic** block makes one: it runs every so
+  many minutes, hours or days, or at a time of day on the days you mark, and
+  runs a command, an agent's session, or a command and then a session with
+  what the command found, stopped past its limit, 2 hours unless you pick
+  another. The block lists each task with its rule, its next and last run and
+  a pill such as **RUNNING**, **WAITING FOR YOU** or **OVERDUE**; a task's tab
+  holds **Run now**, **Pause**, **Resume** and **Close**, and **Runs** with
+  each run's report and log. saqlume's helper keeps the schedule, so commands
+  run while the window is closed, and runs missed while the Mac slept make one
+  **missed** line and one run that catches up. A command a session set waits
+  for your **Allow**, and a run that found something, met its condition or
+  failed says so in a banner. A session ends a run with `finish_run` and asks
+  for one with `run_periodic`. A periodic task wears a violet alarm clock
+  wherever a task wears its kind.
 - **The session's model as the session names it.** A session's card shows the
   model its hooks last named, marked reported: Claude Code 2.1.345 and later
   names it on its tool calls and the end of a turn, codex on nearly every

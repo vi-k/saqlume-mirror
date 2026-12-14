@@ -65,7 +65,7 @@ extension LiveHelperDaemon {
         // goes to the addressee, though another names one.
         let addressee =
             TrackerDesk.everyLineNamesATask(words)
-            ? nil : await addressee(of: mine, in: held.map(\.desk), continuing: continuing)
+            ? nil : await addressee(of: mine, in: held.map(\.desk), continuing: continuing, words: words)
         for (desk, number) in held {
             do {
                 let project = await desk.index().project
@@ -148,16 +148,21 @@ extension LiveHelperDaemon {
     /// owner's words pass it (`TrackerDesk.waitsOnWords`: at a gate of its
     /// cycle before its last stage) counts as one more (task 213), and so
     /// does a release it leads waiting at its gate before publishing (task
-    /// 290). Nil when there are none or more.
+    /// 290). With more, the one whose gate [words] accept by their form
+    /// (`TrackerDesk.takesByForm`, the first review of task 233); nil when
+    /// none or more are left.
     /// Words [continuing], a «продолжай» by its form, go to the one such
     /// task on review or at work stopped at a stage's limit, whose
     /// «продолжай» the desk reads, when there are any (task 170, the codex
     /// review, rounds 2 and 3): other words keep to the task on review, a
     /// stop of another task taking nothing from it.
     private func addressee(
-        of holder: (TrackerItem) -> Bool, in desks: [TrackerDesk], continuing: Bool
+        of holder: (TrackerItem) -> Bool, in desks: [TrackerDesk], continuing: Bool, words: String
     ) async -> (desk: TrackerDesk, number: Int)? {
         var found: [(desk: TrackerDesk, number: Int)] = []
+        // The items of [found] with their workflows, to read the words at
+        // their gates.
+        var gates: [(item: TrackerItem, workflow: TrackerWorkflowChoice)] = []
         var stopped: [(desk: TrackerDesk, number: Int)] = []
         var seen: Set<ObjectIdentifier> = []
         for desk in desks where seen.insert(ObjectIdentifier(desk)).inserted {
@@ -165,11 +170,12 @@ extension LiveHelperDaemon {
             let items = index.items.filter { $0.closed == nil }
             let led = Set(items.filter { $0.isEpic && holder($0) }.map(\.number))
             // An epic it leads waiting where the owner's words pass it (task
-            // 213): on its last stage, or at a key its cycle no longer has
-            // as a gate, they pass nothing, and a task keeps them.
+            // 213), on its last stage too (task 233): at a key its cycle no
+            // longer has as a gate they pass nothing, and a task keeps them.
             let workflow = trackerWorkflow(project: index.project)
             for epic in items where led.contains(epic.number) && TrackerDesk.waitsOnWords(epic, in: workflow) {
                 found.append((desk, epic.number))
+                gates.append((epic, workflow))
             }
             // A release it leads waiting at its gate before publishing, as
             // an epic (task 290).
@@ -177,17 +183,28 @@ extension LiveHelperDaemon {
                 && TrackerDesk.waitsOnWords(release, in: workflow)
             {
                 found.append((desk, release.number))
+                gates.append((release, workflow))
             }
             for item in items where !item.isEpic && (item.status == .review || item.status == .working) {
                 let mine = holder(item)
                 let others = item.session.flatMap(Self.trackerHolder).map { trackerLive($0) } ?? false
                 guard mine || ((item.epic.map(led.contains) ?? false) && !others) else { continue }
-                if item.status == .review { found.append((desk, item.number)) }
+                if item.status == .review {
+                    found.append((desk, item.number))
+                    gates.append((item, workflow))
+                }
                 if item.limits?.over != nil { stopped.append((desk, item.number)) }
             }
         }
         let pool = continuing && !stopped.isEmpty ? stopped : found
-        return pool.count == 1 ? pool[0] : nil
+        if pool.count == 1 { return pool[0] }
+        guard pool.count > 1, !(continuing && !stopped.isEmpty) else { return nil }
+        let unnamed = TrackerDesk.unnamedLines(words)
+        let language = trackerLanguage()()
+        let fit = found.indices.filter {
+            TrackerDesk.takesByForm(unnamed, gates[$0].item, workflow: gates[$0].workflow, language: language)
+        }
+        return fit.count == 1 ? found[fit[0]] : nil
     }
 
     /// Tells the live session holding [task], when it is not the one the
@@ -288,6 +305,23 @@ extension LiveHelperDaemon {
             .replacingOccurrences(
                 of: #"\n?[ \t]*</pasted_content(?: id="[^"\n]*")?>"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// [prompt] without the texts the owner pasted into it, each between
+    /// `<pasted_content …>` and its closing tag, which may carry more than an
+    /// id: the owner's own words, which say the writing system the owner
+    /// writes in (task 313). An error pasted in English alone, in a
+    /// conversation in Russian, held the next answer in Russian to Latin.
+    /// The opening tag stands at the start of a line, as Claude Code puts it:
+    /// one named inside a line is the owner's words. A paste with no closing
+    /// tag after it runs to the end: the hook carries a message only so long
+    /// (`SessionSummary.longestAnswer`), and its cut takes the closing tag
+    /// of a longer paste and the words after it (the review of task 313).
+    nonisolated static func withoutPasted(_ prompt: String) -> String {
+        guard prompt.contains("pasted_content") else { return prompt }
+        return prompt.replacingOccurrences(
+            of: #"(?m)^[ \t]*<pasted_content(?:\s[^>\n]*)?>[\s\S]*?(?:</pasted_content(?:\s[^>\n]*)?>|\z)"#,
+            with: "\n", options: .regularExpression)
     }
 
     /// The project the session's folder is in, when it has a tracker, from

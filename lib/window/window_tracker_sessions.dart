@@ -127,7 +127,8 @@ String _liveKey(String holder) {
 }
 
 /// The row of [holder] among [rows]: Claude Code's by its conversation,
-/// codex's by its thread, an unloaded conversation none. Of [process], when
+/// codex's by its thread or the thread its window left and still holds
+/// under ([AgentSession.previousThreadId]), an unloaded conversation none. Of [process], when
 /// given, the row of that process, whatever conversation it shows now: a
 /// row of the same conversation in another process is a conversation
 /// `/resume`d there (task 179). A process with no row is gone, and the
@@ -173,7 +174,9 @@ Iterable<AgentSession> trackerHolderRows(
             same(row.conversationId ?? row.unloaded?.conversationId),
       'codex' =>
         row.vendor == AgentVendor.codex &&
-            (same(row.threadId) || same(row.conversationId)),
+            (same(row.threadId) ||
+                same(row.conversationId) ||
+                same(row.previousThreadId)),
       _ => false,
     },
   );
@@ -634,8 +637,9 @@ int _leadsFirst(TrackerHeldKind kind) => switch (kind) {
 };
 
 /// The holders [row]'s session may go by in a tracker's `session` header:
-/// Claude Code's by its conversation, codex's by its thread and its
-/// conversation, as [trackerHolderRows] finds them.
+/// Claude Code's by its conversation, codex's by its thread, its
+/// conversation and the thread its window left and still holds under
+/// (task 308), as [trackerHolderRows] finds them.
 Set<String> trackerHoldersOf(AgentSession row) => switch (row.vendor) {
   AgentVendor.claude => {
     if (row.conversationId ?? row.unloaded?.conversationId case final id?)
@@ -644,6 +648,7 @@ Set<String> trackerHoldersOf(AgentSession row) => switch (row.vendor) {
   AgentVendor.codex => {
     if (row.threadId case final id?) 'codex $id',
     if (row.conversationId case final id?) 'codex $id',
+    if (row.previousThreadId case final id?) 'codex $id',
   },
   AgentVendor.agy => const {},
 };

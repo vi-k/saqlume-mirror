@@ -203,6 +203,7 @@ final class WindowPanelHost implements PanelHost {
     this._codeEditors,
     this._trackerHolding,
     this._showLaunch = _showsNoLaunch,
+    this._rowLeft = _takesNoTabs,
   ]);
 
   final AppController _controller;
@@ -215,6 +216,12 @@ final class WindowPanelHost implements PanelHost {
   final CodeEditors? _codeEditors;
   final TrackerHolding? _trackerHolding;
   final void Function(String id) _showLaunch;
+
+  /// Told the key of a row whose job or thread was deleted, as the window
+  /// keys the tabs beside its console: its tracker's tabs go to their
+  /// places, and the centre on one with it (task 234). Says whether the
+  /// centre went.
+  final bool Function(String key) _rowLeft;
 
   @override
   void showLaunch(String id) => _showLaunch(id);
@@ -488,11 +495,26 @@ final class WindowPanelHost implements PanelHost {
   }
 
   /// When the centre shows the job's console, the centre shows the overview:
-  /// a console on a job that is gone can only say it is closed.
+  /// a console on a job that is gone can only say it is closed. A tracker's
+  /// tab of it shown goes to its place instead, and the centre with it
+  /// ([_rowLeft], task 234).
+  ///
+  /// The row goes as the removal starts, as «Удалить» takes it, and comes
+  /// back when Claude Code did not delete the job: a lead the window ends
+  /// has left the window while its viewer ends, and an item's place passes
+  /// it by (task 234, requirement 4).
   @override
   Future<JobRemoval> removeJob(String jobId) async {
-    final removal = await _consoles.remove(jobId);
-    if (removal is JobRemoved && _consoles.shown?.showing == jobId) {
+    _controller.hideRemovedJob(jobId);
+    JobRemoval? removal;
+    try {
+      removal = await _consoles.remove(jobId);
+    } finally {
+      if (removal is! JobRemoved) _controller.showUnremovedJob(jobId);
+    }
+    if (removal is JobRemoved &&
+        !_rowLeft('job:$jobId') &&
+        _consoles.shown?.showing == jobId) {
       _controller.openSection(DashboardSection.overview);
     }
     return removal;
@@ -503,9 +525,14 @@ final class WindowPanelHost implements PanelHost {
   @override
   Future<JobUnload> unloadJob(String jobId) => _consoles.unload(jobId);
 
+  /// The thread's tracker tabs go to their places once it is deleted
+  /// ([_rowLeft], task 234).
   @override
-  Future<JobRemoval> removeThread(String threadId) =>
-      _consoles.removeThread(threadId);
+  Future<JobRemoval> removeThread(String threadId) async {
+    final removal = await _consoles.removeThread(threadId);
+    if (removal is JobRemoved) _rowLeft('thread:$threadId');
+    return removal;
+  }
 
   @override
   List<LaunchLogin> get shownLogins => _logins();
@@ -583,5 +610,7 @@ void _startsNothing(NewSessionStart start) {}
 void _opensNothing() {}
 
 void _showsNoLaunch(String id) {}
+
+bool _takesNoTabs(String key) => false;
 
 List<LaunchLogin> _noLogins() => const [];

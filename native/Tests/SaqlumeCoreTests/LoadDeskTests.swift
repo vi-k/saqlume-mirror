@@ -174,6 +174,26 @@ final class LoadDeskTests: XCTestCase {
         XCTAssertEqual(rest, [], "the grant went as the answer, not again as an event")
     }
 
+    /// The roots of every run the desk counts, by token (task 150): the
+    /// holder's, the waiter's, and a `--hold` holder's, which is its owner.
+    /// A run re-registered with no root names none.
+    func testTheDeskNamesTheRootsOfItsRuns() async {
+        let desk = await readyDesk()
+        let wrapper = ProcessIdentity(pid: 500, startTime: 1, uid: 501)
+        let script = ProcessIdentity(pid: 600, startTime: 2, uid: 501)
+        let waiter = ProcessIdentity(pid: 700, startTime: 3, uid: 501)
+        _ = await desk.take(LoadTake(ask: ask("a", root: wrapper)), connection: one)
+        _ = await desk.take(LoadTake(ask: ask("hold", root: script)), connection: two)
+        _ = await desk.take(LoadTake(ask: ask("c", root: waiter)), connection: three)
+        _ = await desk.take(LoadTake(ask: ask("d")), connection: LoadConnection(4))
+
+        let roots = await desk.roots()
+
+        XCTAssertEqual(roots, [
+            HandTokens.name(1): wrapper, HandTokens.name(2): script, HandTokens.name(3): waiter,
+        ])
+    }
+
     func testAWaiterIsToldWhoIsAheadAndIsGrantedWhenAPlaceGoes() async {
         let files = HandPlaceFiles()
         files.take(2, label: "perl run")

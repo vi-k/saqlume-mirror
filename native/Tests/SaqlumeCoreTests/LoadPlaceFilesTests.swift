@@ -133,4 +133,40 @@ final class LoadPlaceFilesTests: XCTestCase {
         let end = try XCTUnwrap(text.range(of: "\n'\n", range: start.upperBound..<text.endIndex))
         return String(text[start.upperBound..<end.lowerBound])
     }
+
+    /// The files of the places are known by their vnode (task 150): a file
+    /// open through `/private/tmp/…`, as a descriptor names it, is the place
+    /// `/tmp/…/<n>`, and a file of no place is none. The process asked about
+    /// is this one, its descriptors read as the helper reads another's.
+    func testAPlaceFileIsKnownByItsVnodeWhateverPathOpenedIt() throws {
+        let name = "load-places-\(UUID().uuidString)"
+        let folder = "/tmp/\(name)"
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let places = DirectoryLoadPlaceFiles(directory: folder)
+        XCTAssertEqual(places.probe([1, 2]).free, [1, 2])
+        let other = "/private/tmp/\(name)/other"
+        XCTAssertTrue(FileManager.default.createFile(atPath: other, contents: nil))
+        let placeDescriptor = open("/private/tmp/\(name)/2", O_RDONLY)
+        let otherDescriptor = open(other, O_RDONLY)
+        defer {
+            close(placeDescriptor)
+            close(otherDescriptor)
+        }
+        XCTAssertGreaterThanOrEqual(placeDescriptor, 0)
+        let found = try DarwinLibprocSystem().processMetadata(pid: getpid())
+        let me = try XCTUnwrap(found).identity
+
+        let ids = places.fileIDs([1, 2])
+        let opened = DarwinOpenFileIDs().fileIDs(of: me)
+
+        XCTAssertEqual(ids.count, 2)
+        XCTAssertEqual(opened.intersection(ids).count, 1, "the place open through /private/tmp")
+        var stats = stat()
+        XCTAssertEqual(stat(other, &stats), 0)
+        XCTAssertFalse(ids.contains(LoadFileID(stats)), "a file of no place")
+        XCTAssertTrue(opened.contains(LoadFileID(stats)))
+        XCTAssertEqual(
+            DarwinOpenFileIDs().fileIDs(of: ProcessIdentity(pid: me.pid, startTime: me.startTime + 1, uid: me.uid)),
+            [], "another process under the same pid")
+    }
 }

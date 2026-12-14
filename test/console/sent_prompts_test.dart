@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
@@ -12,6 +13,7 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_ansi.dart' show MdAnsiColour, mdAnsiInk;
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk;
+import 'package:saqlume/shared/app_buttons.dart' show buttonTooltipWait;
 
 import '../markdown/md_grid_helpers.dart';
 import '../support/snapshot_fixtures.dart';
@@ -968,6 +970,74 @@ void main() {
       now = start.add(SentPrompts.patience);
       await tester.pump(SentPrompts.patience);
       expect(asides(), contains('не дошло'));
+    });
+
+    // «стрелка у сообщения красная, т.е. есть какая-то ошибка. но нигде нет
+    // информации, какая» (the owner, task 205; task 314).
+    testWidgets('says under the pointer at the red mark of a prompt that did '
+        'not get there what is known of it, and nothing at another\'s', (
+      tester,
+    ) async {
+      final sent = SentPrompts(clock: () => now);
+      await show(tester, sent, row(), [prompt('hello')]);
+      await tester.pump();
+      sent.add(key, 'lost one');
+      now = start.add(SentPrompts.patience);
+      await tester.pump(SentPrompts.patience);
+      await tester.pump();
+      final words = await AppLocalizations.delegate.load(const Locale('ru'));
+      final tip = words.conversationPromptLostTip(
+        SentPrompts.patience.inSeconds,
+      );
+      expect(tip, contains('30 с'));
+
+      // The middle of the mark on the first line of the prompt of [said].
+      Offset markOf(String said) {
+        final grid = mdGridUnder(tester, find.byType(MdGridView));
+        final layout = grid.mdLayout!;
+        final cell = grid.cellSize;
+        for (var index = 0; index < layout.lineCount; index++) {
+          final line = layout.line(index);
+          if (!line.text.contains(said)) continue;
+          expect(line.text[0], '❯');
+          return grid.localToGlobal(
+            Offset(
+              grid.left -
+                  grid.sidewaysOf(line.node) +
+                  (line.columns[0] + 0.5) * cell.width,
+              (index + 0.5) * cell.height - grid.viewTop,
+            ),
+          );
+        }
+        throw StateError('No line of $said');
+      }
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(1, 1));
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+
+      await mouse.moveTo(markOf('hello'));
+      await tester.pump(buttonTooltipWait * 2);
+      await tester.pump();
+      expect(find.text(tip), findsNothing, reason: 'a prompt that came');
+
+      await mouse.moveTo(markOf('lost one'));
+      await tester.pump(buttonTooltipWait * 2);
+      await tester.pump();
+      expect(find.text(tip), findsOneWidget);
+      // The page under it still takes the presses there.
+      expect(
+        tester
+            .hitTestOnBinding(markOf('lost one'))
+            .path
+            .any((entry) => entry.target is RenderMdGrid),
+        isTrue,
+      );
+
+      await mouse.moveTo(markOf('hello'));
+      await tester.pumpAndSettle();
+      expect(find.text(tip), findsNothing);
     });
 
     testWidgets('shows a command sent at once and lets it go quietly once '

@@ -321,6 +321,21 @@ actor LoadDesk {
             outside: lastProbe.taken.filter { !counted.contains($0.place) })
     }
 
+    /// The root of the process tree of every run the desk counts, holders
+    /// and waiters, by token (task 150): what a session's run outside the
+    /// queue is not, with everything under it. A run re-registered without
+    /// its root names none.
+    func roots() -> [String: ProcessIdentity] {
+        book.entries.compactMapValues(\.ask.root)
+    }
+
+    /// The files of the places by vnode, looked at now; none when the desk
+    /// sees no folder (task 150).
+    func placeFileIDs() -> Set<LoadFileID> {
+        guard lastProbe.available else { return [] }
+        return files.fileIDs(Array(1...book.places))
+    }
+
     /// A stream that yields after every change of what `state()` shows, so
     /// the daemon can publish a new snapshot; a call that changed nothing
     /// wakes nobody. It serves one subscriber: asking again ends the earlier

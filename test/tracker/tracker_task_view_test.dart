@@ -189,6 +189,12 @@ Map<String, Object?> _snapshot(int revision) => snapshotJson()
 
 Finder _key(String key) => find.byKey(ValueKey(key));
 
+/// The plate of a stage VoiceOver reads [tip] over, as a stage under its
+/// card says it (task 322) in place of a tooltip.
+Finder _stageTip(String tip) => find.byWidgetPredicate(
+  (widget) => widget is Semantics && widget.properties.tooltip == tip,
+);
+
 /// [count] entries from the owner, `entry 0` the oldest.
 List<Map<String, String>> _entries(int count) => [
   for (var index = 0; index < count; index++)
@@ -6551,9 +6557,11 @@ void main() {
     });
 
     // «подсказка о причине пропуска нужна - если в сводке указана задача,
-    // то она открыта. найди выход» (the owner's task 115, 2026-12-05).
-    testWidgets("a held task's stages in the summary read why a stage was "
-        'skipped', (tester) async {
+    // то она открыта. найди выход» (the owner's task 115, 2026-12-05). The
+    // card of a stage reads the task as it opens (task 322): the stages
+    // read nothing till then, and the reason comes with the read.
+    testWidgets("a held task's stages read why a stage was skipped as its "
+        'card opens', (tester) async {
       final row = staged(status: 'working');
       final tab = await pumpTab(
         tester,
@@ -6571,19 +6579,22 @@ void main() {
         trackerTabPath(_project, 13),
       )!;
       final stages = held.stages!;
+      final before = taskReads();
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: localizationDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Material(
-            child: stages.read(
-              (reasons) => TrackerStagePills(
-                cycle: stages.cycle,
-                item: stages.item,
-                paint: defaultSectionPaint,
-                plate: Colors.black,
-                keyPrefix: 'held-13-stage',
-                reasons: reasons,
+            child: Center(
+              child: stages.read(
+                (reasons) => TrackerStagePills(
+                  cycle: stages.cycle,
+                  item: stages.item,
+                  paint: defaultSectionPaint,
+                  plate: Colors.black,
+                  keyPrefix: 'held-13-stage',
+                  reasons: reasons,
+                ),
               ),
             ),
           ),
@@ -6592,11 +6603,47 @@ void main() {
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       expect(_key('held-13-stage-requirements-cross'), findsOneWidget);
+      expect(_key('held-13-stage-design-tick'), findsOneWidget);
+      expect(taskReads(), before);
+
+      // A pointer crossing the stages reads nothing.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(_key('held-13-stage-requirements')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(taskReads(), before);
+
+      // Resting on it, the card opens and reads the task.
+      await mouse.moveTo(tester.getCenter(_key('held-13-stage-requirements')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pump();
+      expect(taskReads(), before + 1);
       expect(
-        find.byTooltip(words.trackerStageSkippedTip('nothing to ask')),
+        find.descendant(
+          of: _key('tracker-stage-card'),
+          matching: find.text('nothing to ask'),
+        ),
         findsOneWidget,
       );
-      expect(_key('held-13-stage-design-tick'), findsOneWidget);
+      expect(
+        _stageTip(words.trackerStageSkippedTip('nothing to ask')),
+        findsOneWidget,
+      );
+
+      // Opened again with no stamp changed, it does not read again.
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 400));
+      await mouse.moveTo(tester.getCenter(_key('held-13-stage-design')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pump();
+      expect(taskReads(), before + 1);
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
     });
 
     // Task 237, finding 2 of its review: each view drew the stages in
@@ -6654,18 +6701,15 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      // Since task 322 the task is read as a card of a stage opens: no
+      // view reads it as it is drawn.
       final before = taskReads();
       await show(HeldView.full);
-      expect(taskReads(), before + 1);
-      final reason = find.byTooltip(
-        words.trackerStageSkippedTip('nothing to ask'),
-      );
-      expect(reason, findsOneWidget);
+      expect(taskReads(), before);
       for (final view in [HeldView.compact, HeldView.line, HeldView.full]) {
         await show(view);
-        expect(taskReads(), before + 1, reason: '$view');
+        expect(taskReads(), before, reason: '$view');
       }
-      expect(reason, findsOneWidget);
     });
 
     // Skipped, gone back to, and skipped again for another reason, while
@@ -6773,10 +6817,10 @@ void main() {
         TextDecoration.lineThrough,
       );
       expect(
-        find.byTooltip(words.trackerStageSkippedTip('nothing to ask')),
+        _stageTip(words.trackerStageSkippedTip('nothing to ask')),
         findsOneWidget,
       );
-      expect(find.byTooltip(words.trackerStageMissedTip), findsOneWidget);
+      expect(_stageTip(words.trackerStageMissedTip), findsOneWidget);
       // «сделай галочку у пройденных этапов» (the owner, 2026-12-03).
       expect(_key('tracker-stage-design-tick'), findsOneWidget);
       expect(_key('tracker-stage-requirements-cross'), findsOneWidget);
@@ -7062,10 +7106,7 @@ void main() {
       await pumpStaged(tester, item: staged(stage: 'old-build'));
       final words = lookupAppLocalizations(const Locale('en'));
       expect(stageText(tester, 'old-build').data, 'old-build');
-      expect(
-        find.byTooltip(words.trackerStageGone('old-build')),
-        findsOneWidget,
-      );
+      expect(_stageTip(words.trackerStageGone('old-build')), findsOneWidget);
       expect(
         tester.getTopLeft(_key('tracker-stage-old-build')).dx,
         lessThan(tester.getTopLeft(_key('tracker-stage-requirements')).dx),

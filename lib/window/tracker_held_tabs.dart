@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/scheduler.dart';
 
 import '../app/app_controller.dart';
+import '../app/formatting.dart' show formatHomePath;
 import '../console/console_conductor.dart';
 import '../console/shell_terminal.dart';
 import '../core/model/agent_session.dart';
@@ -111,13 +112,14 @@ final class TrackerHeldTabs {
         // A tracker not read yet says nothing of an item's epic.
         (trackerPageOf(shown.key) != null &&
                 trackerTabItem(book, shown.path) != null ||
-            trackerPlaceOf(shown.path, window.layout, book) == shown.key ||
+            trackerPlaceOf(shown.path, window.layout, book, away: _away()) ==
+                shown.key ||
             _leftItsLead(shown.key, shown.path));
     window.holdTrackerTabs(now.held, unsure: now.unsure);
     _followEpics();
     _seeEpics();
     if (!follows || _placing) return;
-    final to = trackerPlaceOf(shown.path, window.layout, book);
+    final to = trackerPlaceOf(shown.path, window.layout, book, away: _away());
     if (to == shown.key || !_shows(to, rows)) return;
     final item = trackerTabOf(shown.path)!;
     // Showing a console tells the conductor's listeners, this among them,
@@ -134,6 +136,11 @@ final class TrackerHeldTabs {
       _placing = false;
     }
   }
+
+  /// The rows that have left the window, as an item's place passes them by
+  /// ([rowsAway], task 234).
+  bool Function(String key) _away() =>
+      rowsAway(controller, consoles, window.layout);
 
   /// The epic each task whose tab is open was last seen in, by the tab's
   /// path: whether a tab beside a console stood there as its epic's
@@ -236,7 +243,7 @@ final class TrackerHeldTabs {
         if (task == null) continue;
         if (page && trackerTabItem(book, path) == null) continue;
         if (!page && !_leftItsLead(key, path)) continue;
-        final to = trackerPlaceOf(path, layout, book);
+        final to = trackerPlaceOf(path, layout, book, away: _away());
         if (to == key) continue;
         if (to == trackerPageKey(path)) {
           window.closeFileTab(key, path);
@@ -320,21 +327,95 @@ Set<String> trackerItemsHere(
 /// otherwise its own page ([trackerPageKey]). A task gone to the archive
 /// keeps its epic's place ([trackerEpicOf]); one [book] has read nothing of
 /// has its own page.
-String trackerPlaceOf(String path, WindowLayout layout, TrackerBook? book) {
-  String? heldAt(String path) {
-    for (final MapEntry(:key, :value) in layout.fileTabs.entries) {
-      if (trackerPageOf(key) == null && value.held.contains(path)) return key;
-    }
-    return null;
-  }
-
-  if (heldAt(path) case final key?) return key;
+///
+/// A row [away] says has left the window is no place: its session holds
+/// the item no longer for the window, and a press or a link `#N` goes where
+/// the item stands without it (task 234, requirement 4).
+String trackerPlaceOf(
+  String path,
+  WindowLayout layout,
+  TrackerBook? book, {
+  bool Function(String key)? away,
+}) {
+  if (_heldAt(path, layout, away) case final key?) return key;
   final tab = trackerTabOf(path)!;
   if (trackerEpicOf(book, path) case final epic?) {
     final epicPath = trackerTabPath(tab.project, epic);
-    return heldAt(epicPath) ?? trackerPageKey(epicPath);
+    return _heldAt(epicPath, layout, away) ?? trackerPageKey(epicPath);
   }
   return trackerPageKey(path);
+}
+
+/// The key of the row whose console holds the tab [path] ([FileTabs.held]),
+/// one [away] says has left passed by; null when none does.
+String? _heldAt(
+  String path,
+  WindowLayout layout,
+  bool Function(String key)? away,
+) {
+  for (final MapEntry(:key, :value) in layout.fileTabs.entries) {
+    if (trackerPageOf(key) == null &&
+        value.held.contains(path) &&
+        !(away?.call(key) ?? false)) {
+      return key;
+    }
+  }
+  return null;
+}
+
+/// Where the tab [path] of a new item ([trackerNewTabOf]) goes when the row
+/// it was written beside leaves the window (task 234, requirement 1): a
+/// task of an epic, the epic its draft names now, to the epic's place, as a
+/// task of it goes ([trackerPlaceOf]); a task of no epic and an epic, to
+/// the page of its project ([projectPageKey]), by its folder written as the
+/// helper writes a session's ([formatHomePath], [home]).
+String trackerNewPlaceOf(
+  String path,
+  WindowLayout layout,
+  TrackerBook? book, {
+  required String home,
+  bool Function(String key)? away,
+}) {
+  final made = trackerNewTabOf(path)!;
+  final epic = switch (book?.newDraft(path)) {
+    final draft? => draft.epic,
+    null => made.epic,
+  };
+  if (!made.isEpic && epic != null) {
+    final epicPath = trackerTabPath(made.project, epic);
+    return _heldAt(epicPath, layout, away) ?? trackerPageKey(epicPath);
+  }
+  return projectPageKey(formatHomePath(made.project, home: home));
+}
+
+/// The tracker's tabs open beside the console of the row [key] that leaves
+/// the window, each with the key of the place it goes to (task 234,
+/// requirement 1): an item's at its place, a new item's as
+/// [trackerNewPlaceOf] says, both counted without that row and the rows
+/// [away] says have left. A task the row's session holds stays, as the
+/// session letting it go takes it (requirement 5), unless it is the tab
+/// [shown] in the centre: the centre goes to its place on it, as it follows
+/// a task let go ([TrackerHeldTabs]). Nothing for an item's page, which is
+/// no row.
+Map<String, String> trackerTabsLeaving(
+  WindowLayout layout,
+  String key,
+  TrackerBook? book, {
+  required String home,
+  bool Function(String key)? away,
+  String? shown,
+}) {
+  final tabs = layout.fileTabs[key];
+  if (tabs == null || trackerPageOf(key) != null) return const {};
+  bool gone(String other) => other == key || (away?.call(other) ?? false);
+  return {
+    for (final path in tabs.files)
+      if (trackerTabOf(path) != null &&
+          (!tabs.held.contains(path) || path == shown))
+        path: trackerPlaceOf(path, layout, book, away: gone)
+      else if (trackerNewTabOf(path) != null)
+        path: trackerNewPlaceOf(path, layout, book, home: home, away: gone),
+  };
 }
 
 /// The number of the epic the task whose tab is [path] is in, live or gone

@@ -438,6 +438,18 @@ struct SessionDelta: Equatable, Sendable {
     /// conversation named before it is a past run's (task 329).
     let conversationsTakenAt: [String: Date]
 
+    /// The thread nothing names yet each row of `rowsOnUnknownThreads` is
+    /// on, by row id, when the helper knows it: the one its hooks are bound
+    /// to, or the window's own new thread — come in while the window was
+    /// the only one onto the server (task 308). What the row shows as its
+    /// conversation; nothing of it is written anywhere yet.
+    let unnamedThreads: [String: String]
+
+    /// The threads more than one process names, in lower case: the tree
+    /// shape places them on nobody. A window's thread another process names
+    /// too is not the window's to let go of (task 308).
+    let sharedThreads: Set<String>
+
     init(
         sessions: [TrackedAgentSession],
         started: [TrackedAgentSession],
@@ -454,7 +466,9 @@ struct SessionDelta: Equatable, Sendable {
         shownThreads: [String: String] = [:],
         resumedThreads: [String: String] = [:],
         rowsOnUnknownThreads: Set<String> = [],
-        conversationsTakenAt: [String: Date] = [:]
+        conversationsTakenAt: [String: Date] = [:],
+        unnamedThreads: [String: String] = [:],
+        sharedThreads: Set<String> = []
     ) {
         self.sessions = sessions
         self.started = started
@@ -472,6 +486,8 @@ struct SessionDelta: Equatable, Sendable {
         self.resumedThreads = resumedThreads
         self.rowsOnUnknownThreads = rowsOnUnknownThreads
         self.conversationsTakenAt = conversationsTakenAt
+        self.unnamedThreads = unnamedThreads
+        self.sharedThreads = sharedThreads
     }
 }
 
@@ -593,6 +609,12 @@ final class SessionTracker: @unchecked Sendable {
         /// The owner's last compaction that ended
         /// (`TrackedAgentSession.lastCompaction`).
         var lastCompaction: CompactionSpan? = nil
+
+        /// When the agent's latest turn on this session began
+        /// (`UserPromptSubmit`): the owner typed into the window showing it.
+        /// A window whose hooks began a turn on its own thread after another
+        /// window's unwritten thread came in is on its own (task 308).
+        var promptedAt: Date? = nil
 
         /// The same binding with no failure.
         var withoutFailure: HookBinding {
@@ -790,7 +812,11 @@ final class SessionTracker: @unchecked Sendable {
     /// thread. Kept only for what was under a server in the last cycle.
     private struct ThreadReading {
         let program: String?
-        let thread: String?
+        /// The thread among the rest the watch of runs asks (task 150):
+        /// whether anything was read, and what the wrapper said.
+        let environment: RunEnvironment
+
+        var thread: String? { environment.thread }
     }
     private var threadReadings: [ProcessIdentity: ThreadReading] = [:]
 
@@ -838,6 +864,21 @@ final class SessionTracker: @unchecked Sendable {
     /// as it started, kept while they stay loaded: the window may be long gone
     /// and its thread still loaded. See `publishThreadsOfWindows`.
     private var threadsWindowsStartedWith: [AgentVendor: Set<String>] = [:]
+    /// The window each loaded thread is that window's own new one for, by
+    /// vendor and thread, decided at the answer the thread first came in:
+    /// the window, when it was the only one onto the server in that answer
+    /// and in the answer before; nothing when it was not, and then for as
+    /// long as the server holds the thread. A window that made `/new` and
+    /// closed between two answers was in the one before, and its thread is
+    /// nobody's — not the window left alone (task 308; the same reasoning as
+    /// `threadsWindowsStartedWith`).
+    private var threadsFirstSeenAlone: [AgentVendor: [String: ProcessIdentity?]] = [:]
+    /// The thread nothing names yet each window onto a shared server is on,
+    /// when it is the window's own (`threadsFirstSeenAlone`), and the
+    /// vendor's threads nothing places: what a window's row shows after
+    /// `/new` (`SessionDelta.unnamedThreads`).
+    private var unnamedThreadsOfWindows: [ProcessIdentity: String] = [:]
+    private var unplacedThreads: [AgentVendor: Set<String>] = [:]
     /// The windows onto each vendor's server its last answer saw: one that
     /// started and went between two answers is still the one that started
     /// the thread the second answer shows.
@@ -1377,7 +1418,7 @@ final class SessionTracker: @unchecked Sendable {
     }
 
     /// The programs an agent hands a command to.
-    private static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"]
+    static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"]
 
     /// The programs whose whole work is to run the command in their arguments:
     /// a shell that ran one of them becomes it, and the step under the session
@@ -1472,6 +1513,7 @@ final class SessionTracker: @unchecked Sendable {
             let codexNow = Set(recognizedProcesses.filter { $0.vendor == .codex }.map(\.process.identity))
             resumedThreads = resumedThreads.filter { codexNow.contains($0.key) }
             threadsShownByWindows = shown.filter { windowsNow.contains($0.key) }
+            unnamedThreadsOfWindows = unnamedThreadsOfWindows.filter { windowsNow.contains($0.key) }
         }
         for vendor in AgentVendor.allCases {
             guard let serverList = servers[vendor] else {
@@ -1479,6 +1521,8 @@ final class SessionTracker: @unchecked Sendable {
                 threadsLoaded[vendor] = nil
                 threadsLoadedWhileWatched[vendor] = nil
                 threadsWindowsStartedWith[vendor] = nil
+                threadsFirstSeenAlone[vendor] = nil
+                unplacedThreads[vendor] = nil
                 windowsOfLastAnswer[vendor] = nil
                 lastThreadRows[vendor] = nil
                 continue
@@ -1560,20 +1604,51 @@ final class SessionTracker: @unchecked Sendable {
                 if started { startedWith.insert(thread.id) }
             }
             threadsWindowsStartedWith[vendor] = startedWith
-            windowsOfLastAnswer[vendor] = windows.map(\.process.identity)
+            // Whose own new thread each thread that came in with this answer
+            // is: the window's, when it was the only one onto the server in
+            // this answer and the one before; nobody's else. A window that
+            // made `/new` and closed between the two was in the one before,
+            // and its thread is not the window left alone's (task 308).
+            let answerWindows = windows.map(\.process.identity)
+            let soleWindow: ProcessIdentity? = answerWindows.count == 1
+                && windowsOfLastAnswer[vendor].map { Set($0) == Set(answerWindows) } == true
+                ? answerWindows[0] : nil
+            var firstSeen = (threadsFirstSeenAlone[vendor] ?? [:]).filter { ids.contains($0.key) }
+            for thread in order where !firstSeen.keys.contains(thread.id) {
+                firstSeen.updateValue(soleWindow, forKey: thread.id)
+            }
+            threadsFirstSeenAlone[vendor] = firstSeen
+            windowsOfLastAnswer[vendor] = answerWindows
             let unplaced = order.filter {
                 $0.cwd == nil && owners[$0.id] == nil && !startedWith.contains($0.id)
             }
+            unplacedThreads[vendor] = Set(unplaced.map(\.id))
             for window in windows {
                 let identity = window.process.identity
                 shown[identity] = nil
+                unnamedThreadsOfWindows[identity] = nil
                 let own = order.last { owners[$0.id] == .window(identity) }
                 let alone = window.process.cwd.map { windowsIn($0).count == 1 } ?? false
                 guard own != nil || alone else { continue }
-                let unplacedSince = own.map { own in
-                    unplaced.filter { ($0.loadedAt, $0.id) > (own.loadedAt, own.id) }.count
+                let unplacedAfter = own.map { own in
+                    unplaced.filter { ($0.loadedAt, $0.id) > (own.loadedAt, own.id) }
                 }
-                if let own, let unplacedSince, unplacedSince <= windows.count - 1 {
+                let unplacedSince = unplacedAfter?.count
+                // A window whose hooks began a turn on its own thread after
+                // the newest of those threads came in is on its own thread:
+                // the owner typed into it. Only a turn's beginning counts — a
+                // `Stop` of the old thread may come after `/new` (task 308).
+                // The owner's choice of 2026-09-27 the other way round: a
+                // minute of the old name rather than a name lost to another
+                // window's `/new`.
+                let promptedOnOwn = own.flatMap { own in
+                    entries[identity]?.hookBinding.flatMap { binding in
+                        binding.sessionID.lowercased() == own.id.lowercased() ? binding.promptedAt : nil
+                    }
+                }.map { prompted in
+                    (unplacedAfter?.last?.loadedAt).map { $0 < prompted } ?? false
+                } ?? false
+                if let own, let unplacedSince, unplacedSince <= windows.count - 1 || promptedOnOwn {
                     shown[identity] = own.id
                     published[identity] = AgentSessionMetadata(
                         name: own.name,
@@ -1589,6 +1664,10 @@ final class SessionTracker: @unchecked Sendable {
                         sessionsKeptElsewhere: true,
                         showsUnknownThread: true
                     )
+                    // The thread the window is on, when it is its own new one.
+                    unnamedThreadsOfWindows[identity] = (unplacedAfter ?? unplaced).last {
+                        firstSeen[$0.id].flatMap { $0 } == identity
+                    }?.id
                 }
             }
 
@@ -1688,7 +1767,7 @@ final class SessionTracker: @unchecked Sendable {
             let reading = threadReadings[identity].flatMap { $0.program == program ? $0 : nil }
                 ?? ThreadReading(
                     program: program,
-                    thread: (try? arguments.arguments(of: identity))?.codexThreadID
+                    environment: (try? arguments.arguments(of: identity)).map(RunEnvironment.init) ?? .unread
                 )
             readings[identity] = reading
             guard let thread = reading.thread else {
@@ -1705,7 +1784,8 @@ final class SessionTracker: @unchecked Sendable {
             adoptions: adoptions,
             threadServers: Set(serversOfThreads),
             rootByThread: rootByThread,
-            rowByThread: rowByThread
+            rowByThread: rowByThread,
+            environments: readings.mapValues(\.environment)
         )
     }
 
@@ -2889,7 +2969,22 @@ final class SessionTracker: @unchecked Sendable {
                     publishedByIdentity[identity]?.takenAt.map { (entry.session.id, $0) }
                 },
                 uniquingKeysWith: { first, _ in first }
-            )
+            ),
+            unnamedThreads: Dictionary(
+                entries.compactMap { identity, entry -> (String, String)? in
+                    guard entry.session.vendor == .codex,
+                          publishedByIdentity[identity]?.showsUnknownThread == true else { return nil }
+                    // Hooks of a thread nothing places, from this window: its
+                    // first turn has begun.
+                    let unplaced = unplacedThreads[.codex] ?? []
+                    let bound = entry.session.agentSessionID.flatMap { id in
+                        unplaced.contains { $0.lowercased() == id.lowercased() } ? id : nil
+                    }
+                    return (bound ?? unnamedThreadsOfWindows[identity]).map { (entry.session.id, $0) }
+                },
+                uniquingKeysWith: { first, _ in first }
+            ),
+            sharedThreads: Set(rootsByThread.filter { $0.value.count > 1 }.keys.map { $0.lowercased() })
         )
     }
 
@@ -3268,7 +3363,10 @@ final class SessionTracker: @unchecked Sendable {
                     : isBookkeeping ? sameSessionBinding?.ask : nil,
                 compactingSince: compactingSince,
                 agentCompactingSince: agentCompactingSince,
-                lastCompaction: lastCompaction
+                lastCompaction: lastCompaction,
+                promptedAt: name == "userpromptsubmit"
+                    ? candidate.event.timestamp
+                    : sameSessionBinding?.promptedAt
             )
             binding = accepted
             if candidate.state == .ended {

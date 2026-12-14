@@ -85,6 +85,7 @@ class CompactRow extends CompactEntry {
     this.markColumn = true,
     this.markBesideWords = false,
     this.trailing,
+    this.trailingAction,
     this.onHover,
     this.dimmed = false,
     this.slanted = false,
@@ -212,6 +213,13 @@ class CompactRow extends CompactEntry {
 
   /// Shown after the label, pushed to the right edge.
   final Widget? trailing;
+
+  /// A button after [trailing], at the right edge, outside the ceiling half
+  /// of the row ([_trailingCeiling]) is to [trailing]: the label gives way to
+  /// it, and [trailing] keeps its whole half. Inside the ceiling the button
+  /// took its width from the words beside it, and a holder's «1240% · 59 мин»
+  /// lost its end at the narrowest panel (task 150, review 1, finding 7).
+  final Widget? trailingAction;
 
   /// Called when the pointer comes over the row and when it leaves, with the
   /// bounds of the row itself.
@@ -2871,8 +2879,9 @@ class CompactBlock extends StatelessWidget {
                       null => _label(theme, row),
                     },
                   ),
-                  if (row.trailing case final trailing?) ...[
+                  if (row.trailing != null || row.trailingAction != null)
                     const SizedBox(width: 6),
+                  if (row.trailing case final trailing?) ...[
                     // Sized to what it says, and nothing more. Given a share
                     // of the row instead, it took that share whether or not it
                     // needed it: «4%» sat in the middle of the row with the
@@ -2891,6 +2900,7 @@ class CompactBlock extends StatelessWidget {
                       child: trailing,
                     ),
                   ],
+                  ?row.trailingAction,
                 ],
               ),
             ),

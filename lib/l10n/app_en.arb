@@ -7918,6 +7918,15 @@
   "@conversationPromptLost": {
     "description": "In place of the time of a prompt the window sent a session, on its conversation's page, when the session's hook never brought it though the agent has been quiet for half a minute."
   },
+  "conversationPromptLostTip": "The prompt has not appeared in the conversation {seconds} s after it was sent, or after the agent's turn ended. The reason is unknown. You can send it again.",
+  "@conversationPromptLostTip": {
+    "description": "Tooltip of the red ❯ of a prompt said not delivered (conversationPromptLost) on a session's conversation page. The window waits [seconds] for the session's hook to bring a prompt, counted from its sending, or from the end of the agent's turn when it was at work; the window does not know why one never came, so the tooltip names no reason.",
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
   "conversationPickerUnanswered": "no answer",
   "@conversationPickerUnanswered": {
     "description": "On a session's conversation page, in place of the owner's answer under a picker's question, behind ❯ in quiet italics, when the picker was sent with this question left unanswered."
@@ -8341,9 +8350,9 @@
       "mode": {"type": "String"}
     }
   },
-  "trackerToldEnd": "The owner {why, select, closed{closed epic {number} “{title}” and is ending this session, its lead} other{is ending this session, the lead of epic {number} “{title}”}}. Wrap up: clean up after yourself as this project's rules say, then call ready_to_end of Saqlume's tools and end your turn; the window ends the session after it.",
+  "trackerToldEnd": "{why, select, closed{The owner closed epic {number} “{title}” and is ending this session, its lead} led{Epic {number} “{title}” is closed on the owner's verdict, and the window is ending this session, its lead} other{The owner is ending this session, the lead of epic {number} “{title}”}}. Wrap up: clean up after yourself as this project's rules say, then call ready_to_end of Saqlume's tools and end your turn; the window ends the session after it.",
   "@trackerToldEnd": {
-    "description": "Typed into the console of the session leading a tracker epic when the owner closes the epic or chooses End the session in its menu: the session is to clean up after itself before the window ends it. why is closed when the epic was closed, asked otherwise.",
+    "description": "Typed into the console of the session leading a tracker epic when the owner closes the epic or chooses End the session in its menu: the session is to clean up after itself before the window ends it. why is closed when the owner closed the epic, led when its lead closed it on the owner's verdict, asked otherwise.",
     "placeholders": {
       "why": {"type": "String"},
       "number": {"type": "int"},
@@ -9203,6 +9212,287 @@
   "trackerNoteFindingOffer": "offered to you",
   "@trackerNoteFindingOffer": {
     "description": "What became of a finding of a round of review: it was offered to the owner."
+  },
+  "trackerStageCardPassed": "passed",
+  "@trackerStageCardPassed": {
+    "description": "The card of a stage over its plate in a tab (task 322): the stage was passed."
+  },
+  "trackerStageCardSkipped": "skipped",
+  "@trackerStageCardSkipped": {
+    "description": "The card of a stage over its plate in a tab (task 322): the stage was skipped."
+  },
+  "trackerStageCardMissed": "not passed",
+  "@trackerStageCardMissed": {
+    "description": "The card of a stage over its plate in a tab (task 322): the item went past the stage without entering it."
+  },
+  "trackerStageCardNow": "now",
+  "@trackerStageCardNow": {
+    "description": "The card of a stage over its plate in a tab (task 322): the item stands on the stage now."
+  },
+  "trackerStageCardAhead": "ahead",
+  "@trackerStageCardAhead": {
+    "description": "The card of a stage over its plate in a tab (task 322): the stage is ahead of the item."
+  },
+  "trackerStageCardGone": "no longer in the workflow",
+  "@trackerStageCardGone": {
+    "description": "The card of a stage over its plate in a tab (task 322): the item's stage is not in its workflow any more."
+  },
+  "trackerStageCardRounds": "{count, plural, one{{count} round} other{{count} rounds}}",
+  "@trackerStageCardRounds": {
+    "description": "The card of a stage over its plate in a tab (task 322): how many rounds of review the stage had.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerStageCardVisits": "{count, plural, one{entered once} other{entered {count} times}}",
+  "@trackerStageCardVisits": {
+    "description": "The card of a stage over its plate in a tab (task 322): how many times the item came onto the stage.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerStageCardVisit": "Stay {number} · {span}",
+  "@trackerStageCardVisit": {
+    "description": "The card of a stage over its plate in a tab (task 322): the heading of one stay of several: its number and when it went, a day and two times.",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      },
+      "span": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerStageCardTook": "took {length}",
+  "@trackerStageCardTook": {
+    "description": "The card of a stage over its plate in a tab (task 322): how long the stay lasted.",
+    "placeholders": {
+      "length": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerStageCardWaited": "waited for you {length}",
+  "@trackerStageCardWaited": {
+    "description": "The card of a stage over its plate in a tab (task 322): how long the stay waited for the owner.",
+    "placeholders": {
+      "length": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerStageCardWaitingSince": "waits for you since {time}",
+  "@trackerStageCardWaitingSince": {
+    "description": "The card of a stage over its plate in a tab (task 322): the stay waits for the owner now, since {time}.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerStageCardSince": "since {time} · {length}",
+  "@trackerStageCardSince": {
+    "description": "The card of a stage over its plate in a tab (task 322): the stay going on now: when it began and how long it goes.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "length": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerStageCardHandovers": "{count, plural, =0{not handed over} one{handed over once} other{handed over {count} times}}",
+  "@trackerStageCardHandovers": {
+    "description": "The card of a stage over its plate in a tab (task 322): how often the stay was handed over to the owner.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerStageCardFiles": "files: {names}",
+  "@trackerStageCardFiles": {
+    "description": "The card of a stage over its plate in a tab (task 322): the files put into the item during the stay.",
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerStageCardBackByOwner": "you sent it back from “{stage}”:",
+  "@trackerStageCardBackByOwner": {
+    "description": "The card of a stage over its plate in a tab (task 322): the owner sent the item back onto this stage from stage {stage}; their words follow.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerStageCardBackBySession": "the session went back from “{stage}”",
+  "@trackerStageCardBackBySession": {
+    "description": "The card of a stage over its plate in a tab (task 322): the session stepped back onto this stage from stage {stage}.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerStageCardRework": "you asked to redo it:",
+  "@trackerStageCardRework": {
+    "description": "The card of a stage over its plate in a tab (task 322): the owner's words asking to redo the stage follow."
+  },
+  "trackerStageCardPassPressed": "gate: you accepted it with the button",
+  "@trackerStageCardPassPressed": {
+    "description": "The card of a stage over its plate in a tab (task 322): how the gate was passed."
+  },
+  "trackerStageCardPassWords": "gate: you accepted it in words",
+  "@trackerStageCardPassWords": {
+    "description": "The card of a stage over its plate in a tab (task 322): how the gate was passed."
+  },
+  "trackerStageCardPassClosed": "gate: the item closed on it",
+  "@trackerStageCardPassClosed": {
+    "description": "The card of a stage over its plate in a tab (task 322): how the gate was passed."
+  },
+  "trackerStageCardPassAuto": "gate: passed on its own in mode auto",
+  "@trackerStageCardPassAuto": {
+    "description": "The card of a stage over its plate in a tab (task 322): how the gate was passed."
+  },
+  "trackerStageCardOutcomeLater": "the session writes the outcome as it leaves the stage",
+  "@trackerStageCardOutcomeLater": {
+    "description": "The card of a stage over its plate in a tab (task 322): the stage now has no outcome yet."
+  },
+  "trackerStageCardNoSummary": "no summary of the stage",
+  "@trackerStageCardNoSummary": {
+    "description": "The card of a stage over its plate in a tab (task 322): the helper said nothing of the stage's stays: passed before the tracker kept them, or an older helper."
+  },
+  "trackerStageCardReading": "reading the task…",
+  "@trackerStageCardReading": {
+    "description": "The card of a stage over its plate in a tab (task 322): the task is being read for the card."
+  },
+  "trackerStageCardGate": "gate: waits for your word",
+  "@trackerStageCardGate": {
+    "description": "The card of a stage over its plate in a tab (task 322): the stage ahead is a gate."
+  },
+  "trackerStageCardOptional": "optional",
+  "@trackerStageCardOptional": {
+    "description": "The card of a stage over its plate in a tab (task 322): the stage ahead may be skipped."
+  },
+  "trackerStageCardRoundsLimit": "{count, plural, one{at most {count} round} other{at most {count} rounds}}",
+  "@trackerStageCardRoundsLimit": {
+    "description": "The card of a stage over its plate in a tab (task 322): the stage's limit of rounds.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerStageCardTimeLimit": "at most {length}",
+  "@trackerStageCardTimeLimit": {
+    "description": "The card of a stage over its plate in a tab (task 322): the stage's limit of time.",
+    "placeholders": {
+      "length": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerStageCardRound": "round",
+  "@trackerStageCardRound": {
+    "description": "The card of a stage over its plate in a tab (task 322): the heading of the rounds table's column of the round's number."
+  },
+  "trackerStageCardUnrated": "unrated",
+  "@trackerStageCardUnrated": {
+    "description": "The card of a stage over its plate in a tab (task 322): the heading of the rounds table's column of defects without a severity, written before task 322; short."
+  },
+  "trackerStageCardBelowBar": "below bar",
+  "@trackerStageCardBelowBar": {
+    "description": "The card of a stage over its plate in a tab (task 322): the heading of the rounds table's column of findings below the bar; short."
+  },
+  "trackerStageCardUnconfirmed": "unconf.",
+  "@trackerStageCardUnconfirmed": {
+    "description": "The card of a stage over its plate in a tab (task 322): the heading of the rounds table's column of findings not confirmed; short."
+  },
+  "trackerStageCardFromFix": "from fixes",
+  "@trackerStageCardFromFix": {
+    "description": "The card of a stage over its plate in a tab (task 322): the heading of the rounds table's column of findings a fix of an earlier round brought in; short."
+  },
+  "trackerStageCardNoRound": "no round: {reason}",
+  "@trackerStageCardNoRound": {
+    "description": "The card of a stage over its plate in a tab (task 322): a round begun that was none, for {reason} in the session's words.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerStageCardCorrected": "corrected",
+  "@trackerStageCardCorrected": {
+    "description": "The card of a stage over its plate in a tab (task 322): the round's result was handed again."
+  },
+  "trackerStageCardDefects": "Defects",
+  "@trackerStageCardDefects": {
+    "description": "The card of a stage over its plate in a tab (task 322): the heading of the list of the stage's defects under the rounds table."
+  },
+  "trackerStageCardFateFix": "fixed",
+  "@trackerStageCardFateFix": {
+    "description": "The card of a stage over its plate in a tab (task 322): what became of a defect: fixed in the task."
+  },
+  "trackerStageCardFateTask": "into a task",
+  "@trackerStageCardFateTask": {
+    "description": "The card of a stage over its plate in a tab (task 322): what became of a defect: written into another task."
+  },
+  "trackerStageCardFateOffer": "to you",
+  "@trackerStageCardFateOffer": {
+    "description": "The card of a stage over its plate in a tab (task 322): what became of a defect: offered to the owner."
+  },
+  "trackerStageCardFateNone": "left",
+  "@trackerStageCardFateNone": {
+    "description": "The card of a stage over its plate in a tab (task 322): what became of a defect: nothing."
+  },
+  "trackerStageCardTask": "task",
+  "@trackerStageCardTask": {
+    "description": "The card of a stage over its plate in a tab (task 322): the heading of the epic's tasks table's column of titles."
+  },
+  "trackerStageCardTaskRounds": "rounds",
+  "@trackerStageCardTaskRounds": {
+    "description": "The card of a stage over its plate in a tab (task 322): the heading of the epic's tasks table's column of rounds."
+  },
+  "trackerStageCardReturns": "back",
+  "@trackerStageCardReturns": {
+    "description": "The card of a stage over its plate in a tab (task 322): the heading of the epic's tasks table's column of the task's steps back; short."
+  },
+  "trackerStageCardEpicTasks": "{count, plural, one{{count} task} other{{count} tasks}}, {closed} closed",
+  "@trackerStageCardEpicTasks": {
+    "description": "The card of a stage over its plate in a tab (task 322): how many tasks the epic has and how many of them are closed.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "closed": {
+        "type": "int"
+      }
+    }
+  },
+  "trackerStageCardSkippedBy": "skipped by session {name}{when}",
+  "@trackerStageCardSkippedBy": {
+    "description": "The card of a stage over its plate in a tab (task 322): the session named {name} skipped the stage; {when} is « · » and the day and time, or empty.",
+    "placeholders": {"name": {"type": "String"}, "when": {"type": "String"}}
+  },
+  "trackerNoteOutcome": "Outcome of stage “{stage}”: {text}",
+  "@trackerNoteOutcome": {
+    "description": "A service entry of a tracker feed (note outcome of stage <key> by <session>: <text>): what the session said was done on the stage named {stage} as it left or handed it over, {text} in its words (task 322).",
+    "placeholders": {
+      "stage": {"type": "String"},
+      "text": {"type": "String"}
+    }
+  },
+  "trackerNoteFindingFromFix": "brought in by a fix",
+  "@trackerNoteFindingFromFix": {
+    "description": "A mark of a finding of a round of review: a fix of an earlier round brought it in (task 322)."
   },
   "trackerNoteGatePassed": "gate “{stage}” passed: the mode is on its own",
   "@trackerNoteGatePassed": {
@@ -10339,9 +10629,130 @@
       }
     }
   },
-  "loadCardShareNote": "What the wrapper gives the command; what it really uses, the Processes block shows",
+  "loadCardShareNote": "The share is what the wrapper gives the command; “uses” is a measure of the run's whole tree",
   "@loadCardShareNote": {
     "description": "Quiet line under the share on a holder's card."
+  },
+  "loadDeskBypassing": " · {count} bypassing",
+  "@loadDeskBypassing": {
+    "description": "After the count of places in the runs block's heading: how many sessions' heavy runs go past the queue.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "loadDeskBypassingHint": "Outside the queue: {count} — sessions' runs without a place",
+  "@loadDeskBypassingHint": {
+    "description": "Hint line over the count in the runs block's heading, when sessions' runs go past the queue.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "loadRunCores": "{percent} · {length}",
+  "@loadRunCores": {
+    "description": "Right of a heavy run's row: cores it uses as a percent of one core, and how long it runs.",
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      },
+      "length": {
+        "type": "String"
+      }
+    }
+  },
+  "loadRunCoresHint": "{cores} of {of} cores over the last 30 s",
+  "@loadRunCoresHint": {
+    "description": "Hint over the cores of a heavy run's row.",
+    "placeholders": {
+      "cores": {
+        "type": "String"
+      },
+      "of": {
+        "type": "int"
+      }
+    }
+  },
+  "loadRunGroup": "outside the queue · {why}",
+  "@loadRunGroup": {
+    "description": "The line over the sessions' runs past the queue that went past it for one reason. Must fit one line of the narrowest panel.",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "loadRunWhyNoWrapper": "no wrapper",
+  "@loadRunWhyNoWrapper": {
+    "description": "Why a session's run went past the queue: it was started without saqlume-run."
+  },
+  "loadRunWhySandbox": "sandbox",
+  "@loadRunWhySandbox": {
+    "description": "Why a session's run went past the queue: a sandbox kept saqlume-run off the helper."
+  },
+  "loadRunWhyNotQueued": "no helper reply",
+  "@loadRunWhyNotQueued": {
+    "description": "Why a session's run went past the queue: saqlume-run went at once, as the helper did not answer it."
+  },
+  "loadRunBypassHint": "A session's run without a place in the queue",
+  "@loadRunBypassHint": {
+    "description": "Hint over the sign of a session's run past the queue."
+  },
+  "loadCardBypassNoWrapper": "Outside the queue: the command was started without saqlume-run",
+  "@loadCardBypassNoWrapper": {
+    "description": "On the card of a session's run past the queue: why."
+  },
+  "loadCardBypassSandbox": "Outside the queue: saqlume-run was there, but a sandbox keeps it off the helper",
+  "@loadCardBypassSandbox": {
+    "description": "On the card of a session's run past the queue: why."
+  },
+  "loadCardBypassSandboxNote": "That is the owner's sandbox setting: README, “Heavy runs”",
+  "@loadCardBypassSandboxNote": {
+    "description": "Quiet line under the sandbox's reason on the card."
+  },
+  "loadCardBypassNotQueued": "Outside the queue: saqlume-run was there, but the helper did not answer it",
+  "@loadCardBypassNotQueued": {
+    "description": "On the card of a session's run past the queue: why."
+  },
+  "loadCardEats": "Uses {percent}: {cores} of {of} cores, over the last 30 s",
+  "@loadCardEats": {
+    "description": "On the card of a heavy run or a holder: what its tree uses.",
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      },
+      "cores": {
+        "type": "String"
+      },
+      "of": {
+        "type": "int"
+      }
+    }
+  },
+  "loadCardBypassTime": "Running {length}, since {time}; noticed at {noticed}",
+  "@loadCardBypassTime": {
+    "description": "On the card of a session's run past the queue: how long it runs, since when, and when the helper noticed it.",
+    "placeholders": {
+      "length": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      },
+      "noticed": {
+        "type": "String"
+      }
+    }
+  },
+  "loadCardBypassTold": "The session was left a note",
+  "@loadCardBypassTold": {
+    "description": "Quiet line on the card of a session's run past the queue."
+  },
+  "loadCardBypassStop": "It can be stopped in Processes or by stopping the session",
+  "@loadCardBypassStop": {
+    "description": "Quiet line on the card of a session's run past the queue."
   },
   "loadCardOutside": "Place {place} is taken outside the queue",
   "@loadCardOutside": {

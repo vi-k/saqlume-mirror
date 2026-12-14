@@ -253,6 +253,13 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// (`/tmp/check-slots-<uid>`). Named here so that no case looks at the
     /// queue of the machine running it, where a real check may hold a file.
     let loadPlaceFiles: any LoadPlaceFiles
+    /// The processor times of the members of heavy runs and the desk's
+    /// holders (task 150): the kernel's by default. Named here so that no
+    /// case asks the kernel about its made-up processes.
+    let runTimes: any RunTimeReading
+    /// The files a process has open, by vnode: whether a run of the file
+    /// queue holds a place's file (task 150).
+    let openFileIDs: any OpenFileIDReading
     let clock: @Sendable () -> Date
     /// The machine's zone now: a tracker's desk writes its feed's times in
     /// it with their offset, and reads a time written without one in the
@@ -406,6 +413,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
             return StopProcessGroupResult(groupID: groupID, errorCode: errno)
         },
         loadPlaceFiles: any LoadPlaceFiles = DirectoryLoadPlaceFiles(),
+        runTimes: any RunTimeReading = DarwinRunTimeReader(),
+        openFileIDs: any OpenFileIDReading = DarwinOpenFileIDs(),
         clock: @escaping @Sendable () -> Date = Date.init,
         timeZone: @escaping @Sendable () -> TimeZone = {
             // The system's zone is kept from its first asking: a change of
@@ -471,6 +480,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.stopSleeper = stopSleeper
         self.stopProcessGroup = stopProcessGroup
         self.loadPlaceFiles = loadPlaceFiles
+        self.runTimes = runTimes
+        self.openFileIDs = openFileIDs
         self.clock = clock
         self.timeZone = timeZone
         self.builtAt = builtAt
@@ -656,6 +667,12 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     nonisolated let loadDeskWiring = LoadDeskWiring()
     /// The desk as it last changed, shown by every snapshot published.
     var loadDeskShown: LoadDeskState?
+    /// What the last cycle measured of heavy runs, laid over the desk by
+    /// every snapshot published (task 150): its own field, as every grant
+    /// replaces `loadDeskShown` with the desk's bare state.
+    var loadRunsShown: LoadRunsShown?
+    /// The watch of heavy runs past the queue between cycles.
+    var loadRunWatch = LoadRunWatchState()
     /// Shows the desk again whenever it changes.
     var loadDeskWatch: Task<Void, Never>?
     /// Publishes the snapshot again whenever the desk changes a lease, the

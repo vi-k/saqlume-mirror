@@ -417,17 +417,21 @@ final class TrackerStagesTests: XCTestCase {
     }
 
     // An epic's status is its tasks': its session leads it, lets it go or
-    // hands it over at a gate; done, dropped and returned are refused
-    // badStatus, and nothing is written.
-    func testAnEpicsSessionCannotCloseDropOrReturnIt() async throws {
+    // hands it over at a gate, and closes it on the owner's verdict on its
+    // last stage (task 233); dropped and returned are refused badStatus,
+    // done off the last stage tracker_stage_not_last, and nothing is
+    // written.
+    func testAnEpicsSessionCannotDropOrReturnIt() async throws {
         let desk = try await epicDesk(
             ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "plan", "entered": "plan"],
             ["title": "a", "status": "open", "workflow": "1"])
         let before = snapshot()
-        for status in [TrackerStatus.done, .dropped, .returned] {
+        for status in [TrackerStatus.dropped, .returned] {
             let refused = await refusal { try await desk.apply(self.status(1, status)) }
             XCTAssertEqual(refused, .badStatus(1), "\(status)")
         }
+        let done = await refusal { try await desk.apply(self.status(1, .done)) }
+        XCTAssertEqual(done?.routeFailureCode, "tracker_stage_not_last")
         XCTAssertEqual(snapshot(), before)
     }
 
@@ -1595,10 +1599,10 @@ final class TrackerStagesTests: XCTestCase {
     }
 
     // Task 213: words naming no task, while the epic waits at its gate and
-    // a task of it the lead may close waits on review too, are said to
-    // neither: the owner names the one they mean (`#1`, `#2`), as with two
-    // tasks on review (task 63).
-    func testWordsNamingNoneGoToNeitherTheEpicNorItsTaskOnReview() async throws {
+    // a task of it the lead may close waits on review too, are said to the
+    // one whose gate they accept by their form (the first review of task
+    // 233): «plan принимаю» is the epic's, and the task keeps its gate.
+    func testWordsNamingNoneGoToTheOneOfTheEpicAndItsTaskOnReviewTheyFit() async throws {
         let handed = "\n## 2026-11-19 15:39 · note\nready for review by a\n"
         let desk = try await epicDesk(
             ["title": "Эпик", "session": a.holder, "workflow": "1"],
@@ -1611,27 +1615,40 @@ final class TrackerStagesTests: XCTestCase {
         _ = try await desk.apply(status(1, .review))
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "plan принимаю"))
         _ = try await desk.apply(.comment(number: 1, text: "plan принимаю", images: []))
-        XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [0, 0])
-        var refused = await refusal { try await desk.apply(self.stage(1, "work")) }
-        XCTAssertEqual(refused, .noWayBack(1, "plan", kind: .epic))
-        refused = await refusal { try await desk.apply(self.stage(2, "plan")) }
-        XCTAssertEqual(refused, .gate(2, "design"))
-
-        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 plan принимаю"))
+        XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [1, 1])
         _ = try await desk.apply(stage(1, "work"))
         XCTAssertEqual(doc("1-epik/epic.md").stage, "work")
-        refused = await refusal { try await desk.apply(self.stage(2, "plan")) }
-        XCTAssertEqual(refused, .gate(2, "design"), "words naming the epic are not the task's")
+        let refused = await refusal { try await desk.apply(self.stage(2, "plan")) }
+        XCTAssertEqual(refused, .gate(2, "design"), "words of the epic's gate are not the task's")
     }
 
     // Task 213, the review's P2-1: the epic is among those words naming no
     // task are said to only where the owner's words pass it, at a gate of
-    // its cycle before its last stage. On its last stage its one task on
-    // review has them, in the lead's console and in a comment alike, and
-    // the lead closes it on them, as before task 213.
-    func testWordsNamingNoneGoToTheTaskWhileTheEpicWaitsOnItsLastStage() async throws {
-        try await wordsGoToTheTask(
-            epicAt: ["stage": "summary", "entered": "plan, work, summary", "at_gate": "summary"])
+    // its cycle. Since task 233 its last stage is one: the owner's verdict
+    // on the summary is their words too, and with a task of it on review
+    // there words naming none go to the one whose gate they accept by
+    // their form (the first review of task 233): «задачу принимаю» to the
+    // task, which the lead closes on it; a bare «принимаю», fitting both,
+    // to neither.
+    func testWordsNamingNoneGoByTheirFormWhileTheEpicWaitsOnItsLastStage() async throws {
+        let handed = "\n## 2026-11-19 15:39 · note\nready for review by a\n"
+        let task: KeyValuePairs<String, String> = [
+            "title": "a", "status": "review", "workflow": "1", "stage": "acceptance",
+            "entered": "acceptance", "wait": "1",
+        ]
+        let desk = try await summaryDesk(task)
+        write("1-epik/2-a/task.md", item(task, feed: handed))
+        await desk.rescan()
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "принимаю", workflow: workflow))
+        XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [0], "words fitting both")
+        var refused = await refusal { try await desk.apply(self.status(2, .done)) }
+        XCTAssertNotNil(refused, "words naming none and fitting both are neither's")
+
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "задачу принимаю", workflow: workflow))
+        _ = try await desk.apply(.comment(number: 1, text: "задачу Принимаю", images: [], workflow: workflow))
+        XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [0, 2, 2])
+        refused = await refusal { try await desk.apply(self.status(2, .done)) }
+        XCTAssertNil(refused, "the lead closes the task the words fit")
     }
 
     // The same at a key the epic's cycle no longer has as a gate: the
@@ -1859,7 +1876,10 @@ final class TrackerStagesTests: XCTestCase {
     /// other work is [rest], before a text of the workflow.
     private func otherWork(_ rest: String, closed kind: String, _ number: Int) -> String {
         "You still have other work here: \(rest). What follows is about \(kind) \(number) alone: do it "
-            + "for that \(kind), go on with the rest, and keep the session and whatever that work uses."
+            + "for that \(kind), go on with the rest, and keep the session and whatever that work uses. "
+            + "While that work is open, do not run or offer the owner a command that ends or clears the "
+            + "session (/end, /clear), and do not say it may be closed, whatever follows says: clean up "
+            + "only after \(kind) \(number)."
     }
 
     // Task 173: the session dropped one task of two hears the cycle's text
@@ -1954,7 +1974,9 @@ final class TrackerStagesTests: XCTestCase {
             event.text,
             "[event 1-1] Saqlume: the owner dropped task 1 \"First\".\n\n"
                 + "You still have other work here: task 2 \"Other\" (stage build). This close is about task 1 "
-                + "alone: go on with the rest, and keep the session and whatever that work uses.")
+                + "alone: go on with the rest, and keep the session and whatever that work uses. While that "
+                + "work is open, do not run or offer the owner a command that ends or clears the session "
+                + "(/end, /clear), and do not say it may be closed: clean up only after task 1.")
     }
 
     // Task 173: an epic the session leads is its work too, named for a task
@@ -2808,10 +2830,12 @@ extension TrackerStagesTests {
     }
 
     /// I2: "Accept" on an epic's last stage (its summary, a gate in auto
-    /// too) tells the lead the owner accepted the epic's result and closes
-    /// the epic: there is no next stage to go on to (design, "Приёмка
-    /// в эпике": the owner closes the epic itself).
-    func testAcceptOnAnEpicsLastStageTellsTheLeadTheOwnerClosesIt() async throws {
+    /// too) is the owner's verdict, as on a task's last stage (task 233,
+    /// the owner's word 2026-12-14 «давай как советуешь»): the live lead
+    /// hears to clean up after itself and close the epic with set_task
+    /// done, and the epic stays open until it does; there is no next stage
+    /// to go on to.
+    func testAcceptOnAnEpicsLastStageTellsTheLeadToCleanUpAndCloseIt() async throws {
         let desk = try await epicDesk(
             [
                 "title": "Эпик", "session": a.holder, "workflow": "1", "stage": "summary",
@@ -2819,19 +2843,390 @@ extension TrackerStagesTests {
             ],
             ["title": "a", "status": "done", "workflow": "1"])
 
-        _ = try await desk.apply(
+        let index = try await desk.apply(
             .acceptStage(number: 1, stage: "summary", since: 2, workflow: workflow))
 
+        XCTAssertNotNil(index.item(1), "the epic stays open for its lead to close")
         let epic = doc("1-epik/epic.md")
         XCTAssertNil(epic.atGate)
+        XCTAssertNil(epic.closed)
         XCTAssertEqual(notes(epic).last, "stage summary accepted by owner")
         let told = await desk.lastEvents
         XCTAssertEqual(told.map(\.session), [a.holder])
         let text = try XCTUnwrap(told.first?.text)
         XCTAssertFalse(text.contains("set_stage"), text)
         XCTAssertFalse(text.contains("next stage"), text)
-        XCTAssertTrue(text.contains("the owner closes the epic"), text)
+        XCTAssertFalse(text.contains("the owner closes the epic"), text)
         XCTAssertTrue(text.contains("epic 1 \"Эпик\""), text)
+        XCTAssertTrue(text.contains("Clean up after yourself"), text)
+        XCTAssertTrue(text.contains("close it with set_task done"), text)
+        XCTAssertTrue(text.contains("do not end, clear or leave it"), text)
+    }
+
+    // MARK: The epic's summary and its close (task 233)
+
+    /// A workflow as the owner's of epic #105: the text of a task's close
+    /// runs /end.
+    private var endingWorkflow: TrackerWorkflowChoice {
+        let text = """
+            # Task
+
+            ## Build {id: build}
+            Build it.
+
+            ## Acceptance {id: acceptance, gate}
+            Hand it over.
+
+            ## Done {on: done}
+            Убери за собой. Запусти /end.
+
+            # Epic
+
+            ## Plan {id: plan, gate}
+            Plan the epic.
+
+            ## Work {id: work}
+            Work.
+
+            ## Summary {id: summary, gate}
+            Sum up.
+
+            ## Done {on: done}
+            EPIC-DONE-TEXT
+            """
+        guard case let .success(parsed) = TrackerWorkflow.parse(text) else {
+            fatalError("the test workflow does not parse")
+        }
+        return TrackerWorkflowChoice(workflow: parsed, origin: .project, files: [], standardIsNewer: false)
+    }
+
+    /// The epic of case #105, led by `a` and waiting at its summary, with
+    /// [two] its task 2 and [three] its task 3.
+    private func summaryDesk(
+        _ two: KeyValuePairs<String, String>, _ three: KeyValuePairs<String, String>? = nil,
+        isLive: @escaping @Sendable (String) -> Bool = { _ in true }
+    ) async throws -> TrackerDesk {
+        try await epicDesk(
+            [
+                "title": "Эпик", "session": a.holder, "workflow": "1", "stage": "summary",
+                "entered": "plan, work, summary", "at_gate": "summary", "wait": "2",
+            ],
+            two, three, isLive: isLive)
+    }
+
+    // Task 233, the case of epic #105: the lead closes the epic's last task
+    // on the owner's word while the epic waits at its summary, and the
+    // text of the task's close says to run /end. The answer says the epic
+    // is still the lead's work, and that no command ending or clearing the
+    // session is run or offered while it is open, whatever the text says.
+    func testTheLastTaskClosedAtTheEpicsSummaryForbidsEndingTheSession() async throws {
+        let desk = try await summaryDesk([
+            "title": "a", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "acceptance", "entered": "build, acceptance",
+        ])
+        let handed = try await desk.apply(
+            .agentStatus(
+                number: 2, by: a, status: .review, slug: nil, expecting: nil, workflow: endingWorkflow))
+        let wait = try XCTUnwrap(handed.item(2)?.waitSince)
+        _ = try await desk.apply(
+            .acceptStage(number: 2, stage: "acceptance", since: wait, workflow: endingWorkflow))
+
+        let write = try await desk.applyingForAgent(
+            .agentStatus(number: 2, by: a, status: .done, slug: nil, expecting: nil, workflow: endingWorkflow),
+            number: 2)
+
+        let event = try XCTUnwrap(write.events.first)
+        XCTAssertEqual(event.session, a.holder)
+        XCTAssertTrue(
+            event.text.hasSuffix(
+                otherWork("epic 1 \"Эпик\" (stage summary)", closed: "task", 2)
+                    + "\n\nУбери за собой. Запусти /end."),
+            event.text)
+        XCTAssertTrue(event.text.contains("do not run or offer the owner a command that ends"), event.text)
+        XCTAssertTrue(event.text.contains("clean up only after task 2"), event.text)
+        XCTAssertNotNil(write.index.item(1), "the epic is still open")
+    }
+
+    // Task 233: the owner accepts the summary with Accept, the lead cleans
+    // up and closes the epic itself with set_task done: the epic and its
+    // tasks waiting on review close and go into the archive, and the lead
+    // hears the text of the epic's close, its work over.
+    func testTheLeadClosesTheEpicAfterTheOwnersAcceptOnItsSummary() async throws {
+        let desk = try await summaryDesk(
+            ["title": "a", "status": "done", "workflow": "1"],
+            [
+                "title": "b", "status": "review", "session": a.holder, "workflow": "1",
+                "stage": "acceptance", "entered": "acceptance",
+            ])
+        _ = try await desk.apply(.acceptStage(number: 1, stage: "summary", since: 2, workflow: workflow))
+
+        let write = try await desk.applyingForAgent(status(1, .done), number: 1)
+
+        XCTAssertNil(write.index.item(1))
+        XCTAssertNil(write.index.item(3))
+        XCTAssertEqual(write.index.archive?.row(1)?.status, .closed)
+        XCTAssertEqual(write.index.archive?.row(3)?.status, .done)
+        let epic = TrackerFormat.parse(archived(write.index, 1, "epic.md"))
+        XCTAssertEqual(notes(epic).suffix(2), ["stage summary accepted by owner", "done by a"])
+        XCTAssertNotNil(epic.closed)
+        let three = TrackerFormat.parse(archived(write.index, 3, "task.md"))
+        XCTAssertTrue(notes(three).contains("closed with epic 1"), "\(notes(three))")
+        let told = try XCTUnwrap(write.events.first { $0.number == 1 })
+        XCTAssertEqual(told.session, a.holder)
+        XCTAssertTrue(told.text.contains("epic 1 \"Эпик\" is closed"), told.text)
+        XCTAssertTrue(told.text.hasSuffix("\n\nEPIC-DONE-TEXT"), told.text)
+        XCTAssertFalse(told.text.contains("other work"), told.text)
+    }
+
+    // Task 233: the owner's words in the epic's feed accept its summary as
+    // their Accept does, said to the epic (a comment naming no task while
+    // no task of it waits on review) or naming it: the lead closes it on
+    // them, the note quoting them.
+    func testTheLeadClosesTheEpicOnTheOwnersWordsOnItsSummary() async throws {
+        let desk = try await epicDesk(
+            ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "work", "entered": "plan, work"],
+            ["title": "a", "status": "done", "workflow": "1"])
+        _ = try await desk.apply(stage(1, "summary"))
+        _ = try await desk.apply(status(1, .review))
+        XCTAssertEqual(doc("1-epik/epic.md").atGate, "summary")
+        let index = await desk.index()
+        XCTAssertTrue(TrackerDesk.waitsOnWords(try XCTUnwrap(index.item(1)), in: workflow))
+        _ = try await desk.apply(.comment(number: 1, text: "Хорошо вышло. Эпик принимаю", images: [], workflow: workflow))
+        XCTAssertEqual(doc("1-epik/epic.md").addressed.values.sorted(), [1])
+
+        let write = try await desk.applyingForAgent(status(1, .done), number: 1)
+
+        XCTAssertEqual(write.index.archive?.row(1)?.status, .closed)
+        let epic = TrackerFormat.parse(archived(write.index, 1, "epic.md"))
+        XCTAssertEqual(notes(epic).last, "done by a on the owner's word: Хорошо вышло. Эпик принимаю")
+    }
+
+    // Task 233: the owner's words in the lead's console naming the epic
+    // and its summary's name («#1 summary принимаю») accept it too.
+    func testTheOwnersWordsNamingTheEpicsSummaryLetTheLeadCloseIt() async throws {
+        let desk = try await summaryDesk(["title": "a", "status": "done", "workflow": "1"])
+        write("1-epik/epic.md", item(
+            [
+                "title": "Эпик", "session": a.holder, "workflow": "1", "stage": "summary",
+                "entered": "plan, work, summary", "at_gate": "summary", "wait": "2",
+            ],
+            feed: "\n## 2026-11-19 15:39 · note\nat gate summary by a\n"))
+        await desk.rescan()
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 summary принимаю", addressee: 0))
+
+        let index = try await desk.apply(status(1, .done))
+
+        XCTAssertEqual(index.archive?.row(1)?.status, .closed)
+    }
+
+    // Task 233: the lead closes the epic only on the owner's verdict on its
+    // summary, and only its lead does: off the last stage, with no word
+    // since the handing over, with words that do not accept, with a task
+    // not finished or as another session, nothing is written.
+    func testTheLeadClosesTheEpicOnlyOnTheOwnersVerdictOnItsSummary() async throws {
+        let desk = try await epicDesk(
+            ["title": "Эпик", "session": a.holder, "workflow": "1", "stage": "work", "entered": "plan, work"],
+            ["title": "a", "status": "done", "workflow": "1"],
+            ["title": "b", "status": "open", "workflow": "1"])
+        var before = snapshot()
+        var refused = await refusal { try await desk.apply(self.status(1, .done)) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_stage_not_last")
+        XCTAssertTrue(refused?.routeFailureMessage.hasPrefix("Epic 1 ") ?? false, "\(String(describing: refused))")
+        XCTAssertEqual(snapshot(), before)
+
+        _ = try await desk.apply(stage(1, "summary"))
+        before = snapshot()
+        refused = await refusal { try await desk.apply(self.status(1, .done)) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_gate", "not handed over")
+        XCTAssertEqual(snapshot(), before)
+
+        _ = try await desk.apply(status(1, .review))
+        before = snapshot()
+        refused = await refusal { try await desk.apply(self.status(1, .done)) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_gate", "the owner has said nothing")
+        XCTAssertTrue(refused?.routeFailureMessage.contains("«#1 эпик принимаю»") ?? false, "\(String(describing: refused))")
+
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 подожди", addressee: 0))
+        before = snapshot()
+        refused = await refusal { try await desk.apply(self.status(1, .done)) }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_no_accept")
+        XCTAssertEqual(snapshot(), before)
+
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 эпик принимаю", addressee: 0))
+        before = snapshot()
+        refused = await refusal { try await desk.apply(self.status(1, .done, by: self.b)) }
+        XCTAssertEqual(refused, .notHeld(1), "only its lead")
+        refused = await refusal { try await desk.apply(self.status(1, .done)) }
+        XCTAssertEqual(refused, .epicNotFinished(1, 1))
+        XCTAssertEqual(snapshot(), before)
+    }
+
+    // Task 233: with no live lead, the owner's Accept on the summary closes
+    // the epic at once, with its tasks waiting on review.
+    func testAcceptOnTheSummaryWithNoLiveLeadClosesTheEpic() async throws {
+        let desk = try await summaryDesk(
+            ["title": "a", "status": "done", "workflow": "1"],
+            [
+                "title": "b", "status": "review", "session": b.holder, "workflow": "1",
+                "stage": "acceptance", "entered": "acceptance",
+            ],
+            isLive: { _ in false })
+
+        let index = try await desk.apply(.acceptStage(number: 1, stage: "summary", since: 2, workflow: workflow))
+
+        XCTAssertNil(index.item(1))
+        XCTAssertEqual(index.archive?.row(1)?.status, .closed)
+        XCTAssertEqual(index.archive?.row(3)?.status, .done)
+        let epic = TrackerFormat.parse(archived(index, 1, "epic.md"))
+        XCTAssertEqual(
+            notes(epic).suffix(3), ["stage summary accepted by owner", "closed by the owner", "EPIC-DONE-TEXT"])
+    }
+
+    /// [summaryDesk] with the epic handed over at its summary by its lead,
+    /// none of whose sessions is live.
+    private func handedSummaryDesk(
+        _ two: KeyValuePairs<String, String>, _ three: KeyValuePairs<String, String>? = nil
+    ) async throws -> TrackerDesk {
+        let desk = try await summaryDesk(two, three, isLive: { _ in false })
+        write("1-epik/epic.md", item(
+            [
+                "title": "Эпик", "session": a.holder, "workflow": "1", "stage": "summary",
+                "entered": "plan, work, summary", "at_gate": "summary", "wait": "2",
+            ],
+            feed: "\n## 2026-11-19 15:39 · note\nat gate summary by a\n"))
+        await desk.rescan()
+        return desk
+    }
+
+    // Task 233, the first review's P2: with no live lead, the owner's
+    // phrase on the summary closes the epic as their Accept does, with its
+    // tasks waiting on review: a comment in the epic's feed.
+    func testTheOwnersPhraseOnTheSummaryWithNoLiveLeadClosesTheEpic() async throws {
+        try await phraseClosesTheEpicWithNoLiveLead(
+            .comment(number: 1, text: "#1 эпик принимаю", images: [], workflow: workflow))
+    }
+
+    // The same, the words typed into the lead's console.
+    func testTheOwnersPhraseTypedOnTheSummaryWithNoLiveLeadClosesTheEpic() async throws {
+        try await phraseClosesTheEpicWithNoLiveLead(
+            .ownerSaid(number: 1, holder: a.holder, text: "#1 эпик принимаю", addressee: 0, workflow: workflow))
+    }
+
+    private func phraseClosesTheEpicWithNoLiveLead(_ change: TrackerChange) async throws {
+        let desk = try await handedSummaryDesk(
+            ["title": "a", "status": "done", "workflow": "1"],
+            [
+                "title": "b", "status": "review", "session": b.holder, "workflow": "1",
+                "stage": "acceptance", "entered": "acceptance",
+            ])
+
+        let index = try await desk.apply(change)
+
+        XCTAssertNil(index.item(1))
+        XCTAssertNil(index.item(3))
+        XCTAssertEqual(index.archive?.row(1)?.status, .closed)
+        XCTAssertEqual(index.archive?.row(3)?.status, .done)
+        let epic = TrackerFormat.parse(archived(index, 1, "epic.md"))
+        XCTAssertEqual(
+            epic.entries.last { $0.author == "owner" }?.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            "#1 эпик принимаю")
+        XCTAssertTrue(notes(epic).contains("closed by the owner"), "\(notes(epic))")
+    }
+
+    // Task 233, the first review's P2: refused as the owner's close is, a
+    // task of the epic not finished, the phrase stays in the feed and the
+    // epic open.
+    func testTheOwnersPhraseOnTheSummaryWithNoLiveLeadKeepsAnUnfinishedEpicOpen() async throws {
+        let desk = try await handedSummaryDesk(["title": "a", "status": "open", "workflow": "1"])
+
+        let index = try await desk.apply(.comment(number: 1, text: "#1 эпик принимаю", images: [], workflow: workflow))
+
+        XCTAssertNotNil(index.item(1))
+        XCTAssertEqual(
+            doc("1-epik/epic.md").entries.last?.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            "#1 эпик принимаю")
+        XCTAssertEqual(doc("1-epik/epic.md").atGate, "summary")
+    }
+
+    // Task 233, the second review's P2: a verdict refused while a task of
+    // the epic was at work is no verdict once the task is on review: a
+    // later word of the owner's in the epic's feed or the lead's console
+    // closes nothing unless it accepts the summary itself.
+    func testARefusedVerdictIsNotTakenUpByTheOwnersNextWordsToATaskInTheFeed() async throws {
+        try await staleVerdictClosesNothing(typed: false, "#2 переделай")
+    }
+
+    func testARefusedVerdictIsNotTakenUpByTheOwnersNextWordsInTheFeed() async throws {
+        try await staleVerdictClosesNothing(typed: false, "пока не закрывай эпик")
+    }
+
+    func testARefusedVerdictIsNotTakenUpByTheOwnersAcceptanceOfATaskInTheFeed() async throws {
+        try await staleVerdictClosesNothing(typed: false, "#2 задачу принимаю")
+    }
+
+    func testARefusedVerdictIsNotTakenUpByTheOwnersNextWordsInTheConsole() async throws {
+        try await staleVerdictClosesNothing(typed: true, "#2 переделай")
+    }
+
+    func testARefusedVerdictIsNotTakenUpByTheOwnersWordsNamingNoneInTheConsole() async throws {
+        try await staleVerdictClosesNothing(typed: true, "пока не закрывай эпик")
+    }
+
+    private func staleVerdictClosesNothing(typed: Bool, _ next: String) async throws {
+        let desk = try await handedSummaryDesk(["title": "a", "status": "working", "workflow": "1"])
+        func said(_ text: String) -> TrackerChange {
+            typed
+                ? .ownerSaid(number: 1, holder: a.holder, text: text, addressee: nil, workflow: workflow)
+                : .comment(number: 1, text: text, images: [], workflow: workflow)
+        }
+        var index = try await desk.apply(said("#1 эпик принимаю"))
+        XCTAssertNotNil(index.item(1), "a task at work: refused")
+        write("1-epik/2-a/task.md", item(["title": "a", "status": "review", "workflow": "1"]))
+        await desk.rescan()
+
+        index = try await desk.apply(said(next))
+
+        XCTAssertNotNil(index.item(1), "the epic stays open: \(next)")
+        XCTAssertEqual(index.item(2)?.status, .review, next)
+        XCTAssertNil(index.archive?.row(2), next)
+        XCTAssertEqual(doc("1-epik/epic.md").atGate, "summary", next)
+    }
+
+    // Words that do not accept close nothing.
+    func testTheOwnersWordsNotAcceptingTheSummaryWithNoLiveLeadKeepTheEpicOpen() async throws {
+        let desk = try await handedSummaryDesk(["title": "a", "status": "done", "workflow": "1"])
+
+        let index = try await desk.apply(.comment(number: 1, text: "#1 подожди", images: [], workflow: workflow))
+
+        XCTAssertNotNil(index.item(1))
+        XCTAssertEqual(doc("1-epik/epic.md").atGate, "summary")
+    }
+
+    // Task 233: with a task of the epic not finished, the owner's Accept
+    // on the summary with no live lead is refused as their close is, and
+    // writes nothing.
+    func testAcceptOnTheSummaryWithNoLiveLeadKeepsAnUnfinishedEpicOpen() async throws {
+        let desk = try await summaryDesk(
+            ["title": "a", "status": "open", "workflow": "1"], isLive: { _ in false })
+        let before = snapshot()
+
+        let refused = await refusal {
+            try await desk.apply(.acceptStage(number: 1, stage: "summary", since: 2, workflow: self.workflow))
+        }
+
+        XCTAssertEqual(refused, .epicNotFinished(1, 1))
+        XCTAssertEqual(snapshot(), before)
+    }
+
+    // Task 233: the epic's summary is a gate the owner's words pass, and
+    // the phrase that accepts it names the epic.
+    func testTheEpicsSummaryWaitsOnTheOwnersWords() async throws {
+        let desk = try await summaryDesk(["title": "a", "status": "done", "workflow": "1"])
+        let index = await desk.index()
+        let epic = try XCTUnwrap(index.item(1))
+        XCTAssertTrue(TrackerDesk.waitsOnWords(epic, in: workflow))
+        XCTAssertEqual(
+            TrackerDesk.acceptPhrase(epic, stage: "summary", workflow: workflow, language: .ru), "#1 эпик принимаю")
     }
 
     /// M9: the session the last stage's "Accept" goes to has not read the

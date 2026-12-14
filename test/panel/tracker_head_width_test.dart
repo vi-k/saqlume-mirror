@@ -189,7 +189,7 @@ void main() {
   for (final locale in AppLocalizations.supportedLocales) {
     testWidgets('the heading with 3 hidden fits the panel at 260 points, '
         '${locale.languageCode}', (tester) async {
-      try {
+      await closingTodoBook(tester, () => book, () async {
         await pumpHeading(tester, locale);
         final words = lookupAppLocalizations(locale);
         // The name gives way to the count of the hidden: at the panel's
@@ -237,9 +237,7 @@ void main() {
             tester.getTopLeft(find.byKey(const Key('tracker-filter'))).dx,
           ),
         );
-      } finally {
-        await closeTodoBook(tester, book);
-      }
+      });
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
 }

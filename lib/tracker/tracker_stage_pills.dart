@@ -9,6 +9,7 @@ import 'tracker_model.dart';
 import 'tracker_pill.dart' show trackerPillInk;
 import 'tracker_row_parts.dart' show trackerGlyph, trackerQuiet;
 import 'tracker_stage_actions.dart' show trackerStageOf;
+import 'tracker_stage_card.dart' show trackerStagePlate;
 import 'tracker_stage_strip.dart';
 
 // The stages of an item a session holds, as the Conversation's header draws
@@ -177,14 +178,6 @@ const _radius = BorderRadius.all(Radius.circular(3));
 /// without are as high and as wide.
 const _unseen = Color(0x00000000);
 
-Widget _tipped(String? tip, Widget child) => tip == null
-    ? child
-    : Tooltip(
-        message: tip,
-        waitDuration: const Duration(milliseconds: 400),
-        child: child,
-      );
-
 /// The stages of [item]'s [cycle] in the full view of the Conversation's
 /// header, a pill each with its name, wrapping whole, [trackerStageGap]
 /// apart both ways: passed with a tick, skipped struck out with a cross and
@@ -237,7 +230,9 @@ class TrackerStagePills extends StatelessWidget {
       String name, {
       String? tip,
       bool dashed = false,
-    }) => _tipped(
+    }) => trackerStagePlate(
+      context,
+      id,
       tip,
       Container(
         key: ValueKey('$keyPrefix-$id'),
@@ -266,7 +261,9 @@ class TrackerStagePills extends StatelessWidget {
       String name, {
       required bool skipped,
       String? tip,
-    }) => _tipped(
+    }) => trackerStagePlate(
+      context,
+      id,
       tip,
       Container(
         key: ValueKey('$keyPrefix-$id'),
@@ -334,14 +331,19 @@ class TrackerStagePills extends StatelessWidget {
               tip: words.trackerStageMissedTip,
               dashed: true,
             ),
-            TrackerStageState.current => TrackerStageNow(
-              key: ValueKey('$keyPrefix-${stage.id}'),
-              cycle: cycle,
-              item: item,
-              paint: paint,
-              plate: plate,
-              calling: calling,
-              counts: true,
+            TrackerStageState.current => trackerStagePlate(
+              context,
+              stage.id,
+              null,
+              TrackerStageNow(
+                key: ValueKey('$keyPrefix-${stage.id}'),
+                cycle: cycle,
+                item: item,
+                paint: paint,
+                plate: plate,
+                calling: calling,
+                counts: true,
+              ),
             ),
             TrackerStageState.ahead => contour(stage.id, stage.name),
           },
@@ -509,7 +511,9 @@ class TrackerStageCells extends StatelessWidget {
           '${stage.name} · ${words.trackerStageMissedTip}',
         _ => stage.name,
       };
-      return _tipped(
+      return trackerStagePlate(
+        context,
+        stage.id,
         tip,
         Container(
           key: ValueKey('$keyPrefix-${stage.id}'),

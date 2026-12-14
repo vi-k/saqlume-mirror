@@ -60,11 +60,7 @@ void main() {
     TestVariant<Object?> variant = const DefaultTestVariant(),
   }) {
     testWidgets(description, variant: variant, (tester) async {
-      try {
-        await body(tester);
-      } finally {
-        await closeTodoBook(tester, book);
-      }
+      await closingTodoBook(tester, () => book, () => body(tester));
     });
   }
 
@@ -309,6 +305,23 @@ void main() {
       await tester.pump();
       expect(drawn(tester), ['a', 'b', 'B']);
       expect(mdGridUnder(tester, grid).numbers, ['1  ', '  -', '2 +']);
+    });
+
+    // Task 306: a file written over under a read is read again after a
+    // pause on the fake clock, which the wait for the file work did not move:
+    // the read held until the wait gave up, a minute later.
+    viewTest('a file written over under its read is drawn anew', (
+      tester,
+    ) async {
+      final document = await show(tester, 'a\n', plain: true);
+      document.afterRead = () {
+        document.afterRead = null;
+        File(path).writeAsStringSync('x\ny\n');
+      };
+      File(path).writeAsStringSync('x\n');
+      await settleTodoIo(tester, () => document.text == 'x\ny\n');
+      await tester.pump();
+      expect(drawn(tester), ['x', 'y']);
     });
   });
 

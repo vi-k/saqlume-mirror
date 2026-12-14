@@ -287,6 +287,33 @@ final class RecentStops {
     _at = stood == null ? -1 : round.indexOf(stood);
   }
 
+  /// The stop [from] is [to] now, a tab gone to another place (task 234,
+  /// requirement 7): it keeps its turn in the order and in the round on,
+  /// the more recent one's when [to] is there already, and [from] is no
+  /// longer either; Esc goes back to [to] where it went to [from].
+  void moved(CentreStop from, CentreStop to) {
+    if (from == to) return;
+    void move(List<CentreStop> stops) {
+      final at = stops.indexOf(from);
+      if (at < 0) return;
+      final there = stops.indexOf(to);
+      if (there >= 0 && there < at) {
+        stops.removeAt(at);
+        return;
+      }
+      stops[at] = to;
+      if (there > at) stops.removeAt(there);
+    }
+
+    move(_order);
+    if (_began == from) _began = to;
+    final round = _round;
+    if (round == null) return;
+    final stood = _at < 0 ? null : round[_at];
+    move(round);
+    _at = stood == null ? -1 : round.indexOf(stood == from ? to : stood);
+  }
+
   /// Control let go: the round ends, and the stop the centre shows,
   /// [current], is the latest.
   void settle(CentreStop? current) {

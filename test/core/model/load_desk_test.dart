@@ -50,6 +50,24 @@ void main() {
     'outside': outside,
   };
 
+  Map<String, Object?> sessionRun({
+    String key = '6000-1',
+    Object? why = 'no_wrapper',
+    Object? cores = 12.4,
+  }) => {
+    'kind': 'session_run',
+    'key': key,
+    'session': 'claude-1',
+    'session_name': 'saqlume-150',
+    'cwd': '/Users/me/development/my/saqlume',
+    'command': ['flutter', 'test'],
+    'since': '2026-08-20T00:00:00Z',
+    'noticed_at': '2026-08-20T00:02:00Z',
+    'cores': ?cores,
+    'why': ?why,
+    'told': true,
+  };
+
   LoadDesk? read(Object? json) => LoadDesk.tryFromJson(json);
 
   test('a snapshot without the desk has none', () {
@@ -132,6 +150,64 @@ void main() {
     expect(got.free, 0);
   });
 
+  test('a session\'s run past the queue is read beside the places and '
+      'takes none of them (task 150)', () {
+    final got = read({
+      ...desk(
+        places: 3,
+        holders: [
+          {...holder(), 'cores': 6.9},
+          holder(token: 't2', place: 2),
+        ],
+        outside: [
+          {'place': 3},
+          sessionRun(),
+          sessionRun(key: '6100-1', why: 'sandbox', cores: 3),
+          sessionRun(key: '6200-1', why: 'a_newer_reason'),
+          sessionRun(key: '6300-1', why: null),
+          sessionRun(key: '6400-1', cores: null),
+          {...sessionRun(key: '6500-1'), 'command': 'flutter test'},
+        ],
+      ),
+      'cpus': 14,
+    })!;
+    expect(got.cpus, 14);
+    expect(got.holders.map((each) => each.cores), [6.9, null]);
+    final runs = got.outside.whereType<LoadSessionRun>().toList();
+    expect(runs.map((each) => each.key), [
+      'session_run:6000-1',
+      'session_run:6100-1',
+      'session_run:6200-1',
+    ]);
+    expect(runs.map((each) => each.why), [
+      LoadRunWhy.noWrapper,
+      LoadRunWhy.sandbox,
+      LoadRunWhy.notQueued,
+    ]);
+    final first = runs.first;
+    expect(first.runKey, '6000-1');
+    expect(first.place, isNull);
+    expect(first.session, 'claude-1');
+    expect(first.sessionName, 'saqlume-150');
+    expect(first.cwd, '/Users/me/development/my/saqlume');
+    expect(first.command, ['flutter', 'test']);
+    expect(first.since, DateTime.utc(2026, 8, 20));
+    expect(first.noticedAt, DateTime.utc(2026, 8, 20, 0, 2));
+    expect(first.cores, 12.4);
+    expect(first.told, isTrue);
+    expect(runs[1].cores, 3.0);
+    expect(got.bypassing, 3);
+    expect(got.taken, 3, reason: 'two holders and one place');
+    expect(got.free, 0);
+  });
+
+  test('a desk of an older helper has no cores and no runs past it', () {
+    final got = read(desk())!;
+    expect(got.cpus, isNull);
+    expect(got.holders.single.cores, isNull);
+    expect(got.bypassing, 0);
+  });
+
   test('a field this build does not know is no hindrance', () {
     final got = read({
       ...desk(
@@ -158,6 +234,27 @@ void main() {
     expect(one, isNot(read(desk(held: true))));
     expect(one, isNot(read(desk(holders: [holder(token: 'other')]))));
     expect(one, isNot(read(desk(waiting: []))));
+    expect(one, isNot(read({...desk(), 'cpus': 14})));
+    expect(
+      one,
+      isNot(
+        read(
+          desk(
+            holders: [
+              {...holder(), 'cores': 1.5},
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(
+      read(desk(outside: [sessionRun()])),
+      read(desk(outside: [sessionRun()])),
+    );
+    expect(
+      read(desk(outside: [sessionRun()])),
+      isNot(read(desk(outside: [sessionRun(cores: 2)]))),
+    );
     expect(
       one,
       isNot(
@@ -177,6 +274,19 @@ void main() {
     final held = one.withHeld(true);
     expect(held.held, isTrue);
     expect(held.holders, one.holders);
+    final measured = read({
+      ...desk(
+        holders: [
+          {...holder(), 'cores': 6.9},
+        ],
+        outside: [sessionRun()],
+      ),
+      'cpus': 14,
+    })!;
+    expect(measured.withHeld(true).cpus, 14);
+    expect(measured.withHeld(true).outside, measured.outside);
+    expect(measured.stopping({'t1'}).cpus, 14);
+    expect(measured.stopping({'t1'}).holders.single.cores, 6.9);
     final stopping = one.stopping({'t1'});
     expect(stopping.holders.single.stopping, isTrue);
     expect(stopping.holders.single.token, 't1');

@@ -197,6 +197,33 @@ final class AgentLanguageTests: XCTestCase {
         has the fields `error`, `error_details` and `last_assistant_message`.
         """
 
+    /// Chinese, Japanese and Thai put no spaces between their words, so a
+    /// phrase was one word of prose, and went whole for a digit in it, or a
+    /// name in Latin, or 一 and 什, which are numbers to Swift (task 312).
+    func testAWritingWithNoSpacesKeepsItsLettersBesideDigitsAndNames() throws {
+        XCTAssertEqual(WritingScript.dominant(in: "这是一个很严重的问题，什么时候能修好？"), "Han")
+        let prose = WritingScript.prose("2026年的第3步又失败了，请看Stop的日志")
+        for kept in ["年的第", "步又失败了", "请看", "Stop", "的日志"] {
+            XCTAssertTrue(prose.contains(kept), "\(kept) in \(prose)")
+        }
+        XCTAssertFalse(prose.contains(where: \.isNumber), prose)
+        XCTAssertEqual(WritingScript.dominant(in: "この問題は一日で直せますか？3つ目の手順で止まります"), "Han")
+        XCTAssertEqual(WritingScript.dominant(in: "ขั้นตอนที่3ล้มเหลวอีกครั้งหลังจากรีสตาร์ท"), "Thai")
+        // Words with spaces round them keep their rules: a name in code goes.
+        XCTAssertFalse(WritingScript.prose("请看MdRich的日志").contains("MdRich"))
+
+        let run = scratch()
+        try run.owners.put("Han", vendor: .claude, sessionID: "session-1")
+        XCTAssertNil(try run.stop(Self.namesInChinese), "an answer in Chinese with names in English")
+        XCTAssertNotNil(try run.stop(Self.namesInEnglish), "an answer in English")
+    }
+
+    static let namesInChinese = """
+        这一轮的答案由 Stop hook 检查一次：如果 last assistant message 的语言不是用户的语言，Saqlume \
+        就把这一轮退回一次。 Claude Code 和 Codex 都一样，每一个 Stop hook 都只看 prose 这一部分，\
+        不看 code block 里的一行行命令。
+        """
+
     // MARK: - The window's language
 
     func testTheHooksSpeakInTheLanguageTheHelperLeft() throws {
@@ -390,6 +417,144 @@ final class AgentLanguageTests: XCTestCase {
         // Nor do names in Latin unsay a message in Cyrillic.
         let russian = try await prompt("почини, пожалуйста, Stop hook: после обрыва связи панель молчит")
         XCTAssertEqual(russian, "Cyrillic")
+        await running.runtime.shutdown()
+    }
+
+    /// A text the owner pasted, which Claude Code wraps in
+    /// `<pasted_content …>`, is not the owner's words: an error pasted in
+    /// English alone, in a conversation in Russian, held the next answer in
+    /// Russian to Latin and sent it back (task 313). A paste alone, no word
+    /// of the owner's own beside it, keeps the system held, as a line of the
+    /// window does; the words beside one say the owner's writing system as a
+    /// message of them alone would, and a few say none, as a short message
+    /// does.
+    func testAPastedTextIsNotTheOwnersWords() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, language: .ru),
+            preferredLanguages: ["en-US"]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        let socket = try await running.daemon.requireFoundation().paths.socketURL
+        let owners = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.ownerScriptFolder)
+        var session = 0
+        func prompt(_ words: String) async throws -> String? {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: "session-\(session)",
+                cwdBasename: "project", timestamp: fixture.clock.now(), prompt: words
+            )), context: .unknown)
+            return owners.read(vendor: .claude, sessionID: "session-\(session)")
+        }
+        let error = """
+            Error: the build failed because the module cache is stale.
+            Remove the derived data and build again; the cache is rebuilt then.
+            """
+        func pasted(_ text: String, id: String = "1") -> String {
+            "<pasted_content id=\"\(id)\">\n\(text)\n</pasted_content id=\"\(id)\">"
+        }
+
+        session = 1
+        let asked = try await prompt("почини сборку, она снова падает после обновления")
+        XCTAssertEqual(asked, "Cyrillic")
+        let alone = try await prompt(pasted(error))
+        XCTAssertEqual(alone, "Cyrillic", "a paste alone keeps the owner's system")
+        let run = scratch()
+        if let alone { try run.owners.put(alone, vendor: .claude, sessionID: "session-1") }
+        XCTAssertNil(try run.stop(Self.russian), "the next answer in Russian")
+        XCTAssertNotNil(try run.stop(Self.english), "the next answer in English")
+
+        // Words beside it say the system as they would alone.
+        session = 2
+        let beside = try await prompt("вот что пишет сборка, посмотри внимательно\n\(pasted(error))")
+        XCTAssertEqual(beside, "Cyrillic")
+        let short = try await prompt("глянь\n\(pasted(error, id: "2"))")
+        XCTAssertNil(short, "a few words say none, as a short message does")
+        // Two pastes and a tag with more to it than an id.
+        session = 3
+        let two = try await prompt(
+            "\(pasted(error))\nи ещё одна ошибка из журнала\n<pasted_content id=\"9\" lines=\"2\">\n\(error)\n"
+                + "</pasted_content id=\"9\">")
+        XCTAssertEqual(two, "Cyrillic")
+        await running.runtime.shutdown()
+    }
+
+    /// A paste longer than the hook carries comes cut, its closing tag gone
+    /// with the rest (`SessionSummary.longestAnswer`): it runs to the end of
+    /// the text then, and the log in it is not the owner's words either
+    /// (the review of task 313). A tag named inside a line is no paste.
+    func testAPasteTheHookCutIsNotTheOwnersWords() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, language: .ru),
+            preferredLanguages: ["en-US"]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        let socket = try await running.daemon.requireFoundation().paths.socketURL
+        let owners = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.ownerScriptFolder)
+        var session = 0
+        func submit(_ prompt: String) async throws -> String? {
+            let input = try JSONSerialization.data(withJSONObject: [
+                "session_id": "session-\(session)", "cwd": "/Users/example/work/project",
+                "hook_event_name": "UserPromptSubmit", "prompt": prompt,
+            ])
+            let event = try HookSanitizer.sanitize(vendor: .claude, input: input, receivedAt: fixture.clock.now())
+            _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
+            return owners.read(vendor: .claude, sessionID: "session-\(session)")
+        }
+        let log = String(
+            repeating: "warning: the module cache is stale and the build goes on without it\n",
+            count: SessionSummary.longestAnswer / 60)
+        XCTAssertGreaterThan(log.count, SessionSummary.longestAnswer)
+        let pasted = "<pasted_content id=\"1\">\n\(log)</pasted_content id=\"1\">"
+
+        session = 1
+        let asked = try await submit("почини сборку, она снова падает после обновления")
+        XCTAssertEqual(asked, "Cyrillic")
+        let alone = try await submit(pasted)
+        XCTAssertEqual(alone, "Cyrillic", "a long paste alone")
+        let after = try await submit("\(pasted)\nпосмотри, что тут не так, пожалуйста")
+        XCTAssertEqual(after, "Cyrillic", "words after a long paste, cut with it")
+
+        // A tag named inside a line is the owner's words, and so is what
+        // follows it.
+        session = 2
+        let named = try await submit("почему в промпте видно <pasted_content id=\"1\"> вместо самого текста ошибки?")
+        XCTAssertEqual(named, "Cyrillic")
+        await running.runtime.shutdown()
+    }
+
+    /// Claude Code's notice that another session went idle comes by the
+    /// hook the owner's words come by, with no tag before it: read as the
+    /// owner's, it held the owner to Latin and sent Russian answers back
+    /// twice on 2026-12-07, and stood in the feed of task 166 as the owner's
+    /// (task 311). It is a notice of the program's, as a background task's
+    /// is: the owner's writing system, words and conversation keep none of it.
+    func testACrossSessionIdleNoticeIsNotTheOwnersWords() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, language: .ru),
+            preferredLanguages: ["en-US"]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        let socket = try await running.daemon.requireFoundation().paths.socketURL
+        let owners = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.ownerScriptFolder)
+        func submit(_ prompt: String) async throws {
+            let input = try JSONSerialization.data(withJSONObject: [
+                "session_id": "session-1", "cwd": "/Users/example/work/project",
+                "hook_event_name": "UserPromptSubmit", "prompt": prompt,
+            ])
+            let event = try HookSanitizer.sanitize(vendor: .claude, input: input, receivedAt: fixture.clock.now())
+            _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
+        }
+
+        try await submit("сдавай на приёмку, когда влили исправление")
+        XCTAssertEqual(owners.read(vendor: .claude, sessionID: "session-1"), "Cyrillic")
+        try await submit(HookSanitizerTests.crossSessionIdleNotice)
+        XCTAssertEqual(owners.read(vendor: .claude, sessionID: "session-1"), "Cyrillic", "the owner's system kept")
+        let entries = await running.daemon.sessionConversations.entries(key: "claude:session-1")
+        XCTAssertEqual(entries.map(\.text), ["сдавай на приёмку, когда влили исправление"], "the conversation")
+        let heard = await running.daemon.ownersPrompts(heardBy: "claude session-1", process: nil)
+        XCTAssertEqual(heard, ["сдавай на приёмку, когда влили исправление"], "the words for the feeds")
         await running.runtime.shutdown()
     }
 

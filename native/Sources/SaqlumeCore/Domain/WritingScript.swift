@@ -80,7 +80,9 @@ enum WritingScript {
     /// letter — a path, an address, a branch, a name in code, a version. A
     /// word of prose with a hyphen goes with them: a few letters lost.
     /// Quotes go too, someone else's words: a line of a blockquote (`>`) and
-    /// what stands between quotes on one line ([withoutQuotes]).
+    /// what stands between quotes on one line ([withoutQuotes]). Letters of
+    /// a writing system with no spaces between words stay whatever stands
+    /// beside them in a word ([pieces]).
     static func prose(_ text: String) -> String {
         var out = ""
         var inFence = false
@@ -103,15 +105,55 @@ enum WritingScript {
             }
             kept = withoutQuotes(kept)
             for word in kept.split(whereSeparator: { $0.isWhitespace }) {
-                let inner = word.trimmingCharacters(in: .punctuationCharacters)
-                if inner.contains(where: { "/:_.\\-=<>".contains($0) || $0.isNumber }) { continue }
-                // A capital inside a word: a name in code, `MdRich`.
-                if inner.dropFirst().contains(where: { $0.isUppercase }),
-                   inner.contains(where: { $0.isLowercase }) { continue }
-                out += inner + " "
+                for (piece, spaceless) in pieces(of: word) {
+                    if spaceless {
+                        out += piece + " "
+                        continue
+                    }
+                    let inner = piece.trimmingCharacters(in: .punctuationCharacters)
+                    if inner.contains(where: { "/:_.\\-=<>".contains($0) || $0.isNumber }) { continue }
+                    // A capital inside a word: a name in code, `MdRich`.
+                    if inner.dropFirst().contains(where: { $0.isUppercase }),
+                       inner.contains(where: { $0.isLowercase }) { continue }
+                    out += inner + " "
+                }
             }
         }
         return out
+    }
+
+    /// [word] cut where a writing system with no spaces between its words
+    /// ([isSpaceless]) starts or ends: Chinese, Japanese and Thai write a
+    /// phrase as one word, and a digit, a name in Latin or 一 and 什, which
+    /// are numbers to Swift, took all of it (task 312). Their letters are
+    /// prose whatever stands beside them, as no code is written in them; the
+    /// rest of the word is judged by itself. A word with none of them is one
+    /// piece.
+    static func pieces(of word: Substring) -> [(piece: Substring, spaceless: Bool)] {
+        guard word.unicodeScalars.contains(where: isSpaceless) else { return [(word, false)] }
+        var pieces: [(piece: Substring, spaceless: Bool)] = []
+        var start = word.startIndex
+        var spaceless = false
+        for index in word.indices {
+            let here = word[index].unicodeScalars.first.map(isSpaceless) ?? false
+            if index != start, here != spaceless {
+                pieces.append((word[start ..< index], spaceless))
+                start = index
+            }
+            if index == start { spaceless = here }
+        }
+        pieces.append((word[start...], spaceless))
+        return pieces
+    }
+
+    /// Whether [scalar] is of a writing system that puts no spaces between
+    /// its words: Han and the Japanese kana, Thai, Lao, Khmer and Myanmar.
+    static func isSpaceless(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x3040 ... 0x30FF, 0x3400 ... 0x4DBF, 0x4E00 ... 0x9FFF: true
+        case 0x0E00 ... 0x0EFF, 0x1000 ... 0x109F, 0x1780 ... 0x17FF: true
+        default: false
+        }
     }
 
     /// [line] without what stands between quotes: «…», with any quotes

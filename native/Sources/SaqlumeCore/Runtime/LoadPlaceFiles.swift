@@ -25,6 +25,9 @@ protocol LoadPlaceFiles: Sendable {
     /// about places it does not count as granted or held, so its look never
     /// stands in the way of its own wrapper taking the lock it was granted.
     func probe(_ places: [Int]) -> LoadPlaceProbe
+
+    /// The files of `places` there are, by vnode (`LoadFileID`).
+    func fileIDs(_ places: [Int]) -> Set<LoadFileID>
 }
 
 /// The place files in a folder: `/tmp/check-slots-<uid>/1…N` by default, the
@@ -93,5 +96,87 @@ struct DirectoryLoadPlaceFiles: LoadPlaceFiles {
         let bytes = buffer.prefix(count).prefix { $0 != UInt8(ascii: "\n") }
         let line = String(decoding: bytes, as: UTF8.self)
         return line.isEmpty ? nil : line
+    }
+}
+
+/// A file as the kernel knows it, whatever path names it: its device and
+/// inode. A descriptor of a place opened through `/tmp/check-slots-<uid>`
+/// names `/private/tmp/…`, so the place a run holds is told by this, not by
+/// its path (task 150).
+struct LoadFileID: Hashable, Sendable {
+    let device: UInt32
+    let inode: UInt64
+
+    init(device: UInt32, inode: UInt64) {
+        self.device = device
+        self.inode = inode
+    }
+
+    init(_ found: stat) {
+        self.init(device: UInt32(bitPattern: found.st_dev), inode: found.st_ino)
+    }
+}
+
+extension LoadPlaceFiles {
+    /// The files of `places` there are, by vnode; none from a double that
+    /// keeps no files.
+    func fileIDs(_ places: [Int]) -> Set<LoadFileID> { [] }
+}
+
+extension DirectoryLoadPlaceFiles {
+    /// The files of `places` there are, by vnode, looked at now: a file made
+    /// after the last look is found at the next.
+    func fileIDs(_ places: [Int]) -> Set<LoadFileID> {
+        var found: Set<LoadFileID> = []
+        for place in places where place > 0 {
+            var info = stat()
+            if stat("\(directory)/\(place)", &info) == 0, (info.st_mode & S_IFMT) == S_IFREG {
+                found.insert(LoadFileID(info))
+            }
+        }
+        return found
+    }
+}
+
+/// The files a process has open, by vnode: whether a run of the file queue
+/// holds a place's file (task 150).
+protocol OpenFileIDReading: Sendable {
+    /// The files the process with this identity has open; none when it is
+    /// gone or the pid is another process now.
+    func fileIDs(of identity: ProcessIdentity) -> Set<LoadFileID>
+}
+
+/// `proc_pidinfo(PROC_PIDLISTFDS)` and `PROC_PIDFDVNODEPATHINFO` of each
+/// descriptor, as `CodexSessionNameReader.livePaths` reads them, comparing
+/// `vst_dev` and `vst_ino` rather than the path.
+struct DarwinOpenFileIDs: OpenFileIDReading {
+    init() {}
+
+    func fileIDs(of identity: ProcessIdentity) -> Set<LoadFileID> {
+        let pid = identity.pid
+        let sized = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard sized > 0 else { return [] }
+        let capacity = Int(sized) / MemoryLayout<proc_fdinfo>.stride + 32
+        var descriptors = [proc_fdinfo](repeating: proc_fdinfo(), count: capacity)
+        let listed = descriptors.withUnsafeMutableBytes {
+            proc_pidinfo(pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count))
+        }
+        guard listed > 0 else { return [] }
+        let count = min(Int(listed) / MemoryLayout<proc_fdinfo>.stride, capacity)
+        var found: Set<LoadFileID> = []
+        for index in 0..<count where descriptors[index].proc_fdtype == UInt32(PROX_FDTYPE_VNODE) {
+            var info = vnode_fdinfowithpath()
+            let read = proc_pidfdinfo(
+                pid, descriptors[index].proc_fd, PROC_PIDFDVNODEPATHINFO, &info,
+                Int32(MemoryLayout<vnode_fdinfowithpath>.size))
+            guard read > 0 else { continue }
+            let stats = info.pvip.vip_vi.vi_stat
+            found.insert(LoadFileID(device: stats.vst_dev, inode: stats.vst_ino))
+        }
+        // Read from whatever holds the pid now: only a process that still
+        // has the start time asked for can have been it.
+        guard let metadata = try? DarwinLibprocSystem().processMetadata(pid: pid),
+              metadata.identity == identity else { return [] }
+        return found
     }
 }

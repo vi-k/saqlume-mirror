@@ -1011,6 +1011,12 @@ extension LiveHelperDaemon {
     func sampleOnce() async {
         // Monitoring on or off: the status line speaks either way.
         defer { saveSessionContext() }
+        // Nothing is watched with monitoring off, and nothing measured of
+        // heavy runs stays on the screen (task 150).
+        if !shared.settings().monitoringEnabled, loadRunsShown != nil || !loadRunWatch.book.isEmpty {
+            clearLoadRuns()
+            if let current = shared.snapshot() { await publish(current) }
+        }
         guard shared.settings().monitoringEnabled,
               let sessions,
               store != nil else { return }
@@ -1321,9 +1327,46 @@ extension LiveHelperDaemon {
         // carries. The window reads a list of 256 as cut (`Snapshot.agentLimit`)
         // and takes nobody missing from it for gone.
         // A Codex row's conversation is the thread a window shows, when it
-        // shows one; every other row's is the session its agent names.
+        // shows one; every other row's is the session its agent names. A
+        // window on a thread nothing names yet, after `/new`, shows that
+        // thread when the helper knows it, and none when it does not —
+        // never the one it left, whose hooks it may still be bound to
+        // (task 308).
         func conversation(of session: TrackedAgentSession) -> String? {
-            delta.threads[session.id]?.id ?? delta.shownThreads[session.id] ?? session.agentSessionID
+            if delta.rowsOnUnknownThreads.contains(session.id) { return delta.unnamedThreads[session.id] }
+            return delta.threads[session.id]?.id ?? delta.shownThreads[session.id] ?? session.agentSessionID
+        }
+        // What the files of a conversation are read by: a thread nothing
+        // names yet has none, and a reader asked about it now would not look
+        // again for its 30 seconds once codex writes it down (task 308).
+        func writtenConversation(of session: TrackedAgentSession) -> String? {
+            delta.rowsOnUnknownThreads.contains(session.id) ? nil : conversation(of: session)
+        }
+        // Where a row's summary and Conversation are found: by its session
+        // and the thread its window shows, unless the window's hooks are
+        // still bound to a thread it has left — then by the one it shows
+        // alone, and the old thread's words stay off it (task 308).
+        func spokenIDs(of session: TrackedAgentSession) -> [String?] {
+            let shown = conversation(of: session)
+            guard session.vendor == .codex,
+                  session.agentSessionID?.lowercased() != shown?.lowercased()
+            else { return [session.agentSessionID, delta.threads[session.id]?.id ?? delta.shownThreads[session.id]] }
+            return [shown]
+        }
+        // The thread a Codex window still holds what it holds under, when it
+        // is not the one it shows: until the cycle hands its leases and
+        // tasks on (`CodexWindowThreads`). Not one another process names, nor
+        // one with a row of its own: that one is not this row's to let go of.
+        func previousThread(of session: TrackedAgentSession) -> String? {
+            guard session.vendor == .codex, delta.threads[session.id] == nil,
+                  let left = codexWindowThreads.remembered[session.rootIdentity] else { return nil }
+            let key = left.lowercased()
+            guard conversation(of: session)?.lowercased() != key,
+                  !delta.sharedThreads.contains(key),
+                  !delta.treeShape.rowByThread.keys.contains(where: { $0.lowercased() == key }),
+                  delta.treeShape.rootByThread.allSatisfy({ $0.key.lowercased() != key || $0.value == session.rootIdentity })
+            else { return nil }
+            return left
         }
         // A turn the owner runs with `!` in codex calls no hook at all, and
         // its command waited for the session's next event: each cycle reads
@@ -1334,18 +1377,18 @@ extension LiveHelperDaemon {
         // Nor does a turn an error ended: its error is read the same way
         // (`takeCodexTurnFailures`, the owner's task 228).
         for session in delta.sessions.prefix(256) where session.vendor == .codex {
-            guard let id = conversation(of: session) else { continue }
+            guard let id = writtenConversation(of: session) else { continue }
             takeCodexTurnFailures(threadID: id, cwdBasename: session.cwdBasename)
             takeOwnerCommands(vendor: .codex, sessionID: id)
         }
         codexRowsOnUnknownThreads = delta.rowsOnUnknownThreads
         conversationsTakenAt = delta.conversationsTakenAt
         await takeCodexTokenCounts(of: delta.sessions.prefix(256).compactMap { session in
-            session.vendor == .codex ? conversation(of: session) : nil
+            session.vendor == .codex ? writtenConversation(of: session) : nil
         })
         let conversationStarted = conversationStarts.starts(
             of: delta.sessions.prefix(256).compactMap { session in
-                conversation(of: session).map { (vendor: session.vendor, id: $0) }
+                writtenConversation(of: session).map { (vendor: session.vendor, id: $0) }
             },
             now: measured.capturedAt
         )
@@ -1423,22 +1466,20 @@ extension LiveHelperDaemon {
                     // A Codex row goes by its process's session and by the
                     // thread a window shows, and either may be the one the
                     // thread said its summary as.
-                    summary: sessionSummaries.summary(
-                        vendor: $0.vendor,
-                        ids: [$0.agentSessionID, delta.threads[$0.id]?.id ?? delta.shownThreads[$0.id]]
-                    ),
+                    summary: sessionSummaries.summary(vendor: $0.vendor, ids: spokenIDs(of: $0)),
                     // Found as the summary is.
-                    conversation: sessionConversations.mark(
-                        vendor: $0.vendor,
-                        ids: [$0.agentSessionID, delta.threads[$0.id]?.id ?? delta.shownThreads[$0.id]]
-                    ),
+                    conversation: sessionConversations.mark(vendor: $0.vendor, ids: spokenIDs(of: $0)),
                     picker: pickerDesk.picker(vendor: $0.vendor, ids: [$0.agentSessionID]),
-                    threadId: delta.threads[$0.id]?.id ?? delta.shownThreads[$0.id]
+                    threadId: delta.threads[$0.id]?.id ?? delta.shownThreads[$0.id],
+                    previousThreadId: previousThread(of: $0)
                 )
 }, at: measured.capturedAt)
         // Read before the snapshot is built, so nothing awaits between the
         // rows and their publication; in turn with the lease watches, and the
         // turn kept until published (`takeLeaseTurn()`).
+        await watchLoadRuns(
+            sessions: delta.sessions, rows: agentRows, processes: processes, shape: delta.treeShape,
+            at: host.capturedAt)
         let (leaseBook, leaseJournal) = await takeLeaseTurn()
         defer { releaseLeaseTurn() }
         // The contexts as the book holds them now: a status line heard while
@@ -2311,7 +2352,7 @@ extension LiveHelperDaemon {
             owed: trackerOwed(snapshot.unloadedSessions),
             periodic: trackerState.periodicSummary
         )
-        .showing(loadDesk: loadDeskShown)
+        .showing(loadDesk: loadDeskShown?.measured(by: loadRunsShown))
         .showing(codexRateLimits: codexRateLimitBook.entry)
         let generation = shared.set(snapshot: snapshot)
         await socket?.router.updateSnapshot(snapshot, generation: generation)

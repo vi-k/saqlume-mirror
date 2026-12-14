@@ -1,0 +1,264 @@
+import Darwin
+import Foundation
+import XCTest
+
+@testable import SaqlumeCore
+
+/// The watch of heavy runs past the queue in the helper (task 150, design §3
+/// and §4): what the sampling cycle measures reaches the snapshot beside the
+/// desk, stays there when the desk changes between cycles, and goes with
+/// monitoring and with the desk.
+final class LoadRunDaemonTests: XCTestCase {
+    private static let now = Date(timeIntervalSince1970: 2_000_000_000)
+    private static let wrapperPath = "/Users/me/Library/Application Support/Saqlume/bin/saqlume-run"
+
+    /// A Codex session of the direct mode, recognised by the fixture's
+    /// signature provider.
+    private static let agent = process(
+        pid: 4_242, parent: 1, ago: 3_600,
+        path: "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/bin/codex",
+        basename: "codex")
+    /// A command of the session past the queue: a shell and the tool it runs.
+    private static let shell = process(pid: 6_000, parent: 4_242, ago: 30, path: "/bin/zsh", basename: "zsh")
+    private static let tool = process(pid: 6_001, parent: 6_000, ago: 29, path: "/usr/bin/java", basename: "java")
+    /// `saqlume-run` with a place, its command and the command's step: a run
+    /// nested in it is part of its tree.
+    private static let wrapper = process(pid: 5_151, parent: 4_242, ago: 60, path: wrapperPath, basename: "saqlume-run")
+    private static let command = process(pid: 5_252, parent: 5_151, ago: 50, path: "/bin/zsh", basename: "zsh")
+    private static let step = process(pid: 5_353, parent: 5_252, ago: 40, path: "/usr/bin/swift", basename: "swift")
+    private static let nested = process(pid: 5_454, parent: 5_252, ago: 30, path: wrapperPath, basename: "saqlume-run")
+    private static let nestedStep = process(pid: 5_555, parent: 5_454, ago: 20, path: "/usr/bin/swift", basename: "swift")
+    private static let table = [agent, shell, tool, wrapper, command, step, nested, nestedStep]
+
+    /// The cores of this Mac: the threshold is a share of them, so the run
+    /// burns all of them and is heavy on any Mac.
+    private static let ncpu = Double(LiveHelperDaemon.loadMachine().ncpu)
+    private static let conversation = "019b0000-0000-7000-8000-000000000150"
+
+    private var nextConnection: UInt64 = 1_000
+    private var times: BurningTimes?
+
+    // MARK: - Cases
+
+    /// Two minutes of the cycle: the run past the queue stands in the
+    /// snapshot with its session and reason, and the holder's use is its
+    /// whole tree, the nested run's step included. A grant between two
+    /// cycles shows the desk anew and keeps both.
+    func testTheCycleShowsARunPastTheQueueAndWhatTheHolderUses() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let row = try await Self.makeTheSessionOwn(running.daemon)
+        try await takePlace(running)
+
+        try await cycles(26, fixture, running)
+
+        let desk = try await shownDesk(running)
+        XCTAssertEqual(desk.sessionRuns.count, 1)
+        let run = try XCTUnwrap(desk.sessionRuns.first)
+        XCTAssertEqual(run.key, "6000-\(Self.shell.identity.startTime)")
+        XCTAssertEqual(run.session, row.id)
+        XCTAssertEqual(run.why, .noWrapper)
+        XCTAssertEqual(run.command, ["java", "-jar", "big.jar"])
+        XCTAssertEqual(run.cores, Self.ncpu, accuracy: 0.01)
+        XCTAssertEqual(desk.cpus, LiveHelperDaemon.loadMachine().ncpu)
+        XCTAssertEqual(desk.holders.first?.cores ?? 0, 3, accuracy: 0.01, "the step and the nested step")
+
+        let state = await running.daemon.loadDeskWiring.desk?.state()
+        await running.daemon.showLoadDesk(try XCTUnwrap(state))
+        let shownAgain = try await shownDesk(running)
+        XCTAssertEqual(shownAgain.sessionRuns, desk.sessionRuns, "a grant between cycles erased the rows")
+        XCTAssertEqual(shownAgain.holders.first?.cores, desk.holders.first?.cores)
+        await running.runtime.shutdown()
+    }
+
+    /// Monitoring off: the rows and the measures leave the snapshot.
+    func testMonitoringOffTakesTheRowsAway() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        try await takePlace(running)
+        try await cycles(26, fixture, running)
+        let before = try await shownDesk(running)
+        XCTAssertEqual(before.sessionRuns.count, 1)
+
+        _ = try await running.daemon.handle(
+            .updateSettings(Settings(sleepMode: .off, monitoringEnabled: false)), context: .inProcess)
+        await running.daemon.runSamplingCycle()
+
+        let after = try await shownDesk(running)
+        XCTAssertEqual(after.sessionRuns, [])
+        XCTAssertNil(after.cpus)
+        XCTAssertNil(after.holders.first?.cores)
+        await running.runtime.shutdown()
+    }
+
+    /// The desk stopped: nothing it measured is kept.
+    func testStoppingTheDeskForgetsWhatWasMeasured() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        try await cycles(26, fixture, running)
+        let shown = await running.daemon.loadRunsShown
+        XCTAssertEqual(shown?.rows.count, 1)
+
+        await running.daemon.stopLoadDesk()
+
+        let after = await running.daemon.loadRunsShown
+        XCTAssertNil(after)
+        await running.runtime.shutdown()
+    }
+
+    /// The session is left one note about its run, in the window's
+    /// language, in the box its conversation's bridge reads, for its root;
+    /// the row says so. A run that calmed down and was noticed again is
+    /// not told twice.
+    func testTheSessionIsToldOnceAboutItsRun() async throws {
+        let (fixture, running) = try await start(language: .ru)
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        let box = LeaseNoticeBox(socketURL: try await running.daemon.requireFoundation().paths.socketURL)
+
+        // The watch first looked as the helper came up, 11 s before these
+        // cycles: 21 of them make 116 s, 22 make two minutes.
+        try await cycles(21, fixture, running)
+        XCTAssertNil(box.read(vendor: .codex, sessionID: Self.conversation), "told before two minutes")
+        try await cycles(1, fixture, running)
+        let told = try XCTUnwrap(box.read(vendor: .codex, sessionID: Self.conversation))
+        XCTAssertTrue(told.hasPrefix("Saqlume заметил (наблюдение helper, а не слово владельца)"), told)
+        XCTAssertTrue(told.contains("`java -jar big.jar` ест около"), told)
+        let processes = try FileManager.default.contentsOfDirectory(atPath: box.directory.path)
+            .compactMap(LeaseNoticeBox.process(ofNotice:))
+        XCTAssertEqual(processes, [Self.agent.identity], "the note is not for the session's root")
+        let shown = try await shownDesk(running)
+        XCTAssertEqual(shown.sessionRuns.first?.told, true)
+
+        // Calm for four minutes: the row goes. Heavy again for two: it is
+        // back, and no second note joins the first.
+        times?.set(6_001, to: 0)
+        try await cycles(48, fixture, running)
+        let calm = try await shownDesk(running)
+        XCTAssertEqual(calm.sessionRuns, [])
+        times?.set(6_001, to: Self.ncpu)
+        try await cycles(26, fixture, running)
+        let again = try await shownDesk(running)
+        XCTAssertEqual(again.sessionRuns.count, 1)
+        XCTAssertEqual(box.read(vendor: .codex, sessionID: Self.conversation), told)
+        await running.runtime.shutdown()
+    }
+
+    /// A session that is not the owner's own is not judged: no row, no note.
+    func testASessionNotTheOwnersIsLeftAlone() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let box = LeaseNoticeBox(socketURL: try await running.daemon.requireFoundation().paths.socketURL)
+
+        try await cycles(30, fixture, running)
+
+        let desk = try await shownDesk(running)
+        XCTAssertEqual(desk.sessionRuns, [])
+        XCTAssertNil(box.read(vendor: .codex, sessionID: Self.conversation))
+        await running.runtime.shutdown()
+    }
+
+    // MARK: - Helpers
+
+    private func start(language: AppLanguage = .en) async throws -> (DaemonFixture, RunningDaemon) {
+        let fixture = try DaemonFixture(
+            clock: FixtureClock(Self.now),
+            settings: Settings(sleepMode: .off, monitoringEnabled: true, language: language),
+            processes: [Self.table],
+            signalsRetireProcesses: false)
+        let times = BurningTimes(clock: fixture.clock, since: Self.now, rates: [
+            6_001: Self.ncpu, 5_353: 1, 5_555: 2,
+        ])
+        self.times = times
+        fixture.runTimes = times
+        fixture.commandLines = [6_000: ["/bin/zsh", "-lc", "java -jar big.jar"]]
+        // The conversation the session's hook names: where its notes go.
+        fixture.sessionMetadataByPID[Self.agent.identity.pid] = AgentSessionMetadata(
+            name: "load-150", reportedState: nil, sessionID: Self.conversation)
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        fixture.clock.advance(by: LoadBook.grace + 1)
+        return (fixture, running)
+    }
+
+    /// The wrapper takes a place and locks it: a holder whose root is it.
+    private func takePlace(_ running: RunningDaemon) async throws {
+        nextConnection += 1
+        running.daemon.connectionOpened(nextConnection)
+        let context = RequestContext(callerIdentity: Self.wrapper.identity, connection: nextConnection)
+        let granted = try await running.daemon.handle(.takeLoadPlace(LoadPlaceRequest(
+            label: "check", command: ["scripts/check.sh"], cwd: "/private/project")), context: context)
+        guard case let .string(token)? = granted.payload["token"] else { return XCTFail("\(granted.payload)") }
+        _ = try await running.daemon.handle(.loadPlaceLocked(token: token), context: context)
+    }
+
+    private func cycles(_ count: Int, _ fixture: DaemonFixture, _ running: RunningDaemon) async throws {
+        for _ in 0..<count {
+            fixture.clock.advance(by: 5)
+            await running.daemon.runSamplingCycle()
+        }
+    }
+
+    private func shownDesk(_ running: RunningDaemon) async throws -> LoadDeskState {
+        let snapshot = await running.daemon.shared.snapshot()
+        return try XCTUnwrap(snapshot?.loadDesk)
+    }
+
+    @discardableResult
+    private static func makeTheSessionOwn(_ daemon: LiveHelperDaemon) async throws -> AgentSession {
+        let drawn = await daemon.shared.snapshot()?.agents.first
+        let row = try XCTUnwrap(drawn)
+        _ = try await daemon.handle(.setSessionOwn(.session(row.id), own: true), context: .inProcess)
+        return row
+    }
+
+    private static func process(
+        pid: Int32, parent: Int32, ago: TimeInterval, path: String, basename: String
+    ) -> ProcessSnapshot {
+        ProcessSnapshot(
+            identity: ProcessIdentity(
+                pid: pid, startTime: UInt64(now.addingTimeInterval(-ago).timeIntervalSince1970 * 1_000_000),
+                uid: getuid()),
+            parentPID: parent, resolvedExecutablePath: path, cwd: "/private/project",
+            cpuPercent: MachineCPUShare(percent: 0), residentBytes: 1_024, basename: basename)
+    }
+}
+
+/// Processes that burn their rate of cores by the fixture's clock, a rate a
+/// case may change between cycles; the rest burn nothing.
+private final class BurningTimes: RunTimeReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private let clock: FixtureClock
+    private var rates: [Int32: Double]
+    private var burned: [Int32: Double] = [:]
+    private var last: Date
+
+    init(clock: FixtureClock, since: Date, rates: [Int32: Double]) {
+        self.clock = clock
+        self.last = since
+        self.rates = rates
+    }
+
+    func set(_ pid: Int32, to rate: Double) {
+        lock.withLock {
+            burnSoFar()
+            rates[pid] = rate
+        }
+    }
+
+    func times(of identity: ProcessIdentity) -> RunTimes? {
+        lock.withLock {
+            burnSoFar()
+            return RunTimes(own: burned[identity.pid] ?? 0, reaped: 0)
+        }
+    }
+
+    private func burnSoFar() {
+        let now = clock.now()
+        let elapsed = now.timeIntervalSince(last)
+        for (pid, rate) in rates { burned[pid, default: 0] += rate * elapsed }
+        last = now
+    }
+}

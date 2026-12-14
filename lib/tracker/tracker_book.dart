@@ -720,11 +720,47 @@ final class TrackerBook extends ChangeNotifier {
   /// [tab] showed its first open offer, as it was asked.
   void offersShown(String tab) => _offersAsked.remove(tab);
 
-  /// Forgets where every tab [open] does not name was read, and the draft
-  /// of a new task or epic there. A task's draft is not thrown away: it
-  /// goes to the disk and waits for its tab (the owner's task 209).
-  void keepDraftsOf(bool Function(String tab) open) {
-    _spots.removeWhere((tab, _) => !open(tab));
+  /// The field of each tab's view that holds the keys, as the view says
+  /// ([showFocus]); null where none does.
+  final Map<String, String? Function()> _focusOf = {};
+
+  /// The field each tab's next view takes the keys back to ([refocus]).
+  final Map<String, String> _refocus = {};
+
+  /// [tab]'s view says by [field] which of its fields holds the keys, by a
+  /// name of its own, null when none does: asked when the tab moves.
+  void showFocus(String tab, String? Function() field) => _focusOf[tab] = field;
+
+  /// [tab]'s view that said [field] is gone; a newer one's stays.
+  void forgetFocus(String tab, String? Function() field) {
+    // A tear-off is equal to one of the same view, not identical.
+    if (_focusOf[tab] == field) _focusOf.remove(tab);
+  }
+
+  /// [tab] goes to another place, its view built anew there (task 234,
+  /// requirement 2): the field that holds the keys now has them back in
+  /// the next view, once ([takeRefocus]).
+  void refocus(String tab) {
+    if (_focusOf[tab]?.call() case final field?) {
+      _refocus[tab] = field;
+    } else {
+      _refocus.remove(tab);
+    }
+  }
+
+  /// The field of [tab] its view built now takes the keys to, by the name
+  /// [showFocus] gave it; null for none. Asked once.
+  String? takeRefocus(String tab) => _refocus.remove(tab);
+
+  /// Forgets where every tab [open] does not name was read, unless [read]
+  /// names it, and the draft of a new task or epic there. A task's draft is
+  /// not thrown away: it goes to the disk and waits for its tab (the
+  /// owner's task 209).
+  void keepDraftsOf(
+    bool Function(String tab) open, {
+    bool Function(String tab)? read,
+  }) {
+    _spots.removeWhere((tab, _) => !open(tab) && !(read?.call(tab) ?? false));
     _newDrafts.removeWhere((tab, _) => !open(tab));
     for (final tab in [..._draftsChanged]) {
       if (!open(tab)) saveDraft(tab);
@@ -1016,6 +1052,16 @@ final class TrackerBook extends ChangeNotifier {
         ? _undelivered(change)
         : change;
     if (typing != null) _inFlight.add((typing.holder, typing.process));
+    // An epic the owner closes is not one its lead closed, whichever answer
+    // comes first, this change's or a list read meanwhile ([_vanished]).
+    final closes = switch (change) {
+      TrackerSetStatus(:final number, status: TrackerStatus.done) => (
+        key,
+        number,
+      ),
+      _ => null,
+    };
+    if (closes != null) _ownerCloses.add(closes);
     // The holder a decision went to instead of [typing]'s, held in flight
     // as it is typed into.
     (String, TrackerProcess?)? moved;
@@ -1154,6 +1200,10 @@ final class TrackerBook extends ChangeNotifier {
     } finally {
       if (typing != null) _inFlight.remove((typing.holder, typing.process));
       if (moved != null) _inFlight.remove(moved);
+      if (closes != null) {
+        _ownerCloses.remove(closes);
+        _vanished.remove(closes);
+      }
     }
   }
 
@@ -1182,6 +1232,81 @@ final class TrackerBook extends ChangeNotifier {
   /// and removed once it says it has ([_endIdleLeads]). Kept for this run
   /// of the window only.
   final Map<(String, int), _Ending> _ending = {};
+
+  /// The epics whose live leads a list the helper sent no longer shows
+  /// open, by project and number: gone out of the list, as the lead's own
+  /// `set_task done` on the owner's verdict sends its epic into the
+  /// archive (task 233), or shown closed. Each waits on the archive: one
+  /// shown closed, or read in the archive as an epic, was closed by its
+  /// lead, and the lead is ended as the owner's close ends it ([_ending],
+  /// [_confirmVanished]); one the archive, read at the version the list
+  /// names now, holds no row of went some other way, and is forgotten.
+  ///
+  /// Task 233, requirement 6: «Закрытие эпика, кто бы его ни закрыл,
+  /// заканчивает работу лида: уборка, затем выход сессии».
+  final Map<(String, int), _Vanished> _vanished = {};
+
+  /// The epics of the owner's closes going ([change]): theirs, not their
+  /// leads', whatever list comes back first.
+  final Set<(String, int)> _ownerCloses = {};
+
+  /// Notes in [_vanished] the open epics of [before] with a lead the
+  /// window can end that [after], the list read next, shows closed or
+  /// does not show; a list of a tracker not there shows nothing of them.
+  void _noteVanished(String key, TrackerList? before, TrackerList after) {
+    if (before == null || !after.exists) return;
+    for (final epic in before.items) {
+      if (!epic.isEpic || epic.closed != null) continue;
+      final place = (key, epic.number);
+      if (_ending.containsKey(place) || _ownerCloses.contains(place)) {
+        continue;
+      }
+      final kept = _numbered(after, epic.number);
+      if (kept != null && kept.closed == null) continue;
+      final holder = _endable(epic);
+      if (holder == null) continue;
+      _vanished[place] = _Vanished(holder, epic.title, _leadProcess(epic));
+    }
+  }
+
+  /// Takes each epic of [key] in [_vanished] on, as its list and archive
+  /// tell now: its lead is ended once the close shows as its lead's
+  /// ([_vanished]), told in the app's language that the epic is closed.
+  void _confirmVanished(String key) {
+    if (_disposed) return;
+    var ends = false;
+    for (final MapEntry(key: place, value: gone) in [..._vanished.entries]) {
+      if (place.$1 != key) continue;
+      final list = _lists[key];
+      final epic = list == null ? null : _numbered(list, place.$2);
+      if (_ending.containsKey(place) ||
+          _ownerCloses.contains(place) ||
+          epic != null && epic.closed == null) {
+        _vanished.remove(place);
+        continue;
+      }
+      final rows = _archives[key];
+      final archived = rows?.row(place.$2)?.isEpic ?? false;
+      if (epic == null && !archived) {
+        final listed = list?.archiveVersion;
+        if (listed == null ||
+            rows != null && rows.complete && rows.version == listed) {
+          _vanished.remove(place);
+        }
+        continue;
+      }
+      _vanished.remove(place);
+      _ending[place] = _Ending(
+        gone.holder,
+        lookupAppLocalizations(_controller.resolvedLocale)
+            .trackerToldEnd('led', place.$2, gone.title),
+        archived: archived,
+        process: gone.process,
+      );
+      ends = true;
+    }
+    if (ends) _endIdleLeads();
+  }
 
   /// The epic [change] closes and its live lead, when the window can end
   /// that lead; else null. The owner's word of 2026-11-23: «да, выгружай
@@ -1986,13 +2111,19 @@ final class TrackerBook extends ChangeNotifier {
     }
   }
 
+  /// An epic [list] no longer shows open may have been closed by its lead
+  /// ([_vanished]), whether the list was read at a snapshot or answered to
+  /// a change of the window's: the first to show it gone may be either
+  /// (the first review of task 233).
   void _accept(String key, TrackerList list, {bool created = false}) {
+    _noteVanished(key, _lists[key], list);
     _lists[key] = list;
     _forgetTaken(key);
     if (list.exists) _forgetAnswers(key, list);
     // A folder just made is there, whatever the list says of it.
     _folders[key] = list.exists || created;
     _followArchive(key, list.archiveVersion);
+    _confirmVanished(key);
     _notify();
   }
 
@@ -2117,6 +2248,7 @@ final class TrackerBook extends ChangeNotifier {
         complete: complete,
       );
       _archiveProblems.remove(key);
+      _confirmVanished(key);
       _notify();
     } while (cursor != null);
   }
@@ -2200,6 +2332,16 @@ final class _Typed extends ChangeNotifier {
 
 /// A lead the owner ends ([TrackerBook._ending]): [text] to tell it, none
 /// when it is ended without a word, and when it was told.
+/// An epic of [TrackerBook._vanished]: its lead, [holder] of [process],
+/// as the list before showed it, and its [title], for the words it is told.
+final class _Vanished {
+  _Vanished(this.holder, this.title, this.process);
+
+  final String holder;
+  final String title;
+  final TrackerProcess? process;
+}
+
 final class _Ending {
   _Ending(
     this.holder,

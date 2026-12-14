@@ -1,0 +1,835 @@
+/// The card of a stage over its plate in a tab (task 322): what the stage
+/// went through — what the session said of it, how long it took and
+/// waited, the steps back, its files, its rounds of review in a table —
+/// and an epic's tasks on its stage of work. Only the tabs have it: «на
+/// панели остаётся свой карточка задачи. другой там не надо. карточка
+/// этапа только во вкладках» (the owner, 2026-12-14).
+library;
+
+import 'dart:async';
+
+import 'package:clock/clock.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../app/formatting.dart';
+import '../l10n/app_localizations.dart';
+import '../panel/blocks/section_colours.dart';
+import '../panel/compact_block.dart' show panelRule;
+import '../panel/hover_card.dart' show HoverCardSurface, cardQuietColour;
+import '../shared/anchored_card.dart';
+import 'tracker_model.dart';
+import 'tracker_stage_pills.dart' show trackerStageNow;
+import 'tracker_stage_strip.dart';
+
+/// A plate [child] of stage [id] on a strip of stages: under a
+/// [TrackerStageHover] it opens the stage's card, its [tip] read by
+/// VoiceOver; elsewhere, as on the panel's rows, [tip] is a tooltip.
+Widget trackerStagePlate(
+  BuildContext context,
+  String id,
+  String? tip,
+  Widget child,
+) {
+  final hover = context
+      .dependOnInheritedWidgetOfExactType<_StageHoverScope>()
+      ?.state;
+  if (hover == null) {
+    return tip == null
+        ? child
+        : Tooltip(
+            message: tip,
+            waitDuration: const Duration(milliseconds: 400),
+            child: child,
+          );
+  }
+  return Semantics(
+    tooltip: tip,
+    child: MouseRegion(
+      onEnter: (_) => hover._enter(id),
+      child: KeyedSubtree(key: hover._keyOf(id), child: child),
+    ),
+  );
+}
+
+/// One owner of the pointer over a strip of stages, [child]: the card of
+/// the stage under the pointer over its plate, the first after the wait of
+/// the panel's cards, a neighbour's at once as the pointer goes on to it,
+/// so that the dense cells do not blink. A strip with no plates of its own
+/// ([trackerStagePlate]), the stage now alone, is the card of the stage
+/// the item stands at.
+///
+/// What the card says is [task]'s, read already in the task's tab; or, in
+/// the Conversation, read by [read] as the card opens — a pointer crossing
+/// the strip reads nothing — and again on the next opening once [fresh],
+/// the stamps of what the card reads, has changed. A refused read is not
+/// kept, and an answer to a stamp gone by is dropped.
+final class TrackerStageHover extends StatefulWidget {
+  const TrackerStageHover({
+    super.key,
+    required this.cycle,
+    required this.item,
+    this.task,
+    this.read,
+    this.fresh,
+    this.onRead,
+    this.reasons = const {},
+    required this.child,
+  });
+
+  final List<TrackerStageMark> cycle;
+  final TrackerItem item;
+  final TrackerTask? task;
+  final Future<TrackerTask> Function()? read;
+  final Object? fresh;
+
+  /// Told of each read that is kept: the strip says why a stage was
+  /// skipped from it.
+  final void Function(TrackerTask task)? onRead;
+
+  /// Why a stage was skipped, by its key, while the card has read nothing.
+  final Map<String, String> reasons;
+
+  final Widget child;
+
+  @override
+  State<TrackerStageHover> createState() => _TrackerStageHoverState();
+}
+
+final class _TrackerStageHoverState extends State<TrackerStageHover> {
+  final _under = ValueNotifier<String?>(null);
+  final _said = ValueNotifier<int>(0);
+  late final _refresh = Listenable.merge([_under, _said]);
+  final _keys = <String, GlobalKey>{};
+  TrackerTask? _read;
+  Object? _readFresh;
+  bool _reading = false;
+  int _reads = 0;
+
+  GlobalKey _keyOf(String id) => _keys.putIfAbsent(id, GlobalKey.new);
+
+  void _enter(String id) => _under.value = id;
+
+  @override
+  void didUpdateWidget(TrackerStageHover old) {
+    super.didUpdateWidget(old);
+    if (old.item.number != widget.item.number) {
+      _read = null;
+      _readFresh = null;
+      _reading = false;
+      _reads++;
+      _under.value = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _under.dispose();
+    _said.dispose();
+    super.dispose();
+  }
+
+  void _opening() {
+    if (widget.task != null || widget.read == null) return;
+    if (_read != null && _readFresh == widget.fresh) return;
+    if (_reading) return;
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final read = ++_reads;
+    final fresh = widget.fresh;
+    _reading = true;
+    _said.value++;
+    try {
+      final task = await widget.read!();
+      if (!mounted || read != _reads || fresh != widget.fresh) return;
+      _read = task;
+      _readFresh = fresh;
+      widget.onRead?.call(task);
+    } on Object {
+      // Not kept: the next opening reads again.
+    } finally {
+      if (mounted && read == _reads) {
+        _reading = false;
+        _said.value++;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _StageHoverScope(
+    state: this,
+    child: AnchoredCard(
+      of: widget.item.number,
+      region: const ValueKey('tracker-stage-card'),
+      anchor: () => switch (_under.value) {
+        final id? => _keys[id],
+        null => null,
+      },
+      refresh: _refresh,
+      onShow: _opening,
+      fitsWords: true,
+      maxWidth: TrackerStageCard.width,
+      card: _card,
+      child: widget.child,
+    ),
+  );
+
+  Widget? _card(BuildContext context) {
+    final id = _under.value ?? trackerStageNow(widget.cycle, widget.item)?.id;
+    if (id == null) return null;
+    final task = widget.task ?? (_readFresh == widget.fresh ? _read : null);
+    return TrackerStageCard(
+      cycle: widget.cycle,
+      item: widget.item,
+      stage: id,
+      task: task,
+      reading: task == null && _reading,
+      reasons: task?.skipReasons ?? widget.reasons,
+    );
+  }
+}
+
+final class _StageHoverScope extends InheritedWidget {
+  const _StageHoverScope({required this.state, required super.child});
+
+  final _TrackerStageHoverState state;
+
+  @override
+  bool updateShouldNotify(_StageHoverScope old) => state != old.state;
+}
+
+/// The stage of an epic's [cycle] its tasks are worked on: `work`, as the
+/// standard workflow names it, or else its first stage that is no gate.
+String? trackerEpicWorkStage(List<TrackerStageMark> cycle) =>
+    cycle.where((stage) => stage.id == 'work').firstOrNull?.id ??
+    cycle.where((stage) => !stage.gate).firstOrNull?.id;
+
+/// What the card of [stage] of [item]'s [cycle] says, from [task]'s stays
+/// on it: its state; why it was skipped or not passed, or, ahead, whether
+/// it is a gate and its limits; then each stay, the last first — what the
+/// session said of it, how long it took and waited for the owner, the step
+/// back that began it and the owner's words, how its gate was passed, its
+/// files, its rounds of review in a framed table and the defects under it;
+/// an epic's tasks on its stage of work.
+final class TrackerStageCard extends StatelessWidget {
+  const TrackerStageCard({
+    super.key,
+    required this.cycle,
+    required this.item,
+    required this.stage,
+    this.task,
+    this.reading = false,
+    this.reasons = const {},
+    this.now,
+  });
+
+  /// The widest the card is: the mock's, its rounds table whole.
+  static const width = 340.0;
+
+  final List<TrackerStageMark> cycle;
+  final TrackerItem item;
+  final String stage;
+  final TrackerTask? task;
+  final bool reading;
+  final Map<String, String> reasons;
+
+  /// The moment the card is read at; the clock's when none.
+  final DateTime? now;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final ink = _CardInk(theme);
+    final now = this.now ?? clock.now();
+    final index = cycle.indexWhere((mark) => mark.id == stage);
+    final mark = index < 0 ? null : cycle[index];
+    final state = index < 0 ? null : trackerStageStates(cycle, item)[index];
+    String nameOf(String? key) =>
+        cycle.where((mark) => mark.id == key).firstOrNull?.name ?? key ?? '?';
+    final visits = [
+      for (final visit in task?.visits ?? const <TrackerStageVisit>[])
+        if (visit.stage == stage) visit,
+    ];
+    final rounds = visits
+        .expand((visit) => visit.rounds)
+        .where((round) => round.round != null)
+        .length;
+    final epicRows = item.isEpic && stage == trackerEpicWorkStage(cycle)
+        ? task?.epicTasks ?? const <TrackerEpicTaskRow>[]
+        : const <TrackerEpicTaskRow>[];
+    final status = [
+      switch (state) {
+        TrackerStageState.passed => words.trackerStageCardPassed,
+        TrackerStageState.skipped => words.trackerStageCardSkipped,
+        TrackerStageState.missed => words.trackerStageCardMissed,
+        TrackerStageState.current => words.trackerStageCardNow,
+        TrackerStageState.ahead => words.trackerStageCardAhead,
+        null => words.trackerStageCardGone,
+      },
+      if (rounds > 0) words.trackerStageCardRounds(rounds),
+      if (visits.length > 1) words.trackerStageCardVisits(visits.length),
+      if (epicRows.isNotEmpty)
+        words.trackerStageCardEpicTasks(
+          epicRows.length,
+          epicRows.where((row) => row.archived || row.status == 'done').length,
+        ),
+    ].join(' · ');
+
+    final children = <Widget?>[
+      ink.head(mark?.name ?? stage, status),
+      switch (state) {
+        TrackerStageState.skipped => switch (reasons[stage]) {
+          final reason? => ink.says(reason),
+          null => null,
+        },
+        TrackerStageState.missed => ink.fact(words.trackerStageMissedTip),
+        null => ink.fact(words.trackerStageGone(stage)),
+        _ => null,
+      },
+      if (state == TrackerStageState.skipped)
+        if (task?.skippers[stage] case (:final by, :final at))
+          ink.fact(
+            words.trackerStageCardSkippedBy(
+              by,
+              at == null ? '' : ' · ${formatDayAndTime(words, at)}',
+            ),
+          ),
+      if (state == TrackerStageState.ahead && mark != null)
+        for (final line in [
+          if (mark.gate) words.trackerStageCardGate,
+          if (mark.optional) words.trackerStageCardOptional,
+          if (mark.rounds case final rounds?)
+            words.trackerStageCardRoundsLimit(rounds),
+          if (mark.limit case final limit?)
+            words.trackerStageCardTimeLimit(formatDuration(words, limit)),
+        ])
+          ink.fact(line),
+      if (state == TrackerStageState.current)
+        if (trackerLimitCounts(words, mark!, item) case final counts?)
+          ink.fact(counts),
+    ].nonNulls.toList();
+
+    if (reading) {
+      children.add(ink.fact(words.trackerStageCardReading));
+    } else if (task != null &&
+        visits.isEmpty &&
+        state == TrackerStageState.passed) {
+      children.add(ink.fact(words.trackerStageCardNoSummary));
+    }
+    for (final (index, visit) in visits.reversed.indexed) {
+      if (index > 0 || children.length > 1) children.add(ink.rule());
+      final number = visits.length - index;
+      if (visits.length > 1) {
+        final from =
+            '${formatDay(words, visit.entered)} '
+            '${formatClockTime(words, visit.entered)}';
+        final span = switch (visit.left) {
+          final left? => '$from–${formatClockTime(words, left)}',
+          null => '$from–',
+        };
+        children.add(ink.label(words.trackerStageCardVisit(number, span)));
+      }
+      children.addAll(
+        _visit(words, ink, visit, nameOf, now, current: visit.left == null),
+      );
+    }
+    if (epicRows.isNotEmpty) {
+      children
+        ..add(ink.rule())
+        ..add(_epicTable(words, ink, epicRows));
+    }
+    return Semantics(
+      container: true,
+      child: HoverCardSurface(
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: width - 24),
+            child: Column(
+              key: const ValueKey('tracker-stage-card-body'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: children,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _visit(
+    AppLocalizations words,
+    _CardInk ink,
+    TrackerStageVisit visit,
+    String Function(String? key) nameOf,
+    DateTime now, {
+    required bool current,
+  }) {
+    final lines = <Widget>[];
+    // The mock's order: what the session said, the rounds and the
+    // defects, then the counts, the steps back, the gate and the files.
+    switch (visit.outcomes) {
+      case [...final earlier, final last]:
+        lines.add(ink.says(last.text));
+        for (final said in earlier.reversed) {
+          lines.add(ink.quoted(formatClockTime(words, said.at), said.text));
+        }
+      case []:
+    }
+    if (visit.rounds.isNotEmpty) {
+      lines
+        ..add(const SizedBox(height: 4))
+        ..add(_roundsTable(words, ink, visit.rounds));
+      final defects = [
+        for (final round in visit.rounds)
+          for (final finding in round.findings)
+            if (finding.verdict == TrackerFindingVerdict.defect) finding,
+      ];
+      if (defects.isNotEmpty) {
+        lines
+          ..add(ink.rule())
+          ..add(ink.label(words.trackerStageCardDefects));
+        for (final defect in defects) {
+          lines.add(
+            ink.fate(switch (defect.fate) {
+              'fix' => words.trackerStageCardFateFix,
+              'task' => words.trackerStageCardFateTask,
+              'offer' => words.trackerStageCardFateOffer,
+              _ => words.trackerStageCardFateNone,
+            }, [?_severityWord(defect.severity), defect.title].join(' · ')),
+          );
+        }
+      }
+      lines.add(ink.rule());
+    }
+    final took = switch (visit.left) {
+      final left? => words.trackerStageCardTook(
+        formatDuration(words, left.difference(visit.entered)),
+      ),
+      null => words.trackerStageCardSince(
+        formatClockTime(words, visit.entered),
+        formatDuration(words, now.difference(visit.entered)),
+      ),
+    };
+    lines.add(
+      ink.fact(
+        [
+          took,
+          if (visit.waited > Duration.zero)
+            words.trackerStageCardWaited(formatDuration(words, visit.waited)),
+          if (visit.handovers > 0 || visit.rounds.isNotEmpty)
+            words.trackerStageCardHandovers(visit.handovers),
+        ].join(' · '),
+      ),
+    );
+    if (current && visit.outcomes.isEmpty) {
+      lines.add(ink.fact(words.trackerStageCardOutcomeLater));
+    }
+    if (visit.waitingSince case final since?) {
+      lines.add(
+        ink.fact(
+          words.trackerStageCardWaitingSince(formatClockTime(words, since)),
+        ),
+      );
+    }
+    if (visit.cameBack case final back?) {
+      if (back.byOwner) {
+        lines.add(
+          ink.fact(words.trackerStageCardBackByOwner(nameOf(back.from))),
+        );
+        for (final said in back.words) {
+          lines.add(ink.quoted(formatClockTime(words, back.at), said));
+        }
+      } else {
+        lines.add(
+          ink.fact(words.trackerStageCardBackBySession(nameOf(back.from))),
+        );
+      }
+    }
+    if (visit.reworks.isNotEmpty) {
+      lines.add(ink.fact(words.trackerStageCardRework));
+      for (final rework in visit.reworks) {
+        for (final said in rework.words) {
+          lines.add(ink.quoted(formatClockTime(words, rework.at), said));
+        }
+      }
+    }
+    if (visit.passed case final passed?) {
+      lines.add(
+        ink.fact(switch (passed) {
+          TrackerGatePass.pressed => words.trackerStageCardPassPressed,
+          TrackerGatePass.words => words.trackerStageCardPassWords,
+          TrackerGatePass.closed => words.trackerStageCardPassClosed,
+          TrackerGatePass.auto => words.trackerStageCardPassAuto,
+        }),
+      );
+    }
+    if (visit.files.isNotEmpty) {
+      lines.add(
+        ink.fact(
+          words.trackerStageCardFiles(
+            visit.files.map((file) => file.name).join(', '),
+          ),
+        ),
+      );
+    }
+    return lines;
+  }
+
+  /// The rounds of a stay in a framed table, a row a round: its number,
+  /// its defects by severity, those without one when any is, what was
+  /// below the bar, not confirmed, brought in by fixes; under each row,
+  /// across the table, who reviewed it and on which models. A round that
+  /// was none says why in a row of its own.
+  Widget _roundsTable(
+    AppLocalizations words,
+    _CardInk ink,
+    List<TrackerVisitRound> rounds,
+  ) {
+    final unrated = rounds.any((round) => round.defects(null) > 0);
+    final heads = [
+      words.trackerStageCardRound,
+      'P1',
+      'P2',
+      'Minor',
+      if (unrated) words.trackerStageCardUnrated,
+      words.trackerStageCardBelowBar,
+      words.trackerStageCardUnconfirmed,
+      words.trackerStageCardFromFix,
+    ];
+    final widths = [
+      36.0,
+      27.0,
+      27.0,
+      40.0,
+      if (unrated) 50.0,
+      38.0,
+      62.0,
+      null,
+    ];
+    return ink.framed(
+      key: const ValueKey('tracker-stage-rounds'),
+      widths: widths,
+      heads: heads,
+      rows: [
+        for (final round in rounds)
+          if (round.round case final number?)
+            (
+              cells: [
+                '$number',
+                '${round.defects(TrackerFindingSeverity.p1)}',
+                '${round.defects(TrackerFindingSeverity.p2)}',
+                '${round.defects(TrackerFindingSeverity.minor)}',
+                if (unrated) '${round.defects(null)}',
+                '${round.count(TrackerFindingVerdict.notDefect)}',
+                '${round.count(TrackerFindingVerdict.unconfirmed)}',
+                '${round.fromFix}',
+              ],
+              loud: const {1, 2},
+              note: [
+                if (round.corrected) words.trackerStageCardCorrected,
+                ?_models(words, round),
+              ].join(' · '),
+            )
+          else
+            (
+              cells: const <String>[],
+              loud: const <int>{},
+              note: words.trackerStageCardNoRound(round.noRound ?? ''),
+            ),
+      ],
+    );
+  }
+
+  /// Who reviewed a round and on which models: `codex gpt-6.2-sol xhigh ·
+  /// судья opus`; none when nothing is named.
+  static String? _models(AppLocalizations words, TrackerVisitRound round) {
+    final models = round.models;
+    final reviewer = [
+      ?round.reviewer,
+      ?models['reviewer'],
+      ?models['effort'],
+    ].join(' ');
+    final said = [
+      if (reviewer.isNotEmpty) reviewer,
+      if (models['judge'] case final judge?)
+        words.trackerNoteReviewJudge(judge),
+    ];
+    return said.isEmpty ? null : said.join(' · ');
+  }
+
+  /// An epic's tasks in a framed table, scrolled within the card past six
+  /// rows: number, title, rounds, defects by severity, steps back.
+  Widget _epicTable(
+    AppLocalizations words,
+    _CardInk ink,
+    List<TrackerEpicTaskRow> rows,
+  ) => ink.framed(
+    key: const ValueKey('tracker-stage-epic-tasks'),
+    widths: const [44.0, null, 40.0, 27.0, 27.0, 40.0, 44.0],
+    heads: [
+      '',
+      words.trackerStageCardTask,
+      words.trackerStageCardTaskRounds,
+      'P1',
+      'P2',
+      'Minor',
+      words.trackerStageCardReturns,
+    ],
+    leftColumns: const {0, 1},
+    maxRows: 6,
+    quietFirst: true,
+    rows: [
+      for (final row in rows)
+        (
+          cells: [
+            '#${row.number}',
+            row.title,
+            '${row.rounds}',
+            '${row.p1}',
+            '${row.p2}',
+            '${row.minor}',
+            '${row.returns}',
+          ],
+          loud: const {3, 4},
+          note: null,
+        ),
+    ],
+  );
+}
+
+String? _severityWord(TrackerFindingSeverity? severity) => switch (severity) {
+  TrackerFindingSeverity.p1 => 'P1',
+  TrackerFindingSeverity.p2 => 'P2',
+  TrackerFindingSeverity.minor => 'Minor',
+  null => null,
+};
+
+/// A row of a framed table: its [cells], those of [loud] in red when not
+/// naught, and a [note] under it across the table. A row of no cells is
+/// its note alone.
+typedef _FramedRow = ({List<String> cells, Set<int> loud, String? note});
+
+/// The type and the parts of the card, as the mock draws them.
+final class _CardInk {
+  _CardInk(this.theme)
+    : base = (theme.textTheme.bodySmall ?? const TextStyle()).copyWith(
+        fontSize: 12,
+        height: 1.35,
+        color: theme.colorScheme.onSurface,
+      ),
+      quiet = cardQuietColour(theme);
+
+  final ThemeData theme;
+  final TextStyle base;
+  final Color quiet;
+
+  Widget head(String name, String state) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: name,
+            style: base.copyWith(fontWeight: FontWeight.w600, fontSize: 13),
+          ),
+          TextSpan(
+            text: '  $state',
+            style: base.copyWith(color: quiet),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget says(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(text, style: base),
+  );
+
+  Widget fact(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 2),
+    child: Text(text, style: base.copyWith(color: quiet)),
+  );
+
+  Widget rule() => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Container(height: 1, color: panelRule(theme)),
+  );
+
+  Widget label(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 3),
+    child: Text(
+      text.toUpperCase(),
+      style: base.copyWith(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        color: quiet,
+      ),
+    ),
+  );
+
+  Widget quoted(String when, String words) => Padding(
+    padding: const EdgeInsets.only(bottom: 3),
+    child: Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: '$when  ',
+            style: TextStyle(color: quiet),
+          ),
+          TextSpan(
+            text: '«$words»',
+            style: const TextStyle(fontStyle: FontStyle.italic),
+          ),
+        ],
+      ),
+      style: base,
+    ),
+  );
+
+  Widget fate(String mark, String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 2),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 82,
+          child: Text(mark, style: base.copyWith(color: quiet)),
+        ),
+        Expanded(child: Text(text, style: base)),
+      ],
+    ),
+  );
+
+  /// A table in frames: a line round it and between its rows and columns,
+  /// its heads on a ground a little darker (the owner's word 2026-12-14:
+  /// «таблице сделай рамки»). A column of no width takes the rest; past
+  /// [maxRows] the rows scroll under the heads.
+  Widget framed({
+    required Key key,
+    required List<double?> widths,
+    required List<String> heads,
+    required List<_FramedRow> rows,
+    Set<int> leftColumns = const {0},
+    int? maxRows,
+    bool quietFirst = false,
+  }) {
+    final rule = panelRule(theme);
+    final side = BorderSide(color: rule);
+    final cell = base.copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final headStyle = cell.copyWith(fontSize: 11, color: quiet);
+    final red = sectionHueColour(SectionHue.red, theme.brightness);
+    Widget box(int i, String text, TextStyle style) {
+      final last = i == widths.length - 1;
+      final inner = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        decoration: BoxDecoration(border: last ? null : Border(right: side)),
+        child: Text(
+          text,
+          style: style,
+          textAlign: leftColumns.contains(i)
+              ? TextAlign.left
+              : TextAlign.center,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+        ),
+      );
+      return switch (widths[i]) {
+        final width? => SizedBox(width: width, child: inner),
+        null => Expanded(child: inner),
+      };
+    }
+
+    Widget line(List<Widget> cells) => IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: cells,
+      ),
+    );
+    TextStyle valueStyle(int i, String value, Set<int> loud) {
+      if (i == 0) {
+        return quietFirst
+            ? cell.copyWith(color: quiet)
+            : cell.copyWith(fontWeight: FontWeight.w600);
+      }
+      if (value == '0') {
+        return cell.copyWith(color: quiet.withValues(alpha: 0.6));
+      }
+      if (loud.contains(i)) {
+        return cell.copyWith(color: red, fontWeight: FontWeight.w600);
+      }
+      return cell;
+    }
+
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final row in rows)
+          Container(
+            decoration: BoxDecoration(border: Border(top: side)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (row.cells.isNotEmpty)
+                  line([
+                    for (final (i, value) in row.cells.indexed)
+                      box(i, value, valueStyle(i, value, row.loud)),
+                  ]),
+                if (row.note case final note? when note.isNotEmpty)
+                  Container(
+                    decoration: row.cells.isEmpty
+                        ? null
+                        : BoxDecoration(
+                            border: Border(
+                              top: BorderSide(
+                                color: rule.withValues(alpha: 0.5),
+                              ),
+                            ),
+                          ),
+                    padding: const EdgeInsets.fromLTRB(4, 1, 4, 2),
+                    child: Text(
+                      note,
+                      style: base.copyWith(fontSize: 10.5, color: quiet),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+    return Container(
+      key: key,
+      decoration: BoxDecoration(
+        border: Border.fromBorderSide(side),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.05),
+            child: line([
+              for (final (i, head) in heads.indexed) box(i, head, headStyle),
+            ]),
+          ),
+          if (maxRows != null && rows.length > maxRows)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: maxRows * (cell.fontSize! * cell.height! + 5),
+              ),
+              child: SingleChildScrollView(child: body),
+            )
+          else
+            body,
+        ],
+      ),
+    );
+  }
+}

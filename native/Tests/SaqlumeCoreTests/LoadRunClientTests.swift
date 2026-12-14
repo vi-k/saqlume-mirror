@@ -65,6 +65,7 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertFalse(startedEarly.isSet, "the command started before the lock was counted")
         let seen = try environment()
         XCTAssertEqual(seen["SAQLUME_RUN_STATE"], "held")
+        XCTAssertNil(seen["SAQLUME_RUN_WHY"], "a run with a place went at once for no reason")
         XCTAssertEqual(seen["SAQLUME_RUN_PLACE"], Self.token)
         XCTAssertEqual(seen["SAQLUME_RUN_CPUS"], "7")
         XCTAssertEqual(seen["SAQLUME_RUN_MEMORY_MB"], "16384")
@@ -107,6 +108,7 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertEqual(run.finish(), 0)
         let seen = try environment()
         XCTAssertEqual(seen["SAQLUME_RUN_STATE"], "unqueued")
+        XCTAssertEqual(seen["SAQLUME_RUN_WHY"], "no_answer")
         XCTAssertEqual(seen["CHECK_QUEUE_DIR"], "/given")
         XCTAssertNil(seen["SAQLUME_RUN_PLACE"])
         XCTAssertNil(seen["SAQLUME_RUN_CPUS"])
@@ -135,6 +137,7 @@ final class LoadRunClientTests: XCTestCase {
 
         XCTAssertEqual(run.finish(), 0)
         XCTAssertEqual(try environment()["SAQLUME_RUN_STATE"], "unqueued")
+        XCTAssertEqual(try environment()["SAQLUME_RUN_WHY"], "no_answer")
     }
 
     /// Not a session of the window: the command runs at once, outside.
@@ -405,6 +408,7 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertEqual(run.finish(), 7)
         XCTAssertEqual(run.lines.all, [Self.codexLine])
         XCTAssertEqual(try environment()["SAQLUME_RUN_STATE"], "unqueued")
+        XCTAssertEqual(try environment()["SAQLUME_RUN_WHY"], "sandbox")
         XCTAssertEqual(run.connects.value, 1, "the socket was tried again")
         XCTAssertEqual(try caseFiles(), [], "the run left files behind")
         XCTAssertTrue(helper.requests.isEmpty)

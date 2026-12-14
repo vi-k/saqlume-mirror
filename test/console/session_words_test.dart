@@ -2139,6 +2139,127 @@ void main() {
 
       expect(opened, [Uri.file('$other/review-1.md')]);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // Task 310: the right button reads a name as the Command-click does,
+    // and as History's page offers it (task 86, proposal 3): the task's
+    // file, a task each when two have the name. It offered no file there.
+    Future<void> rightClick(WidgetTester tester, Offset at) async {
+      await tester.tapAt(
+        at,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> choose(WidgetTester tester, String item) async {
+      await tester.tap(find.text(item));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("the right button offers the held task's file", (tester) async {
+      File('$project/requirements.md').createSync();
+      await said(tester, 'записал requirements.md и `REVIEWREADME` тут');
+
+      await rightClick(tester, middleOf(tester, 'requirements'));
+      // The press is the file menu's: the selection's own stood over it.
+      expect(find.text('Select All'), findsNothing);
+      await choose(tester, 'Open in Code Editor');
+      await rightClick(tester, middleOf(tester, 'REVIEWREADME'));
+      await choose(tester, 'Open in Code Editor');
+
+      expect(opened, [
+        Uri.file('$task/requirements.md'),
+        Uri.file('$task/REVIEWREADME'),
+      ]);
+
+      // Off a name, the selection's menu, as before.
+      await rightClick(tester, middleOf(tester, 'тут'));
+      expect(find.text('Select All'), findsOneWidget);
+      expect(find.text('Open in Code Editor'), findsNothing);
+
+      // The review of task 310, round 1, finding 2: the file's menu over
+      // the selection's open, and both stood.
+      await rightClick(tester, middleOf(tester, 'requirements'));
+      expect(find.text('Open in Code Editor'), findsOneWidget);
+      expect(find.text('Select All'), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // The same review, finding 1: a name the project's search finds nothing
+    // for, its press taken by the file's menu, left no menu at all.
+    testWidgets("a name nothing is found for, the selection's menu", (
+      tester,
+    ) async {
+      final asked = <String>[];
+      links = ConsoleLinks(
+        opener: _Opener(opened),
+        home: root.path,
+        hostNames: const {},
+        note: (_) {},
+        beep: () {},
+        find: (root, tail) async {
+          asked.add(tail);
+          return const [];
+        },
+      );
+      await said(tester, 'удалил stale.md тут');
+
+      await rightClick(tester, middleOf(tester, 'stale'));
+
+      expect(asked, ['stale.md']);
+      expect(find.text('Select All'), findsOneWidget);
+      expect(find.text('Open in Code Editor'), findsNothing);
+      await choose(tester, 'Select All');
+      expect(find.text('Select All'), findsNothing, reason: 'closed');
+
+      // A press elsewhere, or Escape, closes it.
+      await rightClick(tester, middleOf(tester, 'stale'));
+      expect(find.text('Copy'), findsOneWidget, reason: 'all chosen');
+      await tester.tapAt(Offset.zero, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(find.text('Copy'), findsNothing);
+      await rightClick(tester, middleOf(tester, 'stale'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Copy'), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('the right button on a name two tasks have offers a task '
+        'each', (tester) async {
+      await said(tester, 'ревью в review-1.md');
+
+      await rightClick(tester, middleOf(tester, 'review-1'));
+      final first = find.text('#226 review-1.md');
+      final second = find.text('#86 review-1.md');
+      expect(first, findsOneWidget);
+      expect(second, findsOneWidget);
+      expect(tester.getRect(first).top, lessThan(tester.getRect(second).top));
+      expect(find.text('Open in Code Editor'), findsNothing);
+      await tester.tap(second);
+      await tester.pumpAndSettle();
+      await choose(tester, 'Open in Code Editor');
+
+      expect(opened, [Uri.file('$other/review-1.md')]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('the right button waits for the snapshots', (tester) async {
+      final folders = held.folders;
+      final gate = coming();
+      await said(tester, 'см. `REVIEWREADME`');
+      await tester.tapAt(
+        middleOf(tester, 'REVIEWREADME'),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Open in Code Editor'), findsNothing);
+      came(gate, folders);
+      await tester.pumpAndSettle();
+      await choose(tester, 'Open in Code Editor');
+
+      expect(opened, [Uri.file('$task/REVIEWREADME')]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 
   /// «почему я вижу в промпте строку <pasted_content>? что это такое?»

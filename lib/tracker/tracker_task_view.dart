@@ -100,6 +100,7 @@ import 'tracker_search.dart' show trackerArchiveMoment;
 import 'tracker_sessions.dart' show trackerHeardLive;
 import 'tracker_slug.dart';
 import 'tracker_stage_actions.dart';
+import 'tracker_stage_card.dart' show TrackerStageHover;
 import 'tracker_stage_pills.dart' show TrackerStagePills, trackerPlateType;
 import 'tracker_wait_dialog.dart';
 
@@ -329,6 +330,7 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
           cycle: cycle,
           item: item,
           builder: build,
+          card: true,
         ),
       ),
       _ => null,
@@ -343,7 +345,10 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
 /// leaves the stages without the reasons. With [onPointer], as a row of the
 /// panel has them, it reads only once the pointer first comes over them:
 /// a row is built anew as the list scrolls, and reading every task with a
-/// stage skipped would read the lot (task 245).
+/// stage skipped would read the lot (task 245). With [card], as the top
+/// of the Conversation has them, the stages open the card of a stage
+/// (task 322), and the task is read as a card opens instead: then the
+/// reasons come with it.
 class TrackerHeldStages extends StatefulWidget {
   const TrackerHeldStages({
     super.key,
@@ -353,10 +358,14 @@ class TrackerHeldStages extends StatefulWidget {
     required this.item,
     required this.builder,
     this.onPointer = false,
+    this.card = false,
   });
 
   /// Whether the read waits for the pointer over the stages.
   final bool onPointer;
+
+  /// Whether the stages open the card of a stage ([TrackerStageHover]).
+  final bool card;
 
   final TrackerBook book;
   final String project;
@@ -397,7 +406,7 @@ class _TrackerHeldStagesState extends State<TrackerHeldStages> {
   }
 
   void _readIfSkipped() {
-    if (widget.onPointer && !_pointed) return;
+    if (widget.card || widget.onPointer && !_pointed) return;
     final skipped = widget.item.skipped;
     // None skipped forgets what was: the same stage skipped again, for
     // another reason, is read again (codex review of task 115, finding 8).
@@ -419,9 +428,34 @@ class _TrackerHeldStagesState extends State<TrackerHeldStages> {
     setState(() => _reasons = task.skipReasons);
   }
 
+  /// The stamps of what the card of a stage reads: the item's, a task's
+  /// epic's, an epic's tasks'. Another one, the next card reads again.
+  String _fresh() {
+    final item = widget.item;
+    return [
+      item.stamp,
+      for (final other
+          in widget.book.list(widget.project)?.items ?? const <TrackerItem>[])
+        if (other.number == item.epic ||
+            item.isEpic && other.epic == item.number)
+          '${other.number}:${other.stamp}',
+    ].join(' ');
+  }
+
   @override
   Widget build(BuildContext context) {
     final drawn = widget.builder(_reasons);
+    if (widget.card) {
+      return TrackerStageHover(
+        cycle: widget.cycle,
+        item: widget.item,
+        read: () => widget.book.task(widget.project, widget.item.number),
+        fresh: _fresh(),
+        onRead: (task) => setState(() => _reasons = task.skipReasons),
+        reasons: _reasons,
+        child: drawn,
+      );
+    }
     if (!widget.onPointer) return drawn;
     // Kept once pointed at, so that the cells under it keep their place
     // and their tips.
@@ -833,10 +867,17 @@ final class TrackerTabsFollower {
     gone.forEach(told);
   }
 
-  void _keepDrafts() => book.keepDraftsOf(
-    (tab) =>
-        window.layout.fileTabs.values.any((tabs) => tabs.files.contains(tab)),
-  );
+  /// Where an item's own page open was read is kept too: its first tab is
+  /// its own, in no row's files (task 234: a task of no epic gone to its
+  /// page from a row that left keeps its place in the feed).
+  void _keepDrafts() {
+    final pages = this.pages().toSet();
+    book.keepDraftsOf(
+      (tab) =>
+          window.layout.fileTabs.values.any((tabs) => tabs.files.contains(tab)),
+      read: pages.contains,
+    );
+  }
 
   void dispose() {
     book.removeListener(_follow);
@@ -1484,6 +1525,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     _source = _sourceNow(_where);
     _takeDraft();
     _comment.addListener(_commentChanged);
+    widget.book.showFocus(_tab, _focused);
+    // The tab moved with the comment in hand (task 234): back in it, the
+    // cursor where the draft has it.
+    if (widget.book.takeRefocus(_tab) == _commentKeys) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _commentFocus.requestFocus();
+      });
+    }
     if (_where.reads) unawaited(_read());
     if (trackerFeedLog != null) {
       _opened.start();
@@ -1493,6 +1542,12 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// Since the tab was made, for [trackerFeedLog].
   final _opened = Stopwatch();
+
+  /// The comment field's name for [TrackerBook.showFocus].
+  static const _commentKeys = 'comment';
+
+  /// The field that holds the keys, for the tab moved ([TrackerBook.refocus]).
+  String? _focused() => _commentFocus.hasFocus ? _commentKeys : null;
 
   /// The frames that took long while the tab was shown, to [trackerFeedLog]:
   /// on the UI thread (build, layout, paint) and on the raster thread.
@@ -1574,6 +1629,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     _comment.dispose();
     _titleFocus.dispose();
     _folderFocus.dispose();
+    widget.book.forgetFocus(_tab, _focused);
     _commentFocus.dispose();
     if (trackerFeedLog != null) {
       SchedulerBinding.instance.removeTimingsCallback(_timed);
@@ -3647,22 +3703,32 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final item = task.item;
     return KeyedSubtree(
       key: const ValueKey('tracker-task-stages'),
-      child: TrackerStagePills(
+      // The card of the stage under the pointer, from the task read
+      // already (task 322).
+      child: TrackerStageHover(
         cycle: cycle,
         item: item,
-        paint: paint,
-        plate: plate,
-        keyPrefix: 'tracker-stage',
-        reasons: task.skipReasons,
-        calling: !item.isEpic && !item.isRelease
-            ? item.status == TrackerStatus.review &&
-                      !trackerAcceptedLast(
-                        item,
-                        _workflow,
-                        heardLive: trackerHeardLive(item, widget.book.sessions),
-                      ) ||
-                  item.limits?.over != null
-            : trackerEpicWaits(item),
+        task: task,
+        child: TrackerStagePills(
+          cycle: cycle,
+          item: item,
+          paint: paint,
+          plate: plate,
+          keyPrefix: 'tracker-stage',
+          reasons: task.skipReasons,
+          calling: !item.isEpic && !item.isRelease
+              ? item.status == TrackerStatus.review &&
+                        !trackerAcceptedLast(
+                          item,
+                          _workflow,
+                          heardLive: trackerHeardLive(
+                            item,
+                            widget.book.sessions,
+                          ),
+                        ) ||
+                    item.limits?.over != null
+              : trackerEpicWaits(item),
+        ),
       ),
     );
   }

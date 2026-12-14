@@ -23,9 +23,8 @@ import 'console_metrics.dart' show consoleCell;
 import 'console_palette.dart';
 import 'console_view.dart'
     show
-        consoleLinkTextAt,
         consoleTaskFiles,
-        consoleTextAbove,
+        offerConsoleLink,
         openConsoleHyperlink,
         openPlainLink;
 import 'conversation_prompt.dart' show ConversationPromptChose;
@@ -616,16 +615,14 @@ final class _ShellViewState extends State<ShellView> {
                 widget.terminal.folder,
               ),
             ),
-            onContextPress: (cell, position) => _fileMenu.offer(
-              consoleLinkTextAt(
-                widget.links,
-                shell.terminal,
-                cell,
-                folder: folder,
-              ),
-              position,
+            onContextPress: (cell, position) => offerConsoleLink(
+              widget.links,
+              shell.terminal,
+              cell,
               folder: folder,
-              above: consoleTextAbove(shell.terminal, cell),
+              menu: _fileMenu,
+              position: position,
+              files: consoleTaskFiles(context, widget.links, folder),
             ),
           ),
         ),

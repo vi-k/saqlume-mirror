@@ -814,7 +814,10 @@ extension HelperRouteRequest {
         case .setTask:
             try requireKeys(
                 payload, kind: kind, required: ["status"],
-                optional: ["task", "epic", "release", "quote", "waits", "reason", "recommend", "recommend_reason"])
+                optional: [
+                    "task", "epic", "release", "quote", "waits", "reason", "recommend", "recommend_reason",
+                    "outcome", "tracker_fields_known",
+                ])
             guard let status = TrackerStatus(rawValue: try string(payload["status"], maximum: 16)) else {
                 throw HelperRouteValidationError.invalidPayload
             }
@@ -856,7 +859,13 @@ extension HelperRouteRequest {
                 else { throw HelperRouteValidationError.invalidPayload }
                 advice = TrackerStageAdvice(choice: choice, reason: why)
             }
-            return .setTask(target, status: status, quote: quote, waits: waits, reason: reason, advice: advice)
+            // outcome goes with review (task 322): what was done on the
+            // stage handed over; the desk says when it is missing.
+            let outcome = try nullable(payload["outcome"], stageOutcome)
+            if outcome != nil, status != .review { throw HelperRouteValidationError.invalidPayload }
+            return .setTask(
+                target, status: status, quote: quote, waits: waits, reason: reason, advice: advice,
+                outcome: outcome, fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false)
         case .takeRelease:
             try requireKeys(payload, kind: kind, required: ["release"])
             return .takeRelease(release: try itemNumber(payload["release"]))
@@ -1011,11 +1020,13 @@ extension HelperRouteRequest {
             // unread.
             try requireKeys(
                 payload, kind: kind, required: ["stage"],
-                optional: ["task", "epic", "release", "skip", "quote", "rework"])
+                optional: ["task", "epic", "release", "skip", "quote", "rework", "outcome", "tracker_fields_known"])
             return .setStage(
                 try trackerTarget(payload), stage: try stageName(payload["stage"]),
                 skip: try nullable(payload["skip"], skipReason),
-                rework: try nullable(payload["rework"], flag) ?? false)
+                rework: try nullable(payload["rework"], flag) ?? false,
+                outcome: try nullable(payload["outcome"], stageOutcome),
+                fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false)
         case .postReview:
             // The route reads the kinds of the fields; what they say, the
             // desk checks and names the field (`TrackerDesk.checked`).
@@ -1023,7 +1034,7 @@ extension HelperRouteRequest {
                 payload, kind: kind, required: ["task"],
                 optional: [
                     "round", "reviewer", "model", "effort", "judge", "author", "findings", "bar", "corrected",
-                    "no_round",
+                    "no_round", "tracker_fields_known",
                 ])
             let words: (String) throws -> String? = { key in
                 try nullable(payload[key]) { try string($0, maximum: 8 * 1_024) }
@@ -1037,7 +1048,8 @@ extension HelperRouteRequest {
                     findings: try nullable(payload["findings"], reviewFindings),
                     bar: try nullable(payload["bar"], reviewBar),
                     corrected: try nullable(payload["corrected"], flag) ?? false,
-                    noRound: try words("no_round")))
+                    noRound: try words("no_round"),
+                    fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false))
         case .addTask:
             // The schedule's script is its own key: the window's settings
             // have none.
@@ -1400,6 +1412,17 @@ extension HelperRouteRequest {
         try oneLineReason(value, longest: longestRequestReason)
     }
 
+    /// What was done on a stage (task 322): its line breaks and tabs made
+    /// spaces, the ends trimmed. An empty one or one past
+    /// `TrackerFields.longestOutcome` is the desk's to refuse by name
+    /// (`tracker_stage_outcome`), so the route takes up to 8 KiB.
+    private static func stageOutcome(_ value: JSONValue?) throws -> String {
+        let given = try string(value, maximum: 8 * 1_024)
+        guard !given.contains("\u{0}") else { throw HelperRouteValidationError.invalidPayload }
+        return given.unicodeScalars.map { CharacterSet.whitespacesAndNewlines.contains($0) ? " " : String($0) }
+            .joined().trimmingCharacters(in: .whitespaces)
+    }
+
     /// Something of at most [longest] characters on one line: line breaks
     /// and tabs made spaces, the ends trimmed.
     private static func oneLineReason(_ value: JSONValue?, longest: Int) throws -> String {
@@ -1509,13 +1532,22 @@ extension HelperRouteRequest {
         }
         return try items.map { item in
             guard case let .object(fields) = item else { throw HelperRouteValidationError.invalidPayload }
-            try requireKeys(fields, kind: .postReview, required: ["title", "verdict", "fate"], optional: ["rule"])
+            try requireKeys(
+                fields, kind: .postReview, required: ["title", "verdict", "fate"],
+                optional: ["rule", "severity", "from_fix"])
             guard let verdict = TrackerFindingVerdict(rawValue: try string(fields["verdict"], maximum: 16)),
                 let fate = TrackerFindingFate(rawValue: try string(fields["fate"], maximum: 16))
             else { throw HelperRouteValidationError.invalidPayload }
+            let severity = try nullable(fields["severity"]) { value in
+                guard let severity = TrackerFindingSeverity(rawValue: try string(value, maximum: 16)) else {
+                    throw HelperRouteValidationError.invalidPayload
+                }
+                return severity
+            }
             return TrackerFinding(
                 title: try string(fields["title"], maximum: 8 * 1_024), verdict: verdict,
-                rule: try nullable(fields["rule"]) { try string($0, maximum: 1_024) }, fate: fate)
+                rule: try nullable(fields["rule"]) { try string($0, maximum: 1_024) }, fate: fate,
+                severity: severity, fromFix: try nullable(fields["from_fix"], flag) ?? false)
         }
     }
 

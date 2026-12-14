@@ -29,6 +29,11 @@ import Foundation
 /// call passes on the thread Codex names in `_meta.threadId`. See
 /// `docs/records/2026-10-22-own-codex-session-design.md`.
 ///
+/// The fields of the tracker's tools task 322 brought (`TrackerFields`) are
+/// shown and passed only while the helper names them in its answer: a helper
+/// older than them refuses every call that carries a key it does not know.
+/// When that changes, the list does too.
+///
 /// Requests are handled side by side: a capture waiting two minutes for the
 /// owner must not hold a `ping` behind it.
 public actor MCPServer {
@@ -63,6 +68,9 @@ public actor MCPServer {
     /// The helper has said nothing yet: it did not answer `initialize`, nor
     /// any poll since.
     private var unheard = false
+    /// The helper named the fields of task 322 (`TrackerFields`) when it
+    /// last answered `describe_caller`: they are shown and passed only then.
+    private var fieldsKnown = false
     private var initialized = false
 
     /// The question `initialize` asked, until it is answered: a `tools/list`
@@ -119,6 +127,7 @@ public actor MCPServer {
         settling = heard.settling
         unheard = false
         (own, forThreads, foreign) = (heard.own, heard.forThreads, heard.foreign)
+        fieldsKnown = heard.fieldsKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -141,8 +150,13 @@ public actor MCPServer {
     /// session and to one the helper has not placed yet or says is settling,
     /// nothing to a caller outside every session.
     private var shownTools: [JSONValue] {
-        if own || forThreads { return SaqlumeTools.list }
-        return foreign || unheard || settling ? SaqlumeTools.leaseList : []
+        let tools: [JSONValue]
+        if own || forThreads {
+            tools = SaqlumeTools.list
+        } else {
+            tools = foreign || unheard || settling ? SaqlumeTools.leaseList : []
+        }
+        return fieldsKnown ? tools : SaqlumeTools.withoutTrackerFields(tools)
     }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
@@ -165,7 +179,8 @@ public actor MCPServer {
             default:
                 return MCPFrame.error(id: id, code: MCPFrame.invalidParams, message: "Arguments must be an object")
             }
-            var arguments = SaqlumeTools.arguments(of: name, given)
+            var arguments = SaqlumeTools.trackerArguments(
+                of: name, SaqlumeTools.arguments(of: name, given), known: fieldsKnown)
             if forThreads, case let .object(meta)? = params["_meta"],
                case let .string(thread)? = meta["threadId"] {
                 arguments["thread"] = .string(thread)
@@ -217,19 +232,28 @@ public actor MCPServer {
         forThreads = heard?.forThreads ?? false
         foreign = heard?.foreign ?? false
         settling = heard?.settling ?? false
+        fieldsKnown = heard?.fieldsKnown ?? false
     }
 
     /// Whether the helper says the caller is in an own session, whether it
-    /// may become one any moment and whether it speaks for Codex's threads,
-    /// or nothing when it says nothing in time.
-    private func callerStanding() async -> (own: Bool, settling: Bool, forThreads: Bool, foreign: Bool)? {
+    /// may become one any moment, whether it speaks for Codex's threads and
+    /// whether it knows the fields of task 322, or nothing when it says
+    /// nothing in time.
+    private func callerStanding() async -> (
+        own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool
+    )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
+        var named: Set<String> = []
+        if case let .array(fields)? = caller[TrackerFields.callerKey] {
+            for case let .string(field) in fields { named.insert(field) }
+        }
         return (
             caller["standing"] == .string("own"),
             caller["settling"] == .bool(true),
             caller["for_threads"] == .bool(true),
-            caller["standing"] == .string("foreign")
+            caller["standing"] == .string("foreign"),
+            named.isSuperset(of: TrackerFields.known)
         )
     }
 

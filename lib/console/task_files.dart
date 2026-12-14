@@ -8,6 +8,10 @@ import 'console_link.dart';
 /// [folder], absolute, where `put_file` lays its files ([TaskFiles]).
 typedef MdTaskFolder = ({int number, String folder});
 
+/// The words of a menu's item for [task]'s file of [name], a name alone
+/// two or more tasks have: `#86 review-1.md`.
+String taskFileLabel(MdTaskFolder task, String name) => '#${task.number} $name';
+
 /// How long a Command-click or the right button waits for the folders
 /// [TaskFiles.tasks] still waits for ([TaskFiles.pending]): the helper lays
 /// a snapshot out from git, which takes it a fraction of a second; one that
@@ -196,7 +200,7 @@ final class TaskFiles {
       } else if (!seeker.choose([
         for (final task in tasks)
           (
-            label: '#${task.number} $text',
+            label: taskFileLabel(task, text),
             open: () {
               if (!stillIn(text, task, press: 'cmd-click')) return;
               unawaited(links.open(text, folder: task.folder));
@@ -238,5 +242,119 @@ final class TaskFiles {
     )) {
       links.journal('cmd-click: a link, no menu to follow it');
     }
+  }
+
+  /// The file of [text] in each task it is in, by its task's number
+  /// ([taskFileLabel]), for the right button's menu, when it is a name
+  /// alone two or more of [tasks] have, as a Command-click offers them
+  /// ([openNamed]); null otherwise, and the menu offers the one file
+  /// [folderOf] reads it from. Each item chosen asks [stillIn] again:
+  /// [press] says which press, in the journal.
+  List<ConsoleLabelledFile>? filesInTasks(
+    String text, {
+    required String press,
+  }) {
+    if (text.contains('/')) return null;
+    final tasks = tasksOf(text);
+    if (tasks.length < 2) return null;
+    return [
+      for (final task in tasks)
+        if (links.fileAt(text, folder: task.folder) case final file?)
+          (
+            label: taskFileLabel(task, text),
+            file: file,
+            still: () => stillIn(text, task, press: press),
+          ),
+    ];
+  }
+
+  /// Opens at the global [global] [seeker]'s menu of the right button for
+  /// [text], a path a line names, as History's page offers it: a task
+  /// each for a name alone two or more tasks have ([filesInTasks]), else
+  /// the file read from a task's folder or the session's ([folderOf]), or
+  /// what a search of the project finds, those in a folder [above] names
+  /// first, [orElse] when that search finds nothing
+  /// ([ConsoleFileMenuController.offer]). False, and no menu, when it
+  /// names nothing.
+  bool offerNamed(
+    ConsoleFileMenuController seeker,
+    String text,
+    Offset global, {
+    String above = '',
+    void Function()? orElse,
+  }) {
+    if (filesInTasks(text, press: 'right click') case final files?) {
+      return seeker.offerFiles(files, global);
+    }
+    return seeker.offer(
+      text,
+      global,
+      folder: folderOf(text),
+      above: above,
+      orElse: orElse,
+    );
+  }
+
+  /// Opens the right button's menu at [global] for [text], as
+  /// [offerNamed] does, once the folders [pending] waits for are told when
+  /// [text] may be read from one of them ([pendingFor]),
+  /// [taskFoldersWaitLimit] at most, as a Command-click waits ([follow]).
+  /// With no [text], [codes], the words in backticks or a run of the
+  /// terminal's colour under the press, wait for them too: the first that
+  /// names something inside a task's folder then is offered
+  /// ([inTaskFolder]), as [followComing] opens it. The menu of the right
+  /// button in the console's terminal and the summary offered the
+  /// session's file of the name or the project's, never the task's (task
+  /// 310). True when the press is the menu's: it offered one, or waits.
+  /// [orElse], the view's own menu, once the press it took names nothing
+  /// after all: the search finds nothing, or what it waited for names
+  /// nothing; not after a scroll (the review of task 310, round 1,
+  /// finding 1).
+  bool offer(
+    ConsoleFileMenuController seeker,
+    String? text,
+    Offset global, {
+    String above = '',
+    List<String> codes = const [],
+    void Function()? orElse,
+  }) {
+    final pending = text == null
+        ? (codes.isEmpty ? null : this.pending?.call())
+        : pendingFor(text);
+    if (pending == null) {
+      return text != null &&
+          offerNamed(seeker, text, global, above: above, orElse: orElse);
+    }
+    if (seeker.after(
+      pending,
+      name: text ?? codes.first,
+      position: global,
+      limit: taskFoldersWaitLimit,
+      open: false,
+      then: ({required scrolled}) {
+        if (scrolled) {
+          links.journal('right click: no menu: the page scrolled');
+          return;
+        }
+        final named = text ?? codes.where(inTaskFolder).firstOrNull;
+        if (named == null) {
+          links.journal('right click: no link');
+          orElse?.call();
+        } else if (!offerNamed(
+          seeker,
+          named,
+          global,
+          above: above,
+          orElse: orElse,
+        )) {
+          orElse?.call();
+        }
+      },
+    )) {
+      return true;
+    }
+    links.journal('right click: no menu to wait in');
+    return text != null &&
+        offerNamed(seeker, text, global, above: above, orElse: orElse);
   }
 }

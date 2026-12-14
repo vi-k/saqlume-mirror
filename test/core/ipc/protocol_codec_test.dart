@@ -97,6 +97,20 @@ void main() {
       'claude 019a6d42-1c3b-7e85-a2f4-5b9c8d7e6f10',
       'codex 019a5f3c-7b2e-7d41-9c08-3e5b1a6f2d90',
     });
+    // The thread a codex window left by `/new` and still holds under, and
+    // nothing on a row that says none (task 308).
+    expect(
+      snapshot.agents
+          .firstWhere((row) => row.vendor == AgentVendor.codex)
+          .previousThreadId,
+      '019a5f3b-11c4-7a20-8e6d-2f4c9b0a7e15',
+    );
+    expect(
+      snapshot.agents
+          .firstWhere((row) => row.vendor == AgentVendor.claude)
+          .previousThreadId,
+      isNull,
+    );
 
     // The limits of two logins: the shared one heard only the week, and `c1`
     // both windows.
@@ -386,8 +400,13 @@ void main() {
     // The heavy runs' desk, held by the owner: a holder of a known session
     // with its lock, one of none still taking its place and stopping, a
     // waiter, and two places outside the queue, one with its file's label.
-    // A field no build knows is no hindrance (task 151).
+    // A field no build knows is no hindrance (task 151). The cores of the Mac,
+    // what a holder's tree uses, and three sessions' runs past the queue, one
+    // for each reason, follow the places; a row of a kind none knows is left
+    // out (task 150).
     final desk = snapshot.loadDesk!;
+    expect(desk.cpus, 14);
+    expect(desk.bypassing, 3);
     expect(desk.held, isTrue);
     expect(desk.places, 4);
     expect(desk.share, const LoadShare(cpus: 3, memoryMb: 8192));
@@ -403,6 +422,7 @@ void main() {
         command: const ['scripts/check.sh', '--fast'],
         since: DateTime.utc(2026, 8, 19, 23, 40),
         heldSince: DateTime.utc(2026, 8, 19, 23, 48),
+        cores: 6.9,
       ),
       LoadHolder(
         token: 'fedcba9876543210fedcba9876543210',
@@ -424,9 +444,44 @@ void main() {
         since: DateTime.utc(2026, 8, 19, 23, 58),
       ),
     ]);
-    expect(desk.outside, const [
-      LoadTakenPlace(place: 3, label: 'hisbible check.sh'),
-      LoadTakenPlace(place: 4),
+    expect(desk.outside, [
+      const LoadTakenPlace(place: 3, label: 'hisbible check.sh'),
+      const LoadTakenPlace(place: 4),
+      LoadSessionRun(
+        runKey: '81234-1787183100000000',
+        session: 'claude-81000-1787180000000000',
+        sessionName: 'saqlume-150',
+        cwd: '/Users/me/development/my/saqlume/.claude/worktrees/runs-outside',
+        command: const ['flutter', 'test'],
+        since: DateTime.utc(2026, 8, 19, 23, 45),
+        noticedAt: DateTime.utc(2026, 8, 19, 23, 47),
+        cores: 12.4,
+        why: LoadRunWhy.noWrapper,
+        told: true,
+      ),
+      LoadSessionRun(
+        runKey: '81300-1787183200000000',
+        session: 'codex-42-1755648000',
+        cwd: '/Users/me/development/my/hisbible',
+        command: const ['swift', 'test'],
+        since: DateTime.utc(2026, 8, 19, 23, 46, 40),
+        noticedAt: DateTime.utc(2026, 8, 19, 23, 48, 40),
+        cores: 6,
+        why: LoadRunWhy.sandbox,
+        told: false,
+      ),
+      LoadSessionRun(
+        runKey: '81400-1787183300000000',
+        session: 'codex-42-1755648000',
+        sessionName: 'TT-2356 team_logger',
+        cwd: '/Users/me/development/my/denary',
+        command: const ['make', '-j8'],
+        since: DateTime.utc(2026, 8, 19, 23, 48, 20),
+        noticedAt: DateTime.utc(2026, 8, 19, 23, 50, 20),
+        cores: 5.5,
+        why: LoadRunWhy.notQueued,
+        told: true,
+      ),
     ]);
     expect(snapshot.incidents.single.ruleId, 'memory_pressure');
     expect(snapshot.incidents.single.severity, IncidentSeverity.warning);

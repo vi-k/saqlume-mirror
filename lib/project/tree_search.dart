@@ -16,6 +16,8 @@ const treeSearchLimit = 50000;
 /// [EveryFile] on the disk: in a git checkout what git keeps and what it
 /// does not ignore (`git ls-files`), as VS Code's search goes; elsewhere
 /// the folders read down to [treeSearchLimit] files, never into `.git`.
+/// Either way without what the tree never shows ([isNeverShown]): the
+/// Finder's `.DS_Store` and AppleDouble files are not found either.
 EveryFile everyFileOnDisk({String? git}) => (root) async {
   final checkout =
       FileSystemEntity.typeSync('$root/.git') != FileSystemEntityType.notFound;
@@ -31,7 +33,7 @@ EveryFile everyFileOnDisk({String? git}) => (root) async {
       if (listed.exitCode == 0) {
         return {
           for (final path in (listed.stdout as String).split('\x00'))
-            if (path.isNotEmpty) path,
+            if (path.isNotEmpty && _shown(path)) path,
         }.toList();
       }
     } on ProcessException {
@@ -45,7 +47,7 @@ EveryFile everyFileOnDisk({String? git}) => (root) async {
     ).list(recursive: true, followLinks: false)) {
       if (entity is! File) continue;
       final path = entity.path.substring(root.length + 1);
-      if (path.startsWith('.git/') || path.contains('/.git/')) continue;
+      if (!_shown(path)) continue;
       found.add(path);
       if (found.length >= treeSearchLimit) break;
     }
@@ -54,6 +56,16 @@ EveryFile everyFileOnDisk({String? git}) => (root) async {
   }
   return found;
 };
+
+/// Whether the tree would show the file at [path], from its root: no
+/// folder on the way and not the file's name one it never shows.
+bool _shown(String path) {
+  final parts = path.split('/');
+  for (var at = 0; at < parts.length - 1; at++) {
+    if (isNeverShown(parts[at], folder: true)) return false;
+  }
+  return !isNeverShown(parts.last, folder: false);
+}
 
 /// How the letters of a query fall in a file's name, VS Code's quick open
 /// way: each of them in their order, anywhere after the one before, small

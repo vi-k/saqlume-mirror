@@ -2465,6 +2465,29 @@ void main() {
       expect(opened, isEmpty);
     }, variant: macOS);
 
+    // The review of task 310, round 1, finding 1: a name the project's
+    // search finds nothing for left no menu, and the selection's items
+    // with it.
+    testWidgets("a name nothing is found for, the selection's menu", (
+      tester,
+    ) async {
+      findsInProject();
+      await showFile(tester, 'see stale.md here\n', fileFolder: dir);
+      final drag = await tester.startGesture(
+        at(tester, 0, 0.1),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveTo(at(tester, 0, 2.9));
+      await drag.up();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await rightAt(tester, at(tester, 0, 6.5));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Copy Text'), findsOneWidget);
+      expect(find.text('Show in Finder'), findsNothing);
+    }, variant: macOS);
+
     // The right button's menu and the menu of files found stood where they
     // were while the page scrolled under them, over other words; a search
     // answered after a scroll offered its menu there all the same

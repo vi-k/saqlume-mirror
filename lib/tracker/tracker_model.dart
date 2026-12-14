@@ -5,8 +5,10 @@
 library;
 
 import '../core/model/periodic_task.dart';
+import 'tracker_stage_visits.dart';
 
 export '../core/model/periodic_task.dart';
+export 'tracker_stage_visits.dart';
 
 /// The path a tab of the window's centre opens task [number] of [project]
 /// under, among the files beside a console.
@@ -1593,6 +1595,9 @@ final class TrackerTask {
     this.lost = false,
     this.tasks = const [],
     this.skipReasons = const {},
+    this.visits = const [],
+    this.epicTasks = const [],
+    this.skippers = const {},
     this.nearAccepts = const [],
     this.runs = const [],
     this.commandChanged = false,
@@ -1638,6 +1643,20 @@ final class TrackerTask {
                 .entries)
           if (value is String) key: value,
       }),
+      visits: TrackerStageVisit.listFromJson(json['stage_visits']),
+      skippers: Map.unmodifiable({
+        for (final MapEntry(:key, :value)
+            in (json['skip_by'] as Map<String, Object?>? ?? const {}).entries)
+          if (value case {'by': final String by})
+            key: (
+              by: by,
+              at: switch (value['at']) {
+                final String at => DateTime.tryParse(at),
+                _ => null,
+              },
+            ),
+      }),
+      epicTasks: TrackerEpicTaskRow.listFromJson(json['epic_tasks']),
       nearAccepts: List.unmodifiable([
         for (final near in switch (json['near_accepts']) {
           final List<Object?> marks => marks,
@@ -1759,6 +1778,19 @@ final class TrackerTask {
   /// Why each stage the item passes over now was passed over, by key: the
   /// reason of the latest skip.
   final Map<String, String> skipReasons;
+
+  /// Its stays on its stages, in their order, for the card of a stage
+  /// (task 322); empty when the helper sent none, as an older one, or an
+  /// answer past a line, does.
+  final List<TrackerStageVisit> visits;
+
+  /// An epic's rows of its tasks, open and archived (task 322); empty for
+  /// a task.
+  final List<TrackerEpicTaskRow> epicTasks;
+
+  /// Who skipped each stage it passes over now, and when, by key: the
+  /// latest skip's (task 322).
+  final Map<String, ({String by, DateTime? at})> skippers;
 
   /// The owner's entries of [entries] that meant to accept a gate, and
   /// did not (task 256), in their order. The feed offers «Accept» under

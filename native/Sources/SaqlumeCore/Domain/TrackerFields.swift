@@ -1,0 +1,76 @@
+import Foundation
+
+/// The fields of the tracker's tools that came with task 322, which a
+/// session's server of MCP shows only when the helper says it knows them.
+///
+/// The server `saqlume-mcp` and the helper are updated apart: a helper still
+/// running after the app was replaced publishes the new server, and its
+/// route refuses every key it does not know (`invalidPayload`). So the
+/// helper names these fields in its answer to `describe_caller`
+/// (`tracker_fields`); the server shows them in the schemas of `set_stage`,
+/// `set_task` and `post_review` only then, sends `tracker_fields_known` with
+/// those calls, and drops the fields from a call otherwise. The desk asks a
+/// stage's outcome and a defect's severity only of a call that carries the
+/// mark: a session whose schema lacks them is not stopped
+/// (`docs/records/` of task 322, the design's «Смешанные версии»).
+enum TrackerFields {
+    /// What the helper says it knows.
+    static let known = ["outcome", "severity", "from_fix"]
+
+    /// The key of `describe_caller`'s answer that names them.
+    static let callerKey = "tracker_fields"
+
+    /// The mark the server adds to a call of a tool that carries them.
+    static let markKey = "tracker_fields_known"
+
+    /// The tools whose calls carry the mark.
+    static let tools: Set<String> = ["set_stage", "set_task", "post_review"]
+
+    /// The longest outcome of a stage, in characters.
+    static let longestOutcome = 500
+}
+
+/// The outcome of the stage a session leaves or hands over (task 322): the
+/// line it wrote, and whether it was [asked] for one — its server of MCP
+/// showed it the field (`TrackerFields.markKey`). A session not asked goes
+/// on without one.
+struct TrackerStageOutcome: Equatable, Sendable {
+    var text: String?
+    var asked: Bool
+
+    static let unasked = TrackerStageOutcome(text: nil, asked: false)
+
+    /// The line written, nil when none was or it is empty.
+    var line: String? {
+        guard let text, !text.isEmpty else { return nil }
+        return text
+    }
+}
+
+extension TrackerFormat {
+    /// The note of the outcome of stage [stage]: `outcome of stage <k> by
+    /// <name>: <text>`. A `: ` in the session's name becomes ` - `, as in an
+    /// offer's: the text begins after the first. Not `stage …` and not
+    /// `ready for review by …`, which the desk reads as a step and a call.
+    static func outcomeNote(stage: String, by: String, text: String) -> String {
+        let name = by.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: ": ", with: " - ")
+        return "outcome of stage \(stage) by \(name): \(text)"
+    }
+
+    /// The outcome a note of the feed says: the stage and the text, nil for
+    /// any other entry.
+    static func outcome(in entry: TrackerEntry) -> (stage: String, by: String, text: String)? {
+        guard entry.author == "note" else { return nil }
+        let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.contains("\n"),
+            let match = outcomePattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+            let stage = Range(match.range(at: 1), in: text),
+            let by = Range(match.range(at: 2), in: text),
+            let said = Range(match.range(at: 3), in: text)
+        else { return nil }
+        return (String(text[stage]), String(text[by]), String(text[said]))
+    }
+
+    private static let outcomePattern = try! NSRegularExpression(
+        pattern: #"^outcome of stage (\S+) by (.+?): (.+)$"#)
+}

@@ -301,6 +301,42 @@ final class WindowController extends ChangeNotifier {
   void moveTrackerTab(String from, String path, String to) =>
       _change(_layout.withTrackerTabMoved(from, path, to));
 
+  /// The tracker's tabs of the row [from] gone to their places: see
+  /// [WindowLayout.withTrackerTabsLeft]; the centre at the place of the tab
+  /// [shown], when [centre] names it ([WindowLayout.showing]), in the same
+  /// change (task 234, requirement 2).
+  void leaveTrackerTabs(
+    String from,
+    Map<String, String> moves, {
+    String? shown,
+    ({
+      DashboardSection section,
+      String? job,
+      String? terminal,
+      String? item,
+      String? project,
+    })?
+    centre,
+  }) {
+    var next = _layout.withTrackerTabsLeft(from, moves, shown: shown);
+    if (centre case (
+      :final section,
+      :final job,
+      :final terminal,
+      :final item,
+      :final project,
+    )) {
+      next = next.showing(
+        section,
+        job: job,
+        terminal: terminal,
+        item: item,
+        project: project,
+      );
+    }
+    _change(next);
+  }
+
   /// The file [path] of the row [key] closed.
   void closeFileTab(String key, String path) =>
       _change(_layout.withFileClosed(key, path));

@@ -790,6 +790,36 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
+    // The epic's summary waits for the owner's verdict with the session
+    // alive, and nothing ends, clears or leaves it before the epic closes;
+    // the verdict is their Accept or the phrase set_task review answers,
+    // and the lead closes the epic itself once it cleaned up; the close
+    // ends the lead's work (task 233: epic #105's lead offered /end while
+    // its summary waited for the owner); a copy hears of it by version 28.
+    func testTheEpicsSummaryWaitsForTheVerdictWithTheSessionAlive() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 28)
+        let words: [AppLanguage.Resolved: (summary: [String], done: [String])] = [
+            .en: (["wait for the owner's verdict as a live session", "their Accept on the epic or the phrase",
+                   "accept_word", "do not end, clear or leave the session", "/end or /clear",
+                   "close the epic with set_task done"],
+                  ["your work as its lead is over", "Then end the session"]),
+            .ru: (["жди вердикта владельца живой сессией", "его «Принять» на эпике или фразу", "accept_word",
+                   "не завершай, не очищай сессию и не выходи из неё", "/end и /clear",
+                   "закрой эпик через set_task done"],
+                  ["работа ведущей окончена", "затем заверши сессию"]),
+        ]
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let epic = try XCTUnwrap(workflow.cycles[.epic])
+            let flat = { (text: String) in text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            let summary = flat(try XCTUnwrap(epic.stages.first { $0.id == "summary" }).text)
+            let done = flat(try XCTUnwrap(epic.events[.done]))
+            let expected = try XCTUnwrap(words[language])
+            for said in expected.summary { XCTAssertTrue(summary.contains(said), "\(language): \(said) in \(summary)") }
+            for said in expected.done { XCTAssertTrue(done.contains(said), "\(language): \(said) in \(done)") }
+        }
+    }
+
     // A large fix on the last round the limit allows goes to the owner
     // before it, and the table of rounds carries the judge's severity and
     // what the fixes of earlier rounds brought in (the owner's word

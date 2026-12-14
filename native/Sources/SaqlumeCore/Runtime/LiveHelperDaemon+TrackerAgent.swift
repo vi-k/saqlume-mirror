@@ -46,7 +46,7 @@ extension LiveHelperDaemon {
     func setTaskStatus(
         _ target: TrackerTarget, status: TrackerStatus, slug: String?, quote: String? = nil,
         waits: [Int] = [], reason: String? = nil, advice: TrackerStageAdvice? = nil,
-        context: RequestContext
+        outcome: TrackerStageOutcome = .unasked, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = target.number
         let agent = try await trackerAgent(context)
@@ -71,7 +71,7 @@ extension LiveHelperDaemon {
                     heard: heardPrompts(heardBy: agent.holder, process: agent.process))
                 : .agentStatus(
                     number: number, by: agent, status: status, slug: slug, expecting: held, workflow: workflow,
-                    quote: quote, waits: waits, reason: reason, advice: advice),
+                    quote: quote, waits: waits, reason: reason, advice: advice, outcome: outcome),
             number: number, place: place, answering: agent
         )
         var payload: [String: JSONValue] = [
@@ -160,7 +160,7 @@ extension LiveHelperDaemon {
     /// answer says where the item stands now and the stage's text.
     func setStage(
         _ target: TrackerTarget, stage: String, skip: String?, rework: Bool = false,
-        context: RequestContext
+        outcome: TrackerStageOutcome = .unasked, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = target.number
         let agent = try await trackerAgent(context)
@@ -171,7 +171,7 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .agentStage(
                 number: number, by: agent, stage: stage, skip: skip, workflow: workflow, expecting: held,
-                rework: rework),
+                rework: rework, outcome: outcome),
             number: number, place: place
         )
         var payload: [String: JSONValue] = [
@@ -1085,6 +1085,7 @@ extension LiveHelperDaemon {
     /// The drafts the owner corrects are passed over, and so is everything
     /// for a session in a project with no tracker.
     func checkSuggestedWords(_ suggestions: [String], drafts: [String], context: RequestContext) async throws {
+        try await checkSuggestedEnd(suggestions, context: context)
         let marked = suggestions.filter { said in
             !drafts.contains(said)
                 && (TrackerAcceptance.mentions(said) || TrackerAcceptance.mentions(said, goingOn: true))
@@ -1156,6 +1157,60 @@ extension LiveHelperDaemon {
             }
         }
     }
+}
+
+extension LiveHelperDaemon {
+    /// set_summary's look at the ways a session shows the owner while it
+    /// leads an open epic of its project (task 233): one that runs a
+    /// command ending, clearing or leaving the session (`endsTheSession`)
+    /// is refused, whole, before anything changes, drafts too, which the
+    /// owner sends as well. The lead of epic #105 offered the owner /end
+    /// while the epic waited at its summary. The owner's own /end typed
+    /// into the console is theirs and nothing here holds it.
+    func checkSuggestedEnd(_ suggestions: [String], context: RequestContext) async throws {
+        guard let said = suggestions.first(where: Self.endsTheSession),
+              let agent = try? await trackerAgent(context),
+              let place = try? await agentTrackerDesk(context)
+        else { return }
+        let led = place.index.items.filter { item in
+            item.isEpic && item.closed == nil && !item.duplicate
+                && (item.session == agent.holder || (agent.process != nil && item.sessionProcess == agent.process))
+        }
+        guard let epic = led.map(\.number).min() else { return }
+        throw SummaryEndRefusal(suggestion: said, epic: epic)
+    }
+
+    /// The commands of Claude Code and Codex, and the owner's skill, that
+    /// end, clear or leave a session.
+    static let endingCommands: Set<String> = ["/end", "/clear", "/exit", "/quit"]
+
+    /// Whether [suggestion] runs a command of [endingCommands]: a word of it
+    /// that is one, quotes and punctuation around it aside, in any case.
+    nonisolated static func endsTheSession(_ suggestion: String) -> Bool {
+        let around = CharacterSet(charactersIn: "«»\"'`“”„.,;:!?()[]…")
+        return suggestion.split(whereSeparator: \.isWhitespace).contains { word in
+            endingCommands.contains(String(word).trimmingCharacters(in: around).lowercased())
+        }
+    }
+}
+
+/// Why set_summary refused a way that would end the session of an open
+/// epic's lead (task 233): `summary_ends_the_session`.
+struct SummaryEndRefusal: Error, Equatable, Sendable {
+    let suggestion: String
+    let epic: Int
+}
+
+extension SummaryEndRefusal: HelperRouteFailure, DiagnosticallyNameable {
+    var routeFailureCode: String { "summary_ends_the_session" }
+
+    var routeFailureMessage: String {
+        "The suggestion «\(suggestion)» would end, clear or leave this session, which leads epic \(epic), "
+            + "still open: until the epic is closed, offer the owner no /end, /clear or way out of the session, "
+            + "and do not say it may be closed. Nothing was changed."
+    }
+
+    var diagnosticReason: String { routeFailureCode }
 }
 
 /// Why set_summary refused a way the tracker would not count (task 256),

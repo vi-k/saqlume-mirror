@@ -206,6 +206,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _codeEditors,
     BookTrackerHolding(_tracker, rows: () => widget.controller.agentRows),
     _showLaunch,
+    _rowLeaves,
   );
 
   /// Follows the checkout of the console the centre shows, for the number on
@@ -682,14 +683,20 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     }
     // The console in the centre closed, its viewer gone to Claude Code's
     // list or ended: the centre shows what it showed before, as for codex.
+    // On a tracker's tab of a row that has left, the centre goes with the
+    // tab to its place (task 234): the viewer of a job «Удалить» deletes
+    // may end before Claude Code says it did.
     if (widget.consoles.takeShownLeft() &&
         widget.controller.centreHoldsConsole) {
-      _showBefore(
-        leaving: switch (widget.controller.centreJob) {
-          final job? => ConsoleStop(job),
-          null => null,
-        },
-      );
+      final job = widget.controller.centreJob;
+      final key = job == null ? null : 'job:$job';
+      if (key == null ||
+          !rowsAway(widget.controller, widget.consoles, widget.window.layout)(
+            key,
+          ) ||
+          !_rowLeaves(key)) {
+        _showBefore(leaving: job == null ? null : ConsoleStop(job));
+      }
     }
     _letCodexGo();
     _watchCodex();
@@ -1311,7 +1318,16 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     ItemStop(:final path) => switch (trackerTabOf(path)) {
       final tab? =>
         _tracker.hasFolder(tab.project) &&
-            trackerPlaceOf(path, widget.window.layout, _tracker) ==
+            trackerPlaceOf(
+                  path,
+                  widget.window.layout,
+                  _tracker,
+                  away: rowsAway(
+                    widget.controller,
+                    widget.consoles,
+                    widget.window.layout,
+                  ),
+                ) ==
                 trackerPageKey(path),
       null => false,
     },
@@ -2455,33 +2471,165 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// A row is gone once the lists have missed it for [fileTabsPatience]
   /// ([FileTabsWatch]). The row the centre shows keeps its files whatever
   /// the list says.
+  ///
+  /// A row gone takes its tracker's tabs nowhere: they go to their places
+  /// first ([_rowLeaves], task 234), and the centre on one of them with
+  /// it, rather than keeping the row.
   void _keepFileTabs() {
     final controller = widget.controller;
     final snapshot = controller.snapshot;
-    if (snapshot == null) return;
+    if (snapshot == null || _leavingRow) return;
     final shown = centreTabsKey(controller, widget.consoles);
-    final terminals = {
-      for (final terminal in widget.consoles.shellTerminals) terminal.id,
-      for (final terminal in widget.window.layout.terminals) terminal.id,
-    };
-    final threads = {
-      for (final terminal in widget.consoles.shellTerminals)
-        ?codexThreadOn(terminal, controller.agentRows),
-    };
     final layout = widget.window.layout;
+    final away = rowsAway(controller, widget.consoles, layout);
+    final onTracker =
+        shown != null && isTrackerTab(layout.fileTabs[shown]?.shown ?? '');
     final gone = _fileTabsWatch.gone(
       {...layout.fileTabs.keys, ...layout.sessionPanes.keys},
-      live: (key) =>
-          key == shown ||
-          fileTabsLive(
-            key,
-            rows: controller.agentRows,
-            terminals: terminals,
-            threads: threads,
-          ),
+      live: (key) => key == shown && !onTracker || !away(key),
       at: snapshot.capturedAt,
     );
+    if (gone.isEmpty) return;
+    // Showing the place of a tab tells the controller, whose listeners
+    // come back here: once at a time.
+    _leavingRow = true;
+    try {
+      for (final key in gone) {
+        _rowLeaves(key);
+      }
+    } finally {
+      _leavingRow = false;
+    }
     widget.window.keepFileTabs((key) => !gone.contains(key));
+  }
+
+  /// Whether [_keepFileTabs] is sending the tabs of rows gone to their
+  /// places.
+  var _leavingRow = false;
+
+  /// The row [key] has left the window (task 234): «Удалить» deleted its
+  /// job or thread, a lead that wrapped up was ended, or the helper's lists
+  /// missed it for [fileTabsPatience]. Its tracker's tabs go to their
+  /// places, counted without it ([trackerTabsLeaving]), rather than with
+  /// it; the one the centre shows, the centre with it, on it, in the same
+  /// change of the layout, the field typed in focused again
+  /// ([TrackerBook.refocus]). One whose place the centre cannot show by
+  /// itself, a codex conversation no terminal runs, goes to its page.
+  /// Control-Tab's stop of each is at its new place, a page among them
+  /// (requirement 7). Says whether the centre went with a tab.
+  bool _rowLeaves(String key) {
+    final controller = widget.controller;
+    final layout = widget.window.layout;
+    final tabs = layout.fileTabs[key];
+    if (tabs == null || trackerPageOf(key) != null) return false;
+    // By the place the controller names: the console of a job deleted may
+    // have gone from the conductor already.
+    final here = switch (_centrePlace) {
+      final ConsoleStop place => _tabsKeyOf(place),
+      final TerminalStop place => _tabsKeyOf(place),
+      _ => null,
+    };
+    final shown = switch (tabs.shown) {
+      final path? when here == key && isTrackerTab(path) => path,
+      _ => null,
+    };
+    final home = widget.consoles.home;
+    final moves = {
+      ...trackerTabsLeaving(
+        layout,
+        key,
+        _tracker,
+        home: home,
+        away: rowsAway(controller, widget.consoles, layout),
+        shown: shown,
+      ),
+    };
+    if (moves.isEmpty) return false;
+    if (shown != null && _stopAt(moves[shown]!, shown) == null) {
+      bool all(String _) => true;
+      moves[shown] = trackerTabOf(shown) != null
+          ? trackerPlaceOf(shown, layout, _tracker, away: all)
+          : trackerNewPlaceOf(shown, layout, _tracker, home: home, away: all);
+    }
+    for (final MapEntry(key: path, value: to) in moves.entries) {
+      final there = _stopAt(to, path);
+      if (there == null) continue;
+      if (there is! ConsoleStop && there is! TerminalStop) {
+        _pagesShown.add(there.place);
+      }
+      if (_stopAt(key, path) case final from?) _recent.moved(from, there);
+    }
+    if (shown == null) {
+      widget.window.leaveTrackerTabs(key, moves);
+      return false;
+    }
+    final stop = _stopAt(moves[shown]!, shown)!;
+    _tracker.refocus(shown);
+    final section = controller.section;
+    widget.window.leaveTrackerTabs(
+      key,
+      moves,
+      shown: shown,
+      centre: switch (stop) {
+        ConsoleStop(:final job) => (
+          section: section,
+          job: job,
+          terminal: null,
+          item: null,
+          project: null,
+        ),
+        TerminalStop(:final id) => (
+          section: section,
+          job: null,
+          terminal: id,
+          item: null,
+          project: null,
+        ),
+        ItemStop(:final path) => (
+          section: section,
+          job: null,
+          terminal: null,
+          item: path,
+          project: null,
+        ),
+        ProjectStop(:final folder) => (
+          section: section,
+          job: null,
+          terminal: null,
+          item: null,
+          project: folder,
+        ),
+        SectionStop() => null,
+      },
+    );
+    _showStop(stop);
+    return true;
+  }
+
+  /// Control-Tab's stop of the tab [path] at the place [key]: beside a
+  /// session's console or a terminal, on an item's page, its own page on its
+  /// own tab, or on a project's page; none for a codex conversation no
+  /// terminal of the window runs, nor for a section's page.
+  CentreStop? _stopAt(String key, String path) {
+    if (trackerPageOf(key) case final page?) {
+      return page == path ? ItemStop(path) : ItemStop(page, tab: path);
+    }
+    final colon = key.indexOf(':');
+    if (colon < 0) return null;
+    final id = key.substring(colon + 1);
+    final rows = widget.controller.agentRows;
+    return switch (key.substring(0, colon)) {
+      'job' => ConsoleStop(id, tab: path),
+      'terminal' => TerminalStop(id, tab: path),
+      'thread' => switch (widget.consoles.shellTerminals
+          .where((terminal) => codexThreadOn(terminal, rows) == id)
+          .firstOrNull) {
+        final terminal? => TerminalStop(terminal.id, tab: path),
+        null => null,
+      },
+      'project-page' => ProjectStop(id, tab: path),
+      _ => null,
+    };
   }
 
   /// The host's mirror, told on a change only: the conductor tells of every

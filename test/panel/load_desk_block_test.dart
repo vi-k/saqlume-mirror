@@ -10,6 +10,7 @@ import 'package:saqlume/app/localized_app.dart' show saqlumeTheme;
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/load_desk.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/load_desk_block.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart';
@@ -64,12 +65,35 @@ void main() {
     since: DateTime.utc(2026, 8, 20, 0, 7),
   );
 
+  LoadSessionRun bypass({
+    String runKey = '6000-1',
+    String? session = 'claude-1',
+    String? sessionName,
+    String cwd = '/nowhere/saqlume',
+    List<String> command = const ['flutter', 'test'],
+    double cores = 12.4,
+    LoadRunWhy why = LoadRunWhy.noWrapper,
+    bool told = false,
+  }) => LoadSessionRun(
+    runKey: runKey,
+    session: session,
+    sessionName: sessionName,
+    cwd: cwd,
+    command: command,
+    since: DateTime.utc(2026, 8, 20, 0, 3),
+    noticedAt: DateTime.utc(2026, 8, 20, 0, 5),
+    cores: cores,
+    why: why,
+    told: told,
+  );
+
   LoadDesk desk({
     bool held = false,
     bool files = true,
     List<LoadHolder> holders = const [],
     List<LoadWaiter> waiting = const [],
     List<LoadOutsideRow> outside = const [],
+    int? cpus,
   }) => LoadDesk(
     held: held,
     places: 2,
@@ -78,6 +102,7 @@ void main() {
     holders: holders,
     waiting: waiting,
     outside: outside,
+    cpus: cpus,
   );
 
   final session = AgentSession.fromJson(
@@ -99,6 +124,7 @@ void main() {
     String locale = 'ru',
     DateTime? at,
     String home = '',
+    double width = 400,
   }) => withClock(
     Clock.fixed(at ?? now),
     () => tester.pumpWidget(
@@ -112,6 +138,7 @@ void main() {
             alignment: Alignment.topLeft,
             child: _StandIn(
               key: _standKey,
+              width: width,
               block: (cardFor, onHover, onCardChanged, onCloseCard) =>
                   LoadDeskBlock(
                     desk: shown,
@@ -341,6 +368,164 @@ void main() {
       expect(find.byType(RowAction), findsOneWidget);
     });
 
+    testWidgets('a session\'s run past the queue: its sign, its session, what '
+        'it runs and where, its cores and time, no button (task 150, R9)', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        desk(cpus: 14, holders: [holder()], outside: [bypass()]),
+      );
+      final shown = _row(tester, 'session_run:6000-1');
+      expect(shown.lead, 'saqlume-149');
+      expect(shown.leadIsSession, isTrue);
+      expect(shown.nameMark, isA<VendorMark>());
+      expect(shown.label, 'flutter test · saqlume');
+      expect(shown.groupLabel, 'мимо очереди · без обёртки');
+      expect(shown.startsGroup, isTrue);
+      expect(find.text('1240% · 9 мин'), findsOneWidget);
+      expect(
+        tooltipOf(tester, find.text('1240% · 9 мин')),
+        '12,4 ядра из 14 за последние 30 с',
+      );
+      final sign = find.descendant(
+        of: row('session_run:6000-1'),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is AgentMark && widget.sign == AgentSign.bypass,
+        ),
+      );
+      expect(sign, findsOneWidget);
+      expect(tooltipOf(tester, sign), 'Прогон сессии без места в очереди');
+      // Only the holder's stop: the run has no button.
+      expect(find.byType(RowAction), findsOneWidget);
+      // It takes no place.
+      expect(find.text('1 из 2 · мимо 1'), findsOneWidget);
+      // A press on the row is a press on the session's row.
+      await tester.tap(find.text('1240% · 9 мин'));
+      expect(pressed, ['open claude-1']);
+    });
+
+    testWidgets('runs past the queue stand after the places, by reason, the '
+        'heaviest first, each reason under its line (task 150)', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        desk(
+          cpus: 14,
+          outside: [
+            const LoadTakenPlace(place: 2),
+            bypass(runKey: 'a', why: LoadRunWhy.notQueued, cores: 9),
+            bypass(runKey: 'b', cores: 4),
+            bypass(runKey: 'c', why: LoadRunWhy.sandbox, cores: 6),
+            bypass(runKey: 'd', cores: 8),
+          ],
+        ),
+        width: 640,
+      );
+      final rows = _rows(tester);
+      expect(rows.map((each) => each.key), const [
+        ValueKey('outside:2'),
+        ValueKey('session_run:d'),
+        ValueKey('session_run:b'),
+        ValueKey('session_run:c'),
+        ValueKey('session_run:a'),
+      ]);
+      expect(rows.map((each) => each.groupLabel), [
+        'мимо очереди',
+        'мимо очереди · без обёртки',
+        null,
+        'мимо очереди · песочница',
+        'мимо очереди · helper не ответил',
+      ]);
+      expect(find.text('1 из 2 · мимо 4'), findsOneWidget);
+      expect(
+        tooltipOf(tester, find.text('1 из 2 · мимо 4')),
+        'Мест: 2. На место: ядер — 7, памяти — 16\u00a0ГБ.\n'
+        'Мимо очереди: 4 — прогоны сессий без места',
+      );
+      // In English, the helper's silence in three words.
+      await pump(
+        tester,
+        desk(outside: [bypass(why: LoadRunWhy.notQueued)]),
+        locale: 'en',
+        width: 640,
+      );
+      expect(
+        _row(tester, 'session_run:6000-1').groupLabel,
+        'outside the queue · no helper reply',
+      );
+      expect(find.text('free: 2 of 2 · 1 bypassing'), findsOneWidget);
+    });
+
+    testWidgets('a run of no known session says so, and its session\'s name '
+        'from the helper when the panel has no row', (tester) async {
+      await pump(
+        tester,
+        desk(
+          outside: [
+            bypass(session: null),
+            bypass(runKey: 'b', session: 'gone', sessionName: 'hisbible-tts'),
+          ],
+        ),
+      );
+      expect(_row(tester, 'session_run:6000-1').lead, 'сессия неизвестна');
+      expect(_row(tester, 'session_run:6000-1').nameMark, isNull);
+      expect(_row(tester, 'session_run:b').lead, 'hisbible-tts');
+    });
+
+    testWidgets('a holder says what its tree uses when the helper measured it '
+        '(task 150, R8)', (tester) async {
+      await pump(
+        tester,
+        desk(
+          cpus: 14,
+          holders: [
+            LoadHolder(
+              token: 't1',
+              place: 1,
+              session: 'claude-1',
+              cwd: '/nowhere/saqlume',
+              label: 'check.sh',
+              command: const ['check.sh'],
+              since: DateTime.utc(2026, 8, 19, 23, 58),
+              heldSince: DateTime.utc(2026, 8, 20),
+              cores: 6.9,
+            ),
+            holder(token: 't2', place: 2),
+          ],
+        ),
+      );
+      expect(find.text('690% · 12 мин'), findsOneWidget);
+      expect(
+        tooltipOf(tester, find.text('690% · 12 мин')),
+        '6,9 ядра из 14 за последние 30 с',
+      );
+      // Without a measure, the time alone, as before.
+      expect(find.text('12 мин'), findsOneWidget);
+    });
+
+    testWidgets('a new reason under the pointer: the row stands under its own '
+        'line (R3-7)', (tester) async {
+      await pump(tester, desk(outside: [bypass(runKey: 'a')]));
+      await mouseOn(tester, row('session_run:a'));
+      await pump(
+        tester,
+        desk(
+          outside: [
+            bypass(runKey: 'a'),
+            bypass(runKey: 'b', why: LoadRunWhy.sandbox, cores: 20),
+          ],
+        ),
+      );
+      final rows = _rows(tester);
+      expect(rows.map((each) => each.key), const [
+        ValueKey('session_run:a'),
+        ValueKey('session_run:b'),
+      ]);
+      expect(rows.last.groupLabel, 'мимо очереди · песочница');
+    });
+
     testWidgets('a held queue says so in the heading; the waiting wear the '
         'pause only while a place is free (R6)', (tester) async {
       await pump(
@@ -402,7 +587,7 @@ void main() {
       final count = find.text('1 из 2');
       expect(
         tooltipOf(tester, count),
-        'Мест: 2. На место: ядер — 7, памяти — 16.0\u00a0ГБ.',
+        'Мест: 2. На место: ядер — 7, памяти — 16\u00a0ГБ.',
       );
     });
 
@@ -599,6 +784,19 @@ void main() {
   });
 
   group('cards', () {
+    test('a share\'s memory is said in the language\'s numbers, with no '
+        'empty tenth, its unit never on a line of its own', () {
+      final ru = lookupAppLocalizations(const Locale('ru'));
+      final en = lookupAppLocalizations(const Locale('en'));
+      String memory(AppLocalizations words, int mb) =>
+          loadShareMemory(words, LoadShare(cpus: 7, memoryMb: mb));
+      expect(memory(ru, 16384), '16\u00a0ГБ');
+      expect(memory(en, 16384), '16\u00a0GB');
+      expect(memory(ru, 7680), '7,5\u00a0ГБ');
+      expect(memory(en, 7680), '7.5\u00a0GB');
+      expect(memory(ru, 512), '512\u00a0МБ');
+    });
+
     testWidgets('a holder\'s card: what, whose, where, how long, its share, '
         'and the stop along the edge', (tester) async {
       await pump(
@@ -627,7 +825,7 @@ void main() {
       expect(inCard('Место 1 из 2 · идёт 12 мин, с 00:00'), findsOneWidget);
       // The number and its unit stay on one line when the line wraps.
       expect(
-        inCard('Доля места: ядер — 7, памяти — 16.0\u00a0ГБ'),
+        inCard('Доля места: ядер — 7, памяти — 16\u00a0ГБ'),
         findsOneWidget,
       );
       expect(_row(tester, 'run:t1').lit, isTrue);
@@ -682,6 +880,195 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+  });
+
+  group('cards of runs past the queue (task 150)', () {
+    Finder inCard(String text) => find.descendant(
+      of: find.byType(LoadRunHoverCard),
+      matching: find.text(text),
+    );
+
+    testWidgets('a run without the wrapper: its command, whose, where, why, '
+        'what it uses, how long, that the session was told, how to stop it; '
+        'no buttons', (tester) async {
+      await pump(
+        tester,
+        desk(
+          cpus: 14,
+          outside: [
+            bypass(
+              cwd: '/Users/me/development/my/saqlume',
+              command: const ['flutter', 'test', 'test/panel'],
+              told: true,
+            ),
+          ],
+        ),
+        home: '/Users/me',
+      );
+      await mouseOn(tester, row('session_run:6000-1'));
+      final card = find.byType(LoadRunHoverCard);
+      expect(card, findsOneWidget);
+      expect(inCard('flutter test test/panel'), findsNWidgets(2));
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.textContaining(
+            'Сессия: saqlume-149',
+            findRichText: true,
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(inCard('~/development/my/saqlume'), findsOneWidget);
+      expect(
+        inCard('Мимо очереди: команда запущена без saqlume-run'),
+        findsOneWidget,
+      );
+      expect(
+        inCard('Ест 1240%: 12,4 ядра из 14, за последние 30 с'),
+        findsOneWidget,
+      );
+      expect(inCard('Идёт 9 мин, с 00:03; замечен в 00:05'), findsOneWidget);
+      expect(inCard('Сессии оставлена записка'), findsOneWidget);
+      expect(
+        inCard('Остановить его можно в «Процессах» или остановкой сессии'),
+        findsOneWidget,
+      );
+      expect(find.byType(RowAction), findsNothing);
+      expect(_row(tester, 'session_run:6000-1').lit, isTrue);
+    });
+
+    testWidgets('a run the sandbox kept off the helper says it is the '
+        'owner\'s setting; one the helper did not answer says so; an '
+        'untold one says nothing of a note', (tester) async {
+      await pump(
+        tester,
+        desk(cpus: 14, outside: [bypass(why: LoadRunWhy.sandbox)]),
+      );
+      await mouseOn(tester, row('session_run:6000-1'));
+      expect(
+        inCard(
+          'Мимо очереди: saqlume-run был, но песочница не пускает его к helper',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        inCard('Это настройка песочницы владельца: README, «Heavy runs»'),
+        findsOneWidget,
+      );
+      expect(inCard('Сессии оставлена записка'), findsNothing);
+
+      // Wider: the line of this reason wants more than 400 points in the
+      // cases' square glyphs, and 470 beside the card still fits the screen.
+      await pump(
+        tester,
+        desk(cpus: 14, outside: [bypass(why: LoadRunWhy.notQueued)]),
+        width: 470,
+      );
+      expect(
+        inCard('Мимо очереди: saqlume-run был, но helper ему не ответил'),
+        findsOneWidget,
+      );
+      expect(
+        inCard('Это настройка песочницы владельца: README, «Heavy runs»'),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a holder\'s card says what its tree uses above its share, '
+        'and nothing of it with no measure', (tester) async {
+      await pump(
+        tester,
+        desk(
+          cpus: 14,
+          holders: [
+            LoadHolder(
+              token: 't1',
+              place: 1,
+              session: 'claude-1',
+              cwd: '/nowhere/saqlume',
+              label: 'check.sh',
+              command: const ['check.sh'],
+              since: DateTime.utc(2026, 8, 19, 23, 58),
+              heldSince: DateTime.utc(2026, 8, 20),
+              cores: 6.9,
+            ),
+            holder(token: 't2', place: 2),
+          ],
+        ),
+      );
+      final mouse = await mouseOn(tester, row('run:t1'));
+      final uses = inCard('Ест 690%: 6,9 ядра из 14, за последние 30 с');
+      expect(uses, findsOneWidget);
+      final share = inCard('Доля места: ядер — 7, памяти — 16\u00a0ГБ');
+      expect(tester.getTopLeft(uses).dy, lessThan(tester.getTopLeft(share).dy));
+      expect(
+        inCard(
+          'Доля — сколько обёртка отдаёт команде; «ест» — замер всего дерева '
+          'прогона',
+        ),
+        findsOneWidget,
+      );
+      await withClock(Clock.fixed(now), () async {
+        await mouse.moveTo(tester.getCenter(row('run:t2')));
+        await tester.pump();
+      });
+      expect(
+        find.descendant(
+          of: find.byType(LoadRunHoverCard),
+          matching: find.textContaining('Ест '),
+        ),
+        findsNothing,
+      );
+    });
+
+    // The space from one line's foot to the next one's top: none inside a
+    // group of lines, a gap between groups, as in the mock.
+    double space(WidgetTester tester, Finder above, Finder below) =>
+        tester.getTopLeft(below).dy - tester.getBottomLeft(above).dy;
+
+    testWidgets('a run past the queue: why stands apart, what it uses and how '
+        'long are one group', (tester) async {
+      await pump(tester, desk(cpus: 14, outside: [bypass()]));
+      await mouseOn(tester, row('session_run:6000-1'));
+      final why = inCard('Мимо очереди: команда запущена без saqlume-run');
+      final uses = inCard('Ест 1240%: 12,4 ядра из 14, за последние 30 с');
+      final time = inCard('Идёт 9 мин, с 00:03; замечен в 00:05');
+      expect(space(tester, why, uses), greaterThan(0));
+      expect(space(tester, uses, time), 0);
+    });
+
+    testWidgets('a holder\'s card: what it uses and its share are one group, '
+        'apart from its place', (tester) async {
+      await pump(
+        tester,
+        desk(
+          cpus: 14,
+          holders: [
+            LoadHolder(
+              token: 't1',
+              place: 1,
+              session: 'claude-1',
+              cwd: '/nowhere/saqlume',
+              label: 'check.sh',
+              command: const ['check.sh'],
+              since: DateTime.utc(2026, 8, 19, 23, 58),
+              heldSince: DateTime.utc(2026, 8, 20),
+              cores: 6.9,
+            ),
+          ],
+        ),
+      );
+      await mouseOn(tester, row('run:t1'));
+      final place = find.descendant(
+        of: find.byType(LoadRunHoverCard),
+        matching: find.textContaining('Место 1 из'),
+      );
+      final uses = inCard('Ест 690%: 6,9 ядра из 14, за последние 30 с');
+      final share = inCard('Доля места: ядер — 7, памяти — 16 ГБ');
+      expect(space(tester, place, uses), greaterThan(0));
+      expect(space(tester, uses, share), 0);
     });
   });
 
@@ -755,6 +1142,7 @@ void main() {
       final atRowEnd = <String, String>{
         'loadRunTaking': words.loadRunTaking,
         'loadRunStopping': words.loadRunStopping,
+        'cores and time': words.loadRunCores('1240%', '59 мин'),
       };
       for (final entry in atRowEnd.entries) {
         expect(
@@ -784,11 +1172,15 @@ void main() {
     });
   }
 
-  test('keys of rows are unique by kind and token', () {
+  test('keys of rows are unique by kind and token, and the block owns '
+      'them all', () {
     final shown = desk(
       holders: [holder(token: '2')],
       waiting: [waiter(token: '3')],
-      outside: const [LoadTakenPlace(place: 2)],
+      outside: [
+        const LoadTakenPlace(place: 2),
+        bypass(runKey: '2'),
+      ],
     );
     final keys = [
       for (final run in shown.holders) run.key,
@@ -796,6 +1188,7 @@ void main() {
       for (final row in shown.outside) row.key,
     ];
     expect(keys.toSet(), hasLength(keys.length));
+    expect(keys.where((key) => !LoadDeskBlock.ownsKey(key)), isEmpty);
   });
 }
 
@@ -815,7 +1208,12 @@ CompactRow _row(WidgetTester tester, String key) =>
 /// The panel's side of a block's card, as the panel takes it: the row's key
 /// while the pointer is on it, the card it builds and the buttons it hands.
 class _StandIn extends StatefulWidget {
-  const _StandIn({super.key, required this.block});
+  const _StandIn({super.key, required this.block, this.width = 400});
+
+  /// The block's width. The lines of the reasons past the queue want more
+  /// than 400 points in the cases' square glyphs; whether they fit the panel
+  /// is `load_desk_block_width_test.dart`'s question, in the panel's font.
+  final double width;
 
   final Widget Function(
     String? cardFor,
@@ -880,7 +1278,7 @@ class _StandInState extends State<_StandIn> {
         // size, wider than the panel's font, and what fits is the budget's
         // question below, not theirs.
         SizedBox(
-          width: 400,
+          width: widget.width,
           child: widget.block(_key, _hover, _changed, _close),
         ),
         if (card != null)

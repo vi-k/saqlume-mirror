@@ -705,13 +705,13 @@ class MdGridViewState extends State<MdGridView>
   /// its menu offers.
   ConsoleFile? _file;
 
-  /// The name alone the right button went down on, when two or more tasks
-  /// the session holds have a file of it, and each task's file: the menu
-  /// offers a task each, and the file's items under it (proposal 86/3 of
-  /// task 86's review). Before, the menu offered the first task's file
-  /// without a word, as a Command-click opened it before its own menu.
-  ({String text, List<({MdTaskFolder task, ConsoleFile file})> files})?
-  _inTasks;
+  /// Each task's file of the name alone the right button went down on,
+  /// when two or more tasks the session holds have a file of it
+  /// ([TaskFiles.filesInTasks]): the menu offers a task each, and the
+  /// file's items under it (proposal 86/3 of task 86's review). Before,
+  /// the menu offered the first task's file without a word, as a
+  /// Command-click opened it before its own menu.
+  List<ConsoleLabelledFile>? _inTasks;
   var _busy = false;
 
   /// Closes the menu when the window goes to the back.
@@ -1089,6 +1089,50 @@ class MdGridViewState extends State<MdGridView>
       ));
     }
     return found;
+  }
+
+  /// Where the mark of the frame starting at source offset [start] stands
+  /// ([MdFrame.mark]), on the first line of its node that draws one: the
+  /// line's top and bottom in points from the view's top, as [linesBetween]
+  /// says them, and the mark's left and right in points on the screen, as
+  /// [wordsDown] says them. Null before the text is laid out, while the
+  /// lines of [start] are not counted yet, or with no mark drawn.
+  ({double top, double bottom, double left, double right})? markOf(int start) {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null ||
+        layout == null ||
+        !_scroll.hasClients ||
+        !layout.countedAt(start)) {
+      return null;
+    }
+    final first = layout.lineOfNodeAt(start);
+    if (first >= layout.lineCount) return null;
+    final node = layout.line(first).node;
+    final pitch = grid.cellSize.height;
+    final cell = grid.cellSize.width;
+    // The find bar stands over the text, in the view.
+    final top = grid.viewTop - (_finding ? MdFindBar.height : 0);
+    for (var index = first; index < layout.lineCount; index++) {
+      final line = layout.line(index);
+      if (line.node != node) break;
+      // The mark is what the view adds first on the line, no source's.
+      if (line.text.isEmpty ||
+          line.sources.first != -1 ||
+          line.text[0].trim().isEmpty) {
+        continue;
+      }
+      final shift = grid.left - grid.sidewaysOf(line.node);
+      return (
+        top: index * pitch - top,
+        bottom: (index + 1) * pitch - top,
+        left: grid.localToGlobal(Offset(shift + line.columns[0] * cell, 0)).dx,
+        right: grid
+            .localToGlobal(Offset(shift + _columnAfter(line, 0) * cell, 0))
+            .dx,
+      );
+    }
+    return null;
   }
 
   /// Where the lines from the node at source offset [start] up to the one
@@ -1860,9 +1904,6 @@ class MdGridViewState extends State<MdGridView>
   /// The folder [text] is read from ([TaskFiles.folderOf]).
   String? _folderOf(String text) => _taskFiles.folderOf(text);
 
-  /// The tasks [text] is read from ([TaskFiles.tasksOf]).
-  List<MdTaskFolder> _tasksOf(String text) => _taskFiles.tasksOf(text);
-
   /// The words of the code span that covers [index] of [line] when they
   /// name something inside one of [MdGridView.taskFolders]: a file
   /// `put_file` laid in a task may have a name with no extension, as
@@ -1992,6 +2033,17 @@ class MdGridViewState extends State<MdGridView>
           global,
           folder: _folderOf(link.text),
           above: above ?? _textAbove(global),
+          // A search that found nothing: the selection's items, as with no
+          // name under the press (the review of task 310, round 1,
+          // finding 1).
+          orElse: () {
+            if (!mounted || !_chosen) return;
+            setState(() {
+              _file = null;
+              _inTasks = null;
+            });
+            _menu.open(position: local);
+          },
         )) {
       return;
     }
@@ -2005,31 +2057,16 @@ class MdGridViewState extends State<MdGridView>
     _menu.open(position: local);
   }
 
-  /// Whether the session still holds [task] and [text] still names
-  /// something inside its folder, as when a menu offered its file
-  /// ([TaskFiles.stillIn]).
-  bool _stillInTask(String text, MdTaskFolder task, {required String press}) =>
-      _taskFiles.stillIn(text, task, press: press);
-
   /// The file of [link] in each task it is in, for the right button's
   /// menu, when it is a name alone two or more tasks have, as a
   /// Command-click offers them ([_openAt]); null otherwise, and the menu
-  /// offers the one file [_folderOf] reads it from.
-  ({String text, List<({MdTaskFolder task, ConsoleFile file})> files})?
-  _filesInTasks(({String text, bool anchor, bool own}) link) {
-    if (link.anchor || link.own || link.text.contains('/')) return null;
-    final tasks = _tasksOf(link.text);
-    if (tasks.length < 2) return null;
-    return (
-      text: link.text,
-      files: [
-        for (final task in tasks)
-          if (widget.links.fileAt(link.text, folder: task.folder)
-              case final file?)
-            (task: task, file: file),
-      ],
-    );
-  }
+  /// offers the one file [_folderOf] reads it from
+  /// ([TaskFiles.filesInTasks]).
+  List<ConsoleLabelledFile>? _filesInTasks(
+    ({String text, bool anchor, bool own}) link,
+  ) => link.anchor || link.own
+      ? null
+      : _taskFiles.filesInTasks(link.text, press: 'right click');
 
   /// Opens what is under [global]: a link, or a path its source line names.
   /// [inCell], only a path that names something: else the press takes the
@@ -2585,22 +2622,13 @@ class MdGridViewState extends State<MdGridView>
       menuChildren: [
         for (final item in [
           if (inTasks != null) ...[
-            for (final (:task, :file) in inTasks.files)
-              SubmenuButton(
-                style: item,
-                menuStyle: panelMenuStyle(theme),
-                menuChildren: [
-                  for (final entry in consoleFileMenuItems(
-                    context,
-                    widget.links,
-                    file,
-                    still: () =>
-                        _stillInTask(inTasks.text, task, press: 'right click'),
-                  ))
-                    TapRegion(groupId: widget.tapGroup, child: entry),
-                ],
-                child: Text('#${task.number} ${inTasks.text}'),
-              ),
+            ...consoleLabelledFileMenus(
+              context,
+              widget.links,
+              inTasks,
+              wrap: (entry) =>
+                  TapRegion(groupId: widget.tapGroup, child: entry),
+            ),
             if (some) panelMenuDivider(theme),
           ],
           if (file != null) ...[

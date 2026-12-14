@@ -83,6 +83,16 @@ final class TreeRow {
 /// them.
 const _neverShown = {'.git', '.DS_Store'};
 
+/// Whether the tree never shows an entry by [name]: one of [_neverShown],
+/// or a file whose name starts with `._`, the AppleDouble file macOS
+/// writes beside each file on a volume without extended attributes
+/// (exFAT, FAT, a share): `._main.dart` for `main.dart` (task 307, as the
+/// tracker's history leaves them out in task 175). Only the start counts:
+/// `.._x` and `a._b` are shown, and so is a folder by such a name, which
+/// macOS does not write. The file stays on the disk.
+bool isNeverShown(String name, {required bool folder}) =>
+    _neverShown.contains(name) || (!folder && name.startsWith('._'));
+
 /// The files and folders of one or more roots, as the Explorer panel shows
 /// them: the folders the owner opened are read, the rest are not, and a
 /// watch of each root reads again a folder in which something changed. See
@@ -362,7 +372,7 @@ class FileTree extends ChangeNotifier {
     final entries = await _list(folder) ?? const <TreeEntry>[];
     final shown = [
       for (final entry in entries)
-        if (!_neverShown.contains(entry.name)) entry,
+        if (!isNeverShown(entry.name, folder: entry.folder)) entry,
     ]..sort(_finderOrder);
     final ask = _ignored;
     final ignored = ask == null || shown.isEmpty

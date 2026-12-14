@@ -796,11 +796,14 @@ class _TodoRowsState extends State<TodoRows> {
                 child: Center(child: sign),
               ),
             )
-          : SmallButton(
-              size: size,
-              tooltip: tooltip,
-              onPressed: () => sessions.open(id!),
-              child: Center(child: sign),
+          // Lit under the pointer as the buttons of the tab are.
+          : HoverGround(
+              child: SmallButton(
+                size: size,
+                tooltip: tooltip,
+                onPressed: () => sessions.open(id!),
+                child: Center(child: sign),
+              ),
             ),
     );
   }

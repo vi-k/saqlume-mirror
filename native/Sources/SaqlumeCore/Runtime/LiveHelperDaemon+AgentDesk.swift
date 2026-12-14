@@ -95,6 +95,9 @@ extension LiveHelperDaemon {
     /// A caller under an agent the last cycle did not see is a session the
     /// next cycle places (`CallerSession.Place.unsettled`): said to be a
     /// foreign one, settling, so it is listed the tracker from the start.
+    ///
+    /// Every answer names the fields of the tracker's tools this helper
+    /// knows (`TrackerFields`, task 322).
     func describeCaller(context: RequestContext) async throws -> HelperRouteResponse {
         let found: (CallerStanding, JSONValue?, String?, Bool)
         do {
@@ -102,6 +105,7 @@ extension LiveHelperDaemon {
         } catch LiveHelperDaemonError.stageUnavailable {
             return HelperRouteResponse(type: "caller", payload: [
                 "standing": .string(CallerStanding.outside.rawValue), "settling": .bool(true),
+                TrackerFields.callerKey: Self.trackerFields,
             ])
         } catch LiveHelperDaemonError.sessionUnsettled {
             // A session all the same, one the next cycle places: listed what
@@ -110,10 +114,13 @@ extension LiveHelperDaemon {
             // the cycle came later than the two seconds `initialize` waits.
             return HelperRouteResponse(type: "caller", payload: [
                 "standing": .string(CallerStanding.foreign.rawValue), "settling": .bool(true),
+                TrackerFields.callerKey: Self.trackerFields,
             ])
         }
         let (standing, session, job, forThreads) = found
-        var payload: [String: JSONValue] = ["standing": .string(standing.rawValue)]
+        var payload: [String: JSONValue] = [
+            "standing": .string(standing.rawValue), TrackerFields.callerKey: Self.trackerFields,
+        ]
         payload["session"] = session
         if forThreads { payload["for_threads"] = .bool(true) }
         if standing == .foreign, let job,
@@ -128,6 +135,10 @@ extension LiveHelperDaemon {
         }
         return HelperRouteResponse(type: "caller", payload: payload)
     }
+
+    /// The fields of the tracker's tools this helper knows (task 322): the
+    /// server of MCP shows them only when the helper names them.
+    static let trackerFields: JSONValue = .array(TrackerFields.known.map(JSONValue.string))
 
     /// When the process began, from the microseconds its identity holds.
     private static func started(_ process: ProcessIdentity) -> Date {

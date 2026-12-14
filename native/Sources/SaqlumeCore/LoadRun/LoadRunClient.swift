@@ -71,7 +71,9 @@ final class LoadRunClient {
         case held(Place)
         case nested(LoadShare, outer: String)
         case outside(String)
-        case unqueued(String)
+        /// Why in words for stderr, and in a word for the command
+        /// (`SAQLUME_RUN_WHY`, task 150).
+        case unqueued(String, SaqlumeRunWhy)
         /// The wrapper ends before its command started, with this code.
         case quit(Int32)
     }
@@ -149,8 +151,9 @@ final class LoadRunClient {
         case let .outside(reason):
             state = .outside
             note("outside the queue (\(reason)): running at once")
-        case let .unqueued(reason):
+        case let .unqueued(reason, why):
             state = .unqueued
+            environment[SaqlumeRunWhy.variable] = why.rawValue
             note("not queued (\(reason)): running at once")
         }
         environment["SAQLUME_RUN_STATE"] = state.rawValue
@@ -193,7 +196,7 @@ final class LoadRunClient {
             return code
         case let .outside(reason):
             _ = LoadRunReadyFile.write(LoadRunReadyFile.without("outside", reason: reason), to: hold.ready)
-        case let .unqueued(reason):
+        case let .unqueued(reason, _):
             _ = LoadRunReadyFile.write(LoadRunReadyFile.without("unqueued", reason: reason), to: hold.ready)
         case let .nested(share, outer):
             _ = LoadRunReadyFile.write(LoadRunReadyFile.nested(token: outer, share: share), to: hold.ready)
@@ -239,7 +242,7 @@ final class LoadRunClient {
         var ownerAt = loadRunNow()
         let owner: Int32? = if case let .hold(hold) = options.mode { hold.owner } else { nil }
 
-        func giveUp(_ reason: String) -> Obtained {
+        func giveUp(_ reason: String, _ why: SaqlumeRunWhy = .noAnswer) -> Obtained {
             if let granted {
                 note("lost the helper (\(reason)); the place's lock is held all the same")
                 line?.close()
@@ -248,7 +251,7 @@ final class LoadRunClient {
             }
             line?.close()
             line = nil
-            return .unqueued(reason)
+            return .unqueued(reason, why)
         }
 
         func lost(_ reason: String) -> Obtained? {
@@ -350,10 +353,13 @@ final class LoadRunClient {
                             Self.sandboxReason(environment: settings.environment, socketPath: settings.socketPath)
                         default: "cannot reach the helper: \(error)"
                         }
+                        let why: SaqlumeRunWhy = if case .denied = error { .sandbox } else { .noAnswer }
                         if let until = reconnectUntil, now < until {
                             askAt = now + settings.retryEvery
+                        } else if reconnectUntil == nil {
+                            return giveUp(reason, why)
                         } else {
-                            return giveUp(reconnectUntil == nil ? reason : "lost the helper")
+                            return giveUp("lost the helper")
                         }
                     }
                 }

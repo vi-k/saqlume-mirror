@@ -146,6 +146,22 @@ void main() {
     expect([for (final item in trackerHeldBy(row, lists)) item.number], [4]);
   });
 
+  /// After `/new` a codex window shows its new thread and still holds
+  /// under the one it left, until the helper hands what it held on: the
+  /// helper names that thread (task 308).
+  test("codex's window after /new holds by the thread it left too", () {
+    final row = AgentSession.fromJson({
+      ...agentSessionJson(id: 'w', vendor: 'codex', conversationId: 'thread-b'),
+      'previous_thread_id': 'thread-a',
+    });
+    final lists = [
+      list('/p', [item(4, 'codex thread-a'), item(5, 'codex thread-b')]),
+    ];
+
+    expect([for (final item in trackerHeldBy(row, lists)) item.number], [4, 5]);
+    expect(trackerHoldersOf(row), {'codex thread-b', 'codex thread-a'});
+  });
+
   test("an unloaded conversation of Claude Code's holds by its job's "
       'conversation', () {
     final row = UnloadedSession.fromJson(

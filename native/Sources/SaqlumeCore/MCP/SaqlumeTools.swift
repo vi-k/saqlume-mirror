@@ -113,7 +113,14 @@ enum SaqlumeTools {
         otherwise it stays in your session and goes with it. The owner's words \
         themselves Saqlume puts into the epic's feed on its own. \
         If the owner released the epic, stop working on it and on its tasks. At the end \
-        post a summary into the epic's feed; the owner closes the epic.
+        post a summary into the epic's feed, set_task review on the epic at its last stage and \
+        wait for the owner's verdict as a live session: their Accept, or their words that \
+        accept (set_task review's accept_word). Until the epic is closed, do not end, clear or \
+        leave the session, do not offer /end or /clear and do not say it may be closed, even \
+        once its last task is closed and whatever a text of a task's close says. Once they \
+        accept, clean up after yourself as the project's rules say, post what came of it into \
+        the epic's feed and set_task done on the epic: its answer says what is left, and then \
+        your work as its lead is over. However the epic closes, its close ends that work.
         """
 
     /// How the lead of a release works: told in the answer to
@@ -630,8 +637,9 @@ enum SaqlumeTools {
             + "with reason it hands over on any stage in any mode, to call the owner when you are "
             + "stuck, and the task waits for them; a decision you need of them is ask_owner instead. "
             + "On an epic, open lets the lead go, and review on an epic at a gate waits there for "
-            + "the owner, whose Accept, or before its last stage their words that accept (see "
-            + "set_stage), let it go on. "
+            + "the owner, whose Accept, or their words that accept (see set_stage), let it go on; "
+            + "on its last stage they are the owner's verdict, after which its lead cleans up and "
+            + "closes it with done, its tasks on review with it (tracker_gate without the verdict). "
             + "done closes a task on its last stage waiting for review once the owner "
             + "has spoken since it was handed over, in its feed (your console's words land "
             + "there) or, for its epic's lead, in the epic's feed: the session holding it or "
@@ -642,15 +650,16 @@ enum SaqlumeTools {
             + "task they name (#48), words naming none only while it is the one they could go to: "
             + "in your console, the one task on review you may "
             + "close; in a comment in its epic's feed, the epic's one task on review. While an epic "
-            + "you lead (for a comment in its epic's feed, that epic) waits at a gate before its "
-            + "last stage, or in your console a release you lead at its gate, they could go to it "
+            + "you lead (for a comment in its epic's feed, that epic) waits at a gate, or in your "
+            + "console a release you lead at its gate, they could go to it "
             + "too: no task gets them there, and the owner names "
             + "the one they mean. "
             + "Its answer's event_text says what is left to do. Before that done, like dropped and "
             + "returned, is the owner's: refused with owner_only. review on a task, or on an epic at "
-            + "a gate before its last stage, answers accept_word, the phrase the owner accepts with, "
+            + "a gate, answers accept_word, the phrase the owner accepts with, "
             + "the item's number and the gate's name in it (\"#207 accept plan\", on a task's last "
-            + "stage \"#48 accept task\"): a bare word accepts nothing; give it to them word for word "
+            + "stage \"#48 accept task\", on an epic's \"#207 accept epic\"): a bare word accepts "
+            + "nothing; give it to them word for word "
             + "when you ask them to look. "
             + "review on a release at its gate before publishing answers accept_word too (\"#7 "
             + "accept release\"): name the owner both it and their Accept on the release's card; "
@@ -728,9 +737,22 @@ enum SaqlumeTools {
                 "maxLength": .number(Double(HelperRouteRequest.longestOfferLine)),
                 "description": .string("With recommend: why, one line the owner sees under the press."),
             ]),
+            "outcome": outcomeField(
+                "With review, and only with it: what was done on the stage you hand over, one or two "
+                    + "sentences in the owner's words; needed unless you call the owner with reason. The "
+                    + "window shows it on the stage's card."),
         ],
         required: ["status"]
     )
+
+    /// The outcome of a stage (task 322), with what it is for.
+    private static func outcomeField(_ description: String) -> JSONValue {
+        .object([
+            "type": .string("string"),
+            "maxLength": .number(Double(TrackerFields.longestOutcome)),
+            "description": .string(description),
+        ])
+    }
 
     private static let setStageTool = tool(
         "set_stage",
@@ -764,8 +786,8 @@ enum SaqlumeTools {
             + "the task entered before (\"вариант А, требования принимаю, пропусти проектирование\"). "
             + "A comment in a task's own feed counts for it whole, another task's number there a "
             + "reference. Other words count for the task, epic or release they name (#48), words "
-            + "naming none only when said to it: to an epic at a gate before its last stage, or a "
-            + "release you lead at its gate, while no task that could take "
+            + "naming none only when said to it: to an epic at a gate (on its last stage they let you "
+            + "close it with set_task done), or a release you lead at its gate, while no task that could take "
             + "them is on review (in your console, one you may close; in a comment in the epic's "
             + "feed, any task of it). "
             + "While a question of yours the owner has to answer is open (ask_owner), no step forward "
@@ -809,6 +831,12 @@ enum SaqlumeTools {
                     "true on the step onto the gate the task waits at when the owner asks to change the "
                         + "work there; not for an answer to a question of yours."),
             ]),
+            "outcome": outcomeField(
+                "What was done on the stage you leave, one or two sentences in the owner's words: needed "
+                    + "on every step forward, through a gate or a skip too, unless you wrote it handing "
+                    + "the stage over and have not reopened it since (tracker_stage_outcome). Not on a "
+                    + "first stage, a step back or onto the stage you stand on. The window shows it on "
+                    + "the stage's card."),
         ],
         required: ["stage"]
     )
@@ -890,6 +918,18 @@ enum SaqlumeTools {
                             "description": .string(
                                 "fix, fixed in this task; task, written into another task; offer, offered to "
                                     + "the owner; none."),
+                        ]),
+                        "severity": .object([
+                            "type": .string("string"),
+                            "enum": .array([.string("p1"), .string("p2"), .string("minor")]),
+                            "description": .string(
+                                "With defect, and only with it, as the judge rated it: p1 critical, p2 "
+                                    + "important, minor the rest."),
+                        ]),
+                        "from_fix": .object([
+                            "type": .string("boolean"),
+                            "description": .string(
+                                "true when a fix made after an earlier round of this task brought it in."),
                         ]),
                     ]),
                     "required": .array([.string("title"), .string("verdict"), .string("fate")]),
@@ -1487,7 +1527,9 @@ enum SaqlumeTools {
             + "the ones the owner has to correct before sending. A suggestion with a word that accepts "
             + "a gate, or lets a stopped task go on, the tracker would not count (no #N, a bare word, "
             + "not the phrase set_task review answered) is refused, summary_words_not_counted, with "
-            + "the phrase that would, and nothing changes; drafts are not looked at.",
+            + "the phrase that would, and nothing changes; drafts are not looked at. While you lead "
+            + "an open epic, one that ends, clears or leaves the session (/end, /clear, /exit), drafts "
+            + "too, is refused, summary_ends_the_session, and nothing changes.",
         properties: [
             "overall": .object([
                 "type": .string("string"),
@@ -1655,6 +1697,58 @@ enum SaqlumeTools {
         ),
     ]
 
+    /// [tools] as a helper that does not know the fields of task 322 takes
+    /// them (`TrackerFields`): `outcome` gone from `set_stage` and
+    /// `set_task`, `severity` and `from_fix` from the findings of
+    /// `post_review`.
+    static func withoutTrackerFields(_ tools: [JSONValue]) -> [JSONValue] {
+        tools.map { tool in
+            guard case var .object(listed) = tool, case let .string(name)? = listed["name"],
+                  TrackerFields.tools.contains(name),
+                  case var .object(schema)? = listed["inputSchema"],
+                  case var .object(properties)? = schema["properties"] else { return tool }
+            properties["outcome"] = nil
+            if case var .object(findings)? = properties["findings"],
+               case var .object(items)? = findings["items"],
+               case var .object(fields)? = items["properties"] {
+                fields["severity"] = nil
+                fields["from_fix"] = nil
+                items["properties"] = .object(fields)
+                findings["items"] = .object(items)
+                properties["findings"] = .object(findings)
+            }
+            schema["properties"] = .object(properties)
+            listed["inputSchema"] = .object(schema)
+            return .object(listed)
+        }
+    }
+
+    /// The arguments of a call of [tool] as the helper is to be asked them,
+    /// by whether it said it [known] the fields of task 322: the mark
+    /// `tracker_fields_known` added when it did, the fields dropped when it
+    /// did not — a model may still send what an older schema showed it.
+    static func trackerArguments(
+        of tool: String, _ given: [String: JSONValue], known: Bool
+    ) -> [String: JSONValue] {
+        guard TrackerFields.tools.contains(tool) else { return given }
+        var arguments = given
+        arguments[TrackerFields.markKey] = nil
+        if known {
+            arguments[TrackerFields.markKey] = .bool(true)
+            return arguments
+        }
+        arguments["outcome"] = nil
+        if case let .array(findings)? = arguments["findings"] {
+            arguments["findings"] = .array(findings.map { finding in
+                guard case var .object(fields) = finding else { return finding }
+                fields["severity"] = nil
+                fields["from_fix"] = nil
+                return .object(fields)
+            })
+        }
+        return arguments
+    }
+
     /// The arguments the helper is asked with. A capture is a scale-1 picture
     /// unless the agent asks for more: half the pixels of a Retina one, every
     /// word still readable, and a quarter of the agent's context spent on it.
@@ -1688,6 +1782,9 @@ enum SaqlumeTools {
             "Hand over with set_task review on a gate or on the last stage, then wait for the "
                 + "owner; to work on it again, set_stage to the gate a task or an epic waits on before the "
                 + "last stage, or back a stage."
+        case "tracker_stage_outcome":
+            "Call it again with outcome, one or two sentences of what was done on the stage. If outcome "
+                + "is not among the fields of your tools, ask the owner to restart this session."
         case "tracker_stage_skip":
             "Go through that stage, or give a reason in skip when it is optional and never entered, "
                 + "or a trial the owner accepted on this path."

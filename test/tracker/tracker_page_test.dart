@@ -607,6 +607,35 @@ void main() {
       expect(trackerNoted(words, crooked, epic: false), crooked);
     });
 
+    // Task 322: a finding with the severity its judge gave and the mark
+    // of a fix that brought it in; the outcome a session wrote of a stage.
+    test('a finding says its severity and a fix that brought it in', () {
+      const note =
+          'findings of round 2 at stage review by a: codex\n'
+          '- defect Д1 fix P2: Карточка мигает\n'
+          '- defect - fix Minor from-fix: Рамка съехала\n'
+          '- defect - task from-fix: Старая запись\n';
+      expect(
+        trackerNoted(ru, note, epic: false).split('\n\n').last,
+        '- дефект, P2, Д1, чинится здесь: Карточка мигает\n'
+        '- дефект, Minor, чинится здесь, внесла правка: Рамка съехала\n'
+        '- дефект, в задачу, внесла правка: Старая запись',
+      );
+      expect(
+        trackerNoted(
+          ru,
+          'outcome of stage review by sq-#322 - x: Два круга: P2 исправлена.',
+          epic: false,
+          stageName: (key) => key == 'review' ? 'Ревью' : null,
+        ),
+        'Итог этапа «Ревью»: Два круга: P2 исправлена.',
+      );
+      expect(
+        trackerNoted(words, 'outcome of stage old by a: Done.', epic: false),
+        'Outcome of stage “old”: Done.',
+      );
+    });
+
     test('a key the workflow no longer has is said as it is', () {
       expect(
         trackerNoted(words, 'closed at stage old', epic: false),

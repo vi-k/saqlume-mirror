@@ -344,6 +344,222 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
         XCTAssertNil(moved?.contextWindow, "the old thread's number")
     }
 
+    /// After `/new` the only window onto the shared server is on the thread
+    /// that came in while it was alone: its row names that thread, and
+    /// nothing of the one it left — no summary, no Conversation, no file of
+    /// it read yet. What the window holds stays under the thread it left
+    /// (`previous_thread_id`) until the cycle hands it on. A late `Stop` of
+    /// the old thread puts its answer on no row. «после /new в codex и до
+    /// первого запроса ряд держит прежнюю беседу» (task 308).
+    func testAfterNewTheWindowShowsItsNewThreadAndNothingOfTheOld() async throws {
+        let (fixture, running) = try await Self.startOnAThread()
+        defer { fixture.remove() }
+        let before = await Self.window(running)
+        XCTAssertEqual(before?.conversationId, Self.oldThread)
+        XCTAssertNotNil(before?.summary)
+
+        await Self.new(fixture, running)
+        let moved = await Self.window(running)
+        XCTAssertEqual(moved?.conversationId, Self.newThread)
+        XCTAssertNil(moved?.summary, "the old thread's summary")
+        XCTAssertNil(moved?.conversation, "the old thread's Conversation")
+        XCTAssertNil(moved?.conversationStartedAt)
+        XCTAssertEqual(moved?.previousThreadId, Self.oldThread)
+        XCTAssertFalse(
+            fixture.codexTokenCounts.readings.joined().contains { $0.lowercased() == Self.newThread },
+            "a thread nothing names yet has no file to read: \(fixture.codexTokenCounts.readings)")
+
+        await running.daemon.noteAgentsAnswer("A late answer", vendor: .codex, sessionID: Self.oldThread)
+        let late = await Self.window(running)
+        XCTAssertFalse(
+            late?.summary?.answers?.contains { $0.text == "A late answer" } ?? false,
+            "the old thread's late Stop, before the next cycle: \(String(describing: late?.summary))")
+        await running.daemon.runSamplingCycle()
+        let next = await Self.window(running)
+        XCTAssertNil(next?.summary, "the old thread's late Stop, at the next cycle")
+
+        // The first turn on the new thread, its session started as codex
+        // starts it, and the server letting the old one go: the window's own
+        // from now on, what it held handed on.
+        try await Self.prompt(Self.newThread, fixture, running, event: "SessionStart")
+        try await Self.prompt(Self.newThread, fixture, running)
+        await running.daemon.runSamplingCycle()
+        let turned = await Self.window(running)
+        XCTAssertEqual(turned?.conversationId, Self.newThread)
+        fixture.sessionMetadataNow.set(loaded: [Self.written(Self.newThread)])
+        await running.daemon.runSamplingCycle()
+        let alone = await Self.window(running)
+        await running.runtime.shutdown()
+        XCTAssertEqual(alone?.conversationId, Self.newThread)
+        XCTAssertNil(alone?.previousThreadId)
+    }
+
+    /// `/rename` after `/new` writes the new thread down while the hooks
+    /// are still on the old one: the row shows the new thread and its name,
+    /// and nothing of the old one's words, while the window still holds
+    /// under the old thread — the server keeps both and nothing has moved.
+    /// When the thread began is read once it is written down, not 30
+    /// seconds later: nothing asked about it before (task 308).
+    func testARenameAfterNewShowsTheNewThreadAndKeepsTheOldHoldings() async throws {
+        let (fixture, running) = try await Self.startOnAThread()
+        defer { fixture.remove() }
+        let created = Self.now.addingTimeInterval(5)
+        let table = CodexCreatedAt()
+        await running.daemon.setConversationStarts(ConversationStarts(
+            folders: { [] }, threads: { table.createdAt(of: $0) }))
+        await Self.new(fixture, running)
+        let moved = await Self.window(running)
+        XCTAssertEqual(moved?.previousThreadId, Self.oldThread)
+
+        fixture.clock.advance(by: 5)
+        table.write(Self.newThread, at: created)
+        fixture.sessionMetadataNow.set(loaded: [Self.loadedOld, Self.written(Self.newThread)])
+        await running.daemon.runSamplingCycle()
+        let renamed = await Self.window(running)
+        await running.runtime.shutdown()
+        XCTAssertEqual(renamed?.name, "fresh")
+        XCTAssertEqual(renamed?.conversationId, Self.newThread)
+        XCTAssertNil(renamed?.summary, "the old thread's summary")
+        XCTAssertEqual(renamed?.previousThreadId, Self.oldThread)
+        XCTAssertEqual(renamed?.conversationStartedAt, created)
+    }
+
+    /// A thread that came in while a second window was onto the server is
+    /// neither's: the row of the first, once on a thread unknown, names
+    /// none — not the one it left — and still holds under the one it left
+    /// (task 308).
+    func testANewThreadBesideASecondWindowIsNamedOnNoRow() async throws {
+        let other: Int32 = 8_997
+        let (fixture, running) = try await Self.startOnAThread()
+        defer { fixture.remove() }
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: nil, reportedState: nil, sessionIDs: [], sessionsKeptElsewhere: true),
+            pid: other)
+        fixture.processProvider.list(Self.processes + [Self.codexProcess(pid: other, age: 50)])
+        await running.daemon.runSamplingCycle()
+
+        // The second window's `/new`, seen while it is there, then it goes.
+        await Self.new(fixture, running)
+        let beside = await Self.window(running)
+        XCTAssertEqual(beside?.conversationId, Self.oldThread, "a minute of the old one, as the name")
+        fixture.processProvider.list(Self.processes)
+        fixture.clock.advance(by: 5)
+        await running.daemon.runSamplingCycle()
+        let left = await Self.window(running)
+        await running.runtime.shutdown()
+        XCTAssertNil(left?.conversationId)
+        XCTAssertNil(left?.summary)
+        XCTAssertEqual(left?.previousThreadId, Self.oldThread)
+    }
+
+    /// A second window that made `/new` and closed between two answers of
+    /// the server left its thread to nobody, not to the window left alone
+    /// (task 308).
+    func testANewThreadOfAWindowGoneBetweenTwoAnswersIsNamedOnNoRow() async throws {
+        let other: Int32 = 8_997
+        let (fixture, running) = try await Self.startOnAThread()
+        defer { fixture.remove() }
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: nil, reportedState: nil, sessionIDs: [], sessionsKeptElsewhere: true),
+            pid: other)
+        fixture.processProvider.list(Self.processes + [Self.codexProcess(pid: other, age: 50)])
+        await running.daemon.runSamplingCycle()
+
+        fixture.processProvider.list(Self.processes)
+        await Self.new(fixture, running)
+        let left = await Self.window(running)
+        await running.runtime.shutdown()
+        XCTAssertNil(left?.conversationId)
+        XCTAssertEqual(left?.previousThreadId, Self.oldThread)
+    }
+
+    /// The thread a window left is not its to let go of once another window
+    /// names it: `codex resume` of it in a second window, while the first
+    /// one's hooks are still on it (task 308).
+    func testAThreadResumedInAnotherWindowIsNotTheFirstOnesToLetGo() async throws {
+        let other: Int32 = 8_997
+        let (fixture, running) = try await Self.startOnAThread(resumed: [other: Self.oldThread])
+        defer { fixture.remove() }
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: nil, reportedState: nil, sessionIDs: [], sessionsKeptElsewhere: true),
+            pid: other)
+        await Self.new(fixture, running)
+        let moved = await Self.window(running)
+        XCTAssertEqual(moved?.previousThreadId, Self.oldThread)
+
+        // In a folder of its own: the first window is still the only one in
+        // its folder, on its new thread, its hooks still on the old one.
+        fixture.processProvider.list(Self.processes + [Self.codexProcess(pid: other, age: 1, cwd: "/private/other")])
+        await running.daemon.runSamplingCycle()
+        let snapshot = await running.daemon.shared.snapshot()
+        await running.runtime.shutdown()
+        let resumer = snapshot?.agents.first { $0.pid == other }
+        XCTAssertEqual(resumer?.conversationId, Self.oldThread, "the second window is on the old thread")
+        let first = snapshot?.agents.first { $0.pid == Self.windowPID }
+        XCTAssertEqual(first?.conversationId, Self.newThread)
+        XCTAssertNil(first?.previousThreadId)
+    }
+
+    private static let oldThread = "019b2c3d-4e5f-7a6b-8c7d-9e0f1a2b3c4d"
+    private static let newThread = "019b2c3d-4e5f-7a6b-8c7d-9e0f1a2b3c4e"
+    private static let windowPID: Int32 = 8_998
+    private static let processes = [codexProcess(pid: windowPID, age: 100), codexProcess(pid: 8_999, age: 500)]
+    private static let loadedOld = LoadedAgentThread(
+        id: oldThread, cwd: "/private/saqlume", loadedAt: now.addingTimeInterval(-97), name: "old")
+
+    /// [thread] as codex writes it down at its first turn or `/rename`.
+    private static func written(_ thread: String) -> LoadedAgentThread {
+        LoadedAgentThread(id: thread, cwd: "/private/saqlume", loadedAt: now.addingTimeInterval(5), name: "fresh")
+    }
+
+    /// A codex window onto its shared server, on [oldThread] by its first
+    /// turn and the cycle after it, with a summary of the thread's.
+    private static func startOnAThread(
+        resumed: [Int32: String] = [:]
+    ) async throws -> (DaemonFixture, RunningDaemon) {
+        let fixture = try DaemonFixture(settings: Self.monitoring, processes: [processes])
+        let arguments = SharedServerArguments(server: 8_999, resumed: resumed)
+        fixture.argumentClassifier = SubcommandArgumentClassifier(reader: arguments)
+        fixture.argumentReader = arguments
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: nil, reportedState: nil, sessionIDs: [], sessionsKeptElsewhere: true),
+            pid: windowPID)
+        fixture.sessionMetadataNow.set(loaded: [loadedOld])
+        let running = try await fixture.start()
+        try await prompt(oldThread, fixture, running)
+        await running.daemon.runSamplingCycle()
+        await running.daemon.noteAgentsAnswer("The old answer", vendor: .codex, sessionID: oldThread)
+        await running.daemon.runSamplingCycle()
+        return (fixture, running)
+    }
+
+    /// The owner's message to [thread], from its hook, or another [event].
+    private static func prompt(
+        _ thread: String, _ fixture: DaemonFixture, _ running: RunningDaemon, event: String = "UserPromptSubmit"
+    ) async throws {
+        let turn = HookEvent(
+            vendor: .codex, event: event, sessionID: thread,
+            cwdBasename: "saqlume", timestamp: fixture.clock.now())
+        _ = try await running.daemon.handle(HelperRouteRequest.decode(
+            kind: .hookEvent, payload: ProtocolCodec.encodeDomain(turn)))
+    }
+
+    /// `/new`: the server loads a thread with no folder and no name yet, and
+    /// a cycle sees it.
+    private static func new(_ fixture: DaemonFixture, _ running: RunningDaemon) async {
+        fixture.clock.advance(by: 5)
+        fixture.sessionMetadataNow.set(loaded: [
+            loadedOld,
+            LoadedAgentThread(id: newThread, cwd: nil, loadedAt: now.addingTimeInterval(5), name: nil),
+        ])
+        await running.daemon.runSamplingCycle()
+    }
+
+    /// The row of the window of these cases in the snapshot now.
+    private static func window(_ running: RunningDaemon) async -> AgentSession? {
+        await running.daemon.shared.snapshot()?.agents.first { $0.pid == windowPID }
+    }
+
     /// The helper restarts with every rebuild: the book it starts with is the
     /// one it kept, the shared login with it.
     func testTheBookOutlivesARestartOfTheHelper() async throws {
@@ -590,14 +806,16 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
     }
 
     /// codex as Homebrew installs it.
-    private static func codexProcess(pid: Int32, age: TimeInterval = 600) -> ProcessSnapshot {
+    private static func codexProcess(
+        pid: Int32, age: TimeInterval = 600, cwd: String = "/private/saqlume"
+    ) -> ProcessSnapshot {
         ProcessSnapshot(
             identity: ProcessIdentity(
                 pid: pid, startTime: UInt64(now.addingTimeInterval(-age).timeIntervalSince1970 * 1_000_000),
                 uid: getuid()),
             parentPID: 1,
             resolvedExecutablePath: "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/bin/codex",
-            cwd: "/private/saqlume",
+            cwd: cwd,
             cpuPercent: MachineCPUShare(percent: 0),
             residentBytes: 1_024,
             basename: "codex"
@@ -632,8 +850,32 @@ private struct LoginReader: EphemeralArgumentReading {
 /// codex a window onto it.
 private struct SharedServerArguments: EphemeralArgumentReading {
     let server: Int32
+    /// The windows started as `codex resume <thread>`, by pid.
+    var resumed: [Int32: String] = [:]
 
     func arguments(of identity: ProcessIdentity) throws -> EphemeralArguments {
-        identity.pid == server ? EphemeralArguments(first: "app-server", second: "daemon") : EphemeralArguments()
+        if identity.pid == server { return EphemeralArguments(first: "app-server", second: "daemon") }
+        if let thread = resumed[identity.pid] { return EphemeralArguments(first: "resume", second: thread) }
+        return EphemeralArguments()
+    }
+}
+
+/// codex's table of threads as far as when each was made: a thread is in it
+/// once codex writes it down. What it was asked about, by each reading.
+private final class CodexCreatedAt: @unchecked Sendable {
+    private let lock = NSLock()
+    private var made: [String: Date] = [:]
+
+    func write(_ thread: String, at moment: Date) { lock.withLock { made[thread] = moment } }
+
+    func createdAt(of threads: [String]) -> [String: Date] {
+        lock.withLock { made.filter { threads.contains($0.key) } }
+    }
+}
+
+extension LiveHelperDaemon {
+    /// The beginnings of conversations read from [starts] from now on.
+    fileprivate func setConversationStarts(_ starts: ConversationStarts) {
+        conversationStarts = starts
     }
 }

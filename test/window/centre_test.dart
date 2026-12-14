@@ -36,8 +36,10 @@ import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/markdown/md_grid_view.dart' show MdGridView;
 import 'package:saqlume/markdown/md_inline.dart' show MdInk;
 import 'package:saqlume/markdown/md_view.dart';
+import 'package:saqlume/panel/blocks/agent_marks.dart'
+    show AgentMark, AgentSign;
 import 'package:saqlume/panel/blocks/section_colours.dart' show SectionHue;
-import 'package:saqlume/panel/compact_block.dart' show BlockAction;
+import 'package:saqlume/panel/compact_block.dart' show BlockAction, PlainPress;
 import 'package:saqlume/panel/panel_host.dart';
 import 'package:saqlume/project/file_base.dart';
 import 'package:saqlume/todo/todo_book.dart';
@@ -46,6 +48,8 @@ import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_pill.dart' show TrackerPill;
+import 'package:saqlume/tracker/tracker_row_parts.dart'
+    show trackerPeriodicColour;
 import 'package:saqlume/tracker/tracker_rows.dart' show TrackerHeldCards;
 import 'package:saqlume/tracker/tracker_task_view.dart' show TrackerTaskView;
 import 'package:saqlume/window/centre.dart';
@@ -2253,6 +2257,78 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tracker-tab-mode')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('tracker-tab-mode-auto')), findsOne);
+    });
+
+    // A periodic task's plate wears its violet alarm clock where a task's
+    // wears its kind, and it takes no press: a periodic task has no kind
+    // to turn (task 324).
+    testWidgets("a periodic task's plate wears its alarm clock, which takes "
+        'no press', (tester) async {
+      const project = '/Users/owner/dev/app';
+      const job = 'job:975e0f1b';
+      final item = {
+        'number': 13,
+        'folder': '13-feed',
+        'is_epic': false,
+        'epic': null,
+        'title': 'The feed',
+        'status': 'working',
+        'order': 1024,
+        'created': '2026-11-19T15:40:00+05:00',
+        'closed': null,
+        'entries': 0,
+        'images': 0,
+        'header_broken': false,
+        'duplicate': false,
+        'is_periodic': true,
+        'periodic': {
+          'status': 'open',
+          'runner': 'agent',
+          'rule': 'daily 09:00',
+        },
+      };
+      helper
+        ..reply('tracker_list', {
+          'project': project,
+          'exists': true,
+          'revision': 1,
+          'items': [item],
+          'aliases': <String, Object?>{},
+          'notes': null,
+        })
+        ..reply('tracker_task', {
+          'item': item,
+          'folder': '$project/.tracker/13-feed',
+          'body': 'Read the news.',
+          'entries': <Object?>[],
+        });
+      late TrackerBook book;
+      await console(
+        tester,
+        tracker: (controller) => book = TrackerBook(controller),
+      );
+      await tester.runAsync(() => book.watch(project));
+      await _pressHistoryTab(tester);
+      await tester.pumpAndSettle();
+      window.holdTrackerTabs({
+        job: [trackerTabPath(project, 13)],
+      });
+      await tester.pumpAndSettle();
+
+      final sign = find.byKey(const ValueKey('held-13-type-periodic'));
+      expect(sign, findsOneWidget);
+      final mark = tester.widget<AgentMark>(
+        find.descendant(of: sign, matching: find.byType(AgentMark)),
+      );
+      expect(mark.sign, AgentSign.alarm);
+      expect(
+        mark.color,
+        trackerPeriodicColour(Theme.of(tester.element(sign)).brightness),
+      );
+      expect(
+        find.descendant(of: sign, matching: find.byType(PlainPress)),
+        findsNothing,
+      );
     });
 
     /// The tracker of [project] with task 13 open, outside an epic, nobody

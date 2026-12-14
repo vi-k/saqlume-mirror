@@ -38,6 +38,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LeasablePhone.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LidDisplayState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadBook.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadDeskState.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadRunNotices.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadRunWatch.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/OwnSessions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PeriodicBook.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/PeriodicFormat.swift
@@ -53,6 +55,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RuleMeasurement.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RulePhrasebook.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RuleReason.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RuleThreshold.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RunMeter.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RussianGrammar.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SessionContext.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SessionConversation.swift
@@ -209,6 +212,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ProcessIdentity.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ProcessSnapshot.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ProcessTreeBuilder.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/PtyHolderCensus.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/RunEnvironment.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/RunTimeReading.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SessionTracker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SystemProcessReader.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Rules/DefaultRules.swift
@@ -236,6 +241,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+AgentDesk.swif
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+DeviceLease.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ios.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadDesk.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadRuns.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+OwnSessions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Periodic.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Permission.swift

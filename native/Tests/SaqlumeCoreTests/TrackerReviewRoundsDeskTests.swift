@@ -314,13 +314,14 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
     // MARK: post_review
 
     private func review(
-        _ round: Int?, findings: [TrackerFinding] = [], bar: [String]? = nil, corrected: Bool = false
+        _ round: Int?, findings: [TrackerFinding] = [], bar: [String]? = nil, corrected: Bool = false,
+        known: Bool = false
     ) -> TrackerChange {
         .agentReview(
             number: 1, by: a,
             review: TrackerReviewPost(
                 round: round, reviewer: "codex", model: "gpt-6.2-sol", effort: "xhigh", author: "claude-opus-5-5",
-                findings: findings, bar: bar, corrected: corrected),
+                findings: findings, bar: bar, corrected: corrected, fieldsKnown: known),
             workflow: workflow)
     }
 
@@ -350,6 +351,43 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         XCTAssertEqual(results().map(\.findings), [[finding]])
         _ = try await desk.apply(step("trial"))
         XCTAssertEqual(value("stage"), "trial")
+    }
+
+    // Task 322: a defect's severity. A session shown the field gives it with
+    // every defect; one whose schema lacks it is not stopped; a severity
+    // goes with a defect alone; a corrected round may be one written before
+    // the field.
+    func testADefectCarriesItsSeverityWhenTheFieldIsKnown() async throws {
+        let desk = try await working("build")
+        _ = try await desk.apply(step("review"))
+        let bare = TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: nil, fate: .fix)
+        let missing = await refusal(desk, review(1, findings: [bare], known: true))
+        XCTAssertEqual(missing, .badReview("findings[0].severity", "is missing: p1, p2 or minor, as the judge rated it"))
+        XCTAssertEqual(missing?.routeFailureCode, "tracker_bad_review")
+        var below = TrackerFinding(title: "Серое", verdict: .notDefect, rule: nil, fate: .none)
+        below.severity = .minor
+        for known in [false, true] {
+            let wrong = await refusal(desk, review(1, findings: [below], known: known))
+            XCTAssertEqual(wrong, .badReview("findings[0].severity", "goes with defect only"))
+        }
+        var rated = bare
+        rated.severity = .p2
+        rated.fromFix = true
+        _ = try await desk.apply(review(1, findings: [rated], known: true))
+        XCTAssertEqual(notes().last?.components(separatedBy: "\n").last, "- defect - fix P2 from-fix: Счёт врёт")
+        XCTAssertEqual(results().map(\.findings), [[rated]])
+        _ = try await desk.apply(review(1, findings: [bare], corrected: true, known: true))
+        XCTAssertEqual(results().map(\.findings), [[bare]])
+    }
+
+    // Without the mark, a defect is written without a severity: the session
+    // started before the field, or the helper did not name it.
+    func testADefectGoesWithoutItsSeverityWhenTheFieldIsNotKnown() async throws {
+        let desk = try await working("build")
+        _ = try await desk.apply(step("review"))
+        let bare = TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: nil, fate: .fix)
+        _ = try await desk.apply(review(1, findings: [bare]))
+        XCTAssertEqual(results().map(\.findings), [[bare]])
     }
 
     // Another number is refused with the one taken and the last handed;

@@ -293,6 +293,12 @@ final class ProtocolCodecTests: XCTestCase {
         XCTAssertEqual(decodedSnapshot.liveSessions, [
             "claude 019a6d42-1c3b-7e85-a2f4-5b9c8d7e6f10", "codex 019a5f3c-7b2e-7d41-9c08-3e5b1a6f2d90",
         ])
+        // The thread a codex window left by `/new` and still holds under,
+        // and nothing on a row that says none (task 308).
+        XCTAssertEqual(
+            decodedSnapshot.agents.first { $0.vendor == .codex }?.previousThreadId,
+            "019a5f3b-11c4-7a20-8e6d-2f4c9b0a7e15")
+        XCTAssertNil(decodedSnapshot.agents.first { $0.vendor == .claude }?.previousThreadId)
         // A conversation Claude Code unloaded, beside the rows that are processes.
         XCTAssertEqual(decodedSnapshot.unloadedSessions, [UnloadedSession(
             id: "job-claude-501-bb0b8993",
@@ -367,9 +373,11 @@ final class ProtocolCodecTests: XCTestCase {
             ),
         ])
         // The heavy runs' desk, held by the owner: a holder of a known
-        // session with its lock, one of none still taking its place and
-        // stopping, a waiter, and two places outside the queue. A field no
-        // build knows is no hindrance (task 151).
+        // session with its lock and what its tree uses, one of none still
+        // taking its place and stopping, a waiter, two places outside the
+        // queue and three sessions' runs past it, one for each reason. A
+        // field no build knows is no hindrance (task 151), and neither is a
+        // row of a kind none knows (task 150).
         XCTAssertEqual(decodedSnapshot.loadDesk, LoadDeskState(
             held: true,
             places: 4,
@@ -382,7 +390,7 @@ final class ProtocolCodecTests: XCTestCase {
                     label: "check.sh --fast", command: ["scripts/check.sh", "--fast"],
                     since: Date(timeIntervalSince1970: 1_787_182_800),
                     heldSince: Date(timeIntervalSince1970: 1_787_183_280),
-                    stopping: false, sessionName: "TT-2356 team_logger"
+                    stopping: false, sessionName: "TT-2356 team_logger", cores: 6.9
                 ),
                 LoadDeskHolder(
                     token: "fedcba9876543210fedcba9876543210", place: 2, session: nil,
@@ -395,8 +403,53 @@ final class ProtocolCodecTests: XCTestCase {
                 cwd: "/Users/me/development/my/denary", label: "tlc Queue", command: ["tlc", "Queue"],
                 since: Date(timeIntervalSince1970: 1_787_183_880)
             )],
-            outside: [LoadTakenPlace(place: 3, label: "hisbible check.sh"), LoadTakenPlace(place: 4, label: nil)]
+            outside: [LoadTakenPlace(place: 3, label: "hisbible check.sh"), LoadTakenPlace(place: 4, label: nil)],
+            cpus: 14,
+            sessionRuns: [
+                LoadSessionRun(
+                    key: "81234-1787183100000000", session: "claude-81000-1787180000000000",
+                    sessionName: "saqlume-150", cwd: "/Users/me/development/my/saqlume/.claude/worktrees/runs-outside",
+                    command: ["flutter", "test"], since: Date(timeIntervalSince1970: 1_787_183_100),
+                    noticedAt: Date(timeIntervalSince1970: 1_787_183_220), cores: 12.4, why: .noWrapper, told: true),
+                LoadSessionRun(
+                    key: "81300-1787183200000000", session: "codex-42-1755648000", sessionName: nil,
+                    cwd: "/Users/me/development/my/hisbible", command: ["swift", "test"],
+                    since: Date(timeIntervalSince1970: 1_787_183_200),
+                    noticedAt: Date(timeIntervalSince1970: 1_787_183_320), cores: 6, why: .sandbox, told: false),
+                LoadSessionRun(
+                    key: "81400-1787183300000000", session: "codex-42-1755648000",
+                    sessionName: "TT-2356 team_logger", cwd: "/Users/me/development/my/denary",
+                    command: ["make", "-j8"], since: Date(timeIntervalSince1970: 1_787_183_300),
+                    noticedAt: Date(timeIntervalSince1970: 1_787_183_420), cores: 5.5, why: .notQueued, told: true),
+            ]
         ))
+        // Written back, the places stand first without a kind and the runs
+        // after them with theirs; the row of the unknown kind is gone.
+        let desk = try XCTUnwrap(decodedSnapshot.loadDesk)
+        let written = try ProtocolCodec.encodeDomain(desk)
+        guard case let .array(outside)? = written["outside"] else { return XCTFail("\(written)") }
+        let kinds: [JSONValue?] = outside.map { value -> JSONValue? in
+            guard case let .object(row) = value else { return nil }
+            return row["kind"]
+        }
+        XCTAssertEqual(kinds, [
+            nil, nil, .string("session_run"), .string("session_run"), .string("session_run"),
+        ])
+        if case let .object(run)? = outside.last {
+            XCTAssertEqual(run["noticed_at"], .string("2026-08-19T23:50:20.000Z"))
+            XCTAssertEqual(run["session_name"], .string("TT-2356 team_logger"))
+            XCTAssertEqual(run["why"], .string("not_queued"))
+        }
+        XCTAssertEqual(written["cpus"], .number(14))
+        XCTAssertEqual(try ProtocolCodec.decodeDomain(LoadDeskState.self, from: written), desk)
+        // `describe_load` reads the places and none of the runs.
+        let described = LoadDeskReading.payload(
+            desk, runs: .queued, mine: nil, myName: nil, name: { _ in nil }, home: "/Users/me")
+        var bare = desk
+        bare.sessionRuns = []
+        XCTAssertEqual(
+            described,
+            LoadDeskReading.payload(bare, runs: .queued, mine: nil, myName: nil, name: { _ in nil }, home: "/Users/me"))
         // The limits of two logins: the shared one heard only the week, and
         // `c1` both windows. A window sits under its own key, and the shared
         // login has no `account_slot`.
@@ -693,6 +746,28 @@ final class ProtocolCodecTests: XCTestCase {
 
         XCTAssertEqual(known.hasNameService, false)
         XCTAssertEqual(payload["has_name_service"], .bool(false))
+    }
+
+    /// The row of a codex window after `/new` says the thread it left on the
+    /// wire, and a row with none says nothing of it; what the row is copied
+    /// into keeps it (task 308).
+    func testAnAgentRowWritesTheThreadItsWindowLeft() throws {
+        let row = AgentSession(
+            id: "codex-1", vendor: .codex, state: "waitingInput", cwdBasename: "saqlume",
+            startedAt: Date(timeIntervalSince1970: 0), conversationId: "thread-b", pid: 42,
+            previousThreadId: "thread-a")
+        let payload = try ProtocolCodec.encodeDomain(row)
+        XCTAssertEqual(payload["previous_thread_id"], .string("thread-a"))
+        XCTAssertEqual(try ProtocolCodec.decodeDomain(AgentSession.self, from: payload).previousThreadId, "thread-a")
+        XCTAssertEqual(
+            row.with(summary: SessionSummary(overall: "x", now: nil, at: Date(timeIntervalSince1970: 0)),
+                     conversation: nil).previousThreadId,
+            "thread-a")
+        XCTAssertEqual(row.with(own: true).previousThreadId, "thread-a")
+        let none = try ProtocolCodec.encodeDomain(AgentSession(
+            id: "codex-2", vendor: .codex, state: "waitingInput", cwdBasename: "saqlume",
+            startedAt: Date(timeIntervalSince1970: 0), pid: 43))
+        XCTAssertNil(none["previous_thread_id"])
     }
 
     func testHookEventCodableRoundTripPreservesSanitizedLifecycleFields() throws {

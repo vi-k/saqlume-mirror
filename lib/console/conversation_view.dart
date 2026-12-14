@@ -17,7 +17,7 @@ import 'package:flutter/gestures.dart'
         VerticalDragGestureRecognizer,
         computeHitSlop,
         kPrimaryMouseButton;
-import 'package:flutter/rendering.dart' show BoxHitTestResult;
+import 'package:flutter/rendering.dart' show BoxHitTestResult, RenderProxyBox;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart'
     show HardwareKeyboard, KeyEvent, LogicalKeyboardKey;
@@ -40,6 +40,7 @@ import '../markdown/md_inline.dart' show MdInk, MdRange;
 import '../panel/blocks/agents_block.dart'
     show agentStateColour, callingWords, isCalling, sessionMark;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
+import '../shared/app_buttons.dart' show buttonTooltipWait;
 import '../tracker/tracker_numbers.dart';
 import 'chosen_ways.dart';
 import 'console_font.dart';
@@ -608,6 +609,11 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// The prompts sent the page was made saying lost.
   List<ConversationEntry>? _pageLost;
+
+  /// Counts the layouts of a page that says prompts lost, or said them
+  /// before: the tips at their marks ([_lostTips]) stand where its lines
+  /// do once it is laid out.
+  final _lostLaid = ValueNotifier(0);
 
   /// Where a place in the page before [_made] stands in it, for the grid
   /// to keep what is at its top ([MdGridView.moved]).
@@ -1464,6 +1470,7 @@ class _ConversationViewState extends State<ConversationView> {
     _overWay.dispose();
     _overAsk.dispose();
     _moved.dispose();
+    _lostLaid.dispose();
     _finding.dispose();
     _tabsTop.dispose();
     _covered.dispose();
@@ -1856,6 +1863,12 @@ class _ConversationViewState extends State<ConversationView> {
       _carry = (source) =>
           conversationPlaceCarried(before, came, page, shown, source);
     }
+    if (!identical(page, before) &&
+        (lost.isNotEmpty || (_pageLost?.isNotEmpty ?? false))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _lostLaid.value++;
+      });
+    }
     _pageOf = shown;
     _gridTasks = widget.trackerTasks?.revision;
     _pageLost = lost;
@@ -2087,6 +2100,12 @@ class _ConversationViewState extends State<ConversationView> {
               valueListenable: _covered,
               builder: (context, covered, _) => _gridOf(page, place, covered),
             ),
+            Positioned.fill(
+              child: ListenableBuilder(
+                listenable: Listenable.merge([_moved, _lostLaid, _finding]),
+                builder: (context, _) => _lostTips(page),
+              ),
+            ),
             // The agent's state in the page, a blank line under its last
             // entry, as its row on the panel says it: «верни состояние
             // агента в беседу» (the owner, 2026-11-27). It stood there from
@@ -2123,6 +2142,58 @@ class _ConversationViewState extends State<ConversationView> {
       ),
     ),
   );
+
+  /// A tip at the red mark of each prompt of [page] said lost, under the
+  /// pointer as the window's buttons have theirs: what is known of it.
+  /// «стрелка у сообщения красная, т.е. есть какая-то ошибка. но нигде нет
+  /// информации, какая» (the owner, task 205; task 314). The window knows
+  /// only that the session's hook has not brought it for [SentPrompts.patience]
+  /// ([SentPrompts.lost]), never why: the tip names no reason. The page
+  /// under the mark takes the pointer there as anywhere ([_SeeThrough]).
+  Widget _lostTips(({String text, List<MdFrame> frames}) page) {
+    final lost = _pageLost;
+    final shown = _pageOf;
+    final grid = _grid.currentState;
+    final box = _grid.currentContext?.findRenderObject();
+    if (lost == null ||
+        lost.isEmpty ||
+        shown == null ||
+        grid == null ||
+        box is! RenderBox ||
+        !box.hasSize) {
+      return const SizedBox.shrink();
+    }
+    final tip = AppLocalizations.of(context)!
+        .conversationPromptLostTip(SentPrompts.patience.inSeconds);
+    // The find bar stands over the text's first lines.
+    final above = _finding.value ? MdFindBar.height : 0.0;
+    final origin = box.localToGlobal(Offset.zero).dx;
+    return Stack(
+      children: [
+        for (final entry in lost)
+          if (shown.indexWhere((each) => identical(each, entry))
+              case final index when index >= 0 && index < page.frames.length)
+            if (grid.markOf(page.frames[index].start) case final mark?
+                when mark.top >= above &&
+                    mark.bottom <= box.size.height &&
+                    mark.right > mark.left)
+              Positioned(
+                key: ObjectKey(entry),
+                left: mark.left - origin,
+                top: mark.top,
+                width: mark.right - mark.left,
+                height: mark.bottom - mark.top,
+                child: _SeeThrough(
+                  child: Tooltip(
+                    message: tip,
+                    waitDuration: buttonTooltipWait,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+      ],
+    );
+  }
 
   Widget _gridOf(
     ({String text, List<MdFrame> frames}) page,
@@ -3078,6 +3149,25 @@ class _MapPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MapPainter old) => true;
+}
+
+/// [child], hit by the pointer as any other, without standing in the way
+/// of what is drawn under it: the page under a tip at a lost prompt's mark
+/// ([_ConversationViewState._lostTips]) takes its presses, its selection
+/// and its hover there as anywhere.
+final class _SeeThrough extends SingleChildRenderObjectWidget {
+  const _SeeThrough({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderSeeThrough();
+}
+
+final class _RenderSeeThrough extends RenderProxyBox {
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    super.hitTest(result, position: position);
+    return false;
+  }
 }
 
 /// The way down of a page scrolled up, as Claude Code offers it under its

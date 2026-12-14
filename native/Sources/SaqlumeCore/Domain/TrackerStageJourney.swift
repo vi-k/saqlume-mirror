@@ -4,8 +4,11 @@ import Foundation
 /// (pressed, on their words or by a change to auto), the handing over
 /// withdrawn, withdrawn for the owner's asking to change the work there
 /// (`rework`, task 269), the task sent back, or the task closed or let go.
+/// `answered` is the owner's answer to a stop at a stage's limit: one more
+/// round, more time, the stage counted anew, the session let go on (task
+/// 322; before it such a wait ran on to the session's next step).
 enum TrackerWaitEnd: String, Equatable, Sendable {
-    case word, accepted, withdrawn, rework, returned, closed
+    case word, accepted, withdrawn, rework, returned, closed, answered
 }
 
 /// One wait for the owner: from a handing over to its end; open while the
@@ -32,6 +35,24 @@ enum TrackerGatePass: String, Equatable, Sendable {
     var byOwner: Bool { self != .auto }
 }
 
+/// Something the feed says at a moment: an outcome of a stage, a file put
+/// (task 322).
+struct TrackerStageSaid: Equatable, Sendable {
+    let at: Date
+    /// Its time as the feed writes it.
+    let stamp: String
+    let text: String
+}
+
+/// A round of review of a stay (task 322): the result `post_review` handed,
+/// a corrected one standing in for it, or a round that was none, with why.
+struct TrackerVisitRound: Equatable, Sendable {
+    var at: Date
+    var stamp: String
+    var result: TrackerReviewResult?
+    var noRound: String?
+}
+
 /// One stay of a task on a stage: from entering it to leaving it (none
 /// while the task is still on it), with the handings over and waits in it.
 struct TrackerStageVisit: Equatable, Sendable {
@@ -44,6 +65,16 @@ struct TrackerStageVisit: Equatable, Sendable {
     /// The time it spent closed: a task closed on it and reopened goes on
     /// with the same stay (codex review of task 102, finding 2).
     var away: TimeInterval = 0
+    /// What the session said was done on it, in order (task 322).
+    var outcomes: [TrackerStageSaid] = []
+    /// The files put while it lasted, by name (task 322).
+    var files: [TrackerStageSaid] = []
+    /// Its rounds of review, by the stage each names (task 322).
+    var rounds: [TrackerVisitRound] = []
+    /// The step back that began it, when one did (task 322).
+    var cameBack: TrackerStageReturn?
+    /// The changes the owner asked for at it (task 322).
+    var reworks: [TrackerStageReturn] = []
 
     /// The time spent waiting for the owner, of the waits that ended.
     var waited: TimeInterval {
@@ -150,9 +181,22 @@ struct TrackerStageJourney: Equatable, Sendable {
         return reader.journey
     }
 
+    /// The journey of epic [epic] from its feed (task 322): its handing over
+    /// at a gate is `at gate <g> by …`, and of the owner's entries only
+    /// those that name no other item end a wait or give a return its words.
+    static func readEpic(_ entries: [TrackerEntry], epic: Int, order: [String]?, zone: TimeZone)
+        -> TrackerStageJourney
+    {
+        var reader = Reader(order: order, zone: zone, epic: epic)
+        for entry in entries { reader.take(entry) }
+        return reader.journey
+    }
+
     private struct Reader {
         let order: [String]?
         let zone: TimeZone
+        /// The epic's number when the feed is an epic's.
+        var epic: Int?
         var journey = TrackerStageJourney()
         /// The owner's entries since the last handing over, or since the
         /// stage was entered.
@@ -170,9 +214,10 @@ struct TrackerStageJourney: Equatable, Sendable {
         /// of task 163, finding 2).
         var moment = Date.distantPast
 
-        init(order: [String]?, zone: TimeZone) {
+        init(order: [String]?, zone: TimeZone, epic: Int? = nil) {
             self.order = order
             self.zone = zone
+            self.epic = epic
         }
 
         mutating func take(_ entry: TrackerEntry) {
@@ -184,12 +229,33 @@ struct TrackerStageJourney: Equatable, Sendable {
             moment = TrackerFormat.hasOffset(entry.at) ? own : at
             if entry.author == "owner" {
                 let said = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let epic, Self.namesAnother(said, than: epic) { return }
                 if !said.isEmpty { words.append(said) }
                 endWait(at, .word)
                 return
             }
             guard entry.author == "note" else { return }
             let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // What a stay was (task 322): the outcome of a stage, a file put,
+            // a round of review; none of them a step.
+            if let said = TrackerFormat.outcome(in: entry) {
+                if let place = journey.visits.lastIndex(where: { $0.stage == said.stage }) {
+                    journey.visits[place].outcomes.append(TrackerStageSaid(at: at, stamp: stamp, text: said.text))
+                }
+                return
+            }
+            if let result = TrackerFormat.reviewResult(in: entry) {
+                round(TrackerVisitRound(at: at, stamp: stamp, result: result), stage: result.stage)
+                return
+            }
+            if let none = TrackerFormat.noRound(in: entry) {
+                round(TrackerVisitRound(at: at, stamp: stamp, noRound: none.reason), stage: none.stage)
+                return
+            }
+            if let name = Self.between(text: text, "file ", " by "), !journey.visits.isEmpty {
+                journey.visits[journey.visits.count - 1].files.append(TrackerStageSaid(at: at, stamp: stamp, text: name))
+                return
+            }
             // `stage <key>` and what follows the key: the key is read first,
             // so a reason or a quote saying "skipped by" is no skip (codex
             // review of task 102, finding 12).
@@ -210,12 +276,19 @@ struct TrackerStageJourney: Equatable, Sendable {
                     pass(key, at: at, how: .words)
                 } else if tail.hasPrefix(" by ") {
                     enter(key, at: at, byOwner: false)
+                } else if Self.ownersAnswers.contains(where: { tail.hasPrefix(" \($0)") && tail.contains(" by owner") }) {
+                    // The owner's answer to a stop at the stage's limit
+                    // (task 322): the wait for it is over.
+                    endWait(at, .answered)
                 }
             } else if let key = Self.between(text, "gate ", " passed: mode auto") {
                 pass(key, at: at, how: .auto)
             } else if let key = Self.between(text, "returned to stage ", " by owner") {
                 enter(key, at: at, byOwner: true)
             } else if text.hasPrefix("ready for review by ") {
+                handOver(at)
+            } else if epic != nil, Self.between(text, "at gate ", " by ") != nil {
+                // An epic's lead hands it over at a gate (task 322).
                 handOver(at)
             } else if text.hasPrefix("review withdrawn by ") {
                 if let last = journey.visits.indices.last, journey.visits[last].left == nil,
@@ -273,14 +346,18 @@ struct TrackerStageJourney: Equatable, Sendable {
             } else {
                 back = false
             }
+            var cameBack: TrackerStageReturn?
             if back {
-                journey.returns.append(
-                    TrackerStageReturn(
-                        to: key, from: from, at: moment, stamp: stamp, byOwner: byOwner, words: words))
+                let back = TrackerStageReturn(
+                    to: key, from: from, at: moment, stamp: stamp, byOwner: byOwner, words: words)
+                journey.returns.append(back)
+                cameBack = back
             }
             endWait(at, back ? .returned : .withdrawn)
             leave(at)
-            journey.visits.append(TrackerStageVisit(stage: key, entered: at))
+            var visit = TrackerStageVisit(stage: key, entered: at)
+            visit.cameBack = cameBack
+            journey.visits.append(visit)
             words = []
             journey.lastEvent = at
         }
@@ -290,8 +367,9 @@ struct TrackerStageJourney: Equatable, Sendable {
         /// the handing over are its reason, as a return's are.
         mutating func rework(_ at: Date) {
             guard let stage = journey.current?.stage else { return }
-            journey.reworks.append(
-                TrackerStageReturn(to: stage, from: stage, at: moment, stamp: stamp, byOwner: false, words: words))
+            let back = TrackerStageReturn(to: stage, from: stage, at: moment, stamp: stamp, byOwner: false, words: words)
+            journey.reworks.append(back)
+            journey.visits[journey.visits.count - 1].reworks.append(back)
             endWait(at, .rework)
             words = []
         }
@@ -354,6 +432,39 @@ struct TrackerStageJourney: Equatable, Sendable {
             endWait(at, .closed)
             leave(at)
             journey.lastEvent = at
+        }
+
+        /// A round of stage [stage] (task 322) goes to the last stay on it
+        /// up to now: a session may hand it after stepping back. A corrected
+        /// result stands in for the last round of its number on the stage.
+        mutating func round(_ round: TrackerVisitRound, stage: String) {
+            if let result = round.result, result.corrected {
+                for place in journey.visits.indices.reversed() where journey.visits[place].stage == stage {
+                    if let held = journey.visits[place].rounds.lastIndex(where: { $0.result?.round == result.round }) {
+                        journey.visits[place].rounds[held] = round
+                        return
+                    }
+                }
+            }
+            guard let place = journey.visits.lastIndex(where: { $0.stage == stage }) else { return }
+            journey.visits[place].rounds.append(round)
+        }
+
+        /// The owner's answers to a stop at a stage's limit, as their notes
+        /// write them after the stage's key (`TrackerDesk.answerStop`).
+        static let ownersAnswers = ["goes on", "half an hour more", "one more round", "limits anew"]
+
+        /// Whether the owner's [words] in epic [epic]'s feed name another
+        /// item (#N): they are for that one.
+        static func namesAnother(_ words: String, than epic: Int) -> Bool {
+            words.matches(of: /#(\d+)/).contains { Int($0.1) != epic }
+        }
+
+        /// The text between [head] and [tail] in [text], whatever it is.
+        static func between(text: String, _ head: String, _ tail: String) -> String? {
+            guard let rest = after(text, head), let end = rest.range(of: tail) else { return nil }
+            let name = String(rest[..<end.lowerBound])
+            return name.isEmpty || name.contains(" ") ? nil : name
         }
 
         static func after(_ text: String, _ head: String) -> Substring? {

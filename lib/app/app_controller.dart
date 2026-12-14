@@ -3456,8 +3456,12 @@ final class AppController extends ChangeNotifier {
       if (done) _loadPressesAnswered.remove(token)?.call();
       return done;
     });
+    // A session's run past the queue has its time on its row too (task 150).
     final moving =
-        desk != null && (desk.holders.isNotEmpty || desk.waiting.isNotEmpty);
+        desk != null &&
+        (desk.holders.isNotEmpty ||
+            desk.waiting.isNotEmpty ||
+            desk.bypassing > 0);
     if (moving && _stopLoadDeskBeat == null) {
       _stopLoadDeskBeat = _ticker(loadDeskBeatPeriod, () {
         _loadDeskBeat += 1;

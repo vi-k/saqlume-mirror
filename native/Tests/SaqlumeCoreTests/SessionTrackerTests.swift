@@ -1107,6 +1107,30 @@ final class SessionTrackerTests: XCTestCase {
         )
     }
 
+    /// What the walk read of each process under the server goes out with
+    /// the shape (task 150): whether the kernel handed over an environment
+    /// and the thread in it. An MCP server's is read and names none; a shell
+    /// of macOS's own hands over nothing, and the command under it names its
+    /// thread.
+    func testTheShapeCarriesWhatTheWalkReadOfEachProcess() throws {
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let tracker = sharedServerTracker(arguments: CountingArgumentReader(
+            models: [:], threads: [53: "thread-b", 54: "thread-b"], environments: [51]
+        ))
+        let processes = sharedServerMachine()
+        _ = tracker.reconcile(
+            processes: processes, events: [enarcheEvent("UserPromptSubmit", at: base)], now: base
+        )
+
+        let delta = tracker.reconcile(processes: processes, events: [], now: base.addingTimeInterval(5))
+
+        let identities = Dictionary(uniqueKeysWithValues: processes.map { ($0.identity.pid, $0.identity) })
+        let read = delta.treeShape.environments
+        XCTAssertEqual(read[try XCTUnwrap(identities[51])], RunEnvironment(carries: true))
+        XCTAssertEqual(read[try XCTUnwrap(identities[52])], RunEnvironment(carries: false))
+        XCTAssertEqual(read[try XCTUnwrap(identities[53])], RunEnvironment(carries: true, thread: "thread-b"))
+    }
+
     /// A session a thread started is the child of the window that shows the
     /// thread, and its tab is that window's — not the window that happened to
     /// start the server both of them climb through.
@@ -1280,6 +1304,147 @@ final class SessionTrackerTests: XCTestCase {
             processes: processes, events: [], now: base.addingTimeInterval(76)))
         XCTAssertEqual(renamed.name, "codex3", "`/rename` writes the thread down")
         XCTAssertEqual(renamed.agentSessionID, "thread-c")
+    }
+
+    /// After `/new` the only window on the server is on the thread that came
+    /// in while it was alone, and its row says so: the thread the window
+    /// shows, though nothing names it yet and the row is bound to none (task
+    /// 308).
+    func testAfterNewTheOnlyWindowIsOnItsNewThread() throws {
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let old = LoadedAgentThread(
+            id: "thread-a", cwd: "/Users/example/development", loadedAt: base, name: "codex")
+        let new = LoadedAgentThread(id: "thread-c", cwd: nil, loadedAt: base.addingTimeInterval(10), name: nil)
+        let loaded = ServerThreads([old])
+        let tracker = sharedServerTracker(
+            arguments: CountingArgumentReader(models: [:]), windows: [42], loaded: loaded)
+        let processes = sharedServerMachine()
+        _ = tracker.reconcile(processes: processes, events: [], now: base.addingTimeInterval(2))
+
+        loaded.set([old, new])
+        let moved = tracker.reconcile(processes: processes, events: [], now: base.addingTimeInterval(11))
+
+        let window = try XCTUnwrap(moved.sessions.first { $0.rootIdentity.pid == 42 })
+        XCTAssertNil(window.agentSessionID)
+        XCTAssertTrue(moved.rowsOnUnknownThreads.contains(window.id))
+        XCTAssertEqual(moved.unnamedThreads[window.id], "thread-c")
+    }
+
+    /// A thread that came in while two windows were onto the server is
+    /// neither's: the other one's `/new` looks the same. It stays nobody's
+    /// once that window is gone, and so does one whose window made `/new`
+    /// and closed between two answers. The window's own `/new`, made alone,
+    /// is its own again (task 308).
+    func testAThreadThatCameInBesideAnotherWindowIsNobodys() throws {
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let development = LoadedAgentThread(
+            id: "thread-a", cwd: "/Users/example/development", loadedAt: base, name: "codex")
+        let enarche = LoadedAgentThread(
+            id: "thread-b", cwd: "/Users/example/enarche", loadedAt: base.addingTimeInterval(1), name: "my2")
+        let loaded = ServerThreads([development, enarche])
+        let windows = WindowsOntoTheServer([42, 43])
+        let tracker = makeTracker(
+            argumentClassifier: SharedServerClassifier(pids: [50]),
+            metadataReader: SharedServerWindows(pids: [42, 43], index: ThreadIndex(names: [:]), loaded: loaded),
+            arguments: CountingArgumentReader(models: [:])
+        )
+        let machine = sharedServerMachine()
+        func processes() -> [ProcessSnapshot] { machine.filter { windows.has($0.identity.pid) } }
+        func unnamed(_ delta: SessionDelta) throws -> String? {
+            let row = try XCTUnwrap(delta.sessions.first { $0.rootIdentity.pid == 42 })
+            XCTAssertTrue(delta.rowsOnUnknownThreads.contains(row.id), "the window is on a thread unknown")
+            return delta.unnamedThreads[row.id]
+        }
+        _ = tracker.reconcile(processes: processes(), events: [], now: base.addingTimeInterval(2))
+
+        // The other window's `/new`, while it is on the server, then gone.
+        let other = LoadedAgentThread(id: "thread-y", cwd: nil, loadedAt: base.addingTimeInterval(10), name: nil)
+        loaded.set([development, enarche, other])
+        _ = tracker.reconcile(processes: processes(), events: [], now: base.addingTimeInterval(11))
+        windows.close(43)
+        loaded.set([development, other])
+        XCTAssertNil(try unnamed(tracker.reconcile(processes: processes(), events: [], now: base.addingTimeInterval(16))))
+        XCTAssertNil(
+            try unnamed(tracker.reconcile(processes: processes(), events: [], now: base.addingTimeInterval(18))),
+            "for as long as the server holds it")
+
+        // A window that made `/new` and closed between two answers.
+        windows.open(43)
+        loaded.set([development, enarche])
+        _ = tracker.reconcile(processes: processes(), events: [], now: base.addingTimeInterval(21))
+        windows.close(43)
+        let closed = LoadedAgentThread(id: "thread-z", cwd: nil, loadedAt: base.addingTimeInterval(24), name: nil)
+        loaded.set([development, closed])
+        XCTAssertNil(try unnamed(tracker.reconcile(processes: processes(), events: [], now: base.addingTimeInterval(26))))
+
+        // The window alone, answer after answer: its own `/new` is its own.
+        loaded.set([development])
+        _ = tracker.reconcile(processes: processes(), events: [], now: base.addingTimeInterval(31))
+        let own = LoadedAgentThread(id: "thread-c", cwd: nil, loadedAt: base.addingTimeInterval(34), name: nil)
+        loaded.set([development, own])
+        XCTAssertEqual(try unnamed(tracker.reconcile(processes: processes(), events: [], now: base.addingTimeInterval(36))), "thread-c")
+    }
+
+    /// The window the owner typed into after another's unwritten thread
+    /// came in is on its own thread: its turn begun there says so, and its
+    /// name comes back. A `Stop` of its thread says nothing of the kind — it
+    /// may come after `/new` (task 308).
+    func testATurnBegunOnItsOwnThreadKeepsTheWindowOnIt() throws {
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let old = LoadedAgentThread(
+            id: "thread-a", cwd: "/Users/example/development", loadedAt: base, name: "codex")
+        // Loaded before any answer saw the window alone: nobody's.
+        let stray = LoadedAgentThread(id: "thread-s", cwd: nil, loadedAt: base.addingTimeInterval(1), name: nil)
+        let loaded = ServerThreads([old, stray])
+        let tracker = sharedServerTracker(
+            arguments: CountingArgumentReader(models: [:]), windows: [42], loaded: loaded)
+        let processes = sharedServerMachine()
+        func event(_ name: String, at seconds: TimeInterval) -> HookEvent {
+            HookEvent(
+                vendor: .codex, event: name, sessionID: "thread-a", cwdBasename: "development",
+                timestamp: base.addingTimeInterval(seconds))
+        }
+        func window(_ delta: SessionDelta) throws -> TrackedAgentSession {
+            try XCTUnwrap(delta.sessions.first { $0.rootIdentity.pid == 42 })
+        }
+        let unknown = tracker.reconcile(processes: processes, events: [], now: base.addingTimeInterval(2))
+        XCTAssertNil(try window(unknown).name)
+
+        _ = tracker.reconcile(processes: processes, events: [event("Stop", at: 5)], now: base.addingTimeInterval(6))
+        let stopped = tracker.reconcile(processes: processes, events: [], now: base.addingTimeInterval(11))
+        XCTAssertNil(try window(stopped).name, "a Stop may come after /new")
+
+        _ = tracker.reconcile(
+            processes: processes, events: [event("UserPromptSubmit", at: 15)], now: base.addingTimeInterval(16))
+        let typed = tracker.reconcile(processes: processes, events: [], now: base.addingTimeInterval(21))
+        XCTAssertEqual(try window(typed).name, "codex")
+        XCTAssertFalse(typed.rowsOnUnknownThreads.contains(try window(typed).id))
+    }
+
+    /// The window's first turn on a thread nothing names yet binds its hooks
+    /// to it, and the row is on it, though the helper did not see it come
+    /// in alone — the thread was there before the helper looked (task 308).
+    func testTheFirstTurnOnAnUnnamedThreadNamesIt() throws {
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let old = LoadedAgentThread(
+            id: "thread-a", cwd: "/Users/example/development", loadedAt: base, name: "codex")
+        let new = LoadedAgentThread(id: "thread-c", cwd: nil, loadedAt: base.addingTimeInterval(1), name: nil)
+        let tracker = sharedServerTracker(
+            arguments: CountingArgumentReader(models: [:]), windows: [42], loaded: ServerThreads([old, new]))
+        let processes = sharedServerMachine()
+        let first = tracker.reconcile(processes: processes, events: [], now: base.addingTimeInterval(2))
+        let row = try XCTUnwrap(first.sessions.first { $0.rootIdentity.pid == 42 })
+        XCTAssertTrue(first.rowsOnUnknownThreads.contains(row.id))
+        XCTAssertNil(first.unnamedThreads[row.id], "the helper did not see it come in")
+
+        let bound = tracker.reconcile(
+            processes: processes,
+            events: [HookEvent(
+                vendor: .codex, event: "SessionStart", sessionID: "thread-c", cwdBasename: "development",
+                timestamp: base.addingTimeInterval(5))],
+            now: base.addingTimeInterval(6))
+
+        XCTAssertEqual(bound.unnamedThreads[row.id], "thread-c")
     }
 
     /// Without the window's mark — a codex that stops leaving it — the new
@@ -6984,6 +7149,27 @@ private struct SharedServerWindows: AgentSessionMetadataReading {
     }
 }
 
+/// The windows onto the shared server a case has open: the owner closes one
+/// and opens it again between cycles.
+private final class WindowsOntoTheServer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed: Set<pid_t> = []
+    private let windows: Set<pid_t>
+
+    init(_ windows: Set<pid_t>) {
+        self.windows = windows
+    }
+
+    func close(_ pid: pid_t) { lock.withLock { _ = closed.insert(pid) } }
+    func open(_ pid: pid_t) { lock.withLock { _ = closed.remove(pid) } }
+
+    /// Whether the process [pid] is there: a window still open, or any
+    /// process that is no window.
+    func has(_ pid: pid_t) -> Bool {
+        lock.withLock { !windows.contains(pid) || !closed.contains(pid) }
+    }
+}
+
 /// The threads codex's shared server holds loaded, changed between cycles the
 /// way `/new` changes them — nothing when the server cannot be asked — and the
 /// servers the tracker asked about.
@@ -7032,6 +7218,9 @@ private final class CountingArgumentReader: EphemeralArgumentReading, @unchecked
     private let logins: [Int32: ClaudeLogin]
     private let threads: [Int32: String]
     private let subcommands: [Int32: [String]]
+    /// The processes whose environment the kernel hands over without a
+    /// thread in it; one with a thread hands it over too.
+    private let environments: Set<Int32>
     private var asked: [Int32: Int] = [:]
 
     init(
@@ -7039,13 +7228,15 @@ private final class CountingArgumentReader: EphemeralArgumentReading, @unchecked
         prints: Set<Int32> = [],
         logins: [Int32: ClaudeLogin] = [:],
         threads: [Int32: String] = [:],
-        subcommands: [Int32: [String]] = [:]
+        subcommands: [Int32: [String]] = [:],
+        environments: Set<Int32> = []
     ) {
         self.models = models
         self.prints = prints
         self.logins = logins
         self.threads = threads
         self.subcommands = subcommands
+        self.environments = environments
     }
 
     func arguments(of identity: ProcessIdentity) throws -> EphemeralArguments {
@@ -7057,7 +7248,8 @@ private final class CountingArgumentReader: EphemeralArgumentReading, @unchecked
             model: models[identity.pid],
             namesPrint: prints.contains(identity.pid),
             login: logins[identity.pid] ?? .unnamed,
-            codexThreadID: threads[identity.pid]
+            codexThreadID: threads[identity.pid],
+            carriesEnvironment: threads[identity.pid] != nil || environments.contains(identity.pid)
         )
     }
 

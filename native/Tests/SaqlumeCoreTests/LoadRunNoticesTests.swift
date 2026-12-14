@@ -1,0 +1,83 @@
+import Foundation
+import XCTest
+
+@testable import SaqlumeCore
+
+/// The notes a session is left about its heavy run past the queue (task
+/// 150, design §4).
+final class LoadRunNoticesTests: XCTestCase {
+    private static let key = ProcessIdentity(pid: 6_000, startTime: 1_000, uid: 501)
+
+    private static func note(_ why: LoadRunWhy, thread: String? = nil, command: [String] = ["flutter", "test"])
+        -> LoadRunNote
+    {
+        LoadRunNote(
+            key: key, naming: LoadRunNaming(session: "row-1", thread: thread), command: command, cores: 11.6,
+            minutes: 3, why: why)
+    }
+
+    /// Each reason in each language: the helper's observation, never the
+    /// owner's word, with the command, the cores rounded, the Mac's cores
+    /// and the minutes in it.
+    func testEachNoteSaysItIsTheHelpersObservationWithTheRunsMeasures() {
+        for why in LoadRunWhy.allCases {
+            let english = LoadRunNotices.text(Self.note(why), of: 14, in: .en)
+            XCTAssertTrue(english.hasPrefix("Saqlume noticed (the helper's observation, not the owner's word):"), english)
+            XCTAssertTrue(english.contains("`flutter test` has used about 12 of"), english)
+            XCTAssertTrue(english.contains("14 cores for 3 min"), english)
+            let russian = LoadRunNotices.text(Self.note(why), of: 14, in: .ru)
+            XCTAssertTrue(russian.hasPrefix("Saqlume заметил (наблюдение helper, а не слово владельца):"), russian)
+            XCTAssertTrue(russian.contains("`flutter test` ест около 12 из 14 ядер"), russian)
+            XCTAssertTrue(russian.contains("3 мин"), russian)
+            for text in [english, russian] {
+                XCTAssertFalse(text.contains("Saqlume: the owner"), text)
+                XCTAssertFalse(text.contains("\n"), text)
+            }
+        }
+    }
+
+    /// The reasons say what is the session's to do: a run without the
+    /// wrapper is told how to queue the next one; one the sandbox kept from
+    /// the socket hears it is the owner's setting; one the helper did not
+    /// answer, that the next goes as usual.
+    func testEachReasonSaysWhatIsTheSessionsToDo() {
+        let bare = LoadRunNotices.text(Self.note(.noWrapper), of: 14, in: .en)
+        XCTAssertTrue(bare.contains(#""$SAQLUME_RUN_BIN" -- <command>"#), bare)
+        XCTAssertTrue(bare.contains("~/Library/Application Support/Saqlume/bin/saqlume-run."), bare)
+        let sandbox = LoadRunNotices.text(Self.note(.sandbox), of: 14, in: .ru)
+        XCTAssertTrue(sandbox.contains("Это настройка песочницы владельца (README saqlume, «Heavy runs»)"), sandbox)
+        let unanswered = LoadRunNotices.text(Self.note(.notQueued), of: 14, in: .en)
+        XCTAssertTrue(unanswered.contains("as the helper did not answer it then"), unanswered)
+        XCTAssertFalse(unanswered.contains("$SAQLUME_RUN_BIN"), unanswered)
+    }
+
+    /// Only the command's first 80 characters are quoted.
+    func testALongCommandIsCutToEightyCharacters() {
+        let long = ["swift", "test", "--filter", String(repeating: "A", count: 200)]
+        let text = LoadRunNotices.text(Self.note(.noWrapper, command: long), of: 14, in: .en)
+        let quoted = String(long.joined(separator: " ").prefix(80))
+        XCTAssertTrue(text.contains("`\(quoted)` has used"), text)
+    }
+
+    /// A command of codex's shared server goes to the thread that named it,
+    /// with no process; any other to the conversation of the session's hook
+    /// and its root; a session that names none yet is told nothing.
+    func testTheNoteGoesWhereTheBridgeReadsIt() throws {
+        let root = ProcessIdentity(pid: 4_242, startTime: 900, uid: 501)
+        let sessions = [
+            "row-1": LoadRunSession(id: "row-1", vendor: .claude, root: root, conversation: "conv-1"),
+            "row-2": LoadRunSession(id: "row-2", vendor: .codex, root: root),
+        ]
+        let thread = "019a0000-0000-7000-8000-000000000150"
+        let threaded = try XCTUnwrap(LoadRunNotices.addressee(of: Self.note(.sandbox, thread: thread), sessions: [:]))
+        XCTAssertEqual(threaded.holder, .session(vendor: .codex, sessionID: thread))
+        XCTAssertNil(threaded.process)
+        let direct = try XCTUnwrap(LoadRunNotices.addressee(of: Self.note(.noWrapper), sessions: sessions))
+        XCTAssertEqual(direct.holder, .session(vendor: .claude, sessionID: "conv-1"))
+        XCTAssertEqual(direct.process, root)
+        let unnamed = LoadRunNote(
+            key: Self.key, naming: LoadRunNaming(session: "row-2", thread: nil), command: ["make"], cores: 9,
+            minutes: 2, why: .noWrapper)
+        XCTAssertNil(LoadRunNotices.addressee(of: unnamed, sessions: sessions))
+    }
+}

@@ -78,9 +78,10 @@ final class TrackerStageActions {
   /// Whether the owner's words accept the stage too: a task at a gate
   /// goes on, or on its last stage closes, once their last words end in
   /// the phrase that names the gate ([phrase]), which the helper reads
-  /// itself (tasks 170 and 256), and so does an epic at a gate before its
-  /// last stage on their words in its feed (task 213). The buttons say so
-  /// under «Accept stage».
+  /// itself (tasks 170 and 256), and so does an epic at a gate on their
+  /// words in its feed (task 213), on its last stage too, where they are
+  /// the owner's verdict and its lead closes it (task 233). The buttons say
+  /// so under «Accept stage».
   final bool byWord;
 
   /// The phrase that accepts the gate, without the item's number, as the
@@ -90,8 +91,11 @@ final class TrackerStageActions {
   /// Whether the owner's words naming no item, where [byWord] reads them,
   /// may be another's as well: an epic at such a gate with a task of it on
   /// review, or such a task while its epic waits at such a gate. The helper
-  /// then says them to neither, and the line under «Accept stage» asks for
-  /// the word with the item's number (the review of task 213, Minor-3).
+  /// then says them to the one whose gate they accept by their form, and
+  /// to neither when they fit both or none (the first review of task 233);
+  /// the line under «Accept stage» asks for the word with the item's
+  /// number, which goes to it whatever the other's gate takes (the review
+  /// of task 213, Minor-3).
   final bool byNumber;
 
   /// The owner accepted the task on its last stage in this wait, and the
@@ -337,9 +341,10 @@ TrackerStageActions trackerStageActions(
       publishes && accepts && (composition == null || moving.isNotEmpty);
   // The helper reads the owner's words at a gate of the task's cycle
   // only: on a stage the cycle lost, only the press accepts. A task's last
-  // stage too, «задачу принимаю» (task 256); an epic's gate before its
-  // last stage (task 213), its last the owner closes; a release's gate
-  // before publishing (task 290), its other gates only the press passes.
+  // stage too, «задачу принимаю» (task 256); an epic's gates (task 213),
+  // its last, «эпик принимаю», the owner's verdict its lead closes it on
+  // (task 233); a release's gate before publishing (task 290), its other
+  // gates only the press passes.
   final phrase = inCycle ? cycle[at].accept : null;
   final skip = accepts && !last && !item.isRelease && inCycle
       ? _skippable(cycle, at)
@@ -349,7 +354,7 @@ TrackerStageActions trackerStageActions(
       cycle[at].gate &&
       accepts &&
       phrase != null &&
-      (item.isRelease ? publishes : isTask || at != cycle.length - 1);
+      (!item.isRelease || publishes);
   return TrackerStageActions(
     number: item.number,
     accept: accepts && last,
@@ -449,7 +454,8 @@ bool _sharesTheWords(
 
 /// Whether epic [epic] waits where the owner's words pass it, as the helper
 /// reads them (`TrackerDesk.waitsOnWords`, task 213): open, standing at the
-/// gate it waits at, a gate of its cycle in [ref] before its last stage.
+/// gate it waits at, a gate of its cycle in [ref], its last stage too
+/// (task 233).
 bool trackerEpicWaitsOnWords(TrackerItem epic, TrackerWorkflowRef ref) {
   final key = trackerStageKey(epic.atGate);
   final cycle = ref.cycleOf(epic);
@@ -458,7 +464,7 @@ bool trackerEpicWaitsOnWords(TrackerItem epic, TrackerWorkflowRef ref) {
   }
   if (trackerStageOf(epic) != key) return false;
   final at = cycle.indexWhere((stage) => stage.id == key);
-  return at >= 0 && cycle[at].gate && at != cycle.length - 1;
+  return at >= 0 && cycle[at].gate;
 }
 
 /// The quiet line under «Accept stage» that says the owner's words accept

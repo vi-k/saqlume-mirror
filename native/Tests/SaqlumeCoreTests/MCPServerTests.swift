@@ -1067,10 +1067,21 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(description.contains("tracker_release_changed"), description)
         // Both rules of whom words naming none go to (the review of task
         // 213, Minor-2): the console's and a comment's in the epic's feed.
-        XCTAssertTrue(description.contains("to an epic at a gate before its last stage"), description)
+        XCTAssertTrue(description.contains("to an epic at a gate (on its last stage"), description)
         XCTAssertTrue(description.contains("in a comment in the epic's feed, any task of it"), description)
         let lead = SaqlumeTools.leadInstructions
         XCTAssertTrue(lead.contains("their words in the epic's feed"), lead)
+        // The lead waits for the verdict on the summary alive, offers no
+        // end of the session before the epic closes, and closes it itself
+        // once it cleaned up (task 233).
+        let flatEpicLead = lead.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        for said in [
+            "wait for the owner's verdict as a live session", "do not end, clear or leave the session",
+            "do not offer /end or /clear", "even once its last task is closed", "set_task done on the epic",
+        ] {
+            XCTAssertTrue(flatEpicLead.contains(said), said)
+        }
+        XCTAssertFalse(flatEpicLead.contains("the owner closes the epic"), flatEpicLead)
         // A release passes its gate on the press or the owner's words, and
         // the lead names both (task 290).
         let releaseLead = SaqlumeTools.releaseLeadInstructions
@@ -1103,13 +1114,15 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(description.contains("gate"), description)
         // Words naming none: the console's rule and a comment's in the
         // epic's feed, and none of them a task's while the epic waits at a
-        // gate before its last stage (the review of task 213, Minor-2).
+        // gate (the review of task 213, Minor-2), its last stage too since
+        // task 233, where their verdict lets its lead close it.
         XCTAssertTrue(description.contains("in a comment in its epic's feed, the epic's one task"), description)
         XCTAssertTrue(
             description.contains(
-                "waits at a gate before its last stage, or in your console a release you lead at its gate, they "
-                    + "could go to it"),
+                "waits at a gate, or in your console a release you lead at its gate, they could go to it"),
             description)
+        XCTAssertTrue(description.contains("its lead cleans up and closes it with done"), description)
+        XCTAssertTrue(description.contains("\"#207 accept epic\""), description)
     }
 
     /// The places where words naming none go to a task, as set_task lists
@@ -1144,7 +1157,10 @@ final class MCPServerTests: XCTestCase {
         let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
         let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
         let description = try XCTUnwrap(tool["description"] as? String)
-        XCTAssertTrue(description.contains("(\"#207 accept plan\", on a task's last stage \"#48 accept task\")"), description)
+        XCTAssertTrue(
+            description.contains(
+                "(\"#207 accept plan\", on a task's last stage \"#48 accept task\", on an epic's \"#207 accept epic\")"),
+            description)
         XCTAssertTrue(description.contains("a bare word accepts nothing"), description)
         let summary = try XCTUnwrap(tools.first { $0["name"] as? String == "set_summary" })
         let said = try XCTUnwrap(summary["description"] as? String)
@@ -1177,6 +1193,116 @@ final class MCPServerTests: XCTestCase {
             XCTAssertLessThanOrEqual(told.count, SaqlumeTools.maximumLength)
             XCTAssertTrue(told.contains(tracker))
         }
+    }
+
+    /// The fields of task 322 are shown only while the helper names them:
+    /// a helper older than them refuses every call carrying a key it does
+    /// not know, and a new server meets one whenever the app is replaced
+    /// under a running helper.
+    func testTrackerFieldsAreShownOnlyWhenTheHelperKnowsThem() async throws {
+        func properties(_ tools: [[String: Any]], _ name: String) throws -> Set<String> {
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name })
+            let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+            return Set(try XCTUnwrap(schema["properties"] as? [String: Any]).keys)
+        }
+        func findingFields(_ tools: [[String: Any]]) throws -> Set<String> {
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "post_review" })
+            let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+            let findings = try XCTUnwrap((schema["properties"] as? [String: Any])?["findings"] as? [String: Any])
+            let items = try XCTUnwrap(findings["items"] as? [String: Any])
+            return Set(try XCTUnwrap(items["properties"] as? [String: Any]).keys)
+        }
+        for (caller, known) in [(ownCaller, false), (knowingCaller(ownCaller), true),
+                                (foreignCaller, false), (knowingCaller(foreignCaller), true)] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", caller)
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let result = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+
+            XCTAssertEqual(try properties(tools, "set_stage").contains("outcome"), known)
+            XCTAssertEqual(try properties(tools, "set_task").contains("outcome"), known)
+            XCTAssertEqual(try findingFields(tools).isSuperset(of: ["severity", "from_fix"]), known)
+            XCTAssertFalse(try findingFields(tools).contains("from_fix") && !known)
+        }
+    }
+
+    /// Known, the call goes with the mark; not known, the fields a model
+    /// still sends are dropped and no mark goes.
+    func testTrackerFieldsGoWithTheMarkOrAreDropped() async throws {
+        let finding: JSONValue = .object([
+            "title": .string("t"), "verdict": .string("defect"), "fate": .string("fix"),
+            "severity": .string("p2"), "from_fix": .bool(true),
+        ])
+        let bare: JSONValue = .object([
+            "title": .string("t"), "verdict": .string("defect"), "fate": .string("fix"),
+        ])
+        for known in [false, true] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", known ? knowingCaller(ownCaller) : ownCaller)
+            helper.answer("set_stage", .object(["number": .number(1)]))
+            helper.answer("set_task", .object(["number": .number(1)]))
+            helper.answer("post_review", .object(["number": .number(1)]))
+            helper.answer("post_task", .object(["number": .number(1)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            _ = try await resultOf(server.handle(call(
+                3, "set_stage", ["task": .number(1), "stage": .string("build"), "outcome": .string("done")])))
+            XCTAssertEqual(helper.asked.last?.arguments, known
+                ? ["task": .number(1), "stage": .string("build"), "outcome": .string("done"),
+                   "tracker_fields_known": .bool(true)]
+                : ["task": .number(1), "stage": .string("build")])
+
+            _ = try await resultOf(server.handle(call(
+                4, "set_task", ["task": .number(1), "status": .string("review"), "outcome": .string("done"),
+                                "tracker_fields_known": .bool(false)])))
+            XCTAssertEqual(helper.asked.last?.arguments, known
+                ? ["task": .number(1), "status": .string("review"), "outcome": .string("done"),
+                   "tracker_fields_known": .bool(true)]
+                : ["task": .number(1), "status": .string("review")])
+
+            _ = try await resultOf(server.handle(call(
+                5, "post_review", ["task": .number(1), "round": .number(1), "findings": .array([finding])])))
+            XCTAssertEqual(helper.asked.last?.arguments, known
+                ? ["task": .number(1), "round": .number(1), "findings": .array([finding]),
+                   "tracker_fields_known": .bool(true)]
+                : ["task": .number(1), "round": .number(1), "findings": .array([bare])])
+
+            // Other tools go as they were.
+            _ = try await resultOf(server.handle(call(
+                6, "post_task", ["task": .number(1), "text": .string("x"), "outcome": .string("y")])))
+            XCTAssertEqual(helper.asked.last?.arguments,
+                           ["task": .number(1), "text": .string("x"), "outcome": .string("y")])
+        }
+    }
+
+    /// A helper that learns the fields while the session runs (it was
+    /// replaced) changes the list.
+    func testTheListChangesWhenTheHelperLearnsTheFields() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        _ = await server.handle(notification("notifications/initialized"))
+
+        helper.answer("describe_caller", knowingCaller(ownCaller))
+        let changed = await server.poll()
+        let again = await server.poll()
+
+        XCTAssertEqual(try changed.map(object).map { $0["method"] as? String }, [
+            "notifications/tools/list_changed",
+        ])
+        XCTAssertTrue(again.isEmpty)
+    }
+
+    /// The helper names the fields in every answer to describe_caller.
+    func testTheHelperNamesTheTrackerFields() {
+        XCTAssertEqual(LiveHelperDaemon.trackerFields, .array([
+            .string("outcome"), .string("severity"), .string("from_fix"),
+        ]))
     }
 
     /// A Codex thread moves the stages of its own task: the call names it.
@@ -1636,6 +1762,12 @@ final class MCPServerTests: XCTestCase {
         "standing": .string("own"),
         "session": .object(["id": .string("session-1"), "vendor": .string("claude")]),
     ])
+    /// [caller] as a helper that knows the fields of task 322 says it.
+    private func knowingCaller(_ caller: JSONValue) -> JSONValue {
+        guard case var .object(fields) = caller else { return caller }
+        fields["tracker_fields"] = .array([.string("outcome"), .string("severity"), .string("from_fix")])
+        return .object(fields)
+    }
     private let foreignCaller: JSONValue = .object([
         "standing": .string("foreign"),
         "session": .object(["id": .string("session-1"), "vendor": .string("codex")]),

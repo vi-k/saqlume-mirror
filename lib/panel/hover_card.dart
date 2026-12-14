@@ -22,7 +22,7 @@ import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import 'blocks/agent_marks.dart';
 import 'blocks/agents_block.dart';
-import 'blocks/load_desk_block.dart' show loadShareMemory;
+import 'blocks/load_desk_block.dart' show loadCores, loadShareMemory;
 import 'blocks/session_sections.dart' show sessionNameColour;
 import 'blocks/vendor_mark.dart';
 import 'compact_block.dart';
@@ -2673,6 +2673,7 @@ class LoadRunHoverCard extends StatelessWidget {
     required this.row,
     required this.places,
     this.share,
+    this.cpus,
     this.waitsForHold = false,
     this.who,
     this.session,
@@ -2684,6 +2685,9 @@ class LoadRunHoverCard extends StatelessWidget {
   final LoadDeskRow row;
   final int places;
   final LoadShare? share;
+
+  /// The cores of this Mac, for what a run's tree uses (task 150).
+  final int? cpus;
 
   /// Whether a waiter waits for the owner's hold while a place is free.
   final bool waitsForHold;
@@ -2706,59 +2710,78 @@ class LoadRunHoverCard extends StatelessWidget {
     const gap = SizedBox(height: 6);
     Widget line(String says, {TextStyle? style}) =>
         Text(says, style: style ?? plain);
+    // «Uses 690%: 6.9 of 14 cores, over the last 30 s» (task 150).
+    String? uses(double? cores) => switch ((cores, cpus)) {
+      (final cores?, final cpus?) => words.loadCardEats(
+        formatCoreShare(cores),
+        loadCores(context, cores),
+        cpus,
+      ),
+      _ => null,
+    };
+    Widget whose(String? session, String? fallback) => Text.rich(
+      sentenceAround(
+        words.loadCardSession,
+        who ?? fallback ?? words.loadRunUnknownSession,
+        valueSpan: who == null
+            ? null
+            : sessionNameSpan(
+                context,
+                name: who!,
+                id: this.session,
+                link: link,
+                style: plain,
+                key: 'load-session',
+              ),
+      ),
+      style: plain,
+    );
     return HoverCardSurface(
       children: switch (row) {
         final LoadRun run => [
           Text(run.label, style: theme.textTheme.titleSmall),
           Text(run.command.join(' '), style: cardPathStyle(theme)),
           gap,
-          Text.rich(
-            sentenceAround(
-              words.loadCardSession,
-              who ?? words.loadRunUnknownSession,
-              valueSpan: who == null
-                  ? null
-                  : sessionNameSpan(
-                      context,
-                      name: who!,
-                      id: session,
-                      link: link,
-                      style: plain,
-                      key: 'load-session',
-                    ),
-            ),
-            style: plain,
-          ),
+          whose(run.session, null),
           line(formatHomePath(run.cwd, home: home), style: quiet),
           gap,
           ...switch (run) {
-            LoadHolder(:final place, :final heldSince, :final stopping) => [
-              line(
-                heldSince == null
-                    ? words.loadCardTaking(place, places)
-                    : words.loadCardRunning(
-                        place,
-                        places,
-                        formatDuration(words, now.difference(heldSince)),
-                        formatClockTime(words, heldSince),
-                      ),
-              ),
-              if (stopping)
+            LoadHolder(
+              :final place,
+              :final heldSince,
+              :final stopping,
+              :final cores,
+            ) =>
+              [
                 line(
-                  words.loadCardStopping,
-                  style: plain?.copyWith(color: theme.colorScheme.error),
+                  heldSince == null
+                      ? words.loadCardTaking(place, places)
+                      : words.loadCardRunning(
+                          place,
+                          places,
+                          formatDuration(words, now.difference(heldSince)),
+                          formatClockTime(words, heldSince),
+                        ),
                 ),
-              if (share case final share?) ...[
-                gap,
-                line(
-                  words.loadCardShare(
-                    share.cpus,
-                    loadShareMemory(words, share),
+                if (stopping)
+                  line(
+                    words.loadCardStopping,
+                    style: plain?.copyWith(color: theme.colorScheme.error),
                   ),
-                ),
-                line(words.loadCardShareNote, style: quiet),
+                // What the tree uses and the share of its place are one
+                // group, apart from the place and its time.
+                if (uses(cores) != null || share != null) gap,
+                if (uses(cores) case final uses?) line(uses),
+                if (share case final share?) ...[
+                  line(
+                    words.loadCardShare(
+                      share.cpus,
+                      loadShareMemory(words, share),
+                    ),
+                  ),
+                  line(words.loadCardShareNote, style: quiet),
+                ],
               ],
-            ],
             LoadWaiter(:final position, :final since) => [
               line(
                 words.loadCardQueued(
@@ -2780,6 +2803,53 @@ class LoadRunHoverCard extends StatelessWidget {
           line(words.loadCardOutside(place)),
           line(words.loadCardOutsideNote, style: quiet),
         ],
+        // A session's heavy run past the queue (task 150): what it runs,
+        // whose, where, why, what it uses and how long; no buttons, as it
+        // is stopped where the session is.
+        LoadSessionRun(
+          :final command,
+          :final session,
+          :final cwd,
+          :final why,
+          :final cores,
+          :final since,
+          :final noticedAt,
+          :final told,
+        ) =>
+          [
+            Text(
+              command.join(' '),
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall,
+            ),
+            Text(command.join(' '), style: cardPathStyle(theme)),
+            gap,
+            whose(session, null),
+            line(formatHomePath(cwd, home: home), style: quiet),
+            gap,
+            line(switch (why) {
+              LoadRunWhy.noWrapper => words.loadCardBypassNoWrapper,
+              LoadRunWhy.sandbox => words.loadCardBypassSandbox,
+              LoadRunWhy.notQueued => words.loadCardBypassNotQueued,
+            }),
+            if (why == LoadRunWhy.sandbox)
+              line(words.loadCardBypassSandboxNote, style: quiet),
+            // What it uses and how long are a group of their own.
+            gap,
+            if (uses(cores) case final uses?) line(uses),
+            line(
+              words.loadCardBypassTime(
+                formatDuration(words, now.difference(since)),
+                formatClockTime(words, since),
+                formatClockTime(words, noticedAt),
+              ),
+            ),
+            gap,
+            if (told) line(words.loadCardBypassTold, style: quiet),
+            line(words.loadCardBypassStop, style: quiet),
+          ],
       },
     );
   }

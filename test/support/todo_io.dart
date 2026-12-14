@@ -16,18 +16,25 @@ import 'package:saqlume/todo/todo_book.dart';
 /// through `fseventsd`. Busy beside other builds, it told it seconds late:
 /// this gave up silently after a hundred turns, a second or so, and the case
 /// failed further on, at whatever had not happened yet.
+///
+/// The fake clock moves as the real one waited in each turn: the file work
+/// has pauses of its own on it, as a read that found the file written over
+/// under it has before it reads again. While the fake clock stood, that read
+/// stood too, until this gave up, and the book's close after it (task 306).
 Future<void> settleTodoIo(WidgetTester tester, bool Function() done) async {
   final watch = Stopwatch()..start();
   while (!done()) {
     if (watch.elapsed > settleTodoIoFor) {
       fail('the file work did not settle in ${settleTodoIoFor.inSeconds} s');
     }
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 10)),
-    );
-    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(_turn));
+    await tester.pump(_turn);
   }
 }
+
+/// How long a turn of [settleTodoIo] waits on the real loop, and how far it
+/// moves the fake clock after.
+const _turn = Duration(milliseconds: 10);
 
 /// How long a case waits on the real clock for a folder's event
 /// ([settleTodoIo]): beside other sessions' builds `fseventsd` told one more
@@ -81,6 +88,31 @@ Future<void> closeTodoBook(WidgetTester tester, TodoBook book) async {
   });
   await settleTodoIo(tester, () => closed);
   expect(closed, isTrue, reason: 'the book did not close');
+}
+
+/// Runs [body], a case, and closes the case's [book] after it inside the
+/// case ([closeTodoBook]). The book is asked for once the body is over: a
+/// case may close the first and open a book of its own.
+///
+/// A body that failed fails the case with its own error: the close waits on
+/// the same file work, and its failure, thrown from a `finally`, took the
+/// body's place (task 306). The close's failure is printed beside it.
+Future<void> closingTodoBook(
+  WidgetTester tester,
+  TodoBook Function() book,
+  Future<void> Function() body,
+) async {
+  try {
+    await body();
+  } catch (_) {
+    try {
+      await closeTodoBook(tester, book());
+    } catch (error) {
+      printOnFailure('and the book did not close after it: $error');
+    }
+    rethrow;
+  }
+  await closeTodoBook(tester, book());
 }
 
 /// A [TodoBook.find] that reads the disk at once and answers in the same

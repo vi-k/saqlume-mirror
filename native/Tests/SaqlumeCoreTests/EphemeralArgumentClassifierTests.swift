@@ -390,6 +390,60 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
         XCTAssertEqual(thread(["CODEX_THREAD_ID=first", "CODEX_THREAD_ID=second"]), "first")
     }
 
+    /// Whether the kernel handed over any environment at all, and what the
+    /// wrapper told a command that went at once (task 150): a program of
+    /// macOS's own hands none, and that is no service, only a process the
+    /// watch of runs reads past.
+    func testWhetherAnEnvironmentWasReadAndWhyTheWrapperWentAtOnce() {
+        func read(_ environment: [String]) -> EphemeralArguments {
+            DarwinEphemeralArgumentReader.arguments(in: procargs(
+                path: "/bin/zsh", arguments: ["zsh", "-lc", "swift test"], environment: environment))
+        }
+
+        XCTAssertFalse(read([]).carriesEnvironment)
+        XCTAssertNil(read([]).runWhy)
+        XCTAssertTrue(read(["PATH=/usr/bin"]).carriesEnvironment)
+        XCTAssertNil(read(["PATH=/usr/bin"]).runWhy)
+        XCTAssertEqual(read(["SAQLUME_RUN_WHY=sandbox", "SAQLUME_RUN_WHY=no_answer"]).runWhy, "sandbox")
+        XCTAssertEqual(read(["SAQLUME_RUN_WHY=no_answer"]).runWhy, "no_answer")
+        XCTAssertNil(read(["SAQLUME_RUN_WHY="]).runWhy)
+        XCTAssertNil(read(["SAQLUME_RUN_WHY=" + String(repeating: "a", count: 33)]).runWhy)
+        XCTAssertTrue(read(["CODEX_SANDBOX=seatbelt"]).codexSandbox)
+        XCTAssertFalse(read(["CODEX_SANDBOX="]).codexSandbox)
+        XCTAssertFalse(read(["PATH=/usr/bin"]).codexSandbox)
+    }
+
+    /// The watch of runs reads a process once for as long as it runs the
+    /// same program, and again when it becomes another: between `fork` and
+    /// `exec` the read finds its parent's environment. What was not read in
+    /// a cycle is forgotten.
+    func testAnEnvironmentIsReadOncePerProgramOfAProcess() {
+        let reader = CountingEnvironmentReader()
+        let identity = ProcessIdentity(pid: 77, startTime: 1, uid: 501)
+        func process(_ path: String) -> ProcessSnapshot {
+            ProcessSnapshot(
+                identity: identity, parentPID: 1, resolvedExecutablePath: path, cwd: nil,
+                cpuPercent: MachineCPUShare(percent: 0), residentBytes: 0,
+                basename: URL(fileURLWithPath: path).lastPathComponent)
+        }
+        var readings = RunEnvironmentReadings()
+
+        reader.thread = nil
+        XCTAssertNil(readings.environment(of: process("/opt/homebrew/bin/codex"), reader: reader).thread)
+        reader.thread = "thread-a"
+        XCTAssertNil(readings.environment(of: process("/opt/homebrew/bin/codex"), reader: reader).thread)
+        XCTAssertEqual(reader.reads, 1)
+        XCTAssertEqual(
+            readings.environment(of: process("/usr/bin/java"), reader: reader).thread, "thread-a",
+            "read again for the program it became")
+        XCTAssertEqual(reader.reads, 2)
+
+        readings.forgetUnread()
+        readings.forgetUnread()
+        _ = readings.environment(of: process("/usr/bin/java"), reader: reader)
+        XCTAssertEqual(reader.reads, 3, "a cycle that did not read it forgot it")
+    }
+
     /// And off a process that is really running, the way the account is.
     func testTheThreadIsReadFromARunningProcess() throws {
         let sleeper = try spawnOrdinarySleeper(environment: [
@@ -762,5 +816,26 @@ private struct StubArgumentReader: EphemeralArgumentReading {
             invocation: invocation, first: first, second: second, namesListen: namesListen,
             namesBackground: namesBackground
         )
+    }
+}
+
+/// A reader that counts its reads and says the thread a case sets.
+private final class CountingEnvironmentReader: EphemeralArgumentReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    private var said: String?
+
+    var thread: String? {
+        get { lock.withLock { said } }
+        set { lock.withLock { said = newValue } }
+    }
+
+    var reads: Int { lock.withLock { count } }
+
+    func arguments(of identity: ProcessIdentity) throws -> EphemeralArguments {
+        lock.withLock {
+            count += 1
+            return EphemeralArguments(codexThreadID: said, carriesEnvironment: true)
+        }
     }
 }

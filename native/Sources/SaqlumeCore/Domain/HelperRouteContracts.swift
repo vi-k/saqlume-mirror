@@ -708,17 +708,25 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// goes on the owner's words the tracker reads itself (task 170). `waits`,
     /// with waiting alone, is the tasks the task waits on (task 135).
     /// `advice`, with review, is what the session advises the owner to
-    /// press on the acceptance, and why (task 267).
+    /// press on the acceptance, and why (task 267). `outcome`, with review,
+    /// is what was done on the stage, in one line (task 322); `fieldsKnown`
+    /// says the session's server of MCP showed it the field
+    /// (`TrackerFields`), and only then does the desk ask for it.
     case setTask(
         TrackerTarget, status: TrackerStatus, quote: String? = nil, waits: [Int] = [],
-        reason: String? = nil, advice: TrackerStageAdvice? = nil)
+        reason: String? = nil, advice: TrackerStageAdvice? = nil, outcome: String? = nil,
+        fieldsKnown: Bool = false)
     /// A session moves a task or an epic it holds (or a task of the epic it
     /// leads) onto stage `stage` of its workflow; the optional stages passed
     /// over are skipped for the reason `skip`. The owner's words that pass
     /// a gate or go on past a stop the tracker reads itself (task 170).
     /// `rework` (task 269): the step onto the gate the task waits at is the
-    /// owner's asking to change the work there.
-    case setStage(TrackerTarget, stage: String, skip: String?, rework: Bool = false)
+    /// owner's asking to change the work there. `outcome` and `fieldsKnown`
+    /// as with `setTask` (task 322): the line of what was done on the stage
+    /// the step leaves.
+    case setStage(
+        TrackerTarget, stage: String, skip: String?, rework: Bool = false, outcome: String? = nil,
+        fieldsKnown: Bool = false)
     /// A session adds a task, last in `epic` or at the top level. With
     /// `project`, a path of another project's folder, the task goes into
     /// that project's tracker, deferred (task 93). `quote`, with deferred or

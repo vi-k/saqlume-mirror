@@ -304,6 +304,14 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// `docs/records/2026-10-22-codex-background-thread-design.md`.
     let threadId: String?
 
+    /// The thread of codex's shared server a window's row still holds what
+    /// it holds under, when it is not the one the row shows: the thread the
+    /// window left by `/new` or `/resume`, until its leases and tasks follow
+    /// the window to the new one (`CodexWindowThreads`). Nothing for any
+    /// other row, and nothing for a thread another process names too. What
+    /// the window finds the row's holdings by (task 308).
+    let previousThreadId: String?
+
     /// Whether this session is the owner's — launched by Saqlume, made
     /// Saqlume's by his press, or started by one that is — and so may use what
     /// Saqlume lends an agent. Said for every row of a cycle; nothing only from
@@ -361,6 +369,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         picker: PendingPicker? = nil,
         contextWindow: ContextWindow? = nil,
         threadId: String? = nil,
+        previousThreadId: String? = nil,
         own: Bool? = nil
     ) {
         self.id = id
@@ -412,6 +421,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         self.picker = picker
         self.contextWindow = contextWindow
         self.threadId = threadId
+        self.previousThreadId = previousThreadId
         self.own = own
     }
 
@@ -517,6 +527,7 @@ struct AgentSession: Codable, Equatable, Sendable {
             picker: picker,
             contextWindow: contextWindow,
             threadId: threadId,
+            previousThreadId: previousThreadId,
             own: own
         )
     }

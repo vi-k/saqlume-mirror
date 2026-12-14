@@ -81,11 +81,7 @@ void main() {
   /// its file work being real I/O.
   void blockTest(String description, Future<void> Function(WidgetTester) body) {
     testWidgets(description, (tester) async {
-      try {
-        await body(tester);
-      } finally {
-        await closeTodoBook(tester, book);
-      }
+      await closingTodoBook(tester, () => book, () => body(tester));
     }, variant: _macOS);
   }
 

@@ -47,6 +47,7 @@ extension LiveHelperDaemon {
         loadDeskWatch?.cancel()
         loadDeskWatch = nil
         loadDeskWiring.set(desk: nil)
+        clearLoadRuns()
     }
 
     /// The same snapshot again with the desk as it is now: a route's change,

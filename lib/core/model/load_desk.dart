@@ -19,6 +19,7 @@ final class LoadDesk {
     this.holders = const [],
     this.waiting = const [],
     this.outside = const [],
+    this.cpus,
   });
 
   /// Whether the owner holds the queue: no new run gets a place.
@@ -41,8 +42,16 @@ final class LoadDesk {
   /// The queue, in the order it is served.
   final List<LoadWaiter> waiting;
 
-  /// The places held outside the desk, by place.
+  /// The places held outside the desk, by place, and after them the
+  /// sessions' heavy runs past the queue, the heaviest first (task 150).
   final List<LoadOutsideRow> outside;
+
+  /// The cores of this Mac, for «of 14 cores»; null from a helper that
+  /// measures none (task 150).
+  final int? cpus;
+
+  /// How many sessions' runs go past the queue.
+  int get bypassing => outside.whereType<LoadSessionRun>().length;
 
   /// The places taken, by the desk's runs and by runs outside it.
   int get taken =>
@@ -76,6 +85,10 @@ final class LoadDesk {
           for (final item in _list(map, 'outside'))
             ?LoadOutsideRow.tryFromJson(item),
         ]),
+        cpus: switch (map['cpus']) {
+          final int cpus when cpus > 0 => cpus,
+          _ => null,
+        },
       );
     } on FormatException {
       return null;
@@ -99,6 +112,7 @@ final class LoadDesk {
           holders: holders,
           waiting: waiting,
           outside: outside,
+          cpus: cpus,
         );
 
   /// The same desk with the holders of [tokens] stopping, as the owner asked.
@@ -117,12 +131,14 @@ final class LoadDesk {
       ]),
       waiting: waiting,
       outside: outside,
+      cpus: cpus,
     );
   }
 
   @override
   bool operator ==(Object other) =>
       other is LoadDesk &&
+      other.cpus == cpus &&
       other.held == held &&
       other.places == places &&
       other.share == share &&
@@ -140,6 +156,7 @@ final class LoadDesk {
     Object.hashAll(holders),
     Object.hashAll(waiting),
     Object.hashAll(outside),
+    cpus,
   );
 }
 
@@ -230,6 +247,7 @@ final class LoadHolder extends LoadRun {
     required this.since,
     this.heldSince,
     this.stopping = false,
+    this.cores,
   });
 
   @override
@@ -256,6 +274,10 @@ final class LoadHolder extends LoadRun {
   /// Whether the owner asked it to stop.
   final bool stopping;
 
+  /// Cores the run's whole tree used on average over the last 30 s, the runs
+  /// nested in it included; null with no measure (task 150).
+  final double? cores;
+
   /// Throws [FormatException] for a holder that cannot be read.
   factory LoadHolder.fromJson(Map<String, Object?> json) => LoadHolder(
     token: requiredString(json, 'token'),
@@ -270,6 +292,10 @@ final class LoadHolder extends LoadRun {
         ? null
         : requiredDateTime(json, 'held_since'),
     stopping: json['stopping'] == true,
+    cores: switch (json['cores']) {
+      final num cores when cores >= 0 => cores.toDouble(),
+      _ => null,
+    },
   );
 
   static LoadHolder? tryFromJson(Object? json) {
@@ -293,6 +319,7 @@ final class LoadHolder extends LoadRun {
           since: since,
           heldSince: heldSince,
           stopping: true,
+          cores: cores,
         );
 
   @override
@@ -307,7 +334,8 @@ final class LoadHolder extends LoadRun {
       listEquals(other.command, command) &&
       other.since == since &&
       other.heldSince == heldSince &&
-      other.stopping == stopping;
+      other.stopping == stopping &&
+      other.cores == cores;
 
   @override
   int get hashCode => Object.hash(
@@ -321,6 +349,7 @@ final class LoadHolder extends LoadRun {
     since,
     heldSince,
     stopping,
+    cores,
   );
 }
 
@@ -408,11 +437,10 @@ List<String> _command(Map<String, Object?> json) => List.unmodifiable([
     word is String ? word : throw invalidProtocolMessage(),
 ]);
 
-/// A row of the block's part outside the queue. One kind today, a place a
-/// run of the file queue holds; task 150 adds the process trees of sessions
-/// that hold no place. Sealed, so that the row, its key and its card are
-/// chosen by kind with no default, and a new kind does not build without its
-/// own.
+/// A row of the block's part outside the queue: a place a run of the file
+/// queue holds, or a session's heavy run that holds none (task 150). Sealed,
+/// so that the row, its key and its card are chosen by kind with no default,
+/// and a new kind does not build without its own.
 sealed class LoadOutsideRow extends LoadDeskRow {
   const LoadOutsideRow();
 
@@ -429,6 +457,7 @@ sealed class LoadOutsideRow extends LoadDeskRow {
           place: requiredInt(map, 'place'),
           label: optionalString(map, 'label'),
         ),
+        'session_run' => LoadSessionRun.fromJson(map),
         _ => null,
       };
     } on FormatException {
@@ -457,4 +486,114 @@ final class LoadTakenPlace extends LoadOutsideRow {
 
   @override
   int get hashCode => Object.hash(place, label);
+}
+
+/// Why a session's heavy run went past the queue: the wrapper was not used,
+/// a sandbox kept it off the helper's socket, or it went at once on its own
+/// (the helper did not answer it). A reason a newer helper adds reads as the
+/// last, the wrapper's other one.
+enum LoadRunWhy {
+  noWrapper,
+  sandbox,
+  notQueued;
+
+  static LoadRunWhy fromWire(String value) => switch (value) {
+    'no_wrapper' => noWrapper,
+    'sandbox' => sandbox,
+    _ => notQueued,
+  };
+}
+
+/// A heavy run of one of the owner's sessions that holds no place (task 150):
+/// the helper saw its tree use more than a place's share for two minutes.
+/// It holds no place of the file queue, so it takes none of the desk's.
+final class LoadSessionRun extends LoadOutsideRow {
+  const LoadSessionRun({
+    required this.runKey,
+    this.session,
+    this.sessionName,
+    required this.cwd,
+    required this.command,
+    required this.since,
+    required this.noticedAt,
+    required this.cores,
+    required this.why,
+    this.told = false,
+  });
+
+  /// Throws [FormatException] for a run that cannot be read.
+  factory LoadSessionRun.fromJson(Map<String, Object?> json) => LoadSessionRun(
+    runKey: requiredString(json, 'key'),
+    session: optionalString(json, 'session'),
+    sessionName: optionalString(json, 'session_name'),
+    cwd: requiredString(json, 'cwd'),
+    command: _command(json),
+    since: requiredDateTime(json, 'since'),
+    noticedAt: requiredDateTime(json, 'noticed_at'),
+    cores: requiredDouble(json, 'cores'),
+    why: LoadRunWhy.fromWire(requiredString(json, 'why')),
+    told: json['told'] == true,
+  );
+
+  /// The helper's key of the run: its root's pid and start.
+  final String runKey;
+
+  /// The session's row id in the snapshot's agents.
+  final String? session;
+
+  /// The session's name as the helper's snapshot shows it.
+  final String? sessionName;
+
+  /// The folder the run's root works in.
+  final String cwd;
+
+  /// What the agent typed, in words.
+  final List<String> command;
+
+  /// When the run's root started.
+  final DateTime since;
+
+  /// When the helper noticed it.
+  final DateTime noticedAt;
+
+  /// Cores used on average over the last 30 s.
+  final double cores;
+  final LoadRunWhy why;
+
+  /// Whether the session was left a note about it.
+  final bool told;
+
+  @override
+  int? get place => null;
+
+  @override
+  String get key => 'session_run:$runKey';
+
+  @override
+  bool operator ==(Object other) =>
+      other is LoadSessionRun &&
+      other.runKey == runKey &&
+      other.session == session &&
+      other.sessionName == sessionName &&
+      other.cwd == cwd &&
+      listEquals(other.command, command) &&
+      other.since == since &&
+      other.noticedAt == noticedAt &&
+      other.cores == cores &&
+      other.why == why &&
+      other.told == told;
+
+  @override
+  int get hashCode => Object.hash(
+    runKey,
+    session,
+    sessionName,
+    cwd,
+    Object.hashAll(command),
+    since,
+    noticedAt,
+    cores,
+    why,
+    told,
+  );
 }

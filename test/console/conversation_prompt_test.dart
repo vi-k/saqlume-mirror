@@ -140,6 +140,44 @@ void main() {
     );
   });
 
+  // After `/new` in codex the row shows no conversation, then the new one:
+  // what is written goes with it, as after Claude Code's `/clear` (task
+  // 308). A guard: the field did so before, the row's words change.
+  testWidgets("a codex row's draft goes with it from the old thread to the "
+      'new one, straight or through none', (tester) async {
+    AgentSession codex(String? conversation) => AgentSession.fromJson(
+      agentSessionJson(id: 'x1', vendor: 'codex', conversationId: conversation),
+    );
+    Future<void> show(AgentSession row) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: ConversationPrompt(session: row, focusNode: keys),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    // Straight on, and by way of none, the row's own id the draft's key.
+    for (final through in [false, true]) {
+      conversationPromptDrafts.clear();
+      await show(codex('thread-a'));
+      await tester.enterText(field, 'go on');
+      await tester.pump();
+      if (through) await show(codex(null));
+      await show(codex('thread-b'));
+      expect(
+        tester.widget<TextField>(field).controller!.text,
+        'go on',
+        reason: through ? 'by way of no conversation' : 'straight on',
+      );
+    }
+  });
+
   testWidgets('a narrow page wraps the hint, a line of words stands one '
       'line high', (tester) async {
     await pump(tester, width: 200);

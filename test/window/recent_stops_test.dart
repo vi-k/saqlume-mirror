@@ -353,4 +353,35 @@ void main() {
       expect(recent.step(open: [settings, file], current: file), settings);
     });
   });
+
+  // Task 234, requirement 7: a tab moved to another place keeps its turn
+  // there, and the order has it once.
+  test('a stop moved keeps its turn, and stands once', () {
+    const tab = 'tracker:/p#13';
+    const from = ConsoleStop('aaaaaaaa', tab: tab);
+    const to = ItemStop('tracker:/p#10', tab: tab);
+    final recent = RecentStops()
+      ..shown(t)
+      ..shown(from)
+      ..shown(b);
+    recent.moved(from, to);
+    expect(recent.order, [b, to, t]);
+
+    // The new place shown more recently than the old: the newer turn
+    // stays, the old one goes.
+    final again = RecentStops()
+      ..shown(from)
+      ..shown(to)
+      ..shown(b);
+    again.moved(from, to);
+    expect(again.order, [b, to]);
+
+    // The old shown more recently: it takes the new one's turn.
+    final later = RecentStops()
+      ..shown(to)
+      ..shown(t)
+      ..shown(from);
+    later.moved(from, to);
+    expect(later.order, [to, t]);
+  });
 }

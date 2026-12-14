@@ -331,6 +331,26 @@ struct EphemeralArguments: Sendable {
     /// further than the read.
     let windowMark: SaqlumeWindowMark
 
+    /// Whether the kernel handed over any environment at all: one variable
+    /// or more was read. A program of macOS's own (`/bin/zsh`, `/bin/bash`,
+    /// `/usr/bin/make`) hands over none to a neighbour, measured 2026-12-14
+    /// on macOS 26.6.2 (task 150, measure 7), so this tells a process read
+    /// and found without a variable from one that could not be read.
+    let carriesEnvironment: Bool
+
+    /// Why `saqlume-run` let this command go at once, as the wrapper says to
+    /// its command in `SAQLUME_RUN_WHY`: `sandbox` or `no_answer`, and any
+    /// word a newer wrapper adds. Inherited by everything the command
+    /// starts; nothing for a run not of the wrapper or of one older than
+    /// task 150. The first spelling wins; a value longer than 32 bytes or
+    /// with anything unprinted is none.
+    let runWhy: String?
+
+    /// Whether `CODEX_SANDBOX` stands in the environment with a value: Codex
+    /// sets it on every command of its sandbox. What tells an older wrapper's
+    /// run kept off the socket by Codex's sandbox (task 150).
+    let codexSandbox: Bool
+
     init(
         invocation: String? = nil,
         first: String? = nil,
@@ -342,7 +362,10 @@ struct EphemeralArguments: Sendable {
         login: ClaudeLogin = .unnamed,
         codexThreadID: String? = nil,
         namesReconnect: Bool = false,
-        windowMark: SaqlumeWindowMark = .none
+        windowMark: SaqlumeWindowMark = .none,
+        carriesEnvironment: Bool = false,
+        runWhy: String? = nil,
+        codexSandbox: Bool = false
     ) {
         self.invocation = invocation
         self.first = first
@@ -355,7 +378,24 @@ struct EphemeralArguments: Sendable {
         self.codexThreadID = codexThreadID
         self.namesReconnect = namesReconnect
         self.windowMark = windowMark
+        self.carriesEnvironment = carriesEnvironment
+        self.runWhy = runWhy
+        self.codexSandbox = codexSandbox
     }
+}
+
+/// Why `saqlume-run` let a command go at once without the queue, as it says
+/// to the command in `SAQLUME_RUN_WHY` beside `SAQLUME_RUN_STATE=unqueued`
+/// (task 150). The names and values stay: a wrapper of one version and a
+/// helper of another meet on one Mac.
+enum SaqlumeRunWhy: String, Sendable {
+    /// `connect` to the helper's socket was refused by a sandbox
+    /// (`LoadRunLine.Failure.denied`).
+    case sandbox
+    /// No socket, an older helper, or no answer in time.
+    case noAnswer = "no_answer"
+
+    static let variable = "SAQLUME_RUN_WHY"
 }
 
 /// What the environment of a process says of the Saqlume window that may
@@ -814,8 +854,24 @@ struct DarwinEphemeralArgumentReader: EphemeralArgumentReading {
             login: ClaudeLogin(environment: environment),
             codexThreadID: codexThreadID(inEnvironment: environment),
             namesReconnect: all.dropFirst().contains("--reconnect"),
-            windowMark: windowMark(inEnvironment: environment)
+            windowMark: windowMark(inEnvironment: environment),
+            carriesEnvironment: !environment.isEmpty,
+            runWhy: runWhy(inEnvironment: environment),
+            codexSandbox: environment.first { $0.hasPrefix("CODEX_SANDBOX=") }
+                .map { $0.count > "CODEX_SANDBOX=".count } ?? false
         )
+    }
+
+    /// The word `saqlume-run` left its command in `SAQLUME_RUN_WHY`, or
+    /// nothing. The first spelling wins, the way `getenv` takes it.
+    static func runWhy(inEnvironment environment: [String]) -> String? {
+        let prefix = SaqlumeRunWhy.variable + "="
+        guard let variable = environment.first(where: { $0.hasPrefix(prefix) }) else { return nil }
+        let value = String(variable.dropFirst(prefix.count))
+        guard !value.isEmpty, value.utf8.count <= 32,
+              value.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || $0 == "_") })
+        else { return nil }
+        return value
     }
 
     /// The window's marker, the first spelling winning the way `getenv` takes

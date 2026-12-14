@@ -123,11 +123,17 @@ extension LiveHelperDaemon {
         // Read from the message whole: the field's cut may end inside a
         // quote, and a quote is not the owner's words (task 57's review).
         // A message mostly in Latin with words in another system keeps the
-        // system held before (`WritingScript.owners`, task 154).
-        if vendor != .agy {
+        // system held before (`WritingScript.owners`, task 154). A text the
+        // owner pasted is not the owner's words, and the words beside it are
+        // read as a message of them alone would be (task 313); a paste with
+        // no letter of prose beside it leaves the system held, as a line of
+        // the window does.
+        let said = whole ?? prompt
+        let own = Self.withoutPasted(said)
+        if vendor != .agy, own == said || !WritingScript.letters(in: own).isEmpty {
             let held = ownerScriptBox?.read(vendor: vendor, sessionID: sessionID)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let script = WritingScript.owners(in: whole ?? prompt, held: held) {
+            if let script = WritingScript.owners(in: own, held: held) {
                 try? ownerScriptBox?.put(script, vendor: vendor, sessionID: sessionID)
             } else {
                 ownerScriptBox?.remove(vendor: vendor, sessionID: sessionID)
@@ -199,7 +205,16 @@ extension LiveHelperDaemon {
     /// row's id, or nothing when no row is the session's.
     @discardableResult
     func show(_ summary: SessionSummary, of holder: LeaseHolder) async -> String? {
-        let rowID = leaseHolderNamer(rows: shared.snapshot()?.agents ?? []).view(holder).rowId
+        let rows = shared.snapshot()?.agents ?? []
+        let rowID = leaseHolderNamer(rows: rows).view(holder).rowId
+        // A Codex row shows its window's thread, and a thread the window
+        // left by `/new`, still bound to its hooks, has its words off the
+        // row: the cycle finds them only by the thread shown (task 308).
+        if let rowID, let row = rows.first(where: { $0.id == rowID }), row.vendor == .codex,
+           case let .session(_, sessionID) = holder,
+           row.conversationId.map({ Self.same($0, sessionID) }) != true {
+            return nil
+        }
         if let rowID {
             let conversation: ConversationMark? = switch holder {
             case let .session(vendor, sessionID): sessionConversations.mark(vendor: vendor, ids: [sessionID])

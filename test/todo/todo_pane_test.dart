@@ -66,11 +66,7 @@ void main() {
   /// at the end inside the case, its file work being real I/O.
   void paneTest(String description, Future<void> Function(WidgetTester) body) {
     testWidgets(description, (tester) async {
-      try {
-        await body(tester);
-      } finally {
-        await closeTodoBook(tester, book);
-      }
+      await closingTodoBook(tester, () => book, () => body(tester));
     }, variant: _macOS);
   }
 

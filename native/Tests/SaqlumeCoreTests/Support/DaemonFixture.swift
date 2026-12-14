@@ -102,6 +102,15 @@ final class DaemonFixture: @unchecked Sendable {
     /// default, never the file queue of the machine running it.
     var loadPlaceFiles: (any LoadPlaceFiles)?
 
+    /// The processor times of heavy runs and the desk's holders: none unless
+    /// a case says otherwise, so no case asks the kernel about its made-up
+    /// pids, which belong to whoever holds them on the machine running it.
+    var runTimes: (any RunTimeReading)?
+
+    /// The files the made-up processes have open, by vnode: none unless a
+    /// case says otherwise.
+    var openFileIDs: (any OpenFileIDReading)?
+
     /// The app's binary, by which the helper knows a caller as the window.
     var windowExecutable: String? = DaemonFixture.windowPath
     static let windowPath = "/Applications/Saqlume.app/Contents/MacOS/saqlume"
@@ -403,6 +412,8 @@ final class DaemonFixture: @unchecked Sendable {
             },
             loadPlaceFiles: loadPlaceFiles ?? DirectoryLoadPlaceFiles(
                 directory: root.appendingPathComponent("check-slots").path),
+            runTimes: runTimes ?? NoRunTimes(),
+            openFileIDs: openFileIDs ?? NoOpenFileIDs(),
             clock: clock.now,
             timeZone: { [timeZone] in timeZone },
             monotonicClock: clock.monotonic,
@@ -1535,4 +1546,14 @@ struct FixtureCommandLines: CommandLineReading {
     let lines: [Int32: [String]]
 
     func commandLine(of identity: ProcessIdentity) -> [String] { lines[identity.pid] ?? [] }
+}
+
+/// No process's times can be read.
+struct NoRunTimes: RunTimeReading {
+    func times(of identity: ProcessIdentity) -> RunTimes? { nil }
+}
+
+/// No process has a file open.
+struct NoOpenFileIDs: OpenFileIDReading {
+    func fileIDs(of identity: ProcessIdentity) -> Set<LoadFileID> { [] }
 }

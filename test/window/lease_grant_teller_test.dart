@@ -4,6 +4,7 @@ import 'package:saqlume/core/model/device_lease.dart';
 import 'package:saqlume/tracker/tracker_sessions.dart';
 import 'package:saqlume/window/lease_grant_teller.dart';
 
+import '../support/snapshot_fixtures.dart';
 import '../support/tracker_sessions_fakes.dart';
 
 void main() {
@@ -271,8 +272,88 @@ void main() {
     });
   });
 
-  group('holderOfRow', () {
-    test('names Claude Code by its conversation and codex by its thread', () {
+  /// A codex window after `/new` shows its new thread and still holds
+  /// under the one it left until its holdings follow it: a phone handed to
+  /// either is its own, and the helper gives a note only to the holder of
+  /// its phone (task 308).
+  group('LeaseGrantTeller of a codex window between two threads', () {
+    const note =
+        'Saqlume: the phone sim-1 you waited for is yours until 12:27.';
+    // Built from the helper's words, as a snapshot brings it.
+    final window = AgentSession.fromJson({
+      ...agentSessionJson(
+        id: 'row-x',
+        vendor: 'codex',
+        state: 'waitingInput',
+        conversationId: 'thread-b',
+        threadId: 'thread-b',
+      ),
+      'previous_thread_id': 'thread-a',
+    });
+    late FakeSessionInput input;
+    late Map<String, String> box;
+    late List<String> asked;
+
+    LeaseGrantTeller teller() => LeaseGrantTeller(
+      sessions: () => TrackerSessions(
+        console: (_) => null,
+        // The window's console, found by its process whatever id names it.
+        processConsole: (holder, process) =>
+            process.pid == window.pid ? input : null,
+        live: (_) => true,
+        name: (_) => null,
+        start: (_) {},
+        missed: (_) {},
+      ),
+      take:
+          (device, {required vendor, required sessionId, process, back}) async {
+            asked.add('$vendor $sessionId${back != null ? ' back' : ''}');
+            if (back != null) {
+              box[sessionId] = back;
+              return null;
+            }
+            return box.remove(sessionId);
+          },
+    );
+
+    setUp(() {
+      input = FakeSessionInput();
+      asked = [];
+    });
+
+    Future<void> handOver() async {
+      const holder = SessionHolder(vendor: 'codex', rowId: 'row-x', live: true);
+      final told = teller();
+      await told.follow(
+        {
+          'sim-1': lease(session('a'), line: [holder]),
+        },
+        [window],
+      );
+      await told.follow({'sim-1': lease(holder)}, [window]);
+    }
+
+    test('a phone the thread it left holds: its note comes', () async {
+      box = {'thread-a': note};
+      await handOver();
+      expect(input.sent, [note]);
+      expect(box, isEmpty, reason: 'the note comes once');
+    });
+
+    test(
+      'a phone the thread it shows holds: its note comes, asked first',
+      () async {
+        box = {'thread-b': note};
+        await handOver();
+        expect(input.sent, [note]);
+        expect(asked, ['codex thread-b']);
+      },
+    );
+  });
+
+  group('holdersOfRow', () {
+    test('names Claude Code by its conversation and codex by its thread, '
+        'then by the thread its window left', () {
       final codex = AgentSession(
         id: 'row-c',
         vendor: AgentVendor.codex,
@@ -280,10 +361,16 @@ void main() {
         stateName: 'waiting_input',
         cwdBasename: 'x',
         threadId: 'thread-c',
+        previousThreadId: 'thread-a',
       );
-      expect(holderOfRow('row-b', [row('row-b', 'conv-b')]), 'claude conv-b');
-      expect(holderOfRow('row-c', [codex]), 'codex thread-c');
-      expect(holderOfRow('row-z', [codex]), isNull);
+      expect(holdersOfRow('row-b', [row('row-b', 'conv-b')]), [
+        'claude conv-b',
+      ]);
+      expect(holdersOfRow('row-c', [codex]), [
+        'codex thread-c',
+        'codex thread-a',
+      ]);
+      expect(holdersOfRow('row-z', [codex]), isEmpty);
     });
   });
 }

@@ -58,6 +58,8 @@ import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/todo/todo_pane.dart' show TodoProjectOffer;
 import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerMode, trackerNewTabPath, trackerPageKey, trackerTabPath;
+import 'package:saqlume/tracker/tracker_row_parts.dart'
+    show trackerPeriodicColour;
 import 'package:saqlume/window/agent_versions.dart';
 import 'package:saqlume/window/centre.dart';
 import 'package:saqlume/window/code_editors.dart';
@@ -466,7 +468,11 @@ void main() {
         task = trackerTabPath(project, 13);
       });
 
-      Map<String, Object?> listOf(int revision, {String? holder}) => {
+      Map<String, Object?> listOf(
+        int revision, {
+        String? holder,
+        bool periodic = false,
+      }) => {
         'project': project,
         'exists': true,
         'revision': revision,
@@ -483,6 +489,13 @@ void main() {
             'created': '2026-12-02 10:00',
             'closed': null,
             'session': ?holder,
+            if (periodic) 'is_periodic': true,
+            if (periodic)
+              'periodic': {
+                'status': 'open',
+                'runner': 'agent',
+                'rule': 'daily 09:00',
+              },
           },
         ],
         'aliases': <String, Object?>{},
@@ -543,8 +556,12 @@ void main() {
         WidgetTester tester,
         WindowLayout layout, {
         String? holder,
+        bool periodic = false,
       }) async {
-        helper.reply('tracker_list', listOf(1, holder: holder));
+        helper.reply(
+          'tracker_list',
+          listOf(1, holder: holder, periodic: periodic),
+        );
         final book = TodoBook(settle: Duration.zero);
         final opened = await openWindow(
           tester,
@@ -983,6 +1000,44 @@ void main() {
           ),
         );
         expect(name.style?.color, heldTaskWords(brightness));
+        await tester.sendKeyUpEvent(
+          LogicalKeyboardKey.controlLeft,
+          platform: 'macos',
+        );
+        await tester.pump();
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // A periodic task wears its violet alarm clock where a task wears its
+      // kind (task 324): in Control-Tab's list.
+      testWidgets("Control-Tab's list wears a periodic task's alarm clock", (
+        tester,
+      ) async {
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial.showing(DashboardSection.overview, item: task),
+          periodic: true,
+        );
+        await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
+        await tester.pumpAndSettle();
+
+        await tester.sendKeyDownEvent(
+          LogicalKeyboardKey.controlLeft,
+          platform: 'macos',
+        );
+        await tester.sendKeyDownEvent(
+          LogicalKeyboardKey.tab,
+          platform: 'macos',
+        );
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.tab, platform: 'macos');
+        await tester.pump(const Duration(milliseconds: 250));
+        final list = tester.widget<StopSwitcher>(find.byType(StopSwitcher));
+        final context = tester.element(find.byType(StopSwitcher));
+        final page = list.rows.singleWhere((row) => row.name.startsWith('#13'));
+        final mark = page.sign as AgentMark;
+        expect(mark.sign, AgentSign.alarm);
+        expect(mark.color, trackerPeriodicColour(Theme.of(context).brightness));
         await tester.sendKeyUpEvent(
           LogicalKeyboardKey.controlLeft,
           platform: 'macos',

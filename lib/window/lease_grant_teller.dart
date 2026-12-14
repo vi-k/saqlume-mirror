@@ -55,8 +55,9 @@ final class LeaseGrantTeller {
     await Future.wait([
       for (final lease in grantsFromTheLine(before, leases))
         if (lease.holder case SessionHolder(:final rowId?))
-          if (holderOfRow(rowId, rows) case final holder?)
-            _tell(lease.device, holder, _processOfRow(rowId, rows)),
+          if (holdersOfRow(rowId, rows) case final holders
+              when holders.isNotEmpty)
+            _tell(lease.device, holders, _processOfRow(rowId, rows)),
     ]);
   }
 
@@ -68,31 +69,51 @@ final class LeaseGrantTeller {
     return null;
   }
 
-  /// Types the note of [device] into [holder]'s console of [process], the
-  /// row's the lease names, if it is at rest before the note is taken and
-  /// still after: another row of the same conversation is another process,
-  /// with notes of its own (task 179).
+  /// Types the note of [device] into the console of [process], the row's
+  /// the lease names, if it is at rest before the note is taken and still
+  /// after: another row of the same conversation is another process, with
+  /// notes of its own (task 179). The note is asked for under each of
+  /// [holders] in turn, the row's ids, until one has it: the helper gives
+  /// a note only to the holder of its phone, and a codex window holds under
+  /// the thread it left until its holdings follow it (task 308).
   Future<void> _tell(
     String device,
-    String holder,
+    List<String> holders,
     TrackerProcess? process,
   ) async {
-    final named = trackerHolderOf(holder);
-    if (named == null || _atRest(holder, process) == null) return;
-    Future<String?> back(String notice) => take(
-      device,
-      vendor: named.vendor,
-      sessionId: named.id,
-      process: process,
-      back: notice,
-    );
-    final notice = await take(
-      device,
-      vendor: named.vendor,
-      sessionId: named.id,
-      process: process,
-    );
-    if (notice == null) return;
+    final console = holders.first;
+    if (_atRest(console, process) == null) return;
+    for (final holder in holders) {
+      final named = trackerHolderOf(holder);
+      if (named == null) continue;
+      final notice = await take(
+        device,
+        vendor: named.vendor,
+        sessionId: named.id,
+        process: process,
+      );
+      if (notice == null) continue;
+      Future<String?> back(String notice) => take(
+        device,
+        vendor: named.vendor,
+        sessionId: named.id,
+        process: process,
+        back: notice,
+      );
+      await _send(notice, console, process, back);
+      return;
+    }
+  }
+
+  /// Types [notice] into [holder]'s console of [process] if it is still at
+  /// rest, and gives it [back] to the box when it is not, or the console
+  /// drops it.
+  Future<void> _send(
+    String notice,
+    String holder,
+    TrackerProcess? process,
+    Future<String?> Function(String notice) back,
+  ) async {
     // The answer took a while: the session may have started a turn, or
     // asked the owner, meanwhile.
     final input = _atRest(holder, process);
@@ -141,24 +162,25 @@ bool _sameSession(LeaseHolderView a, LeaseHolderView b) => switch ((a, b)) {
   _ => false,
 };
 
-/// The holder (`claude <id>` | `codex <thread>`) of the row [rowId] among
-/// [rows], as the tracker names sessions; null when the row is not there or
-/// has no id to name it by.
-String? holderOfRow(String rowId, List<AgentSession> rows) {
+/// The holders (`claude <id>` | `codex <thread>`) the row [rowId] among
+/// [rows] may hold a phone under, as the tracker names sessions, the one it
+/// shows first: a codex window's thread, then the thread it left and still
+/// holds under until its holdings follow it ([AgentSession.previousThreadId],
+/// task 308). Empty when the row is not there or has no id to name it by.
+List<String> holdersOfRow(String rowId, List<AgentSession> rows) {
   for (final row in rows) {
     if (row.id != rowId) continue;
     return switch (row.vendor) {
-      AgentVendor.claude => switch (row.conversationId) {
-        final id? => 'claude $id',
-        null => null,
-      },
-      AgentVendor.codex => switch (row.threadId ?? row.conversationId) {
-        final id? => 'codex $id',
-        null => null,
-      },
+      AgentVendor.claude => [
+        if (row.conversationId case final id?) 'claude $id',
+      ],
+      AgentVendor.codex => {
+        if (row.threadId ?? row.conversationId case final id?) 'codex $id',
+        if (row.previousThreadId case final id?) 'codex $id',
+      }.toList(),
       // agy has no console of the window's to type into.
-      AgentVendor.agy => null,
+      AgentVendor.agy => const [],
     };
   }
-  return null;
+  return const [];
 }

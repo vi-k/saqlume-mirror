@@ -17,13 +17,34 @@ enum TrackerFindingFate: String, CaseIterable, Equatable, Sendable {
     case none
 }
 
+/// How grave a defect is (task 322): the owner's rounds of review are
+/// counted by it, P1 critical, P2 important, Minor the rest.
+enum TrackerFindingSeverity: String, CaseIterable, Equatable, Sendable {
+    case p1
+    case p2
+    case minor
+
+    /// The word the feed's line of a finding carries: P1, P2, Minor.
+    var word: String {
+        switch self {
+        case .p1: "P1"
+        case .p2: "P2"
+        case .minor: "Minor"
+        }
+    }
+}
+
 /// One finding of a round of review: its gist on one line, the verdict, the
-/// point of the bar that decided it, when one did, and its fate.
+/// point of the bar that decided it, when one did, and its fate. A defect
+/// carries its [severity] (task 322), one written before it none; [fromFix]
+/// says a fix of an earlier round brought it in.
 struct TrackerFinding: Equatable, Sendable {
     var title: String
     var verdict: TrackerFindingVerdict
     var rule: String?
     var fate: TrackerFindingFate
+    var severity: TrackerFindingSeverity? = nil
+    var fromFix = false
 }
 
 /// The models of a round: the reviewer's with its effort, the judge's and
@@ -71,6 +92,9 @@ struct TrackerReviewPost: Equatable, Sendable {
     var bar: [String]?
     var corrected = false
     var noRound: String?
+    /// The session's server of MCP showed it the fields of task 322
+    /// (`TrackerFields`): a defect then needs its severity.
+    var fieldsKnown = false
 
     static let mostFindings = 100
     static let longestTitle = 200
@@ -91,9 +115,14 @@ extension TrackerFormat {
     /// findings of round 2 at stage review by sq-#207: codex
     /// models: reviewer gpt-6.2-sol xhigh, judge claude-opus-5-5, author claude-opus-5-5
     /// bar: Н1 Н2 Д5
-    /// - defect Д1 fix: <title>
+    /// - defect Д1 fix P2: <title>
+    /// - defect Д1 fix Minor from-fix: <title>
     /// - unconfirmed - none: <title>
     /// ```
+    ///
+    /// A defect's severity and the mark of a fix of an earlier round that
+    /// brought it in (task 322) follow the fate; one written before has
+    /// neither and still reads.
     ///
     /// A corrected one begins `findings corrected of round`. A `: ` in the
     /// session's name becomes ` - `, as in an offer's: the name ends at the
@@ -110,8 +139,10 @@ extension TrackerFormat {
         note += "models: \(models)\n"
         if !result.bar.isEmpty { note += "bar: \(result.bar.joined(separator: " "))\n" }
         for finding in result.findings {
-            note += "- \(finding.verdict.rawValue) \(finding.rule ?? "-") \(finding.fate.rawValue): "
-                + reviewSingleLine(finding.title).trimmingCharacters(in: .whitespaces) + "\n"
+            note += "- \(finding.verdict.rawValue) \(finding.rule ?? "-") \(finding.fate.rawValue)"
+            if let severity = finding.severity { note += " \(severity.word)" }
+            if finding.fromFix { note += " from-fix" }
+            note += ": " + reviewSingleLine(finding.title).trimmingCharacters(in: .whitespaces) + "\n"
         }
         return note
     }
@@ -207,10 +238,14 @@ extension TrackerFormat {
             }),
             let rule = Range(match.range(at: 2), in: line).map({ String(line[$0]) }),
             let fate = Range(match.range(at: 3), in: line).flatMap({ TrackerFindingFate(rawValue: String(line[$0])) }),
-            let title = Range(match.range(at: 4), in: line)
+            let title = Range(match.range(at: 6), in: line)
         else { return nil }
+        let severity = Range(match.range(at: 4), in: line).flatMap { range in
+            TrackerFindingSeverity.allCases.first { $0.word == line[range] }
+        }
         return TrackerFinding(
-            title: String(line[title]), verdict: verdict, rule: rule == "-" ? nil : rule, fate: fate)
+            title: String(line[title]), verdict: verdict, rule: rule == "-" ? nil : rule, fate: fate,
+            severity: severity, fromFix: match.range(at: 5).location != NSNotFound)
     }
 
     private static func reviewSingleLine(_ text: String) -> String {
@@ -222,5 +257,5 @@ extension TrackerFormat {
     private static let noRoundPattern = try! NSRegularExpression(
         pattern: #"^no round at stage (\S+) by (.+?): (.+)$"#)
     private static let findingPattern = try! NSRegularExpression(
-        pattern: #"^- (\S+) (\S+) (\S+): (.+)$"#)
+        pattern: #"^- (\S+) (\S+) (\S+)(?: (P1|P2|Minor))?(?: (from-fix))?: (.+)$"#)
 }

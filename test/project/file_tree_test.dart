@@ -83,6 +83,24 @@ void main() {
     files.dispose();
   });
 
+  // Task 307: on exFAT macOS writes an AppleDouble `._name` beside each
+  // file; the tree leaves them out by the name's start alone. A folder by
+  // that name is no AppleDouble file and is shown.
+  test('the AppleDouble files beside files are not shown, a name with `._` '
+      'elsewhere is, and so is a folder', () async {
+    disk.folders['/p'] = ['._main.dart', 'main.dart', '.._x', 'a._b', '._lib/'];
+    final files = tree()..setRoots(['/p']);
+    await pumpEventQueue();
+    expect(shown(files), [
+      '▾ p',
+      '  ▸ ._lib',
+      '  .._x',
+      '  a._b',
+      '  main.dart',
+    ]);
+    files.dispose();
+  });
+
   test('a root over the last stands closed, and opening it reads it', () async {
     final files = tree()..setRoots(['/p', '/w']);
     await pumpEventQueue();

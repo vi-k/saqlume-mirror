@@ -686,7 +686,12 @@ class _CentrePagesState extends State<CentrePages> {
   void _pressItem(String project, int number) {
     final path = trackerTabPath(project, number);
     final layout = widget.window.layout;
-    final key = trackerPlaceOf(path, layout, widget.tracker);
+    final key = trackerPlaceOf(
+      path,
+      layout,
+      widget.tracker,
+      away: rowsAway(controller, conductor, layout),
+    );
     final held =
         trackerPageOf(key) == null &&
         (layout.fileTabs[key]?.held.contains(path) ?? false);
@@ -716,7 +721,13 @@ class _CentrePagesState extends State<CentrePages> {
   /// place, its tab beside the epic's; otherwise on a page of its own.
   void _openItem(String project, int number) {
     final path = trackerTabPath(project, number);
-    var key = trackerPlaceOf(path, widget.window.layout, widget.tracker);
+    final layout = widget.window.layout;
+    var key = trackerPlaceOf(
+      path,
+      layout,
+      widget.tracker,
+      away: rowsAway(controller, conductor, layout),
+    );
     if (trackerPageOf(key) == null) {
       if (_showRow(key)) {
         _open(key, path);
@@ -1808,6 +1819,31 @@ bool fileTabsLive(
     'page' || 'tracker-page' || 'project-page' => true,
     _ => false,
   };
+}
+
+/// Which rows' keys ([centreFilesKey]) have left the window as the helper's
+/// latest list says, by [fileTabsLive], the window's terminals and those of
+/// [layout] among them: a row «Удалить» took, or one missing from the list,
+/// a page never. Nothing before the helper's first list. Task 234,
+/// requirement 4: a press on an item and its link go to the item's place
+/// without such a row.
+bool Function(String key) rowsAway(
+  AppController controller,
+  ConsoleConductor conductor,
+  WindowLayout layout,
+) {
+  if (controller.snapshot == null) return (_) => false;
+  final rows = controller.agentRows;
+  final terminals = {
+    for (final terminal in conductor.shellTerminals) terminal.id,
+    for (final terminal in layout.terminals) terminal.id,
+  };
+  final threads = {
+    for (final terminal in conductor.shellTerminals)
+      ?codexThreadOn(terminal, rows),
+  };
+  return (key) =>
+      !fileTabsLive(key, rows: rows, terminals: terminals, threads: threads);
 }
 
 /// How long a row stays missing from the helper's lists before the files

@@ -442,6 +442,11 @@ enum AgentSign {
   /// «i» in a ring: what this means, on an incident and on a chart.
   info,
 
+  /// A barrier, and an arrow that arcs over it rather than through: a
+  /// session's heavy run that went past the queue, in the mark column of
+  /// the Runs block (task 150).
+  bypass,
+
   /// A pencil, its point down and to the left: rename a section of his own.
   /// Turned that way by his word of 2026-10-14, «разверни карандаш
   /// редактирования вниз влево»; it stood point up first.
@@ -1497,6 +1502,23 @@ class _SignPainter extends CustomPainter {
 
   /// The ring the window's signs stand in, and what goes in it.
   static const _ringCentre = Offset(140, 121);
+
+  /// [AgentSign.bypass] in its 256 square: the barrier, the arc over it and
+  /// the arrow's head at its end.
+  static final _bypassBarrier = RRect.fromLTRBR(
+    114,
+    128,
+    142,
+    232,
+    const Radius.circular(12),
+  );
+  static final _bypassArc = Path()
+    ..moveTo(36, 214)
+    ..cubicTo(36, 40, 220, 40, 220, 196);
+  static final _bypassHead = Path()
+    ..moveTo(176, 168)
+    ..lineTo(220, 224)
+    ..lineTo(252, 160);
   static const _ringRadius = 74.0;
   static const _mismatchRadius = 72.0;
   static final _tickInRing = Path()
@@ -2233,6 +2255,17 @@ class _SignPainter extends CustomPainter {
             _stroke(16),
           )
           ..drawCircle(const Offset(140, 83), 10, _fill);
+      case AgentSign.bypass:
+        // Drawn in a 256 square, as the owner saw it on the mock-up, set in
+        // the frame.
+        canvas
+          ..save()
+          ..translate(_frame.left, _frame.top)
+          ..scale(_frame.width / 256)
+          ..drawRRect(_bypassBarrier, _fill)
+          ..drawPath(_bypassArc, _stroke(26))
+          ..drawPath(_bypassHead, _stroke(26))
+          ..restore();
       case AgentSign.pencil:
         canvas
           ..translate(145, 116)

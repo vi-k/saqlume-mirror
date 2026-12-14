@@ -28,12 +28,12 @@ import '../panel/blocks/agents_block.dart'
 import '../panel/blocks/section_colours.dart' show defaultSectionPaint;
 import '../panel/blocks/session_sections.dart';
 import '../panel/blocks/vendor_mark.dart';
-import '../panel/card_beside.dart' show cardMargin, cardWidth;
 import '../panel/compact_block.dart'
     show CardActions, hereGround, loudIn, quietIn, tintedGround;
 import '../panel/hover_card.dart'
     show AgentHoverCard, HoverCardButtons, HoverCardSurface, cardQuietColour;
 import '../project/git_watch.dart';
+import '../shared/anchored_card.dart';
 import '../shared/charts/metric_chart.dart' show MetricChart;
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart';
@@ -2247,6 +2247,9 @@ final class _Linked extends StatefulWidget {
 final class _LinkedState extends State<_Linked> {
   final _seeker = ConsoleFileMenuController();
 
+  /// The selection's menu the field shows itself ([_selectionMenu]).
+  final _selectionShown = ContextMenuController();
+
   /// Where the mouse is over the text, globally; null away from it.
   Offset? _hoverAt;
 
@@ -2279,11 +2282,18 @@ final class _LinkedState extends State<_Linked> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_keyChanged);
+    _selectionShown.remove();
     super.dispose();
   }
 
   bool _keyChanged(KeyEvent event) {
     _point();
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape &&
+        _selectionShown.isShown) {
+      _selectionShown.remove();
+      return true;
+    }
     return false;
   }
 
@@ -2333,11 +2343,16 @@ final class _LinkedState extends State<_Linked> {
     return null;
   }
 
-  /// Opens what the unit under [global] names: its link, or a path the
-  /// line holding it names, as the console finds one.
-  void _open(Offset global) {
+  /// What the unit under [global] names, as [_open] and [_offer] read it:
+  /// [target], its link or a path the line holding it names, as the
+  /// console finds one, read by [files]; with none, [codes], the words in
+  /// backticks under it, which a task's folder still coming may hold. Null
+  /// off the words, or on a section of a page the field does not show.
+  ({TaskFiles files, String? target, List<String> codes})? _namedAt(
+    Offset global,
+  ) {
     final unit = _unitUnder(global);
-    if (unit == null) return;
+    if (unit == null) return null;
     final text = widget.text;
     final folder = widget.folder;
     final held = widget.held;
@@ -2349,10 +2364,11 @@ final class _LinkedState extends State<_Linked> {
     );
     final link = text.linkOf[unit];
     String? target;
+    var codes = const <String>[];
     if (link >= 0) {
       final written = text.targets[link];
       // A section of a page the field does not show.
-      if (written.startsWith('#')) return;
+      if (written.startsWith('#')) return null;
       // A task's file is read from its folder, as History's page reads a
       // link's address, once the snapshots still coming are told.
       target = folder == null || files.readsAddress(written)
@@ -2361,7 +2377,7 @@ final class _LinkedState extends State<_Linked> {
     } else {
       final words = text.text;
       // What was written: without the joiners that keep a command whole.
-      final codes = _codeRunsAt(text, unit).map(withoutJoiners).toList();
+      codes = _codeRunsAt(text, unit).map(withoutJoiners).toList();
       target = codes
           .where(
             (run) =>
@@ -2379,12 +2395,82 @@ final class _LinkedState extends State<_Linked> {
           folder: folder,
         );
       }
-      if (target == null) {
-        files.followComing(_seeker, codes, global);
-        return;
-      }
     }
-    files.follow(_seeker, target, global);
+    return (files: files, target: target, codes: codes);
+  }
+
+  /// Opens what the unit under [global] names ([_namedAt]).
+  void _open(Offset global) {
+    switch (_namedAt(global)) {
+      case null:
+        return;
+      case (:final files, target: null, :final codes):
+        files.followComing(_seeker, codes, global);
+      case (:final files, :final target?, codes: _):
+        files.follow(_seeker, target, global);
+    }
+  }
+
+  /// The right button at [global]: the menu of what the unit under it
+  /// names ([_namedAt]), as History's page offers it ([TaskFiles.offer]),
+  /// a task's file from its folder, a task each for a name two or more of
+  /// them have. The field offered no menu of a file (task 310). True when
+  /// the press is the menu's.
+  bool _offer(Offset global) {
+    final named = _namedAt(global);
+    if (named == null) return false;
+    final taken = named.files.offer(
+      _seeker,
+      named.target,
+      global,
+      codes: named.target == null ? named.codes : const [],
+      orElse: () => _selectionMenu(global),
+    );
+    if (taken) {
+      // The selection's menu open goes: it stood beside the file's (the
+      // review of task 310, round 1, finding 2).
+      context.findAncestorStateOfType<SelectableRegionState>()?.hideToolbar();
+      _selectionShown.remove();
+    }
+    return taken;
+  }
+
+  /// The selection's own menu at [global], its items and its look as its
+  /// right button opens it: the press the file's menu took named nothing
+  /// after all, its search found nothing, and the field showed no menu
+  /// at all (the review of task 310, round 1, finding 1). A press outside
+  /// it, an item chosen or Escape closes it.
+  void _selectionMenu(Offset global) {
+    if (!mounted) return;
+    final region = context.findAncestorStateOfType<SelectableRegionState>();
+    if (region == null) return;
+    final items = [
+      for (final item in region.contextMenuButtonItems)
+        item.copyWith(
+          onPressed: () {
+            _selectionShown.remove();
+            item.onPressed?.call();
+          },
+        ),
+    ];
+    if (items.isEmpty) return;
+    _selectionShown.show(
+      context: context,
+      contextMenuBuilder: (context) => AdaptiveTextSelectionToolbar(
+        anchors: TextSelectionToolbarAnchors(primaryAnchor: global),
+        children: [
+          for (final button in AdaptiveTextSelectionToolbar.getAdaptiveButtons(
+            context,
+            items,
+          ))
+            TapRegion(
+              groupId: _selectionShown,
+              onTapOutside: (_) => _selectionShown.remove(),
+              child: button,
+            ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -2399,50 +2485,92 @@ final class _LinkedState extends State<_Linked> {
         _hoverAt = null;
         _point();
       },
-      child: Listener(
-        onPointerDown: (event) {
-          final keys = HardwareKeyboard.instance;
-          final primary = event.buttons == kPrimaryButton;
-          _pressAt = primary && keys.isMetaPressed ? event.position : null;
-          _plainAt =
-              primary &&
-                  !keys.isMetaPressed &&
-                  !keys.isShiftPressed &&
-                  !keys.isControlPressed &&
-                  !keys.isAltPressed
-              ? event.position
-              : null;
+      // Inside the region, which takes a press for no one over it.
+      child: RawGestureDetector(
+        gestures: {
+          _MenuPress: GestureRecognizerFactoryWithHandlers<_MenuPress>(
+            () => _MenuPress(take: _offer, debugOwner: this),
+            (press) => press.take = _offer,
+          ),
         },
-        onPointerUp: (event) {
-          final at = _pressAt;
-          final plain = _plainAt;
-          _pressAt = null;
-          _plainAt = null;
-          if (at != null && (event.position - at).distance <= kTouchSlop) {
-            _open(at);
-          }
-          final pressed = widget.onPressed;
-          if (plain != null &&
-              pressed != null &&
-              (event.position - plain).distance <= kTouchSlop) {
-            final unit = _unitUnder(plain);
-            if (unit != null) pressed(unit);
-          }
-        },
-        onPointerCancel: (_) => _pressAt = _plainAt = null,
-        // The text under a selection area stands in a region of its own
-        // with the selection's cursor ([Text]), over this one.
-        child: DefaultSelectionStyle.merge(
-          mouseCursor:
-              (_pointed != null && _command) ||
-                  (widget.onPressed != null && _overWords)
-              ? SystemMouseCursors.click
-              : null,
-          child: widget.builder(_pointed),
+        child: Listener(
+          onPointerDown: (event) {
+            final keys = HardwareKeyboard.instance;
+            final primary = event.buttons == kPrimaryButton;
+            _pressAt = primary && keys.isMetaPressed ? event.position : null;
+            _plainAt =
+                primary &&
+                    !keys.isMetaPressed &&
+                    !keys.isShiftPressed &&
+                    !keys.isControlPressed &&
+                    !keys.isAltPressed
+                ? event.position
+                : null;
+          },
+          onPointerUp: (event) {
+            final at = _pressAt;
+            final plain = _plainAt;
+            _pressAt = null;
+            _plainAt = null;
+            if (at != null && (event.position - at).distance <= kTouchSlop) {
+              _open(at);
+            }
+            final pressed = widget.onPressed;
+            if (plain != null &&
+                pressed != null &&
+                (event.position - plain).distance <= kTouchSlop) {
+              final unit = _unitUnder(plain);
+              if (unit != null) pressed(unit);
+            }
+          },
+          onPointerCancel: (_) => _pressAt = _plainAt = null,
+          // The text under a selection area stands in a region of its own
+          // with the selection's cursor ([Text]), over this one.
+          child: DefaultSelectionStyle.merge(
+            mouseCursor:
+                (_pointed != null && _command) ||
+                    (widget.onPressed != null && _overWords)
+                ? SystemMouseCursors.click
+                : null,
+            child: widget.builder(_pointed),
+          ),
         ),
       ),
     ),
   );
+}
+
+/// The right button's press over a summary's words that [take] takes for
+/// the file menu ([_LinkedState._offer]), won before the press reaches the
+/// selection's own: its menu, Copy and Select All, stood over the file's,
+/// and the word under it was chosen. A press [take] leaves goes on to the
+/// selection, as before (task 310).
+final class _MenuPress extends OneSequenceGestureRecognizer {
+  _MenuPress({required this.take, super.debugOwner})
+    : super(allowedButtonsFilter: (buttons) => buttons == kSecondaryButton);
+
+  /// Whether the menu took the press at this point on the screen.
+  bool Function(Offset global) take;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (!take(event.position)) return;
+    startTrackingPointer(event.pointer, event.transform);
+    resolve(GestureDisposition.accepted);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      stopTrackingPointer(event.pointer);
+    }
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {}
+
+  @override
+  String get debugDescription => 'file menu press';
 }
 
 /// The first paragraph at or under [object].
@@ -3211,7 +3339,7 @@ final class _Explained extends StatelessWidget {
   final String says;
 
   /// A card that says it instead of the tooltip, over the words
-  /// ([_CardOver]). VoiceOver reads [says] then in place of the words,
+  /// ([AnchoredCard]). VoiceOver reads [says] then in place of the words,
   /// which must say them too: macOS reads no tooltip of a label.
   final WidgetBuilder? card;
 
@@ -3226,7 +3354,7 @@ final class _Explained extends StatelessWidget {
       container: true,
       label: says,
       excludeSemantics: true,
-      child: _CardOver(
+      child: AnchoredCard(
         of: of ?? '',
         region: const ValueKey('session-status-fact-card'),
         // Its lines are in the label already: read once.
@@ -3262,7 +3390,7 @@ final class _NameCard extends StatelessWidget {
       SessionCardsScope.of(context)?.partsOf(session.id);
 
   @override
-  Widget build(BuildContext context) => _CardOver(
+  Widget build(BuildContext context) => AnchoredCard(
     of: session.id,
     region: const ValueKey('session-status-card'),
     // A menu opened from one of the card's buttons still stands over the
@@ -3318,240 +3446,4 @@ final class _NameCard extends StatelessWidget {
             child: card,
           );
   }
-}
-
-/// A card over [child], the words it is the card of: the session's over its
-/// name ([_NameCard]).
-///
-/// It stands over the words, its left edge
-/// at theirs, so that the pointer goes up from the one onto the other with
-/// nothing between them; under them where the window has no room above.
-/// It opens after the panel's first card's wait, closes when the pointer
-/// has left both, and when [of] changes: the card is another's then. A
-/// pointer resting over the words opens the next one's only once it moves,
-/// as it does words that appear under it.
-final class _CardOver extends StatefulWidget {
-  const _CardOver({
-    required this.of,
-    required this.region,
-    required this.card,
-    this.keepsOpen,
-    this.fitsWords = false,
-    required this.child,
-  });
-
-  /// Whether the card is as wide as what it says, up to a card of the
-  /// panel, as the limits' card is: «размер карточки сделай плавающим как
-  /// у карточки лимитов» (the owner, 2026-12-07, of the context's). Else
-  /// it is a card of the panel's width, as the session's is.
-  final bool fitsWords;
-
-  /// What the card is of.
-  final Object of;
-
-  /// The key of the region the card stands in.
-  final Key region;
-
-  /// The card, built in the panel's theme, as the panel's cards are; none,
-  /// none shown.
-  final Widget? Function(BuildContext context) card;
-
-  /// Whether a menu opened from the card still stands: the card stays.
-  final bool Function()? keepsOpen;
-
-  final Widget child;
-
-  @override
-  State<_CardOver> createState() => _CardOverState();
-}
-
-final class _CardOverState extends State<_CardOver> {
-  final _portal = OverlayPortalController();
-  final _words = GlobalKey();
-  Timer? _opening;
-  Timer? _closing;
-  bool _onWords = false;
-  bool _onCard = false;
-
-  /// The card shown was another's: it says nothing until it goes, after
-  /// the frame that found it so.
-  bool _shut = false;
-
-  /// The wait of the panel's first card: a pointer crossing the line on its
-  /// way elsewhere opens nothing.
-  static const _wait = Duration(milliseconds: 250);
-
-  /// How long the card stays once the pointer has left it or the words, for
-  /// the pointer going from one onto the other.
-  static const _grace = Duration(milliseconds: 150);
-
-  @override
-  void didUpdateWidget(_CardOver old) {
-    super.didUpdateWidget(old);
-    // The centre shows another session: its card is not this one's. A
-    // portal does not hide while the tree builds, and this is the build;
-    // the region over the words stays, so a resting pointer opens nothing.
-    if (old.of == widget.of) return;
-    _opening?.cancel();
-    _closing?.cancel();
-    _onCard = false;
-    if (!_portal.isShowing) return;
-    _shut = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _shut = false;
-      if (mounted && _portal.isShowing) _portal.hide();
-    });
-  }
-
-  @override
-  void dispose() {
-    _opening?.cancel();
-    _closing?.cancel();
-    super.dispose();
-  }
-
-  void _enterWords() {
-    _onWords = true;
-    _closing?.cancel();
-  }
-
-  /// The wait starts as the pointer moves over the words, not as they come
-  /// under it: words that appear under a resting pointer, or another
-  /// session's after a switch, open their card once it moves.
-  void _hoverWords() {
-    _enterWords();
-    if (_portal.isShowing || (_opening?.isActive ?? false)) return;
-    _opening = Timer(_wait, () {
-      if (mounted && _onWords) _portal.show();
-    });
-  }
-
-  void _leaveWords() {
-    _onWords = false;
-    _opening?.cancel();
-    _closeSoon();
-  }
-
-  void _enterCard() {
-    _onCard = true;
-    _closing?.cancel();
-  }
-
-  void _leaveCard() {
-    _onCard = false;
-    _closeSoon();
-  }
-
-  void _closeSoon() {
-    _closing?.cancel();
-    _closing = Timer(_grace, () {
-      if (!mounted || _onWords || _onCard) return;
-      if (widget.keepsOpen?.call() ?? false) {
-        _closeSoon();
-        return;
-      }
-      _close();
-    });
-  }
-
-  void _close() {
-    _opening?.cancel();
-    _closing?.cancel();
-    // The card's region goes with the card and says nothing as it goes.
-    _onCard = false;
-    if (_portal.isShowing) _portal.hide();
-  }
-
-  @override
-  Widget build(BuildContext context) => OverlayPortal(
-    controller: _portal,
-    overlayChildBuilder: _card,
-    child: MouseRegion(
-      key: _words,
-      onEnter: (_) => _enterWords(),
-      onHover: (_) => _hoverWords(),
-      onExit: (_) => _leaveWords(),
-      child: widget.child,
-    ),
-  );
-
-  Widget _card(BuildContext context) {
-    final overlay = Overlay.of(context).context.findRenderObject();
-    final words = _words.currentContext?.findRenderObject();
-    if (_shut ||
-        overlay is! RenderBox ||
-        words is! RenderBox ||
-        !words.hasSize) {
-      return const SizedBox.shrink();
-    }
-    Rect inOverlay(RenderBox box) =>
-        overlay.globalToLocal(box.localToGlobal(Offset.zero)) & box.size;
-    final at = inOverlay(words);
-    return Theme(
-      data: Theme.of(context).brightness == Brightness.dark
-          ? saqlumeDarkTheme
-          : saqlumeTheme,
-      child: Builder(
-        builder: (context) => switch (widget.card(context)) {
-          final card? => CustomSingleChildLayout(
-            delegate: _OverName(at, fitsWords: widget.fitsWords),
-            child: MouseRegion(
-              key: widget.region,
-              onEnter: (_) => _enterCard(),
-              onExit: (_) => _leaveCard(),
-              child: card,
-            ),
-          ),
-          null => const SizedBox.shrink(),
-        },
-      ),
-    );
-  }
-}
-
-/// Lays the card out over [name], its left edge at the name's, as wide as a
-/// card of the panel — or, [fitsWords], as wide as what it says up to that —
-/// and kept inside the window; under the name where there is no room above.
-/// The name, or the words the card is of ([_CardOver]).
-final class _OverName extends SingleChildLayoutDelegate {
-  const _OverName(this.name, {this.fitsWords = false});
-
-  final Rect name;
-  final bool fitsWords;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
-    final window = constraints.biggest;
-    final width = math.max(
-      0.0,
-      math.min(cardWidth, window.width - 2 * cardMargin),
-    );
-    return BoxConstraints(
-      minWidth: fitsWords ? 0 : width,
-      maxWidth: width,
-      maxHeight: math.max(0.0, window.height - 2 * cardMargin),
-    );
-  }
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    final x = name.left
-        .clamp(
-          cardMargin,
-          math.max(cardMargin, size.width - childSize.width - cardMargin),
-        )
-        .toDouble();
-    final above = name.top - childSize.height;
-    final y = above >= cardMargin
-        ? above
-        : math.max(
-            0.0,
-            math.min(name.bottom, size.height - childSize.height - cardMargin),
-          );
-    return Offset(x, y);
-  }
-
-  @override
-  bool shouldRelayout(_OverName oldDelegate) =>
-      name != oldDelegate.name || fitsWords != oldDelegate.fitsWords;
 }

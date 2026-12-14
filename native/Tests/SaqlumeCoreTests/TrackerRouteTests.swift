@@ -1086,6 +1086,11 @@ final class TrackerRouteTests: XCTestCase {
         var windowPayload = window.payload
         XCTAssertEqual(windowPayload["skip_reasons"], .object([:]))
         windowPayload["skip_reasons"] = nil
+        XCTAssertEqual(windowPayload["skip_by"], .object([:]))
+        windowPayload["skip_by"] = nil
+        // And only the window's the stays on its stages (task 322).
+        XCTAssertNotNil(windowPayload["stage_visits"])
+        windowPayload["stage_visits"] = nil
         XCTAssertEqual(withoutNotes, windowPayload)
         await running.runtime.shutdown()
     }
@@ -1362,6 +1367,9 @@ final class TrackerRouteTests: XCTestCase {
             .setTask(.release(5), status: .review),
             .setTask(.task(11), status: .waiting, waits: [10]),
             .setTask(.task(11), status: .waiting, quote: "пусть ждёт #10", waits: [10, 12]),
+            // The outcome of the stage handed over (task 322).
+            .setTask(
+                .task(14), status: .review, outcome: "Design with the rounds table in frames.", fieldsKnown: true),
             .setStage(.task(14), stage: "build", skip: nil),
             .setStage(.task(14), stage: "build", skip: "A one-line fix needs no plan."),
             .setStage(.epic(3), stage: "work", skip: nil),
@@ -1371,6 +1379,10 @@ final class TrackerRouteTests: XCTestCase {
             .setStage(.release(5), stage: "version", skip: nil),
             // The owner asked for a change at the gate (task 269).
             .setStage(.task(14), stage: "trial", skip: nil, rework: true),
+            // The outcome of the stage left (task 322).
+            .setStage(
+                .task(14), stage: "review", skip: nil, outcome: "The card opens on the stage pills.",
+                fieldsKnown: true),
             .addTask(epic: nil, title: "Fix the logout", text: nil, slug: nil),
             .addTask(epic: 3, title: "Refunds", text: nil, slug: nil),
             .addTask(epic: nil, title: "Fix the logout", text: "It keeps the session.", slug: nil),
@@ -1440,6 +1452,17 @@ final class TrackerRouteTests: XCTestCase {
                 review: TrackerReviewPost(
                     round: 2, reviewer: "codex", model: "gpt-6.2-sol", findings: [], corrected: true)),
             .postReview(task: 14, review: TrackerReviewPost(noRound: "A one-line fix closed by a test.")),
+            // A defect's severity and whether a fix brought it in (task 322).
+            .postReview(
+                task: 14,
+                review: TrackerReviewPost(
+                    round: 2, reviewer: "codex", model: "gpt-6.2-sol",
+                    findings: [
+                        TrackerFinding(
+                            title: "The count is wrong after Anew", verdict: .defect, rule: "Д1", fate: .fix,
+                            severity: .p2, fromFix: true),
+                    ],
+                    fieldsKnown: true)),
         ])
     }
 
@@ -1546,6 +1569,38 @@ final class TrackerRouteTests: XCTestCase {
     }
 
 
+    /// The outcome of a stage (task 322): one line, its breaks made spaces;
+    /// an empty or long one is the desk's to refuse by name, so the route
+    /// passes it. With set_task it goes with review alone.
+    func testAnOutcomeIsReadOnOneLine() throws {
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .setStage, payload: [
+                "task": .number(1), "stage": .string("build"), "outcome": .string("  Two\nlines\tand a tab "),
+            ]),
+            .setStage(.task(1), stage: "build", skip: nil, outcome: "Two lines and a tab"))
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .setStage, payload: [
+                "task": .number(1), "stage": .string("build"), "outcome": .string(" "),
+            ]),
+            .setStage(.task(1), stage: "build", skip: nil, outcome: ""))
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .setTask, payload: [
+                "task": .number(1), "status": .string("review"), "reason": .string("stuck"),
+                "outcome": .string("Half done."),
+            ]),
+            .setTask(.task(1), status: .review, reason: "stuck", outcome: "Half done."))
+        for bad: [String: JSONValue] in [
+            ["task": .number(1), "status": .string("working"), "outcome": .string("x")],
+            ["task": .number(1), "status": .string("review"), "outcome": .number(1)],
+            ["task": .number(1), "status": .string("review"), "tracker_fields_known": .string("yes")],
+        ] {
+            XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .setTask, payload: bad), "\(bad)")
+        }
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .setStage, payload: [
+            "task": .number(1), "stage": .string("build"), "outcome": .string("a\u{0}b"),
+        ]))
+    }
+
     /// post_review (task 269): a verdict or a fate the route does not know,
     /// a finding with a field it does not know, or no task, is refused
     /// before the desk; what the fields say, the desk checks.
@@ -1567,6 +1622,10 @@ final class TrackerRouteTests: XCTestCase {
             ["task": .number(1), "findings": .array([finding("bug", "fix")])],
             ["task": .number(1), "findings": .array([finding("defect", "later")])],
             ["task": .number(1), "findings": .array([finding("defect", "fix", more: ["why": .string("y")])])],
+            // A severity the route does not know, a from_fix not a flag (task 322).
+            ["task": .number(1), "findings": .array([finding("defect", "fix", more: ["severity": .string("p3")])])],
+            ["task": .number(1), "findings": .array([finding("defect", "fix", more: ["from_fix": .string("yes")])])],
+            ["task": .number(1), "tracker_fields_known": .string("yes")],
             ["task": .number(1), "findings": .string("none")],
             ["task": .number(1), "corrected": .string("yes")],
             ["task": .number(1), "what": .string("x")],
@@ -2844,11 +2903,14 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    /// On the epic's last stage, where the owner's words pass nothing, words
-    /// naming no task in the lead's console and a comment on the epic go to
-    /// its one task on review, and the lead closes the task on them (the
-    /// review of task 213, P2-1).
-    func testTheOwnersWordsGoToTheTaskWhileTheEpicWaitsOnItsLastStage() async throws {
+    /// On the epic's last stage words naming no task in the lead's console
+    /// and a comment on the epic go to its one task on review (the review
+    /// of task 213, P2-1). Since task 233 the owner's words there are their
+    /// verdict on the epic too: words naming none go to the one whose gate
+    /// they accept by their form (the first review of task 233), «accept
+    /// task» to the task, which the lead then closes, «accept epic» to the
+    /// epic, and words fitting neither, or both, to neither.
+    func testTheOwnersWordsGoByTheirFormWhileTheEpicWaitsOnItsLastStage() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
         let (fixture, running) = try await Self.start(agentCwd: project)
@@ -2877,7 +2939,15 @@ final class TrackerRouteTests: XCTestCase {
             "kind": .string("comment"), "number": .number(1), "text": .string("Fine."),
         ])
         var whom = try Self.lastAddressed(project, epic: await desk.index().item(1))
-        XCTAssertEqual(whom, 2, "a comment on the epic")
+        XCTAssertEqual(whom, 0, "a comment accepting neither")
+        try await Self.ownerAsked(running, "Fine, accept")
+        whom = try Self.lastAddressed(project, epic: await desk.index().item(1))
+        XCTAssertEqual(whom, 0, "words accepting both")
+        try await Self.owner(project, running, [
+            "kind": .string("comment"), "number": .number(1), "text": .string("Good, accept epic"),
+        ])
+        whom = try Self.lastAddressed(project, epic: await desk.index().item(1))
+        XCTAssertEqual(whom, 1, "a comment accepting the epic")
         try await Self.ownerAsked(running, "Fine, accept task")
         whom = try Self.lastAddressed(project, epic: await desk.index().item(1))
         XCTAssertEqual(whom, 2, "the lead's console")
@@ -8898,6 +8968,41 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    /// The outcome of a stage through the route (task 322): with the mark
+    /// the step forward needs it and writes it; without the mark it goes on.
+    func testSetStageCarriesTheOutcome() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        try await Self.owner(project, running, ["kind": .string("set_mode"), "number": .number(1), "mode": .string("auto")])
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        _ = try await Self.ask(running, .setStage, [
+            "task": .number(1), "stage": .string("build"), "skip": .string("A one-line fix."),
+            "tracker_fields_known": .bool(true),
+        ])
+
+        let refused = await Self.failureCode {
+            try await Self.ask(running, .setStage, [
+                "task": .number(1), "stage": .string("trial"), "tracker_fields_known": .bool(true),
+            ])
+        }
+        XCTAssertEqual(refused, "tracker_stage_outcome")
+        _ = try await Self.ask(running, .setStage, [
+            "task": .number(1), "stage": .string("trial"), "outcome": .string("The fix\nis in."),
+            "tracker_fields_known": .bool(true),
+        ])
+        var file = try Self.taskFile(project)
+        XCTAssertTrue(file.contains("outcome of stage build by tracker: The fix is in."), file)
+
+        _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("review")])
+        file = try Self.taskFile(project)
+        XCTAssertTrue(file.contains("stage review by tracker"), file)
+        await running.runtime.shutdown()
+    }
+
     /// set_stage moves what the caller holds: a free task is taken first.
     func testSetStageOnAFreeTaskSaysTakeItFirst() async throws {
         let project = try Self.projectPath()
@@ -9507,6 +9612,17 @@ extension TrackerRouteTests {
         XCTAssertNil(reason("file plan.md by s"))
     }
 
+    /// Who skipped a stage, as the card of a stage says it (task 322).
+    func testTheSkipperIsReadFromTheNote() {
+        func by(_ text: String) -> String? {
+            LiveHelperDaemon.skipper(TrackerEntry(at: "2026-12-14 16:02", author: "note", text: text))
+        }
+        XCTAssertEqual(by("stage plan skipped by saqlume#322: one step"), "saqlume#322")
+        XCTAssertEqual(by("stage trial skipped as accepted before by s: tests only: x"), "s")
+        XCTAssertEqual(by("stage design skipped by s on the owner's word: принимаю"), "s")
+        XCTAssertNil(by("stage trial by s"))
+    }
+
     /// The window's answer about one task says why each stage it skips was
     /// skipped: the latest reason of each, as a stage skipped again after
     /// a step back has a new one. It says the stages as the list does,
@@ -9535,12 +9651,119 @@ extension TrackerRouteTests {
             context: Self.windowCaller)
 
         XCTAssertEqual(window.payload["skip_reasons"], .object(["b": .string("Not needed at all.")]))
+        // Who skipped it and when, for the card of a stage (task 322).
+        guard case let .object(skippers)? = window.payload["skip_by"],
+            case let .object(by)? = skippers["b"], case let .string(at)? = by["at"]
+        else { return XCTFail("no skipper: \(String(describing: window.payload["skip_by"]))") }
+        XCTAssertEqual(skippers.count, 1)
+        XCTAssertNotNil(by["by"])
+        XCTAssertNotNil(ISO8601DateFormatter().date(from: at))
         XCTAssertEqual(Self.marks(window), ["a passed", "b skipped", "c current"])
         XCTAssertEqual(window.payload["stage"], .string("c"))
         XCTAssertEqual(window.payload["workflow"], .string("project"))
         XCTAssertNil(window.payload["stage_text"])
         XCTAssertNil(window.payload["first_thing"])
         await running.runtime.shutdown()
+    }
+
+    /// The window's answer about a task carries its stays for the card of a
+    /// stage (task 322): each with what the session said of it and its
+    /// rounds of review, the step back that began one.
+    func testTheTaskAnswerCarriesTheStaysOfItsStages() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.writeWorkflow(Self.skippingWorkflow, into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        let known: JSONValue = .bool(true)
+        _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("a"), "tracker_fields_known": known])
+        _ = try await Self.ask(running, .setStage, [
+            "task": .number(1), "stage": .string("c"), "skip": .string("Not needed."),
+            "outcome": .string("A is done."), "tracker_fields_known": known,
+        ])
+        _ = try await Self.ask(running, .setStage, [
+            "task": .number(1), "stage": .string("a"), "outcome": .string("Back to a."), "tracker_fields_known": known,
+        ])
+
+        let window = try await running.daemon.handle(
+            try HelperRouteRequest.decode(
+                kind: .trackerTask, payload: ["project": .string(project), "number": .number(1)]),
+            context: Self.windowCaller)
+
+        guard case let .array(visits)? = window.payload["stage_visits"] else {
+            return XCTFail("no stays: \(window.payload)")
+        }
+        let objects = visits.compactMap { visit -> [String: JSONValue]? in
+            guard case let .object(fields) = visit else { return nil }
+            return fields
+        }
+        XCTAssertEqual(objects.map { $0["stage"] }, [.string("a"), .string("c"), .string("a")])
+        XCTAssertEqual(objects[0]["outcomes"].flatMap(Self.texts), ["A is done."])
+        XCTAssertEqual(objects[1]["outcomes"].flatMap(Self.texts), ["Back to a."])
+        XCTAssertEqual(objects[0]["came_back"], .null)
+        guard case let .object(back)? = objects[2]["came_back"] else { return XCTFail("no step back") }
+        XCTAssertEqual(back["from"], .string("c"))
+        XCTAssertEqual(back["by_owner"], .bool(false))
+        XCTAssertNotEqual(objects[0]["left"], .null)
+        XCTAssertEqual(objects[2]["left"], .null)
+        XCTAssertNil(window.payload["epic_tasks"])
+        await running.runtime.shutdown()
+    }
+
+    private static func texts(_ value: JSONValue) -> [String]? {
+        guard case let .array(items) = value else { return nil }
+        return items.compactMap { item in
+            guard case let .object(fields) = item, case let .string(text)? = fields["text"] else { return nil }
+            return text
+        }
+    }
+
+    /// An answer past a line loses the stays and an epic's rows first, not
+    /// its feed (task 322).
+    func testAnAnswerPastALineLosesItsStaysFirst() throws {
+        let long = JSONValue.string(String(repeating: "x", count: LiveHelperDaemon.trackerLineBytes))
+        let fitted = try LiveHelperDaemon.fittingALine(
+            type: "tracker_task",
+            payload: ["history": .array([.string("feed")]), "stage_visits": .array([long]), "epic_tasks": .array([])],
+            number: 1)
+        XCTAssertNil(fitted.payload["stage_visits"])
+        XCTAssertNil(fitted.payload["epic_tasks"])
+        XCTAssertEqual(fitted.payload["history"], .array([.string("feed")]))
+    }
+
+    /// An epic's row of a task (task 322): its rounds, the defects by
+    /// severity, one written before severity unrated, the returns.
+    func testAnEpicsRowCountsTheRoundsOfATask() {
+        let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
+        let entries = [
+            TrackerEntry(at: "2026-12-14 10:00", author: "note", text: "stage build by a"),
+            TrackerEntry(at: "2026-12-14 10:10", author: "note", text: "stage review by a"),
+            TrackerEntry(
+                at: "2026-12-14 10:20", author: "note",
+                text: "findings of round 1 at stage review by a: codex\nmodels: reviewer x\n"
+                    + "- defect Д1 fix P2: a\n- defect Д1 fix: b\n- not_defect Н1 none: c\n- defect - fix Minor from-fix: d"),
+            TrackerEntry(at: "2026-12-14 10:30", author: "note", text: "stage build by a"),
+            TrackerEntry(
+                at: "2026-12-14 10:40", author: "note",
+                text: "findings of round 2 at stage review by a: codex\nmodels: reviewer x\n- unconfirmed - none: e"),
+        ]
+        let row = LiveHelperDaemon.epicTaskRow(
+            number: 4, title: "Задача", status: "working", stage: "build", archived: false, entries: entries,
+            order: ["build", "review"], zone: zone)
+        guard case let .object(fields) = row else { return XCTFail("no row") }
+        XCTAssertEqual(fields["rounds"], .number(2))
+        XCTAssertEqual(fields["p1"], .number(0))
+        XCTAssertEqual(fields["p2"], .number(1))
+        XCTAssertEqual(fields["minor"], .number(1))
+        XCTAssertEqual(fields["unrated"], .number(1))
+        XCTAssertEqual(fields["not_defect"], .number(1))
+        XCTAssertEqual(fields["unconfirmed"], .number(1))
+        XCTAssertEqual(fields["from_fix"], .number(1))
+        XCTAssertEqual(fields["returns"], .number(1))
+        XCTAssertEqual(fields["stage"], .string("build"))
     }
 
     /// The owner's "Accept stage", as the window sends it: `since` is the
@@ -13726,6 +13949,55 @@ extension TrackerRouteTests {
         let file = try Self.taskFile(project)
         XCTAssertNil(went, file)
         XCTAssertFalse(try Self.taskFile(project).contains("over:"))
+        await running.runtime.shutdown()
+    }
+
+    /// Task 233: while the session leads an open epic, set_summary refuses
+    /// a way that would end, clear or leave it, a draft too: the lead of
+    /// epic #105 offered the owner /end at its summary. Before it leads
+    /// one, and words that only look like the commands, pass.
+    func testSetSummaryRefusesEndingTheSessionOfAnOpenEpicsLead() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Auth")]),
+            context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        let epic = try XCTUnwrap(index.items.first { $0.isEpic }?.number)
+        func suggest(_ ways: [String], drafts: [String]? = nil) async -> SummaryEndRefusal? {
+            do {
+                _ = try await running.daemon.handle(
+                    .setSummary(overall: nil, now: nil, suggestions: ways, drafts: drafts),
+                    context: Self.sessionCaller)
+                return nil
+            } catch let refusal as SummaryEndRefusal {
+                return refusal
+            } catch {
+                XCTFail("\(error)")
+                return nil
+            }
+        }
+        var refused = await suggest(["/end"])
+        XCTAssertNil(refused, "no epic led yet")
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+
+        refused = await suggest(["посмотри итог", "/end"])
+        XCTAssertEqual(refused, SummaryEndRefusal(suggestion: "/end", epic: epic))
+        XCTAssertEqual(refused?.routeFailureCode, "summary_ends_the_session")
+        XCTAssertTrue(refused?.routeFailureMessage.contains("epic \(epic)") ?? false)
+        refused = await suggest(["Запусти /clear."], drafts: ["Запусти /clear."])
+        XCTAssertEqual(refused?.suggestion, "Запусти /clear.", "a draft too")
+        refused = await suggest(["/EXIT"])
+        XCTAssertNotNil(refused)
+        refused = await suggest(["посмотри /endpoint", "закончи задачу"])
+        XCTAssertNil(refused, "words that only look like the commands")
         await running.runtime.shutdown()
     }
 

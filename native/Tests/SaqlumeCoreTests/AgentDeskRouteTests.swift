@@ -1045,7 +1045,7 @@ extension AgentDeskRouteTests {
         let own = try await running.daemon.handle(.describeCaller, context: script)
 
         XCTAssertEqual(outside.type, "caller")
-        XCTAssertEqual(outside.payload, ["standing": .string("outside")])
+        XCTAssertEqual(Self.standing(outside), ["standing": .string("outside")])
         XCTAssertEqual(foreign.payload["standing"], .string("foreign"))
         XCTAssertEqual(own.payload["standing"], .string("own"))
         for answer in [foreign, own] {
@@ -1093,7 +1093,7 @@ extension AgentDeskRouteTests {
             try await running.daemon.handle(.describeApp, context: script)
         }
 
-        XCTAssertEqual(early.payload, ["standing": .string("outside"), "settling": .bool(true)])
+        XCTAssertEqual(Self.standing(early), ["standing": .string("outside"), "settling": .bool(true)])
         XCTAssertEqual(refusals, Array(repeating: "runtime_stage_unavailable", count: 3))
         XCTAssertEqual(calls, [], "the window hears nothing before the first cycle")
         XCTAssertEqual(known.payload["standing"], .string("foreign"))
@@ -1142,7 +1142,7 @@ extension AgentDeskRouteTests {
             try await running.daemon.handle(.describeApp, context: stranger)
         }
 
-        XCTAssertEqual(asked.payload, ["standing": .string("outside"), "for_threads": .bool(true)])
+        XCTAssertEqual(Self.standing(asked), ["standing": .string("outside"), "for_threads": .bool(true)])
         XCTAssertEqual(foreignCode, "foreign_session")
         XCTAssertEqual(own.payload["standing"], .string("own"))
         guard case let .object(session)? = own.payload["session"] else {
@@ -1263,9 +1263,9 @@ extension AgentDeskRouteTests {
             .describeCaller, context: RequestContext(callerIdentity: young.identity)
         )
 
-        XCTAssertEqual(fresh.payload, ["standing": .string("outside"), "settling": .bool(true)])
-        XCTAssertEqual(old.payload, ["standing": .string("outside")])
-        XCTAssertEqual(unwatched.payload, ["standing": .string("outside")])
+        XCTAssertEqual(Self.standing(fresh), ["standing": .string("outside"), "settling": .bool(true)])
+        XCTAssertEqual(Self.standing(old), ["standing": .string("outside")])
+        XCTAssertEqual(Self.standing(unwatched), ["standing": .string("outside")])
         await running.runtime.shutdown()
     }
 
@@ -1297,7 +1297,7 @@ extension AgentDeskRouteTests {
             .describeCaller, context: RequestContext(callerIdentity: mcp.identity)
         )
 
-        XCTAssertEqual(caller.payload, ["standing": .string("foreign"), "settling": .bool(true)])
+        XCTAssertEqual(Self.standing(caller), ["standing": .string("foreign"), "settling": .bool(true)])
         await running.runtime.shutdown()
     }
 
@@ -1336,5 +1336,16 @@ extension AgentDeskRouteTests {
         XCTAssertEqual(calls, [], file: file, line: line)
         await window.close()
         await running.runtime.shutdown()
+    }
+}
+
+extension AgentDeskRouteTests {
+    /// What `describe_caller` says of the caller's standing: its answer
+    /// without the tracker's fields, which every answer names (task 322).
+    static func standing(_ response: HelperRouteResponse) -> [String: JSONValue] {
+        XCTAssertEqual(response.payload["tracker_fields"], LiveHelperDaemon.trackerFields)
+        var payload = response.payload
+        payload["tracker_fields"] = nil
+        return payload
     }
 }

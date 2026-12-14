@@ -594,16 +594,18 @@ final class _ConsoleViewState extends State<ConsoleView> {
                     folder: console.folder,
                     position: details.globalPosition,
                   ),
-                  onContextPress: (cell, position) => _fileMenu.offer(
-                    consoleLinkTextAt(
-                      widget.links,
-                      console.terminal,
-                      cell,
-                      folder: console.folder,
-                    ),
-                    position,
+                  onContextPress: (cell, position) => offerConsoleLink(
+                    widget.links,
+                    console.terminal,
+                    cell,
                     folder: console.folder,
-                    above: consoleTextAbove(console.terminal, cell),
+                    menu: _fileMenu,
+                    position: position,
+                    files: consoleTaskFiles(
+                      context,
+                      widget.links,
+                      console.folder,
+                    ),
                   ),
                 ),
               ),
@@ -747,6 +749,42 @@ void openConsoleHyperlink(
 }) {
   if (files?.readsAddress(uri) ?? false) return;
   unawaited(links.open(uri, folder: folder));
+}
+
+/// The right button on [cell], at the global [position]: [menu] offers
+/// what a Command-click there opens ([openPlainLink]), read as History's
+/// page offers it ([TaskFiles.offer]): a name alone from the folders of
+/// the tasks of [files] before [folder], the session's, a task each when
+/// two or more of them have it. The menu offered the session's file of
+/// the name or the project's, never the task's (task 310). An OSC 8
+/// link's address the tasks do not read ([TaskFiles.readsAddress]) is
+/// read from [folder], as before. True when the press is the menu's, and
+/// the program hears nothing of it.
+bool offerConsoleLink(
+  ConsoleLinks links,
+  Terminal terminal,
+  CellOffset cell, {
+  required String? folder,
+  required ConsoleFileMenuController menu,
+  required Offset position,
+  TaskFiles? files,
+}) {
+  final read = files ?? TaskFiles(links, session: folder);
+  final above = consoleTextAbove(terminal, cell);
+  final address = terminal.hyperlinkAt(cell);
+  if (address != null && !read.readsAddress(address)) {
+    return menu.offer(address, position, folder: folder, above: above);
+  }
+  final text =
+      address ??
+      plainLinkText(links, terminal, cell, folder: folder, files: read);
+  return read.offer(
+    menu,
+    text,
+    position,
+    above: above,
+    codes: text == null ? _styledRunsUnder(terminal, cell) : const [],
+  );
 }
 
 /// The runs in a look of their own around [cell] ([_styledRunsAt]), a
