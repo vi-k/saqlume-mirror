@@ -508,6 +508,12 @@ class _MarkdownViewState extends State<MarkdownView> {
     widget.onPlace?.call(place);
   }
 
+  /// Where the top of the file's text at [file] stands in [diff]'s: the
+  /// file's start is the joint text's, the lines removed at its head shown
+  /// too (the review of task 27's code, finding 2).
+  static int _topOf(MdDiff diff, int file) =>
+      file <= 0 ? 0 : diff.jointOf(file);
+
   /// The grid of the file's text, or of its changes in [MdLook.changes]
   /// once they are found.
   Widget _gridView() {
@@ -523,7 +529,7 @@ class _MarkdownViewState extends State<MarkdownView> {
         ? null
         : (int source) {
             final file = before == null ? source : before.fileOf(source);
-            return diff == null ? file : diff.jointOf(file);
+            return diff == null ? file : _topOf(diff, file);
           };
     final place = _jumped ?? widget.place;
     final flash = _flash;
@@ -555,6 +561,9 @@ class _MarkdownViewState extends State<MarkdownView> {
         numbered: true,
       );
     }
+    // Tones in a language found or markdown's wrap their lines as the
+    // source does; only a code file's lines run on sideways (the review of
+    // task 27's code, finding 5).
     final language = widget.language ?? (widget.plain ? _held : 'markdown');
     return MdGridView(
       key: ValueKey(_grid),
@@ -562,14 +571,14 @@ class _MarkdownViewState extends State<MarkdownView> {
       look: MdLook.source,
       hideComments: true,
       plain: true,
-      language: language,
+      language: widget.language,
       tones: _tonesOfDiff(diff, language),
       looks: _looksOfDiff(diff),
       diff: diff,
       links: widget.links,
       folder: widget.folder ?? _folder,
       fileFolder: _folder,
-      place: place == null ? null : diff.jointOf(place),
+      place: place == null ? null : _topOf(diff, place),
       flash: flash == null
           ? null
           : (start: diff.jointOf(flash.start), end: diff.jointOf(flash.end)),

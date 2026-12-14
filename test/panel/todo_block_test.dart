@@ -2648,11 +2648,11 @@ void main() {
       );
     });
 
-    // «последние первыми», «надо сделать отдельную кнопку для сортировки»
-    // (the owner, task 136): the Archive's own button turns its order, by
-    // the time closed at first.
-    blockTest('the Archive\'s order button turns it by the time closed or by '
-        'number', (tester) async {
+    // «последние первыми», «надо сделать отдельную кнопку для сортировки»,
+    // «сделай меню для кнопки» (the owner, task 136): the Archive's own
+    // button opens a menu of both orders, the one in use ticked.
+    blockTest('the Archive\'s order button offers both orders, the one in '
+        'use ticked', (tester) async {
       await trackerShown(
         tester,
         [task(4, 'Four', status: 'done', closed: '2026-12-02T10:00:00+05:00')],
@@ -2671,6 +2671,8 @@ void main() {
       }
 
       const button = 'tracker-archive-order@archive';
+      const closed = 'tracker-archive-order-closed';
+      const number = 'tracker-archive-order-number';
       Color? sign() => tester
           .widget<AgentMark>(
             find.descendant(of: key(button), matching: find.byType(AgentMark)),
@@ -2685,19 +2687,42 @@ void main() {
         reason: 'before the funnel',
       );
       expect(sign(), isNull);
-      expect(find.byTooltip(en.trackerArchiveOrder('closed')), findsOneWidget);
+      expect(find.byTooltip(en.trackerArchiveOrderTip), findsOneWidget);
       expect(
-        (ru.trackerArchiveOrder('closed'), ru.trackerArchiveOrder('number')),
-        ('Порядок: по времени завершения', 'Порядок: по номеру'),
+        (
+          ru.trackerArchiveOrderTip,
+          ru.trackerArchiveOrder('closed'),
+          ru.trackerArchiveOrder('number'),
+        ),
+        ('Порядок', 'По времени завершения', 'По номеру'),
       );
+      expect(key(closed), findsNothing);
 
       await press(tester, button);
+      expect(
+        find.descendant(
+          of: key(closed),
+          matching: find.text(en.trackerArchiveOrder('closed')),
+        ),
+        findsOneWidget,
+      );
+      expect(ticked(closed), isTrue);
+      expect(ticked(number), isFalse);
+      expect(
+        tester.getTopLeft(key(closed)).dy,
+        lessThan(tester.getTopLeft(key(number)).dy),
+      );
+
+      await press(tester, number);
+      expect(key(number), findsNothing, reason: 'the menu closes');
       expect(window.layout.trackerArchiveByNumber, {project});
       expect(shown(), ['Old 6', 'Old 5', 'Four']);
       expect(sign(), lit, reason: 'not the usual order');
-      expect(find.byTooltip(en.trackerArchiveOrder('number')), findsOneWidget);
 
       await press(tester, button);
+      expect(ticked(number), isTrue);
+      expect(ticked(closed), isFalse);
+      await press(tester, closed);
       expect(window.layout.trackerArchiveByNumber, isEmpty);
       expect(shown(), ['Four', 'Old 6', 'Old 5']);
       expect(sign(), isNull);
@@ -2705,7 +2730,7 @@ void main() {
       await press(tester, 'tracker-filter@archive');
       expect(key('tracker-filter-type-feature'), findsOneWidget);
       expect(
-        find.text(en.trackerArchiveOrder('closed')),
+        key(closed),
         findsNothing,
         reason: 'the funnel keeps no order (task 136)',
       );

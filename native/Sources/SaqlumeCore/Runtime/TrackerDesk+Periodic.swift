@@ -120,9 +120,12 @@ extension TrackerDesk {
     }
 
     /// The owner's new periodic task, after [after] among the items outside
-    /// epics or last; its history begins empty. No stage mark: it goes by
-    /// no stages.
-    func addPeriodic(title: String, body: String?, settings: PeriodicSettings, after: Int?, slug: String?) throws {
+    /// epics or last; its history begins empty, or with [firstNote] of a
+    /// session's. No stage mark: it goes by no stages.
+    func addPeriodic(
+        title: String, body: String?, settings: PeriodicSettings, after: Int?, slug: String?,
+        firstNote: String? = nil
+    ) throws {
         if let refusal = settings.refusal { throw TrackerRefusal.badPeriodic(refusal) }
         let number = try freshNumber()
         let place = try placement(in: siblings(epic: nil), after: after, atEnd: true)
@@ -133,7 +136,7 @@ extension TrackerDesk {
         fields.append(("runs", "0"))
         let folder = try makeItem(
             number: number, title: title, body: body, parent: "", order: place.order, kind: .periodic,
-            slug: slug, fields: fields)
+            firstNote: firstNote ?? "created", slug: slug, fields: fields)
         try commit("", file: folder + "/" + PeriodicFormat.runsFile, folder: folder)
     }
 
@@ -199,7 +202,11 @@ extension TrackerDesk {
             doc.set("next_reason", nil)
             archive = doc.periodicRun == nil
         case let .arm(next):
-            guard status == .open, doc.periodicRun == nil, doc.periodicNext == nil else { return false }
+            // A next time not yet set, or one passed while its command waits
+            // for the owner's Allow; never one still ahead, which the owner
+            // may have set meanwhile.
+            guard status == .open, doc.periodicRun == nil, (doc.periodicNext.map { $0 <= now } ?? true)
+            else { return false }
             doc.set("next", PeriodicFormat.stamp(next, zone: zone))
         case let .begin(begin, process):
             if let going = doc.periodicRun, going.id != begin.run.id {

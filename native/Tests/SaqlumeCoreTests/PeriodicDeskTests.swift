@@ -272,6 +272,25 @@ final class PeriodicDeskTests: XCTestCase {
         XCTAssertEqual(allowed.first?.commandChanged, false)
     }
 
+    /// A command a session set waits for the owner's Allow (task 84): its
+    /// time passes with no run and no failed line; once allowed, it runs.
+    func testACommandASessionSetWaitsQuietlyForTheOwnersAllow() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)), printed: false)
+        await desk.awaitAllow(project: project, number: 1)
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(commands.orders.isEmpty)
+        XCTAssertTrue(runs().isEmpty, "no failed run for each time it waits")
+        XCTAssertEqual(header().periodicRuns, 0)
+        XCTAssertEqual(header().value("next"), stamp(start.addingTimeInterval(1800)), "its next time by the rule")
+        let waiting = await desk.summary
+        XCTAssertEqual(waiting.first?.commandChanged, true, "its tab shows Allow")
+
+        await desk.saved(project: project, number: 1, print: PeriodicSettings.print(runner: .command, command: "tool/mail.sh"))
+        clock.pass(1800)
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(commands.orders.count, 1, "allowed, it runs at its time")
+    }
+
     func testAShellThatDoesNotStartFailsTheRun() async throws {
         commands.refuse = true
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))

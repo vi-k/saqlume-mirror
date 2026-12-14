@@ -272,6 +272,13 @@ final class NativeControl {
   Future<String?> chooseTodoFile({required String startingAt}) => _channel
       .invokeMethod<String>('chooseTodoFile', {'startingAt': startingAt});
 
+  /// A periodic task's command (task 84): any one file the owner picks in
+  /// `NSOpenPanel`, the panel open on [startingAt]. Null: cancelled.
+  ///
+  /// Answered when the panel closes, however long the owner keeps it open.
+  Future<String?> chooseCommandFile({required String startingAt}) => _channel
+      .invokeMethod<String>('chooseCommandFile', {'startingAt': startingAt});
+
   /// A place for a new task file, in `NSSavePanel`: it opens on [startingAt]
   /// with [name] typed in. Null: cancelled.
   ///

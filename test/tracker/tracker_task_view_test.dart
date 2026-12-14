@@ -38,6 +38,7 @@ import 'package:saqlume/panel/blocks/section_colours.dart'
 import 'package:saqlume/panel/compact_block.dart' show loudIn, tintedGround;
 import 'package:saqlume/shared/app_buttons.dart' show PlainPress;
 import 'package:saqlume/shared/sign_beside.dart';
+import 'package:saqlume/tracker/periodic_rule_choice.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart'
     show TrackerTaskCard, trackerOwnersStatusesFrom;
@@ -8895,7 +8896,7 @@ void main() {
         'saves the settings it has', (tester) async {
       await pumpPeriodic(tester, commandChanged: true);
       expect(_key('tracker-periodic-run-now'), findsNothing);
-      expect(_headingPill(tester).words, 'COMMAND CHANGED');
+      expect(_headingPill(tester).words, 'NEEDS ALLOW');
       expect(tipOf(tester, 'tracker-periodic-allow'), contains('tool/mail.sh'));
 
       await tester.tap(_key('tracker-periodic-allow'));
@@ -8913,22 +8914,48 @@ void main() {
       });
     });
 
-    testWidgets('the settings\' dialog sends what was typed', (tester) async {
+    testWidgets('the settings\' dialog sends what was chosen: a limit '
+        'of its own kept among the choices, a time of day on no day '
+        'refused', (tester) async {
       await pumpPeriodic(tester);
       await tester.tap(_key('tracker-periodic-rule'));
       await tester.pumpAndSettle();
-      await tester.enterText(_key('periodic-settings-rule'), 'every 1h');
-      await tester.enterText(_key('periodic-settings-limit'), '0');
+      // The header's 10 minutes, not one of the choices, is still chosen.
+      expect(
+        tester
+            .widget<DropdownButton<int?>>(_key('periodic-settings-limit'))
+            .value,
+        10,
+      );
+      await tester.tap(_key('periodic-settings-rule-at'));
+      await tester.pumpAndSettle();
+      for (final day in periodicWeekdays) {
+        await tester.ensureVisible(_key('periodic-settings-day-$day'));
+        await tester.tap(_key('periodic-settings-day-$day'));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(_key('periodic-settings-save'));
       await tester.pumpAndSettle();
-      // A limit out of range is said, and nothing goes.
-      expect(_key('periodic-settings-limit-bad'), findsOneWidget);
+      expect(_key('periodic-settings-bad'), findsOneWidget);
       expect(changes(), isEmpty);
 
-      await tester.enterText(_key('periodic-settings-limit'), '');
+      await tester.ensureVisible(_key('periodic-settings-rule-every'));
+      await tester.tap(_key('periodic-settings-rule-every'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_key('periodic-settings-every-count'), '1');
+      await tester.ensureVisible(_key('periodic-settings-unit-h'));
+      await tester.tap(_key('periodic-settings-unit-h'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_key('periodic-settings-limit'));
+      await tester.tap(_key('periodic-settings-limit'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('periodic-settings-limit-default').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_key('periodic-settings-runner-agent'));
       await tester.tap(_key('periodic-settings-runner-agent'));
       await tester.pumpAndSettle();
       expect(_key('periodic-settings-command'), findsNothing);
+      await tester.ensureVisible(_key('periodic-settings-agent-codex'));
       await tester.tap(_key('periodic-settings-agent-codex'));
       await tester.pumpAndSettle();
       await tester.enterText(_key('periodic-settings-model'), 'gpt-6-luna');
@@ -8945,6 +8972,21 @@ void main() {
           'model': 'gpt-6-luna',
         },
       });
+    });
+
+    testWidgets('a rule written by hand that the dialog cannot show in its '
+        'parts is said as it is and kept', (tester) async {
+      await pumpPeriodic(tester, more: const {'rule': 'at 09:00 workdays'});
+      await tester.tap(_key('tracker-periodic-rule'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(_key('periodic-settings-rule-raw')).data,
+        lookupAppLocalizations(const Locale('en'))
+            .trackerPeriodicRawRule('at 09:00 workdays'),
+      );
+      await tester.tap(_key('periodic-settings-save'));
+      await tester.pumpAndSettle();
+      expect((changes().last['settings']! as Map)['rule'], 'at 09:00 workdays');
     });
 
     test('a time of day keeps the zone its header has, and another rule '
@@ -8967,7 +9009,7 @@ void main() {
         'agent': 'claude',
         'limit': 3600,
       });
-      form.rule.text = 'every 1h';
+      form.setChoice(PeriodicRuleChoice.fresh);
       expect(form.draft().toJson().containsKey('zone'), isFalse);
     });
 

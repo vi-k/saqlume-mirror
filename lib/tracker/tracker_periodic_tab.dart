@@ -1,13 +1,16 @@
 import 'package:clock/clock.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_dialog.dart';
 import '../app/formatting.dart';
 import '../core/model/periodic_task.dart';
 import '../l10n/app_localizations.dart';
+import '../launch/launch_login.dart';
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
 import '../shared/app_buttons.dart' show PlainPress;
+import 'periodic_rule_choice.dart';
 import 'tracker_bar.dart';
 import 'tracker_model.dart' show PeriodicFormText, PeriodicSettingsDraft;
 import 'tracker_periodic_words.dart';
@@ -397,20 +400,22 @@ class TrackerPeriodicRuns extends StatelessWidget {
 }
 
 /// The fields of a periodic task's settings, for its settings' dialog and
-/// for a new one's tab: its rule, who runs it, its command, its agent with
-/// its login and model, its limit in minutes.
+/// for a new one's tab: its rule in its parts, who runs it, its command,
+/// its agent with its login and model, its limit, each chosen rather than
+/// typed where it can be.
 final class PeriodicSettingsForm extends ChangeNotifier {
   PeriodicSettingsForm({TrackerPeriodic? from})
     : runner = from?.runner ?? PeriodicRunner.command,
       agent = from?.agent ?? 'claude',
       zone = from?.zone,
-      rule = TextEditingController(text: from?.rule ?? ''),
+      rule = TextEditingController(text: from?.rule ?? 'every 30m'),
       command = TextEditingController(text: from?.command ?? ''),
-      login = TextEditingController(text: from?.login ?? ''),
+      login = from?.login,
       model = TextEditingController(text: from?.model ?? ''),
-      limit = TextEditingController(
-        text: from == null || from.limit <= 0 ? '' : '${from.limit ~/ 60}',
-      );
+      limit = from == null || from.limit <= 0 ? null : from.limit ~/ 60 {
+    _choice = PeriodicRuleChoice.parse(rule.text);
+    _count.text = '${_choice?.count ?? 30}';
+  }
 
   /// The fields as a new periodic task's draft keeps them.
   PeriodicSettingsForm.ofText(PeriodicFormText text)
@@ -419,36 +424,72 @@ final class PeriodicSettingsForm extends ChangeNotifier {
       zone = null,
       rule = TextEditingController(text: text.rule),
       command = TextEditingController(text: text.command),
-      login = TextEditingController(text: text.login),
+      login = text.login.trim().isEmpty ? null : text.login.trim(),
       model = TextEditingController(text: text.model),
-      limit = TextEditingController(text: text.limit);
+      limit = int.tryParse(text.limit.trim()) {
+    _choice = PeriodicRuleChoice.parse(rule.text);
+    _count.text = '${_choice?.count ?? 30}';
+  }
 
   PeriodicRunner runner;
   String agent;
 
-  /// The fields as typed, for a new periodic task's draft.
+  /// The fields as chosen, for a new periodic task's draft.
   PeriodicFormText get text => (
     runner: runner,
     agent: agent,
     rule: rule.text,
     command: command.text,
-    login: login.text,
+    login: login ?? '',
     model: model.text,
-    limit: limit.text,
+    limit: limit == null ? '' : '$limit',
   );
 
   /// Told when a choice or a field changes.
-  Listenable get changes =>
-      Listenable.merge([this, rule, command, login, model, limit]);
+  Listenable get changes => Listenable.merge([this, command, model]);
 
   /// The zone its header had: kept for a rule by a time of day, which the
   /// helper reads in the Mac's zone when none is said.
   final String? zone;
+
+  /// The rule as its header writes it, kept as [choice] makes it.
   final TextEditingController rule;
   final TextEditingController command;
-  final TextEditingController login;
+
+  /// The login's folder, none for the shared login.
+  String? login;
   final TextEditingController model;
-  final TextEditingController limit;
+
+  /// The limit in minutes, none for the default.
+  int? limit;
+
+  /// The rule in its parts; none for a rule written by hand the form cannot
+  /// show, kept as it is until another is chosen.
+  PeriodicRuleChoice? get choice => _choice;
+  PeriodicRuleChoice? _choice;
+
+  /// The interval's count as typed.
+  TextEditingController get count => _count;
+  final _count = TextEditingController();
+
+  void setChoice(PeriodicRuleChoice value) {
+    _choice = value;
+    rule.text = value.rule;
+    notifyListeners();
+  }
+
+  /// The rule changed by [change], from the rule as it stands now rather
+  /// than as the fields last drew it: a press can come before they redraw.
+  void changeChoice(
+    PeriodicRuleChoice Function(PeriodicRuleChoice choice) change,
+  ) => setChoice(change(_choice ?? PeriodicRuleChoice.fresh));
+
+  /// The interval's count typed: the rule follows it.
+  void countTyped(String typed) {
+    final value = int.tryParse(typed.trim()) ?? 0;
+    final choice = _choice ?? PeriodicRuleChoice.fresh;
+    setChoice(choice.copyWith(kind: PeriodicRuleKind.every, count: value));
+  }
 
   void setRunner(PeriodicRunner value) {
     runner = value;
@@ -460,17 +501,32 @@ final class PeriodicSettingsForm extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The minutes of the limit, null for the default; a value that is not a
-  /// whole number from 1 to 1440 is [limitBad].
-  int? get _minutes => int.tryParse(limit.text.trim());
-  bool get limitBad {
-    final typed = limit.text.trim();
-    if (typed.isEmpty) return false;
-    final minutes = _minutes;
-    return minutes == null || minutes < 1 || minutes > 24 * 60;
+  void setLogin(String? value) {
+    login = value;
+    notifyListeners();
   }
 
-  /// The settings as typed; the helper judges the rule and the command.
+  void setModel(String value) {
+    model.text = value;
+    notifyListeners();
+  }
+
+  void setLimit(int? minutes) {
+    limit = minutes;
+    notifyListeners();
+  }
+
+  /// Why the settings cannot go as chosen: an interval of none, a time of
+  /// day on no day; none when they can.
+  String? problem(AppLocalizations words) {
+    final choice = _choice;
+    if (choice == null || choice.complete) return null;
+    return choice.kind == PeriodicRuleKind.at
+        ? words.trackerPeriodicNoDays
+        : words.trackerPeriodicNoCount;
+  }
+
+  /// The settings as chosen; the helper judges the rule and the command.
   PeriodicSettingsDraft draft() {
     String? text(TextEditingController field) {
       final typed = field.text.trim();
@@ -478,7 +534,6 @@ final class PeriodicSettingsForm extends ChangeNotifier {
     }
 
     final rule = text(this.rule);
-    final minutes = limit.text.trim().isEmpty ? null : _minutes;
     return PeriodicSettingsDraft(
       runner: runner,
       rule: rule,
@@ -486,138 +541,391 @@ final class PeriodicSettingsForm extends ChangeNotifier {
       command: runner.hasCommand ? text(command) : null,
       agent: runner.hasAgent ? agent : null,
       // Claude Code's: codex has no logins of the window's.
-      login: runner.hasAgent && agent == 'claude' ? text(login) : null,
+      login: runner.hasAgent && agent == 'claude' ? login : null,
       model: runner.hasAgent ? text(model) : null,
-      limit: minutes == null ? null : minutes * 60,
+      limit: limit == null ? null : limit! * 60,
     );
   }
 
   @override
   void dispose() {
-    for (final field in [rule, command, login, model, limit]) {
+    for (final field in [rule, command, model, _count]) {
       field.dispose();
     }
     super.dispose();
   }
 }
 
+/// [path] as a command's word: as it is when the shell takes it so, else in
+/// single quotes.
+String periodicShellWord(String path) =>
+    RegExp(r'^[A-Za-z0-9_./~+-]+$').hasMatch(path)
+    ? path
+    : "'${path.replaceAll("'", r"'\''")}'";
+
 /// The fields of [form], top to bottom; [enabled] false while it goes.
 class PeriodicSettingsFields extends StatelessWidget {
   const PeriodicSettingsFields({
     super.key,
     required this.form,
+    this.choices = const PeriodicChoices(),
     this.enabled = true,
   });
 
   final PeriodicSettingsForm form;
+  final PeriodicChoices choices;
   final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final label = theme.textTheme.labelMedium;
     return ListenableBuilder(
       listenable: form,
       builder: (context, _) {
         final runner = form.runner;
-        Widget field(
+        final choice = form.choice;
+        Widget heading(String text) => Padding(
+          padding: const EdgeInsets.only(top: 12, bottom: 4),
+          child: Text(text, style: label),
+        );
+        Widget segments<T>(
           String key,
-          TextEditingController controller,
-          String label, {
-          String? hint,
-          String? help,
-          TextInputType? keyboard,
-        }) => Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: TextField(
+          List<(T, String, String)> options,
+          T? selected,
+          ValueChanged<T> chosen,
+        ) => Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: SegmentedButton<T>(
             key: ValueKey(key),
-            controller: controller,
-            enabled: enabled,
-            keyboardType: keyboard,
-            decoration: InputDecoration(
-              labelText: label,
-              hintText: hint,
-              helperText: help,
-              helperMaxLines: 3,
-            ),
+            showSelectedIcon: false,
+            emptySelectionAllowed: true,
+            segments: [
+              for (final (value, said, valueKey) in options)
+                ButtonSegment(
+                  value: value,
+                  label: Text(said, key: ValueKey(valueKey)),
+                ),
+            ],
+            selected: {?selected},
+            onSelectionChanged: enabled
+                ? (picked) {
+                    if (picked.isNotEmpty) chosen(picked.single);
+                  }
+                : null,
           ),
         );
+        final rule = <Widget>[
+          heading(words.trackerPeriodicWhenLabel),
+          segments<PeriodicRuleKind>(
+            'periodic-settings-rule-kind',
+            [
+              for (final kind in PeriodicRuleKind.values)
+                (
+                  kind,
+                  words.trackerPeriodicRuleKind(kind.name),
+                  'periodic-settings-rule-${kind.name}',
+                ),
+            ],
+            choice?.kind,
+            (kind) => form.changeChoice((now) => now.copyWith(kind: kind)),
+          ),
+          if (choice == null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                words.trackerPeriodicRawRule(form.rule.text),
+                key: const ValueKey('periodic-settings-rule-raw'),
+              ),
+            )
+          else if (choice.kind == PeriodicRuleKind.every)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  Text(words.trackerPeriodicEveryWord),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 72,
+                    child: TextField(
+                      key: const ValueKey('periodic-settings-every-count'),
+                      controller: form.count,
+                      enabled: enabled,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(4),
+                      ],
+                      onChanged: form.countTyped,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  segments<PeriodicUnit>(
+                    'periodic-settings-every-unit',
+                    [
+                      for (final unit in PeriodicUnit.values)
+                        (
+                          unit,
+                          words.trackerPeriodicUnit(unit.name),
+                          'periodic-settings-unit-${unit.name}',
+                        ),
+                    ],
+                    choice.unit,
+                    (unit) =>
+                        form.changeChoice((now) => now.copyWith(unit: unit)),
+                  ),
+                ],
+              ),
+            )
+          else if (choice.kind == PeriodicRuleKind.at) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  key: const ValueKey('periodic-settings-at-time'),
+                  icon: const Icon(Icons.schedule, size: 16),
+                  label: Text(
+                    '${choice.hour.toString().padLeft(2, '0')}:'
+                    '${choice.minute.toString().padLeft(2, '0')}',
+                  ),
+                  onPressed: enabled
+                      ? () async {
+                          final picked = await showTimePicker(
+                            context: context,
+                            initialTime: TimeOfDay(
+                              hour: choice.hour,
+                              minute: choice.minute,
+                            ),
+                            builder: (context, child) => MediaQuery(
+                              data: MediaQuery.of(context)
+                                  .copyWith(alwaysUse24HourFormat: true),
+                              child: child!,
+                            ),
+                          );
+                          if (picked == null) return;
+                          form.changeChoice(
+                            (now) => now.copyWith(
+                              hour: picked.hour,
+                              minute: picked.minute,
+                            ),
+                          );
+                        }
+                      : null,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final day in periodicWeekdays)
+                    FilterChip(
+                      key: ValueKey('periodic-settings-day-$day'),
+                      label: Text(words.trackerPeriodicWeekday(day)),
+                      selected: choice.days.contains(day),
+                      showCheckmark: false,
+                      onSelected: enabled
+                          ? (on) => form.changeChoice(
+                              (now) => now.copyWith(
+                                days: on
+                                    ? {...now.days, day}
+                                    : ({...now.days}..remove(day)),
+                              ),
+                            )
+                          : null,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ];
+        final logins = [
+          if (!choices.logins.any((login) => login.isShared))
+            LaunchLogin.shared,
+          ...choices.logins,
+          if (form.login case final folder?
+              when !choices.logins.any((login) => login.directory == folder))
+            LaunchLogin(directory: folder),
+        ];
+        final models = form.agent == 'claude'
+            ? periodicClaudeModels
+            : const <String>[];
+        final typedModel = form.model.text.trim();
+        final otherModel =
+            typedModel.isNotEmpty && !models.contains(typedModel);
+        final limits = [
+          ...periodicLimitChoices,
+          if (form.limit case final minutes?
+              when !periodicLimitChoices.contains(minutes))
+            minutes,
+        ]..sort();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            field(
-              'periodic-settings-rule',
-              form.rule,
-              words.trackerPeriodicRuleLabel,
-              hint: words.trackerPeriodicRuleHint,
-            ),
-            const SizedBox(height: 12),
-            SegmentedButton<PeriodicRunner>(
-              key: const ValueKey('periodic-settings-runner'),
-              showSelectedIcon: false,
-              segments: [
+            ...rule,
+            heading(words.trackerPeriodicRunnerLabel),
+            segments<PeriodicRunner>(
+              'periodic-settings-runner',
+              [
                 for (final kind in PeriodicRunner.values)
-                  ButtonSegment(
-                    value: kind,
-                    label: Text(
-                      words.trackerPeriodicRunnerChoice(kind.wire),
-                      key: ValueKey('periodic-settings-runner-${kind.wire}'),
-                    ),
+                  (
+                    kind,
+                    words.trackerPeriodicRunnerChoice(kind.wire),
+                    'periodic-settings-runner-${kind.wire}',
                   ),
               ],
-              selected: {runner},
-              onSelectionChanged: enabled
-                  ? (chosen) => form.setRunner(chosen.single)
-                  : null,
+              runner,
+              form.setRunner,
             ),
             if (runner.hasCommand)
-              field(
-                'periodic-settings-command',
-                form.command,
-                words.trackerPeriodicCommandLabel,
-                help: words.trackerPeriodicCommandHint,
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('periodic-settings-command'),
+                        controller: form.command,
+                        enabled: enabled,
+                        decoration: InputDecoration(
+                          labelText: words.trackerPeriodicCommandLabel,
+                          helperText: words.trackerPeriodicCommandHint,
+                          helperMaxLines: 3,
+                        ),
+                      ),
+                    ),
+                    if (choices.chooseFile case final choose?) ...[
+                      const SizedBox(width: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: TextButton(
+                          key: const ValueKey('periodic-settings-command-file'),
+                          onPressed: enabled
+                              ? () async {
+                                  final file = await choose(
+                                    choices.startingAt ?? '',
+                                  );
+                                  if (file == null) return;
+                                  form.command.text = periodicShellWord(file);
+                                }
+                              : null,
+                          child: Text(words.trackerPeriodicChooseFile),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             if (runner.hasAgent) ...[
-              const SizedBox(height: 12),
-              SegmentedButton<String>(
-                key: const ValueKey('periodic-settings-agent'),
-                showSelectedIcon: false,
-                segments: [
+              heading(words.trackerPeriodicAgentLabel),
+              segments<String>(
+                'periodic-settings-agent',
+                [
                   for (final agent in const ['claude', 'codex'])
-                    ButtonSegment(
-                      value: agent,
-                      label: Text(
-                        periodicAgentName(agent),
-                        key: ValueKey('periodic-settings-agent-$agent'),
+                    (
+                      agent,
+                      periodicAgentName(agent),
+                      'periodic-settings-agent-$agent',
+                    ),
+                ],
+                form.agent,
+                form.setAgent,
+              ),
+              if (form.agent == 'claude') ...[
+                heading(words.trackerPeriodicLoginLabel),
+                segments<String>(
+                  'periodic-settings-login',
+                  [
+                    for (final login in logins)
+                      (
+                        login.key,
+                        login.isShared
+                            ? words.loginShared
+                            : login.word ?? login.key,
+                        'periodic-settings-login-${login.key}',
+                      ),
+                  ],
+                  form.login ?? '',
+                  (key) => form.setLogin(key.isEmpty ? null : key),
+                ),
+              ],
+              heading(words.trackerPeriodicModelLabel),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  ChoiceChip(
+                    key: const ValueKey('periodic-settings-model-default'),
+                    label: Text(words.trackerPeriodicDefault),
+                    selected: typedModel.isEmpty,
+                    showCheckmark: false,
+                    onSelected: enabled ? (_) => form.setModel('') : null,
+                  ),
+                  for (final model in models)
+                    ChoiceChip(
+                      key: ValueKey('periodic-settings-model-$model'),
+                      label: Text(model),
+                      selected: typedModel == model,
+                      showCheckmark: false,
+                      onSelected: enabled ? (_) => form.setModel(model) : null,
+                    ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: TextField(
+                  key: const ValueKey('periodic-settings-model'),
+                  controller: form.model,
+                  enabled: enabled,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: words.trackerPeriodicModelOther,
+                    labelText: otherModel
+                        ? words.trackerPeriodicModelOther
+                        : null,
+                  ),
+                ),
+              ),
+            ],
+            heading(words.trackerPeriodicLimitLabel),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: DropdownButton<int?>(
+                key: const ValueKey('periodic-settings-limit'),
+                value: form.limit,
+                onChanged: enabled ? form.setLimit : null,
+                items: [
+                  DropdownMenuItem<int?>(
+                    key: const ValueKey('periodic-settings-limit-default'),
+                    value: null,
+                    child: Text(words.trackerPeriodicLimitDefault),
+                  ),
+                  for (final minutes in limits)
+                    DropdownMenuItem<int?>(
+                      key: ValueKey('periodic-settings-limit-$minutes'),
+                      value: minutes,
+                      child: Text(
+                        formatDuration(words, Duration(minutes: minutes)),
                       ),
                     ),
                 ],
-                selected: {form.agent},
-                onSelectionChanged: enabled
-                    ? (chosen) => form.setAgent(chosen.single)
-                    : null,
               ),
-              if (form.agent == 'claude')
-                field(
-                  'periodic-settings-login',
-                  form.login,
-                  words.trackerPeriodicLoginLabel,
-                  hint: words.trackerPeriodicDefaultHint,
-                ),
-              field(
-                'periodic-settings-model',
-                form.model,
-                words.trackerPeriodicModelLabel,
-                hint: words.trackerPeriodicDefaultHint,
-              ),
-            ],
-            field(
-              'periodic-settings-limit',
-              form.limit,
-              words.trackerPeriodicLimitLabel,
-              hint: words.trackerPeriodicDefaultHint,
-              keyboard: TextInputType.number,
             ),
+            if (form.problem(words) case final problem?)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  problem,
+                  key: const ValueKey('periodic-settings-bad'),
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ),
           ],
         );
       },
@@ -629,16 +937,22 @@ class PeriodicSettingsFields extends StatelessWidget {
 /// when the dialog is left.
 Future<PeriodicSettingsDraft?> trackerAskPeriodicSettings(
   BuildContext context,
-  TrackerPeriodic periodic,
-) => showDialog<PeriodicSettingsDraft>(
+  TrackerPeriodic periodic, {
+  PeriodicChoices choices = const PeriodicChoices(),
+}) => showDialog<PeriodicSettingsDraft>(
   context: context,
-  builder: (context) => _PeriodicSettingsDialog(periodic: periodic),
+  builder: (context) =>
+      _PeriodicSettingsDialog(periodic: periodic, choices: choices),
 );
 
 class _PeriodicSettingsDialog extends StatefulWidget {
-  const _PeriodicSettingsDialog({required this.periodic});
+  const _PeriodicSettingsDialog({
+    required this.periodic,
+    required this.choices,
+  });
 
   final TrackerPeriodic periodic;
+  final PeriodicChoices choices;
 
   @override
   State<_PeriodicSettingsDialog> createState() =>
@@ -647,7 +961,6 @@ class _PeriodicSettingsDialog extends StatefulWidget {
 
 class _PeriodicSettingsDialogState extends State<_PeriodicSettingsDialog> {
   late final _form = PeriodicSettingsForm(from: widget.periodic);
-  var _limitBad = false;
 
   @override
   void dispose() {
@@ -656,17 +969,14 @@ class _PeriodicSettingsDialogState extends State<_PeriodicSettingsDialog> {
   }
 
   void _save() {
-    if (_form.limitBad) {
-      setState(() => _limitBad = true);
-      return;
-    }
+    // The fields say why under them.
+    if (_form.problem(AppLocalizations.of(context)!) != null) return;
     Navigator.of(context).pop(_form.draft());
   }
 
   @override
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
-    final theme = Theme.of(context);
     return AppDialog(
       title: words.trackerPeriodicSettingsTitle,
       actions: [
@@ -680,18 +990,7 @@ class _PeriodicSettingsDialogState extends State<_PeriodicSettingsDialog> {
           child: Text(words.trackerPeriodicSave),
         ),
       ],
-      children: [
-        PeriodicSettingsFields(form: _form),
-        if (_limitBad)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              words.trackerPeriodicLimitBad,
-              key: const ValueKey('periodic-settings-limit-bad'),
-              style: TextStyle(color: theme.colorScheme.error),
-            ),
-          ),
-      ],
+      children: [PeriodicSettingsFields(form: _form, choices: widget.choices)],
     );
   }
 }

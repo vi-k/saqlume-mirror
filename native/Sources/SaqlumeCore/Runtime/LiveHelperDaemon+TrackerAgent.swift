@@ -408,6 +408,37 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: "tracker_added", payload: payload)
     }
 
+    /// `add_task` with `schedule` (task 84, the owner at its trial: «делай
+    /// так, чтобы сессия могла завести задачу»): a periodic task of this
+    /// project, outside the epics, on the owner's words `quote` names, as a
+    /// deferred task goes in. A command it runs waits for the owner's Allow
+    /// in its tab: only the owner sets what the helper runs (requirement 3);
+    /// a session of an agent runs at its time from the start.
+    func addPeriodicTask(
+        title: String, text: String?, slug: String?, settings: PeriodicSettings, quote: String?,
+        alone: Bool, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard alone else { throw TrackerRefusal.badPeriodic("periodic_schedule_alone") }
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        let heard = ownersPrompts(heardBy: agent.holder, process: agent.process)
+        let written = try await agentWrite(
+            .agentAddPeriodic(
+                title: title, body: text, slug: slug, settings: settings, by: agent, quote: quote,
+                heard: heard),
+            number: nil, place: place)
+        if settings.runner != .agent {
+            await periodicDesk()?.awaitAllow(project: written.index.project, number: written.item.number)
+        }
+        await notePeriodicSummary()
+        return HelperRouteResponse(type: "tracker_added", payload: [
+            "number": .number(Double(written.item.number)),
+            "folder": .string(written.folder),
+            "periodic": .bool(true),
+            "awaits_allow": .bool(settings.runner != .agent),
+        ])
+    }
+
     /// `set_type`: the kind of a live task, whoever holds it, and no entry in
     /// its feed, as when the owner sets it in the window (the owner,
     /// 2026-12-04: «делай инструмент для сессий»). The same kind again

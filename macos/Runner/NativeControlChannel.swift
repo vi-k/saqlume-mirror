@@ -294,6 +294,9 @@ final class NativeControlChannel {
     chooseNewTodoFile: @escaping (String, String, @escaping (String?) -> Void) -> Void = {
       _, _, done in done(nil)
     },
+    chooseCommandFile: @escaping (String, @escaping (String?) -> Void) -> Void = { _, done in
+      done(nil)
+    },
     setRecentFolders: @escaping ([(path: String, title: String)]) -> Void = { _ in },
     findWindow: @escaping (
       String, String?, @escaping (Result<ScreenCaptureWindow?, ScreenCaptureFailure>) -> Void
@@ -349,6 +352,7 @@ final class NativeControlChannel {
     self.chooseFolder = chooseFolder
     self.chooseTodoFile = chooseTodoFile
     self.chooseNewTodoFile = chooseNewTodoFile
+    self.chooseCommandFile = chooseCommandFile
     self.setRecentFolders = setRecentFolders
     self.findWindow = findWindow
     self.capturePng = capturePng
@@ -640,6 +644,8 @@ final class NativeControlChannel {
   /// The task file panels: one to open a file, one to name a new file.
   private let chooseTodoFile: (String, @escaping (String?) -> Void) -> Void
   private let chooseNewTodoFile: (String, String, @escaping (String?) -> Void) -> Void
+  /// The panel of a periodic task's command: any one file (task 84).
+  private let chooseCommandFile: (String, @escaping (String?) -> Void) -> Void
   /// The folders «File → New Session in Folder» offers, as the window lists
   /// them.
   private let setRecentFolders: ([(path: String, title: String)]) -> Void
@@ -865,6 +871,11 @@ final class NativeControlChannel {
         let name = call.arguments(named: "name") as String?
       else { return result(Self.badArguments) }
       chooseNewTodoFile(startingAt, name) { file in result(file) }
+    case "chooseCommandFile":
+      guard let startingAt = call.arguments(named: "startingAt") as String? else {
+        return result(Self.badArguments)
+      }
+      chooseCommandFile(startingAt) { file in result(file) }
     case "terminalOf":
       // The tty of a console's viewer, by the pid Dart started it under: the
       // kernel's answer, and only in the shape every other route here takes.

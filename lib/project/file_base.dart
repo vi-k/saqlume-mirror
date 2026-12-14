@@ -208,19 +208,29 @@ class FileBases extends ChangeNotifier {
     }
   }
 
-  /// Asks git for [path]'s base.
-  Future<FileBase> _ask(String path) async {
+  /// Asks git for [path]'s base: a link's is its target's, as its tab
+  /// reads the target (`TodoDocument`), not the link's own words (the
+  /// review of task 27's code, finding 8).
+  Future<FileBase> _ask(String link) async {
     final run = _run!;
+    final String path;
+    try {
+      path = FileSystemEntity.isLinkSync(link)
+          ? File(link).resolveSymbolicLinksSync()
+          : link;
+    } on FileSystemException {
+      return FileBase.none;
+    }
     final slash = path.lastIndexOf('/');
     if (slash <= 0) return FileBase.none;
     final checkout = _checkouts.putIfAbsent(
-      path,
+      link,
       () => checkoutOf(path.substring(0, slash), exists: _exists),
     );
     if (checkout == null) return FileBase.none;
     if (!_gitDirs.containsKey(checkout)) await _watchCheckout(checkout, run);
     final inside = path.substring(checkout.length + 1);
-    _unborn.remove(path);
+    _unborn.remove(link);
     final committed = await _committed(run, checkout, inside);
     if (committed != null) return committed;
     final ignored = await run([
@@ -230,7 +240,7 @@ class FileBases extends ChangeNotifier {
       inside,
     ], folder: checkout);
     if (ignored.code != 1) return FileBase.none;
-    _unborn.add(path);
+    _unborn.add(link);
     final from = await _renamedFrom(run, checkout, inside);
     if (from != null) {
       return await _committed(run, checkout, from) ?? const FileBase('');

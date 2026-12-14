@@ -229,6 +229,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   late final TrackerBook _tracker = TrackerBook(
     widget.controller,
     drafts: widget.consoles.trackerDrafts,
+    logins: () => widget.launches.shownLogins,
+    chooseFile: (startingAt) =>
+        widget.native.chooseCommandFile(startingAt: startingAt),
   );
 
   /// What starts and ends a periodic run's session for the helper (task

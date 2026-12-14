@@ -95,12 +95,12 @@ final class MdScreenLine {
 final class MdLayout {
   MdLayout(
     this.doc, {
-    required this.look,
+    required MdLook look,
     required this.columns,
     int? atLeast,
     this.startLines = 0,
     this.fromStart = false,
-  }) {
+  }) : look = look == MdLook.changes ? MdLook.source : look {
     final frames = look == MdLook.text ? doc.frames : const <MdFrame>[];
     var frame = -1;
     for (final node in doc.nodes) {
@@ -135,6 +135,9 @@ final class MdLayout {
   }
 
   final MdDoc doc;
+
+  /// How the doc is laid out: [MdLook.changes] as the source, its lines
+  /// marked by the grid.
   final MdLook look;
   final int columns;
 

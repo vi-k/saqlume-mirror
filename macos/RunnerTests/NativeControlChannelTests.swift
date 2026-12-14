@@ -621,6 +621,23 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertEqual(world.todoFileStarts, ["/Users/owner/p", "/Users/owner/p"])
   }
 
+  /// A periodic task's command (task 84): the panel opens in the project's
+  /// folder and answers with the file; without the folder it is not opened.
+  func testACommandFileIsChosenWhereTheProjectIs() throws {
+    let world = World()
+    world.chosenCommandFile = "/Users/owner/p/tool/check.sh"
+
+    XCTAssertEqual(
+      world.call("chooseCommandFile", ["startingAt": "/Users/owner/p"]) as? String,
+      "/Users/owner/p/tool/check.sh")
+    world.chosenCommandFile = nil
+    XCTAssertNil(world.call("chooseCommandFile", ["startingAt": "/Users/owner/p"]))
+    let missing = try XCTUnwrap(world.call("chooseCommandFile", [String: Any]()) as? FlutterError)
+
+    XCTAssertEqual(missing.code, "bad_arguments")
+    XCTAssertEqual(world.commandFileStarts, ["/Users/owner/p", "/Users/owner/p"])
+  }
+
   /// «New file…» of To Do: the save panel takes the folder and the name it
   /// offers, both or neither.
   func testANewTaskFileIsAskedForWithItsFolderAndName() throws {
@@ -1291,6 +1308,8 @@ private final class World {
   /// What the fake task-file panels answer, a turn of the run loop later.
   var chosenTodoFile: String?
   var todoFileStarts: [String] = []
+  var chosenCommandFile: String?
+  var commandFileStarts: [String] = []
   var newTodoFileAsks: [String] = []
   var recentFolders: [[(path: String, title: String)]] = []
   var terminalsByPid: [pid_t: String] = [:]
@@ -1404,6 +1423,11 @@ private final class World {
     chooseNewTodoFile: { [unowned self] startingAt, name, done in
       newTodoFileAsks.append("\(startingAt) \(name)")
       let file = chosenTodoFile
+      DispatchQueue.main.async { done(file) }
+    },
+    chooseCommandFile: { [unowned self] startingAt, done in
+      commandFileStarts.append(startingAt)
+      let file = chosenCommandFile
       DispatchQueue.main.async { done(file) }
     },
     setRecentFolders: { [unowned self] folders in recentFolders.append(folders) },

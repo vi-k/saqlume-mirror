@@ -582,7 +582,14 @@ extension LiveHelperDaemon {
             // `handle` sends these past this actor; a call made here goes the
             // same way.
             return try await loadRoute(request, context: context)
-        case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote, periodic):
+        case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote, periodic, schedule):
+            if let schedule {
+                return try await addPeriodicTask(
+                    title: title, text: text, slug: slug, settings: schedule, quote: quote,
+                    alone: epic == nil && type == nil && tags.isEmpty && !deferred && project == nil
+                        && periodic == nil,
+                    context: context)
+            }
             return try await addTask(
                 epic: epic, title: title, text: text, slug: slug, type: type, tags: tags, deferred: deferred,
                 project: project, quote: quote, periodic: periodic, context: context)

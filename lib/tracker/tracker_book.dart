@@ -8,6 +8,8 @@ import '../console/project_history.dart';
 import '../core/ipc/helper_client.dart';
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
+import '../launch/launch_login.dart';
+import 'periodic_rule_choice.dart';
 import 'tracker_analytics.dart';
 import 'tracker_drafts.dart';
 import 'tracker_filter.dart' show TrackerShelf;
@@ -60,13 +62,29 @@ typedef TrackerNewDraft = ({
 /// A project is told by its main checkout, whichever worktree the caller
 /// stands in, as the helper tells it.
 final class TrackerBook extends ChangeNotifier {
-  TrackerBook(this._controller, {TrackerDrafts? drafts})
-    : _store = drafts,
-      _wasConnected = _controller.isConnected {
+  TrackerBook(
+    this._controller, {
+    TrackerDrafts? drafts,
+    this._logins,
+    this._chooseFile,
+  }) : _store = drafts,
+       _wasConnected = _controller.isConnected {
     _controller.addListener(_onController);
   }
 
   final AppController _controller;
+
+  /// The window's logins and the panel of a file, for a periodic task's
+  /// settings (task 84); none in a book without a window.
+  final List<LaunchLogin> Function()? _logins;
+  final Future<String?> Function(String startingAt)? _chooseFile;
+
+  /// What a periodic task's settings in [project] offer to choose from.
+  PeriodicChoices periodicChoices(String project) => PeriodicChoices(
+    logins: _logins?.call() ?? const [],
+    chooseFile: _chooseFile,
+    startingAt: project,
+  );
 
   /// Where the tasks' drafts wait over a closed tab and a restart; none in
   /// a book that keeps them for the run only.
@@ -576,7 +594,6 @@ final class TrackerBook extends ChangeNotifier {
           draft.body.trim().isNotEmpty ||
           (draft.folder ?? '').trim().isNotEmpty ||
           trackerTagsOf(draft.tags).isNotEmpty ||
-          (draft.periodic?.rule ?? '').trim().isNotEmpty ||
           (draft.periodic?.command ?? '').trim().isNotEmpty,
     null => false,
   };

@@ -18,6 +18,11 @@ enum PeriodicBook {
         guard task.status == .open, let rule = task.rule else { return .none }
         guard let next = task.next else { return .arm(rule.next(after: world.now)) }
         guard next <= world.now else { return .none }
+        // A command a session set waits for the owner's Allow: its time
+        // passes, as if it were paused, and no run fails for it each time.
+        if world.awaitsAllow, !world.printMatches, task.runner != .agent {
+            return .arm(rule.next(after: world.now))
+        }
         var runs = task.runs
         var missed: PeriodicRunLine? = nil
         var by = PeriodicTrigger.schedule
@@ -234,6 +239,9 @@ struct PeriodicWorld: Equatable, Sendable {
     var asleep: Bool = false
     /// The command and runner in the header are the ones the owner saved.
     var printMatches: Bool = true
+    /// The command is one a session set, which the owner has not allowed
+    /// yet (task 84): its runs wait for the Allow, without a failed run.
+    var awaitsAllow: Bool = false
     /// This helper started the command going on and watches it.
     var ownsCommand: Bool = false
     /// The session of a run in phase `agent`; nil when none is known.

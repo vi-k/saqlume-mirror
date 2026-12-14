@@ -1166,6 +1166,19 @@ final class FolderChooser {
     present(panel) { url in done(url?.path) }
   }
 
+  /// A periodic task's command (task 84): any one file, the panel open on
+  /// [startingAt].
+  func chooseAnyFile(startingAt: String, _ done: @escaping (String?) -> Void) {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    if startingAt.hasPrefix("/") {
+      panel.directoryURL = URL(fileURLWithPath: startingAt, isDirectory: true)
+    }
+    present(panel) { url in done(url?.path) }
+  }
+
   /// Where a new task file goes, under [name] in [startingAt]. The panel
   /// asks about a file that is there; nothing is written either way.
   func chooseNewFile(

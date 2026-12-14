@@ -716,11 +716,12 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// `project`, a path of another project's folder, the task goes into
     /// that project's tracker, deferred (task 93). `quote`, with deferred or
     /// `project`, is the owner's words to the session that ask for it (task
-    /// 167).
+    /// 167). `schedule` makes it a periodic task with those settings, on
+    /// the owner's words `quote` names (task 84).
     case addTask(
         epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil,
-        periodic: Int? = nil)
+        periodic: Int? = nil, schedule: PeriodicSettings? = nil)
     /// A session of a periodic task's run ends it (task 84): `finish_run`.
     case finishRun(
         task: Int, outcome: PeriodicOutcome, report: String, details: String?, state: Data?, next: Date?,

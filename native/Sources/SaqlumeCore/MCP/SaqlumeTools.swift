@@ -882,7 +882,12 @@ enum SaqlumeTools {
             + "instead, and a task the owner asks for of an offer you mark with set_offer. With project, "
             + "the absolute path of another project's folder, the task goes into "
             + "that project's tracker, always deferred; its feed says which project it came from, and "
-            + "epic, when given, is an epic of that project.",
+            + "epic, when given, is an epic of that project. With schedule the task is a periodic one, "
+            + "which runs by its rule: it goes in only when the owner's words to you ask for it, which you "
+            + "quote (tracker_owner_word), in this project and outside the epics, with no type, tags, "
+            + "deferred or periodic (periodic_schedule_alone). A command it runs waits until the owner "
+            + "allows it in the task's tab (the answer's awaits_allow); a session of an agent runs at its "
+            + "times from the start. The owner changes its settings in the window; you, never.",
         properties: [
             "epic": .object([
                 "type": .string("integer"),
@@ -933,6 +938,61 @@ enum SaqlumeTools {
                 "description": .string(
                     "The periodic task whose run you hold, when its run found this task: its runs see "
                         + "the tasks they added, and check them before adding another."),
+            ]),
+            "schedule": .object([
+                "type": .string("object"),
+                "description": .string(
+                    "Makes the task a periodic one with these settings, on the owner's words in quote. Its "
+                        + "text tells a session of a run what to do."),
+                "properties": .object([
+                    "rule": .object([
+                        "type": .string("string"),
+                        "description": .string(
+                            "When it runs: every 30m, every 2h, every 1d (at least 5 minutes apart), or "
+                                + "at 09:00 daily, at 10:00 mon,wed (days mon…sun)."),
+                    ]),
+                    "zone": .object([
+                        "type": .string("string"),
+                        "description": .string(
+                            "The IANA time zone of a rule by a time of day; the Mac's when left out."),
+                    ]),
+                    "runner": .object([
+                        "type": .string("string"),
+                        "enum": .array([.string("command"), .string("agent"), .string("command_then_agent")]),
+                        "description": .string(
+                            "Who runs it: a command, a session of an agent, or a command and a session "
+                                + "only when the command found something."),
+                    ]),
+                    "command": .object([
+                        "type": .string("string"),
+                        "description": .string(
+                            "The command, run in the project's folder by the helper, with no local "
+                                + "network: needed with command and command_then_agent."),
+                    ]),
+                    "agent": .object([
+                        "type": .string("string"),
+                        "enum": .array([.string("claude"), .string("codex")]),
+                        "description": .string("The agent of the session: needed with agent and command_then_agent."),
+                    ]),
+                    "login": .object([
+                        "type": .string("string"),
+                        "description": .string(
+                            "The folder of Claude Code's login the session starts with; the shared one when "
+                                + "left out."),
+                    ]),
+                    "model": .object([
+                        "type": .string("string"),
+                        "description": .string("The session's model; the agent's own when left out."),
+                    ]),
+                    "limit": .object([
+                        "type": .string("integer"),
+                        "minimum": .number(60),
+                        "maximum": .number(86_400),
+                        "description": .string("The longest a run may take, in seconds; 2 hours when left out."),
+                    ]),
+                ]),
+                "required": .array([.string("rule"), .string("runner")]),
+                "additionalProperties": .bool(false),
             ]),
         ],
         required: ["title"]

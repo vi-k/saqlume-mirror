@@ -997,7 +997,9 @@ extension HelperRouteRequest {
         case .addTask:
             try requireKeys(
                 payload, kind: kind, required: ["title"],
-                optional: ["epic", "text", "slug", "type", "tags", "deferred", "project", "quote", "periodic"])
+                optional: [
+                    "epic", "text", "slug", "type", "tags", "deferred", "project", "quote", "periodic", "schedule",
+                ])
             return .addTask(
                 epic: try payload["epic"].map(itemNumber),
                 title: try trackerTitle(payload["title"]),
@@ -1008,7 +1010,8 @@ extension HelperRouteRequest {
                 deferred: try nullable(payload["deferred"], flag) ?? false,
                 project: try nullable(payload["project"], anotherProject),
                 quote: try nullable(payload["quote"], skipReason),
-                periodic: try nullable(payload["periodic"], itemNumber)
+                periodic: try nullable(payload["periodic"], itemNumber),
+                schedule: try nullable(payload["schedule"]) { try periodicSettings($0, kind: kind) }
             )
         case .finishRun:
             try requireKeys(
@@ -1575,10 +1578,12 @@ extension HelperRouteRequest {
 
     /// A periodic task's settings as the window sends them; what they do
     /// not take (`PeriodicSettings.refusal`) the desk refuses with its code.
-    private static func periodicSettings(_ value: JSONValue?) throws -> PeriodicSettings {
+    private static func periodicSettings(
+        _ value: JSONValue?, kind: HelperRouteKind = .trackerChange
+    ) throws -> PeriodicSettings {
         guard case let .object(fields)? = value else { throw HelperRouteValidationError.invalidPayload }
         try requireKeys(
-            fields, kind: .trackerChange, required: ["rule", "runner"],
+            fields, kind: kind, required: ["rule", "runner"],
             optional: ["zone", "command", "agent", "login", "model", "limit"])
         guard let runner = PeriodicRunner(rawValue: try string(fields["runner"], maximum: 32)) else {
             throw HelperRouteValidationError.invalidPayload

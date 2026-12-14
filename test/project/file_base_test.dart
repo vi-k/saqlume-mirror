@@ -93,6 +93,15 @@ void main() {
       expect((await baseOf('kept.md')).text, 'one\ntwo\n');
     });
 
+    test("a link's base is its target's text in the commit", () async {
+      // The review of task 27's code, finding 8: the commit holds the
+      // link's words, and its tab reads the target.
+      Link('$repo/link.md').createSync('kept.md');
+      await run(['add', '.']);
+      await run(['commit', '-q', '-m', 'link']);
+      expect((await baseOf('link.md')).text, 'one\ntwo\n');
+    });
+
     test('a file all in CRLF is read with LF, as its tab reads it', () async {
       expect((await baseOf('crlf.txt')).text, 'a\nb\n');
     });

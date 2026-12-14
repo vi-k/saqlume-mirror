@@ -3878,7 +3878,11 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   Future<void> _periodicSettings(TrackerTask task) async {
     final periodic = task.item.periodic;
     if (periodic == null) return;
-    final settings = await trackerAskPeriodicSettings(context, periodic);
+    final settings = await trackerAskPeriodicSettings(
+      context,
+      periodic,
+      choices: widget.book.periodicChoices(widget.project),
+    );
     if (settings == null || !mounted) return;
     await _change(
       TrackerPeriodicSettings(number: task.item.number, settings: settings),

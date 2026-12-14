@@ -725,6 +725,10 @@ class AppDelegate: FlutterAppDelegate {
         guard let self else { return done(nil) }
         self.folders.chooseNewFile(startingAt: startingAt, name: name, done)
       },
+      chooseCommandFile: { [weak self] startingAt, done in
+        guard let self else { return done(nil) }
+        self.folders.chooseAnyFile(startingAt: startingAt, done)
+      },
       setRecentFolders: { [weak self] folders in self?.viewMenu?.setRecentFolders(folders) },
       findWindow: { app, title, done in ScreenCapture.findWindow(app: app, title: title, done: done) },
       capturePng: { [weak self] window, scale, done in

@@ -377,9 +377,11 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     final slug = own.isEmpty ? null : own;
     final tags = trackerTagsOf(_tagging ? _tags.text : _tagsText);
     final periodic = made.isEpic ? null : _periodic;
-    if (periodic != null && periodic.limitBad) {
-      setState(() => _refused = words?.trackerPeriodicLimitBad);
-      return;
+    if (periodic != null && words != null) {
+      if (periodic.problem(words) case final problem?) {
+        setState(() => _refused = problem);
+        return;
+      }
     }
     final TrackerChange change = periodic != null
         ? TrackerAddPeriodic(
@@ -628,6 +630,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
                   constraints: const BoxConstraints(maxWidth: 480),
                   child: PeriodicSettingsFields(
                     form: periodic,
+                    choices: widget.book.periodicChoices(_made.project),
                     enabled: !sending,
                   ),
                 ),

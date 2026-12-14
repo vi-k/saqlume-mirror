@@ -14259,6 +14259,71 @@ extension TrackerRouteTests {
         XCTAssertTrue(allowed, "the owner's save allows the changed command")
     }
 
+    /// add_task with schedule (task 84, the owner at its trial: «делай так,
+    /// чтобы сессия могла завести задачу»): on the owner's words alone, on
+    /// its own, and its command waits for the owner's Allow; an agent's
+    /// runs from the start.
+    func testASessionAddsAPeriodicTaskOnTheOwnersWord() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        func add(
+            _ title: String, _ schedule: JSONValue, _ more: [String: JSONValue] = [:]
+        ) async -> (String?, HelperRouteResponse?) {
+            var fields: [String: JSONValue] = [
+                "title": .string(title), "text": .string("Check the mail."),
+                "quote": .string("заведи проверку почты"), "schedule": schedule,
+            ]
+            fields.merge(more) { $1 }
+            do {
+                let answer = try await running.daemon.handle(
+                    try Self.agent(.addTask, fields), context: Self.sessionCaller)
+                return (nil, answer)
+            } catch {
+                return ((error as? any HelperRouteFailure)?.routeFailureCode ?? "\(error)", nil)
+            }
+        }
+        let command = Self.periodicSettings("tool/mail.sh")
+        XCTAssertThrowsError(
+            try Self.agent(.addTask, ["title": .string("X"), "schedule": .object(["rule": .string("every 30m")])]),
+            "a schedule names its runner")
+
+        let (unsaid, _) = await add("Mail", command)
+        XCTAssertEqual(unsaid, "tracker_owner_word")
+        let event = HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: "project", timestamp: fixture.clock.now(), prompt: "заведи проверку почты каждые полчаса")
+        _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
+        fixture.clock.advance(by: 60)
+        let (tagged, _) = await add("Mail", command, ["tags": .array([.string("mail")])])
+        XCTAssertEqual(tagged, "periodic_schedule_alone")
+        let (often, _) = await add(
+            "Mail", .object(["rule": .string("every 1m"), "runner": .string("command"), "command": .string("x")]))
+        XCTAssertEqual(often, "periodic_rule_too_often")
+
+        let (_, added) = await add("Mail", command)
+        XCTAssertEqual(added?.payload["number"], .number(2))
+        XCTAssertEqual(added?.payload["awaits_allow"], .bool(true))
+        let text = try String(contentsOfFile: project + "/.tracker/2-mail/periodic.md", encoding: .utf8)
+        let doc = TrackerFormat.parse(text)
+        XCTAssertEqual(doc.value("status"), "open")
+        XCTAssertEqual(doc.value("command"), "tool/mail.sh")
+        XCTAssertEqual(
+            doc.entries.first?.text.contains("on the owner's word: заведи проверку почты каждые полчаса"), true)
+        let state = await running.daemon.trackerState
+        let periodic = try XCTUnwrap(state.periodic)
+        let waits = await periodic.summary.first { $0.number == 2 }?.commandChanged
+        XCTAssertEqual(waits, true, "the command waits for the owner's Allow")
+
+        let (_, agent) = await add(
+            "Digest", .object(["rule": .string("at 09:00 daily"), "runner": .string("agent"), "agent": .string("codex")]))
+        XCTAssertEqual(agent?.payload["awaits_allow"], .bool(false))
+        await running.runtime.shutdown()
+    }
+
     /// Run now is only for a periodic task with no run; from a process
     /// other than the window (`saqlume-run-periodic`) only for an open one; a
     /// pause of a task not open is refused.

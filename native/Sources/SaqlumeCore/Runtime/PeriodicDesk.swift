@@ -130,6 +130,7 @@ actor PeriodicDesk {
         var world = PeriodicWorld(
             now: clock(), zone: zone(), windowOpen: facts.windowOpen, asleep: asleep,
             printMatches: prints.matches(project: project, number: number, print: doc.periodicPrint))
+        world.awaitsAllow = prints.awaitsAllow(project: project, number: number)
         if let run = task.run {
             let key = RunKey(project: project, run: run.id)
             world.ownsCommand = running[key] != nil
@@ -362,6 +363,12 @@ actor PeriodicDesk {
         prints.set(project: project, number: number, print: print)
     }
 
+    /// A session added task [number] with a command, which waits for the
+    /// owner's Allow (task 84).
+    func awaitAllow(project: String, number: Int) {
+        prints.awaitAllow(project: project, number: number)
+    }
+
     /// The owner's Run now, or a trigger from outside: false when a run
     /// is going or the task is closed.
     func startNow(project: String, number: Int, by: PeriodicTrigger, windowOpen: Bool) async -> Bool {
@@ -585,9 +592,25 @@ final class PeriodicPrints: @unchecked Sendable {
         return lock.withLock { prints[Self.key(project, number)] } == Self.digest(print)
     }
 
-    func set(project: String, number: Int, print: String) {
+    /// What a task a session added keeps until the owner allows its
+    /// command (task 84): no print matches it.
+    static let awaiting = "awaiting allow"
+
+    /// Whether task [number]'s command is one a session set, which the
+    /// owner has not allowed yet: it waits quietly rather than fails.
+    func awaitsAllow(project: String, number: Int) -> Bool {
+        lock.withLock { prints[Self.key(project, number)] } == Self.awaiting
+    }
+
+    /// Task [number]'s command, set by a session, waits for the owner's
+    /// Allow.
+    func awaitAllow(project: String, number: Int) { store(project, number, Self.awaiting) }
+
+    func set(project: String, number: Int, print: String) { store(project, number, Self.digest(print)) }
+
+    private func store(_ project: String, _ number: Int, _ value: String) {
         let snapshot: [String: String] = lock.withLock {
-            prints[Self.key(project, number)] = Self.digest(print)
+            prints[Self.key(project, number)] = value
             return prints
         }
         guard let url, let data = try? JSONEncoder().encode(snapshot) else { return }

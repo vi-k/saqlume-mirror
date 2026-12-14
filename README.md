@@ -553,34 +553,34 @@ otherwise as a note the session gets before its next command.
 **Periodic tasks.** A periodic task is a task the tracker runs on a schedule
 and never closes by itself: a look at the mail for new issues every half hour,
 the models run at night. **Periodic** in the switch of a new task makes one,
-with its rule, what it runs and its limit; a press on them in its tab changes
-them later. The rule is `every 30m`, `every 2h` or `every 1d`, the next run
-counted from the end of the last and at least 5 minutes after it, or
-`at 09:00 daily` and `at 10:00 mon,wed` in the time zone it was made in; with
-no rule it runs only when asked. It runs a command, an agent's session with the
-agent, login folder and model you choose, or a command and then a session with
-what the command found. A run longer than its limit, 2 hours unless you set one
-from 1 minute to 24 hours, is stopped and fails; a session's time waiting for
-you does not count. The **Periodic** block lists each task with its rule, its
-next run, its last run and a pill: **RUNNING**, **WAITING FOR YOU**,
-**PAUSED**, **CONDITION MET**, **COMMAND CHANGED** or **OVERDUE**. Its tab
-holds the rule, what it runs, the limit and the next run, which a press moves
-once, with a reason; **Run now**, **Pause** and **Resume**, and **Close** as
-done or dropped. **Runs** above the conversation lists the latest runs, each
-with when, how long, its end and its report; a press opens the run's log, or
-the console of its session while it lives. saqlume's helper keeps the schedule,
-so commands run while the window is closed, and a session waits until the
-window is open. Runs missed while the Mac slept or saqlume did not run make one
-line, **missed**, and one run that catches up. The task's folder holds
-`periodic.md`, `runs.jsonl` with the last 500 runs and `state.json`, the task's
-memory that its runs read and write; the logs, the last 30 a task, lie in
+with when it runs, what it runs and its limit, each picked from what the form
+offers; a press on them in its tab changes them later. It runs every so many
+minutes, hours or days, the next run counted from the end of the last and at
+least 5 minutes after it, or at a time of day on the days you mark, in the time
+zone it was made in. It runs a command, typed or a file picked with **Choose
+file…**, an agent's session with the agent, login and model you pick, or a
+command and then a session with what the command found. A run longer than its
+limit, 2 hours unless you pick another, is stopped and fails; a session's time
+waiting for you does not count. The **Periodic** block lists each task with its
+rule, its next run, its last run and a pill: **RUNNING**, **WAITING FOR YOU**,
+**PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. Its tab holds
+the rule, what it runs, the limit and the next run, which a press moves once,
+with a reason; **Run now**, **Pause** and **Resume**, and **Close** as done or
+dropped. **Runs** above the conversation lists the latest runs, each with when,
+how long, its end and its report; a press opens the run's log, or the console
+of its session while it lives. saqlume's helper keeps the schedule, so commands
+run while the window is closed, and a session waits until the window is open.
+Runs missed while the Mac slept or saqlume did not run make one line,
+**missed**, and one run that catches up. The task's folder holds `periodic.md`,
+`runs.jsonl` with the last 500 runs and `state.json`, the task's memory that
+its runs read and write; the logs, the last 30 a task, lie in
 `~/Library/Application Support/Saqlume/periodic/`.
 
 A command runs in the project's folder through your shell, with the PATH your
 terminal has. The helper runs it, so macOS gives it neither the local network
 nor your Documents, Desktop and Downloads folders: for those, let the task run
-an agent's session. A command changed in the file rather than in the window
-runs no more until **Allow** in its tab. The command gets
+an agent's session. A command a session set, or one changed in the file rather
+than in the window, does not run until **Allow** in its tab. The command gets
 `SAQLUME_PERIODIC_TASK`, the task's number, `SAQLUME_PERIODIC_RUN`, the run's
 id, `SAQLUME_PERIODIC_STATE`, a copy of `state.json` it may rewrite with JSON
 of up to 64 KiB, and `SAQLUME_PERIODIC_RESULT`, the path of its result file. A
@@ -605,8 +605,11 @@ A run that found something, met its condition or failed says so in a banner,
 and so does a task overdue for half an hour; a press opens the task's tab,
 whether its project is open in the window or not. What ended while the window
 was closed comes as one banner a task: the most important end, with how many
-more. A session asks for a run with `run_periodic`, and a script or a git hook
-with `saqlume-run-periodic <number>` in
+more. A session adds a periodic task with `add_task` and its `schedule` when
+your words to it ask for one, which it quotes; its command waits for your
+**Allow**, and a session of an agent runs at its times from the start. A
+session asks for a run with `run_periodic`, and a script or a git hook with
+`saqlume-run-periodic <number>` in
 `~/Library/Application Support/Saqlume/bin/`, run in the project's folder. It
 says one line and exits with 0 when the run began, 1 when it was refused (no
 such periodic task, or it is paused, stopped or closed), 2 for anything but a

@@ -368,6 +368,13 @@ enum TrackerChange: Equatable, Sendable {
         epic: Int?, title: String, body: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, by: TrackerAgent, from: String? = nil,
         quote: String? = nil, heard: [String] = [], periodic: Int? = nil)
+    /// `add_task` with `schedule` (task 84, the owner at its trial: «делай
+    /// так, чтобы сессия могла завести задачу»): a periodic task with
+    /// [settings], on the owner's words to the session that `quote` names,
+    /// as a deferred task's. Its first note says who added it on what.
+    case agentAddPeriodic(
+        title: String, body: String?, slug: String?, settings: PeriodicSettings, by: TrackerAgent,
+        quote: String?, heard: [String] = [])
     /// `set_task open` of a session on a deferred task `number` (task 187):
     /// back into the plan, as the owner's "Into the plan", on the owner's
     /// order typed into this session's console since the task was
@@ -594,6 +601,7 @@ extension TrackerChange {
         case let .stageLimit(number, stage, _, action, _): "Stage \(stage) of #\(number): \(action.rawValue)"
         case let .agentAddTask(_, title, _, _, _, _, _, _, from, _, _, _):
             from == nil ? "Add task by a session: \(title)" : "Add task by a session of another project: \(title)"
+        case let .agentAddPeriodic(title, _, _, _, _, _, _): "Add periodic task by a session: \(title)"
         case let .agentUndefer(number, _, _, _): "#\(number) back into the plan by a session"
         case let .agentOffer(number, _, title, _, _, _, _, _): "Offer on #\(number) by a session: \(title)"
         case let .agentReview(number, _, review, _, _):
@@ -1081,6 +1089,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "or wait. The owner pauses, resumes or closes it in its tab."
         case let .notPeriodic(number):
             "Item \(number) is not a periodic task."
+        case .badPeriodic("periodic_schedule_alone"):
+            "A periodic task goes in on its own: in this project, outside the epics, open, with no type, "
+                + "tags or periodic. Leave those out with schedule."
         case let .badPeriodic(code):
             "The periodic task does not take that (\(code))."
         case let .periodicClosed(number):
@@ -2513,6 +2524,14 @@ actor TrackerDesk {
                 slug: slug, tags: tags, type: type ?? .feature, deferred: deferred || from != nil,
                 addedBy: from == nil ? nil : by.holder,
                 fields: periodic.map { [("periodic", String($0))] } ?? [])
+            return true
+        case let .agentAddPeriodic(title, body, slug, settings, by, quote, heard):
+            // LaterOnlyOnOwnersWord, as a deferred task's (task 167).
+            guard let said = Self.quoted(quote, in: heard + ownersWords(heardBy: by.holder, process: by.process))
+            else { throw TrackerRefusal.ownerWord }
+            try addPeriodic(
+                title: title, body: body, settings: settings, after: nil, slug: slug,
+                firstNote: "added by \(by.name) on the owner's word: \(said)")
             return true
         case let .agentUndefer(number, by, quote, heard):
             try agentUndefer(number: number, by: by, quote: quote, heard: heard)

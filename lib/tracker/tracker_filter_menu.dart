@@ -145,40 +145,75 @@ class TrackerFilterMenu extends StatelessWidget {
   }
 }
 
-/// The order of the Archive block's rows of [project] (task 136, «надо
-/// сделать отдельную кнопку для сортировки», the owner's word of
-/// 2026-12-14): its own button in the heading, before the funnel. Its
-/// tooltip names the order in use, by the time closed or by number, and a
-/// press turns it to the other, the window's to keep
-/// ([WindowLayout.trackerArchiveByNumber]). Lit while by number, the order
-/// not the usual one, as the funnel is while its choice is not.
+/// The order of the Archive block's rows of [project] (task 136): its own
+/// button in the heading, before the funnel («надо сделать отдельную кнопку
+/// для сортировки»), whose menu names both orders, by the time closed and
+/// by number, the one in use ticked («сделай меню для кнопки. сейчас
+/// непонятно, какой режим включается», the owner's words of 2026-12-14). A
+/// press on one stands the rows so and closes the menu; the window keeps it
+/// ([WindowLayout.trackerArchiveByNumber]). The button is lit while by
+/// number, the order not the usual one, as the funnel is while its choice
+/// is not.
 class TrackerArchiveOrderButton extends StatelessWidget {
   const TrackerArchiveOrderButton({
     super.key,
     required this.project,
     required this.window,
+    this.onOpen,
   });
 
   final String project;
   final WindowController window;
+
+  /// The menu opens: a card beside the panel closes.
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: window.watch(
       (layout) => layout.trackerArchiveByNumber.contains(project),
     ),
-    builder: (context, byNumber, _) => BlockAction.sign(
-      key: ValueKey(TrackerShelf.archive.keyOf('tracker-archive-order')),
-      sign: AgentMark(
-        AgentSign.sort,
-        size: 12,
-        color: byNumber ? Theme.of(context).colorScheme.primary : null,
-      ),
-      tooltip: AppLocalizations.of(context)!.trackerArchiveOrder(
-        (byNumber ? TrackerArchiveOrder.number : TrackerArchiveOrder.closed)
-            .name,
-      ),
-      onPressed: () => window.setTrackerArchiveByNumber(project, !byNumber),
-    ),
+    builder: (context, byNumber, _) {
+      final words = AppLocalizations.of(context)!;
+      final theme = Theme.of(context);
+      final style = panelMenuItemStyle(theme);
+      return MenuAnchor(
+        style: panelMenuStyle(theme),
+        menuChildren: [
+          for (final (order, number) in [
+            (TrackerArchiveOrder.closed, false),
+            (TrackerArchiveOrder.number, true),
+          ])
+            MenuItemButton(
+              key: ValueKey('tracker-archive-order-${order.name}'),
+              style: style,
+              leadingIcon: byNumber == number
+                  ? AgentMark(
+                      AgentSign.tick,
+                      size: 12,
+                      color: theme.colorScheme.primary,
+                    )
+                  : const SizedBox(width: 12),
+              onPressed: () =>
+                  window.setTrackerArchiveByNumber(project, number),
+              child: Text(words.trackerArchiveOrder(order.name)),
+            ),
+        ],
+        builder: (context, menu, _) => BlockAction.sign(
+          key: ValueKey(TrackerShelf.archive.keyOf('tracker-archive-order')),
+          sign: AgentMark(
+            AgentSign.sort,
+            size: 12,
+            color: byNumber ? theme.colorScheme.primary : null,
+          ),
+          tooltip: words.trackerArchiveOrderTip,
+          onPressed: () {
+            if (menu.isOpen) return menu.close();
+            onOpen?.call();
+            menu.open();
+          },
+        ),
+      );
+    },
   );
 }

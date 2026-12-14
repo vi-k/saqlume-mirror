@@ -218,6 +218,46 @@ void main() {
       expect(drawn(tester).first, 'line 40');
     });
 
+    viewTest("a markdown file's long lines wrap in the changes as in its "
+        'source', (tester) async {
+      // The review of task 27's code, finding 5: markdown's tones took the
+      // lines for a code file's, run on sideways.
+      final long = List.filled(40, 'word').join(' ');
+      final text = '# Title\n\n$long\n';
+      final document = await show(tester, text, size: const Size(300, 400));
+      final source = drawn(tester).length;
+      expect(source, greaterThan(4));
+      await again(
+        tester,
+        document,
+        look: MdLook.changes,
+        base: '# Title\n\nold\n$long\n',
+      );
+      expect(drawn(tester), hasLength(source + 1));
+    });
+
+    viewTest('a base come after the first frame shows the lines removed at '
+        "the file's head", (tester) async {
+      // The review of task 27's code, finding 2: the top at the file's
+      // start went to its first line, under the removed ones.
+      final lines = [for (var i = 1; i <= 80; i++) 'line $i'];
+      final text = '${lines.join('\n')}\n';
+      final document = await show(
+        tester,
+        text,
+        plain: true,
+        look: MdLook.changes,
+      );
+      expect(drawn(tester).first, 'line 1');
+      await again(
+        tester,
+        document,
+        look: MdLook.changes,
+        base: '# gone\n$text',
+      );
+      expect(drawn(tester).first, '# gone');
+    });
+
     viewTest('the place told is in the file, a removed line at the top '
         "the file's line under it", (tester) async {
       final told = <int>[];

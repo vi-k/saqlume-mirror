@@ -273,7 +273,11 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
     final actions = [
       if (rowsShown) ...[
         if (_shelf == TrackerShelf.archive)
-          TrackerArchiveOrderButton(project: main, window: widget.window),
+          TrackerArchiveOrderButton(
+            project: main,
+            window: widget.window,
+            onOpen: widget.onCloseCard,
+          ),
         TrackerFilterMenu(
           list: list,
           archive: archive,
