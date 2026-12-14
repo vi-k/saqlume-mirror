@@ -2705,20 +2705,32 @@ class _TrackerRowsState extends State<TrackerRows>
         tint: tint,
         inEpic: inEpic,
       ),
-      TrackerEpicEntry(:final epic, :final folded, :final alone) => _epicRow(
-        context,
-        words,
-        list,
-        epic,
-        folded: folded,
-        foldable: !alone,
-        tint: tint,
-      ),
-      TrackerArchivedEpicEntry(:final row) => _archivedEpicHead(
+      // A heading alone, a row of no section (task 136), wears the frame
+      // «here» itself; in a section the section's ground does.
+      TrackerEpicEntry(:final epic, :final folded, :final alone) =>
+        switch (_epicRow(
+          context,
+          words,
+          list,
+          epic,
+          folded: folded,
+          foldable: !alone,
+          tint: tint,
+        )) {
+          final row when alone => _here(
+            Theme.of(context),
+            list.project,
+            epic.number,
+            row,
+          ),
+          final row => row,
+        },
+      TrackerArchivedEpicEntry(:final row, :final alone) => _archivedEpicHead(
         context,
         words,
         row,
         tint: tint,
+        alone: alone,
       ),
       TrackerGroupFoldEntry(
         :final epic,
@@ -4049,6 +4061,7 @@ class _TrackerRowsState extends State<TrackerRows>
     AppLocalizations words,
     TrackerArchiveRow row, {
     required Color tint,
+    bool alone = false,
   }) {
     final theme = Theme.of(context);
     final title = theme.textTheme.bodySmall?.copyWith(
@@ -4058,6 +4071,9 @@ class _TrackerRowsState extends State<TrackerRows>
     final says = trackerEpicPillWords(words, TrackerEpicState.closed);
     return _TrackerArchivedRow(
       key: ValueKey('tracker-archived-epic-head-${row.number}'),
+      // Alone, a row of no section (task 136), it wears the frame «here»
+      // itself; in its section the section's ground does.
+      placed: alone ? _archivedHere(theme, row) : null,
       onTap: () => widget.onOpen(row.number),
       child: Padding(
         padding: trackerWordsPadding(context, title),

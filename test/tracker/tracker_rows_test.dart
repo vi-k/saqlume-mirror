@@ -2382,6 +2382,65 @@ void main() {
     );
   });
 
+  // By number an epic's heading is a row of no section (task 136): it wears
+  // the frame «here» itself while its tab is before the owner, as its
+  // section did by the time closed (the review of task 136, finding 1).
+  for (final archivedEpic in [false, true]) {
+    for (final lazy in [false, true]) {
+      testWidgets('by number an epic alone wears the frame «here», '
+          '${archivedEpic ? 'archived' : 'live'}${lazy ? ', lazy' : ''}', (
+        tester,
+      ) async {
+        rowsView = TrackerRowsView.archive;
+        await pumpRows(
+          tester,
+          [
+            if (!archivedEpic)
+              _item(
+                3,
+                isEpic: true,
+                title: 'Epic live',
+                closed: '2026-12-02T10:00:00+05:00',
+              ),
+          ],
+          archive: _archive,
+          archived: [
+            if (archivedEpic) _archived(3, kind: 'epic', type: null),
+            _archived(6, epic: 3),
+          ],
+          side: lazy ? 400 : null,
+        );
+        final head = _key(
+          archivedEpic
+              ? 'tracker-archived-epic-head-3'
+              : 'tracker-epic-head-3-epic',
+        );
+        final frame = _key('tracker-here-3');
+        window.showTrackerHere({trackerTabPath(_project, 3)});
+        await tester.pumpAndSettle();
+        expect(frame, findsOneWidget, reason: 'its section, by the time');
+        expect(find.byType(HereRowGround), findsNothing, reason: 'no row');
+
+        window.setTrackerArchiveByNumber(_project, true);
+        await tester.pumpAndSettle();
+        expect(head, findsOneWidget);
+        expect(
+          find.descendant(
+            of: frame,
+            matching: find.text(archivedEpic ? 'Old 3' : 'Epic live'),
+          ),
+          findsOneWidget,
+          reason: 'round its heading',
+        );
+        expect(
+          find.descendant(of: frame, matching: _key('tracker-archived-row-6')),
+          findsNothing,
+          reason: 'its task stands apart',
+        );
+      });
+    }
+  }
+
   group('archived rows (tasks 82 and 125)', () {
     setUp(() => rowsView = TrackerRowsView.archive);
 
