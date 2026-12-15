@@ -1,4 +1,5 @@
 import '../ipc/protocol_codec.dart';
+import 'load_pause.dart';
 import 'protocol_values.dart';
 import 'rule_catalogue.dart';
 
@@ -205,6 +206,7 @@ class Settings {
     this.sectionColours = const [],
     this.agentCapturePolicy = AgentRunPolicy.ask,
     this.agentRunPolicy = AgentRunPolicy.ask,
+    this.awayReturn = AwayReturn.lower,
   });
 
   final SleepMode sleepMode;
@@ -357,6 +359,10 @@ class Settings {
   /// [AgentRunPolicy].
   final AgentRunPolicy agentRunPolicy;
 
+  /// What a run for while the owner is away does once the owner is back; a
+  /// periodic task's own word goes before it (task 152).
+  final AwayReturn awayReturn;
+
   /// The helper defaults every flag it does not find, so a settings object from
   /// an older writer stays readable instead of failing the whole snapshot.
   factory Settings.fromJson(Map<String, Object?> json) => Settings(
@@ -384,6 +390,9 @@ class Settings {
     sectionColours: _sectionColours(json),
     agentCapturePolicy: _agentCapturePolicy(json),
     agentRunPolicy: _agentRunPolicy(json),
+    // As the helper reads it: no word, or a newer build's, is the lowered
+    // run.
+    awayReturn: AwayReturn.fromWire(json['away_return']) ?? AwayReturn.lower,
   );
 
   Map<String, Object?> toJson() => {
@@ -410,6 +419,7 @@ class Settings {
     'compact_process_rows': compactProcessRows,
     'agent_capture_policy': agentCapturePolicy.name,
     'agent_run_policy': agentRunPolicy.name,
+    'away_return': awayReturn.wire,
   };
 
   Settings copyWith({
@@ -437,6 +447,7 @@ class Settings {
     List<SectionColourEntry>? sectionColours,
     AgentRunPolicy? agentCapturePolicy,
     AgentRunPolicy? agentRunPolicy,
+    AwayReturn? awayReturn,
   }) => Settings(
     sleepMode: sleepMode ?? this.sleepMode,
     lidHoldEnabled: lidHoldEnabled ?? this.lidHoldEnabled,
@@ -463,6 +474,7 @@ class Settings {
     sectionColours: sectionColours ?? this.sectionColours,
     agentCapturePolicy: agentCapturePolicy ?? this.agentCapturePolicy,
     agentRunPolicy: agentRunPolicy ?? this.agentRunPolicy,
+    awayReturn: awayReturn ?? this.awayReturn,
   );
 
   /// The same settings with one rule moved, and every other rule left exactly as
@@ -501,7 +513,8 @@ class Settings {
       _sameIdentifiers(other.sectionOrder, sectionOrder) &&
       _sameColours(other.sectionColours, sectionColours) &&
       other.agentCapturePolicy == agentCapturePolicy &&
-      other.agentRunPolicy == agentRunPolicy;
+      other.agentRunPolicy == agentRunPolicy &&
+      other.awayReturn == awayReturn;
 
   @override
   int get hashCode => Object.hash(
@@ -540,7 +553,7 @@ class Settings {
     // Twenty is as many as Object.hash takes.
     Object.hash(Object.hashAll(sectionOrder), Object.hashAll(sectionColours)),
     agentCapturePolicy,
-    agentRunPolicy,
+    Object.hash(agentRunPolicy, awayReturn),
   );
 
   /// The one name on the wire that is not the case's own: two words, and the

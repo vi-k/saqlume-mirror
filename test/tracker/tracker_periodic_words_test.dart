@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/model/periodic_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_periodic_words.dart';
@@ -28,6 +29,44 @@ void main() {
       periodicOutcomeWords(words, failed('folder not trusted')),
       words.trackerPeriodicNotTrusted,
     );
+  });
+
+  test('a run that stands says why after its rule, and a lowered one that '
+      'it goes quietly (task 152)', () {
+    String line({
+      List<LoadPauseBy>? by,
+      bool lowered = false,
+      PeriodicPhase? phase = PeriodicPhase.command,
+    }) => periodicRuleLine(
+      words,
+      PeriodicTaskSummary(
+        project: '/p',
+        number: 349,
+        title: 'Models',
+        status: PeriodicStatus.open,
+        runner: PeriodicRunner.command,
+        rule: 'every 10m',
+        when: 'away',
+        next: at,
+        phase: phase,
+        paused: by == null ? null : PeriodicPause(by: by, since: at),
+        lowered: lowered,
+      ),
+      now: at,
+    );
+    const rule = 'every 10 min';
+    const whole = '$rule · when you\'re away';
+    expect(line(), whole);
+    // In the place of the condition: beside it a narrow panel cut the reason.
+    expect(line(lowered: true), '$rule · running quietly');
+    expect(line(by: [LoadPauseBy.hot]), '$rule · the Mac is hot');
+    expect(line(by: [LoadPauseBy.onBattery]), '$rule · on battery');
+    expect(line(by: [LoadPauseBy.ownerBack]), '$rule · you\'re back');
+    expect(line(by: const []), '$rule · waits for a place');
+    // The pill says it all of one the owner paused.
+    expect(line(by: [LoadPauseBy.owner, LoadPauseBy.hot]), whole);
+    // What a summary says of a run over is no news.
+    expect(line(phase: null, lowered: true), isNot(contains('quietly')));
   });
 
   PeriodicRunLine ended(

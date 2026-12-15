@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/model/periodic_task.dart';
 import 'package:saqlume/core/model/snapshot.dart';
 
@@ -26,7 +27,7 @@ void main() {
         ],
     );
 
-    expect(snapshot.periodicTasks, hasLength(2));
+    expect(snapshot.periodicTasks, hasLength(3));
     final watch = snapshot.periodicTasks.first;
     expect(watch.project, '/Users/owner/dev/app');
     expect(watch.number, 84);
@@ -52,7 +53,13 @@ void main() {
     expect(watch.commandChanged, isFalse);
     expect(watch.editsOpen, 1);
 
-    final links = snapshot.periodicTasks.last;
+    expect(watch.run, isNull);
+    expect(watch.paused, isNull);
+    expect(watch.pausable, isFalse);
+    expect(watch.lowered, isFalse);
+    expect(watch.asks, isFalse);
+
+    final links = snapshot.periodicTasks[1];
     expect(links.status, PeriodicStatus.paused);
     expect(links.runner, PeriodicRunner.command);
     expect(links.next, isNull);
@@ -68,6 +75,30 @@ void main() {
     expect(links.last?.interrupted, 3);
     expect(links.commandChanged, isTrue);
     expect(links.editsOpen, 0);
+
+    // Task 152: a run the owner paused while the Mac is hot.
+    final models = snapshot.periodicTasks.last;
+    expect(models.run, '152-7');
+    expect(models.onReturn, AwayReturn.pause);
+    expect(watch.onReturn, isNull);
+    expect(models.running, isTrue);
+    expect(models.pausable, isTrue);
+    expect(models.lowered, isTrue);
+    expect(
+      models.paused,
+      PeriodicPause(
+        by: const [LoadPauseBy.owner, LoadPauseBy.hot],
+        since: DateTime.utc(2026, 12, 14, 4, 12),
+      ),
+    );
+  });
+
+  test('a reason of a pause this build does not know is a plain pause', () {
+    expect(LoadPauseBy.listFromWire(['lid', 'hot', 'yield', 3]), [
+      LoadPauseBy.owner,
+      LoadPauseBy.hot,
+    ]);
+    expect(LoadPauseBy.listFromWire(null), isEmpty);
   });
 
   test('a snapshot from a helper before them has none', () {
@@ -83,6 +114,7 @@ void main() {
       bool commandChanged = false,
       DateTime? next,
       int editsOpen = 0,
+      PeriodicPause? paused,
     }) => PeriodicTaskSummary(
       project: '/p',
       number: 1,
@@ -90,6 +122,7 @@ void main() {
       status: status,
       runner: PeriodicRunner.agent,
       next: next ?? due,
+      paused: paused,
       phase: phase,
       session: session,
       commandChanged: commandChanged,
@@ -119,6 +152,26 @@ void main() {
       expect(
         at(task(phase: PeriodicPhase.launching), Duration.zero),
         PeriodicRowState.running,
+      );
+    });
+
+    test('a run that stands is not its schedule on pause (task 152)', () {
+      final since = PeriodicPause(by: const [LoadPauseBy.hot], since: due);
+      expect(
+        at(task(phase: PeriodicPhase.command, paused: since), Duration.zero),
+        PeriodicRowState.standing,
+      );
+      // With its schedule on pause as well: what its run does comes first.
+      expect(
+        at(
+          task(
+            phase: PeriodicPhase.command,
+            paused: since,
+            status: PeriodicStatus.paused,
+          ),
+          Duration.zero,
+        ),
+        PeriodicRowState.standing,
       );
     });
 

@@ -9,10 +9,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/formatting.dart' show formatDuration;
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/app/localized_app.dart'
     show saqlumeDarkTheme, saqlumeTheme;
 import 'package:saqlume/core/model/load_desk.dart';
+import 'package:saqlume/core/model/load_pause.dart';
+import 'package:saqlume/core/model/periodic_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/load_desk_block.dart';
@@ -116,6 +119,33 @@ void main() {
             idle: true,
             periodic: periodic,
           ),
+          LoadHolder(
+            token: 't2',
+            place: 2,
+            cwd: '/nowhere/saqlume',
+            label: 'models full',
+            command: const ['scripts/models_full.sh'],
+            since: DateTime.utc(2026, 8, 20),
+            heldSince: DateTime.utc(2026, 8, 20),
+            idle: true,
+            periodic: periodic,
+            pausable: true,
+            cores: 2.1,
+          ),
+        ],
+        standing: [
+          for (final by in [...LoadPauseBy.values, null])
+            LoadStanding(
+              token: 's${by?.name}',
+              cwd: '/nowhere/saqlume',
+              label: 'models full',
+              command: const ['scripts/models_full.sh'],
+              since: DateTime.utc(2026, 8, 19),
+              stoodAt: DateTime.utc(2026, 8, 19, 23, 22),
+              by: [?by],
+              idle: true,
+              periodic: periodic,
+            ),
         ],
         waiting: [
           LoadWaiter(
@@ -142,7 +172,22 @@ void main() {
                 alignment: Alignment.topLeft,
                 child: SizedBox(
                   width: 260 - 2 * panelSidePadding,
-                  child: LoadDeskBlock(desk: idle),
+                  child: LoadDeskBlock(
+                    desk: idle,
+                    onPause: (token, {required paused}) {},
+                    onStop: (run, {required kill}) {},
+                    tasks: const [
+                      PeriodicTaskSummary(
+                        project: '/nowhere/saqlume',
+                        number: 152,
+                        title: 'Полный уровень моделей',
+                        status: PeriodicStatus.open,
+                        runner: PeriodicRunner.command,
+                        run: '152-19',
+                        lowered: true,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -152,8 +197,14 @@ void main() {
       expect(tester.takeException(), isNull);
       final words = lookupAppLocalizations(Locale(language));
       for (final said in [
-        words.loadRunIdleTag,
+        words.loadRunLoweredTag,
         words.loadRunYielding,
+        words.loadDeskStandingGroup,
+        for (final by in [...LoadPauseBy.values, null])
+          words.loadRunStands(
+            loadPauseWord(words, [?by]),
+            formatDuration(words, const Duration(minutes: 47)),
+          ),
         words.loadDeskIdleGroup,
       ]) {
         final found = find.text(said).evaluate();
@@ -169,6 +220,19 @@ void main() {
             reason: said,
           );
         }
+      }
+      // The task's number is whole on every row, whatever stands after it.
+      final names = find.textContaining('#152').evaluate();
+      expect(names, hasLength(8));
+      for (final element in names) {
+        final paragraph = element.renderObject! as RenderParagraph;
+        final at = paragraph.text.toPlainText().indexOf('#152');
+        final box = paragraph
+            .getBoxesForSelection(
+              TextSelection(baseOffset: at, extentOffset: at + '#152'.length),
+            )
+            .single;
+        expect(box.right, lessThanOrEqualTo(paragraph.size.width));
       }
     });
   }

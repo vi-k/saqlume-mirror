@@ -1,4 +1,5 @@
 import '../app/formatting.dart';
+import '../core/model/load_pause.dart';
 import '../core/model/periodic_task.dart';
 import '../l10n/app_localizations.dart';
 
@@ -44,7 +45,9 @@ String periodicRuleWords(AppLocalizations words, String? rule) {
 /// A task that runs only while the owner is away says so after its rule
 /// (task 152); while its time has come and it waits for that, it says when
 /// that was — or, when [awayHold] says the Mac is on battery or hot, that
-/// instead: then the owner's absence alone would not start it.
+/// instead: then the owner's absence alone would not start it. What a run
+/// going does besides ([periodicRunNote]) stands in its place: the condition
+/// is of its start, and beside it the line does not hold the note.
 String periodicRuleLine(
   AppLocalizations words,
   PeriodicTaskSummary task, {
@@ -52,6 +55,7 @@ String periodicRuleLine(
   String? awayHold,
 }) {
   var rule = periodicRuleWords(words, task.rule);
+  if (periodicRunNote(words, task) case final note?) return '$rule · $note';
   if (task.whenAway) rule = '$rule · ${words.trackerPeriodicWhenAway}';
   if (task.awaitingAway) {
     final hold = switch (awayHold) {
@@ -70,6 +74,21 @@ String periodicRuleLine(
   // A run going: its time has passed and its pill says it goes.
   if (task.phase != null) return rule;
   return '$rule · ${periodicNextWords(words, next, now: now)}';
+}
+
+/// What the run of [task] does besides going (task 152): why it stands, or
+/// that it goes lowered while the owner is at the Mac. None for a run going as
+/// ever, and for one the owner paused: its pill says it all.
+String? periodicRunNote(AppLocalizations words, PeriodicTaskSummary task) {
+  if (!task.running) return null;
+  final paused = task.paused;
+  if (paused == null) {
+    return task.lowered ? words.trackerPeriodicLowered : null;
+  }
+  final why = paused.by.firstOrNull;
+  return why == LoadPauseBy.owner
+      ? null
+      : words.trackerPeriodicStands(why?.name ?? 'place');
 }
 
 /// [next] beside a periodic task's rule: «след.» while it is ahead, «срок

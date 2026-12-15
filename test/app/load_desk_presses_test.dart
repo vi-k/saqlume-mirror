@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/load_pause.dart';
 
 import '../support/fake_helper.dart';
 import '../support/snapshot_fixtures.dart';
@@ -63,6 +64,7 @@ void main() {
     bool held = false,
     List<Map<String, Object?>> holders = const [],
     List<Map<String, Object?>> waiting = const [],
+    List<Map<String, Object?>> standing = const [],
   }) => {
     'held': held,
     'places': 2,
@@ -71,6 +73,7 @@ void main() {
     'holders': holders,
     'waiting': waiting,
     'outside': <Object?>[],
+    'standing': standing,
   };
 
   Future<AppController> connected(
@@ -97,6 +100,190 @@ void main() {
     helper.publish(snapshotJson(loadDesk: shown));
     await pumpEventQueue();
   }
+
+  Map<String, Object?> standing({List<String> by = const ['owner']}) => {
+    'token': 't1',
+    'cwd': '/Users/me/development/my/saqlume',
+    'label': 'check.sh',
+    'command': ['scripts/check.sh'],
+    'since': '2026-08-20T00:00:00Z',
+    'stood_at': '2026-08-20T00:05:00Z',
+    'by': by,
+    'stopping': false,
+  };
+
+  group('pausing a run (task 152)', () {
+    test('is shown at once, and the snapshot confirms it', () async {
+      helper
+        ..reply('pause_load_run', {'paused': true})
+        ..hold('pause_load_run');
+      final controller = await connected(desk(holders: [holder()]));
+
+      final pressed = controller.pauseLoadRun('t1', paused: true);
+      expect(controller.loadDesk!.holders.single.pausing, isTrue);
+      expect(controller.loadPressUnderWay('t1'), isTrue);
+      expect(helper.requests.last.type, 'pause_load_run');
+      expect(helper.requests.last.payload, {'token': 't1', 'paused': true});
+
+      helper.letGo('pause_load_run');
+      await pressed;
+      expect(controller.loadPressUnderWay('t1'), isFalse);
+      // Answered, and the snapshot not in yet: still pausing on screen.
+      expect(controller.loadDesk!.holders.single.pausing, isTrue);
+      expect(beats.live(_limit), 1);
+
+      await show(desk(standing: [standing()]));
+      expect(beats.live(_limit), 0);
+      expect(controller.loadDesk!.standing.single.by, hasLength(1));
+      // Its time moves while it stands alone on the desk.
+      expect(beats.live(_halfMinute), 1);
+    });
+
+    test('a run let go on waits for a place at once', () async {
+      helper.reply('pause_load_run', {'paused': false});
+      final controller = await connected(desk(standing: [standing()]));
+      await controller.pauseLoadRun('t1', paused: false);
+      expect(controller.loadDesk!.standing.single.by, isEmpty);
+      // No snapshot showed it: the mark is taken back.
+      beats.fire(_limit);
+      expect(controller.loadDesk!.standing.single.by, hasLength(1));
+      expect(controller.loadDeskProblems, isEmpty);
+    });
+
+    test('a refusal takes the mark back and says so', () async {
+      helper.refuse('pause_load_run', code: 'cannot_pause', message: 'no');
+      final controller = await connected(desk(holders: [holder()]));
+      await controller.pauseLoadRun('t1', paused: true);
+      expect(controller.loadDesk!.holders.single.pausing, isFalse);
+      expect(controller.loadDeskProblems, {
+        't1': 'The run can\'t be paused: it goes on',
+      });
+    });
+
+    test('a stop of a run that stands is shown on it', () async {
+      helper.reply('stop_load_run', {
+        'kill': false,
+        'told': true,
+        'signalled': 3,
+      });
+      final controller = await connected(desk(standing: [standing()]));
+      await controller.stopLoadRun('t1', kill: false);
+      expect(controller.loadDesk!.standing.single.stopping, isTrue);
+      await show(desk());
+      expect(controller.loadDesk!.standing, isEmpty);
+      expect(beats.live(_limit), 0);
+    });
+  });
+
+  // The same pause pressed in the task's tab, whose run the helper's summary
+  // names (review of the pause of task 152).
+  group('pausing a run from its task (task 152)', () {
+    Map<String, Object?> shown({
+      List<String>? by,
+      String run = '13-3',
+      Map<String, Object?>? loadDesk,
+    }) => snapshotJson(loadDesk: loadDesk)
+      ..['periodic_tasks'] = [
+        {
+          'project': '/p',
+          'number': 13,
+          'title': 'Mail',
+          'status': 'open',
+          'runner': 'command',
+          'phase': 'command',
+          'run': run,
+          'pausable': true,
+          if (by != null) 'paused': {'by': by, 'since': '2026-08-20T00:05:00Z'},
+        },
+      ];
+    Future<void> publish(Map<String, Object?> snapshot) async {
+      helper.publish(snapshot);
+      await pumpEventQueue();
+    }
+
+    test('is shown at once, and the snapshot confirms it', () async {
+      helper
+        ..reply('periodic_pause_run', {'paused': true})
+        ..hold('periodic_pause_run');
+      final controller = await connected(null);
+      await publish(shown());
+
+      final pressed = controller.periodicPauseRun(
+        '/p',
+        13,
+        '13-3',
+        paused: true,
+      );
+      expect(controller.periodicTasks.single.paused?.by, [LoadPauseBy.owner]);
+      // A snapshot taken before the press came through says nothing yet.
+      await publish(shown());
+      expect(controller.periodicTasks.single.paused, isNotNull);
+
+      helper.letGo('periodic_pause_run');
+      await pressed;
+      expect(controller.periodicTasks.single.paused, isNotNull);
+      expect(beats.live(_limit), 1);
+
+      await publish(shown(by: ['owner']));
+      expect(beats.live(_limit), 0);
+      // The snapshot speaks for itself now.
+      await publish(shown());
+      expect(controller.periodicTasks.single.paused, isNull);
+    });
+
+    test('a refusal takes it back and reaches the caller', () async {
+      helper.refuse('periodic_pause_run', code: 'cannot_pause', message: 'no');
+      final controller = await connected(null);
+      await publish(shown());
+      await expectLater(
+        controller.periodicPauseRun('/p', 13, '13-3', paused: true),
+        throwsA(isA<HelperProtocolException>()),
+      );
+      expect(controller.periodicTasks.single.paused, isNull);
+    });
+
+    test('let go on, it goes, or waits for a place under the queue', () async {
+      helper.reply('periodic_pause_run', {'paused': false});
+      final controller = await connected(null);
+      await publish(shown(by: ['owner']));
+      await controller.periodicPauseRun('/p', 13, '13-3', paused: false);
+      expect(controller.periodicTasks.single.paused, isNull);
+      // No snapshot showed it: the mark is taken back.
+      beats.fire(_limit);
+      expect(controller.periodicTasks.single.paused, isNotNull);
+
+      await publish(
+        shown(
+          by: ['owner'],
+          loadDesk: desk(
+            standing: [
+              {
+                ...standing(),
+                'periodic': {
+                  'project': '/p',
+                  'number': 13,
+                  'title': 'Mail',
+                  'run': '13-3',
+                },
+              },
+            ],
+          ),
+        ),
+      );
+      await controller.periodicPauseRun('/p', 13, '13-3', paused: false);
+      expect(controller.periodicTasks.single.paused?.by, isEmpty);
+    });
+
+    test('a run gone takes its mark with it', () async {
+      helper.reply('periodic_pause_run', {'paused': true});
+      final controller = await connected(null);
+      await publish(shown());
+      await controller.periodicPauseRun('/p', 13, '13-3', paused: true);
+      await publish(shown(run: '13-4'));
+      expect(controller.periodicTasks.single.paused, isNull);
+      expect(beats.live(_limit), 0);
+    });
+  });
 
   group('holding the queue', () {
     test('is shown at once, and the snapshot confirms it', () async {

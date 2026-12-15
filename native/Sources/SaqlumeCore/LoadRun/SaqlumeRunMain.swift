@@ -33,8 +33,10 @@ public enum SaqlumeRunMain {
         case .hold:
             // As the perl holder: INT, TERM or HUP sent to the script's whole
             // group must not let the place go while the script still stops
-            // what it started. USR1 is `release_check_slot`'s word.
-            for signal in [SIGINT, SIGTERM, SIGHUP] { _ = ignore(signal) }
+            // what it started. USR1 is `release_check_slot`'s word. Seen all
+            // the same: a script that stands hears them only once the holder
+            // lets it go on (task 152).
+            for signal in [SIGINT, SIGTERM, SIGHUP] where ignore(signal) { watched.append(signal) }
             _ = ignore(SIGUSR1)
             watched.append(SIGUSR1)
         }

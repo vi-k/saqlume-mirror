@@ -64,6 +64,20 @@ enum LoadRunCommand {
         }
     }
 
+    /// CONT to `root` and every stopped process of its tree, the leaves
+    /// first; to `root` alone where the table cannot be read, as in a
+    /// sandbox.
+    static func wakeTree(_ root: pid_t) {
+        let processes = (try? LibprocProcessProvider().snapshot()) ?? []
+        let standing = Set(processes.filter(\.stopped).map(\.identity))
+        if let top = processes.first(where: { $0.identity.pid == root }) {
+            for process in RunTreeStop.tree(of: top.identity, in: processes) where standing.contains(process) {
+                kill(process.pid, SIGCONT)
+            }
+        }
+        kill(root, SIGCONT)
+    }
+
     /// `WIFEXITED`, `WEXITSTATUS` and `WTERMSIG`, which Swift does not see.
     static func code(_ status: Int32) -> Int32 {
         let signal = status & 0x7F

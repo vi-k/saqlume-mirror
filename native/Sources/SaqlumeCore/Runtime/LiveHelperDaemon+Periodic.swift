@@ -91,6 +91,7 @@ extension LiveHelperDaemon {
             },
             uniquingKeysWith: { one, _ in one })
         let waiting = await loadDeskWiring.desk?.waitingRuns() ?? []
+        let standing = await loadDeskWiring.desk?.standingRuns() ?? []
         return PeriodicTickFacts(
             windowOpen: await periodicWindowOpen(),
             session: { value in
@@ -100,15 +101,17 @@ extension LiveHelperDaemon {
                 let key = value.lowercased()
                 return (alive, busy.contains(key), failures[key])
             },
-            waitsForPlace: { waiting.contains($0) })
+            waitsForPlace: { waiting.contains($0) }, standsForPlace: { standing.contains($0) })
     }
 
     /// The gate of runs for while the owner is away, every cycle on the heat
     /// and the battery the sleep decision read (task 152): the owner's
-    /// presence is read only while a task waits for it. What the gate says
-    /// the Mac may be kept awake for, the next sleep decision takes.
+    /// presence is read only while a task waits for it or a run goes. Before
+    /// the tick: a run begun on the gate of the cycle before, the owner back
+    /// since, would begin under their hands. What the gate says the Mac may
+    /// be kept awake for, the next sleep decision takes.
     func gateAwayRuns() async {
-        guard let desk = trackerState.periodic, await desk.hasAwayTasks, let reader = dependencies.presenceFacts
+        guard let desk = trackerState.periodic, await desk.needsGate, let reader = dependencies.presenceFacts
         else {
             lastPresence = nil
             lastAwayGate = nil
@@ -121,9 +124,11 @@ extension LiveHelperDaemon {
         lastPresence = presence
         let gate = AwayGate.verdict(presence, thermal: lastSleepThermal, battery: battery, previous: lastAwayGate)
         lastAwayGate = gate
-        let mayHold = AwayGate.mayHold(gate, battery: battery)
-        let wants = await desk.gate(gate.hold, mayHold: mayHold, facts: await periodicTickFacts())
-        lastAwayRunWants = wants
+        let world = AwayWorld(
+            hold: gate.hold, facts: AwayFacts(presence, thermal: lastSleepThermal, battery: battery),
+            way: shared.settings().awayReturn,
+            mayHold: AwayGate.mayHold(gate, battery: battery))
+        lastAwayRunWants = await desk.gate(world, facts: await periodicTickFacts())
         await notePeriodicSummary()
     }
 
@@ -483,14 +488,29 @@ extension LiveHelperDaemon {
         wiring.set(periodic: PeriodicOnLoadDesk(
             runs: { await desk.runsCommands },
             owning: { await desk.runOwning(ancestry: $0) },
-            interrupt: { await desk.interrupt($0, why: .yielded) }))
+            interrupt: { await desk.interrupt($0, why: .yielded) },
+            pause: { await desk.pause($0, $1) },
+            canPause: { await desk.canPause($0) },
+            answer: { await desk.answer($0, $1) },
+            stop: { await desk.stop($0) },
+            words: { await desk.words },
+            standing: { await desk.standing },
+            lowered: { await desk.lowered },
+            settled: { await desk.settled($0) }))
         Task {
+            await desk.setRunsChanged { [weak self] in
+                Task { [weak self] in
+                    await self?.settleFreeze()
+                    await self?.notePeriodicSummary()
+                }
+            }
             await desk.setLoadStop { key, why in
                 guard let load = wiring.desk else { return }
                 for told in await load.stop(project: key.project, run: key.run, by: LoadStopBy(why)) {
                     _ = wiring.toldStop(told.connection.raw)
                 }
             }
+            await desk.setTreesStopped { await wiring.desk?.treesStopped($0) }
             await desk.setRunBinary(self.foundation?.hookManager.runURL.path)
         }
     }

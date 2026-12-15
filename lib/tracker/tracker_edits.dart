@@ -14,7 +14,8 @@ import 'tracker_periodic_words.dart' show periodicRuleWords;
 /// no value.
 typedef TrackerEditChange = ({String? was, String? now});
 
-/// The settings an edit may change, in the order its note says them.
+/// The settings an edit may change, in the order its note says them: every
+/// key of the helper's (`PeriodicEdits.keys`), or an edit of one has no card.
 const trackerEditKeys = [
   'rule',
   'zone',
@@ -24,6 +25,8 @@ const trackerEditKeys = [
   'login',
   'model',
   'limit',
+  'when',
+  'on_return',
 ];
 
 /// A session's edit of a periodic task as its note in the feed says it
@@ -344,13 +347,15 @@ String? trackerEditPressTip(
 
 /// The value [said] of setting [key] as the owner reads it: none for no
 /// value, a runner by its choice's words, a limit of whole minutes in
-/// minutes.
+/// minutes, the condition and the way of a return as the settings have them.
 String trackerEditValue(AppLocalizations words, String key, String? said) =>
     switch ((key, said)) {
       (_, null || '') => words.trackerEditNoValue,
       ('runner', final runner?) => words.trackerPeriodicRunnerChoice(runner),
       // As the task's bar says them (the trial of task 334).
       ('rule', final rule?) => periodicRuleWords(words, rule),
+      ('when', 'away') => words.trackerPeriodicOnlyAway,
+      ('on_return', final way?) => words.awayReturnName(way),
       ('limit', final limit?) => switch (int.tryParse(limit)) {
         final seconds? when seconds > 0 => formatDuration(
           words,

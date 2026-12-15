@@ -87,7 +87,7 @@ extension HelperRouteKind {
              .rateLimits,
              // The owner's hand on the load desk: a stop sends signals, and
              // the window is built with the helper it answers.
-             .setLoadHold, .stopLoadRun,
+             .setLoadHold, .stopLoadRun, .pauseLoadRun, .periodicPauseRun, .periodicReturnAnswer,
              // An agent's read of the queue: a field it cannot name is a
              // question misread.
              .describeLoad:
@@ -101,7 +101,7 @@ extension HelperRouteKind {
              // `saqlume-run` lives in a folder of its own and may outlive a
              // rebuild of the helper (task 148): a newer wrapper's field is
              // passed over, and its run is queued all the same.
-             .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed:
+             .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused:
             true
         }
     }
@@ -571,6 +571,26 @@ extension HelperRouteRequest {
         case .stopLoadRun:
             try requireKeys(payload, kind: kind, required: ["token"])
             return .stopLoadRun(token: try loadToken(payload["token"]))
+        case .pauseLoadRun:
+            try requireKeys(payload, kind: kind, required: ["token", "paused"])
+            return .pauseLoadRun(token: try loadToken(payload["token"]), paused: try flag(payload["paused"]))
+        case .periodicPauseRun:
+            try requireKeys(payload, kind: kind, required: ["project", "number", "run", "paused"])
+            let number = try itemNumber(payload["number"])
+            return .periodicPauseRun(
+                project: try projectPath(payload["project"]), number: number,
+                run: try periodicRunID(payload["run"], of: number), paused: try flag(payload["paused"]))
+        case .periodicReturnAnswer:
+            try requireKeys(payload, kind: kind, required: ["project", "number", "run", "answer"])
+            let number = try itemNumber(payload["number"])
+            guard case let .string(raw)? = payload["answer"], let answer = AwayReturn(rawValue: raw), answer != .ask
+            else { throw HelperRouteValidationError.invalidPayload }
+            return .periodicReturnAnswer(
+                project: try projectPath(payload["project"]), number: number,
+                run: try periodicRunID(payload["run"], of: number), answer: answer)
+        case .loadPlacePaused:
+            try requireKeys(payload, kind: kind, required: ["token"])
+            return .loadPlacePaused(token: try loadToken(payload["token"]))
         case .describeLoad:
             try requireEmpty(payload, kind: kind)
             return .describeLoad
@@ -1688,7 +1708,7 @@ extension HelperRouteRequest {
         guard case let .object(fields)? = value else { throw HelperRouteValidationError.invalidPayload }
         try requireKeys(
             fields, kind: kind, required: ["rule", "runner"],
-            optional: ["zone", "command", "agent", "login", "model", "limit", "when"])
+            optional: ["zone", "command", "agent", "login", "model", "limit", "when", "on_return"])
         guard let runner = PeriodicRunner(rawValue: try string(fields["runner"], maximum: 32)) else {
             throw HelperRouteValidationError.invalidPayload
         }
@@ -1700,7 +1720,8 @@ extension HelperRouteRequest {
             command: try text("command", 16 * 1_024), agent: try text("agent", 32),
             login: try text("login", 4_096), model: try text("model", 128),
             limit: try nullable(fields["limit"], integer) ?? PeriodicFormat.defaultLimit,
-            when: try text("when", 32), setsWhen: fields["when"] != nil)
+            when: try text("when", 32), setsWhen: fields["when"] != nil,
+            onReturn: try text("on_return", 32), setsOnReturn: fields["on_return"] != nil)
     }
 
     private static func trackerChange(_ change: [String: JSONValue]) throws -> TrackerChange {
@@ -2188,7 +2209,7 @@ extension HelperRouteRequest {
     ) throws -> LoadPlaceRequest {
         try requireKeys(
             payload, kind: kind, required: ["label", "command", "cwd"],
-            optional: ["since", "holding", "inside", "class", "owner"])
+            optional: ["since", "holding", "parked", "pauses", "inside", "class", "owner"])
         guard case let .array(words)? = payload["command"] else {
             throw HelperRouteValidationError.invalidPayload
         }
@@ -2203,12 +2224,27 @@ extension HelperRouteRequest {
             guard place > 0 else { throw HelperRouteValidationError.invalidPayload }
             holding = LoadTake.Holding(place: place, token: try loadToken(fields["token"]))
         }
+        var parked: LoadTake.Parked?
+        if let value = payload["parked"] {
+            guard case let .object(fields) = value, holding == nil else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            try requireKeys(fields, kind: kind, required: ["token", "by", "since"])
+            // A reason of a later build: it waits for a place, and whoever
+            // paused it says so again.
+            parked = LoadTake.Parked(
+                token: try loadToken(fields["token"]),
+                by: LoadPauseBy(rawValue: try string(fields["by"], maximum: 64)) ?? .yield,
+                since: try moment(fields["since"]))
+        }
         return LoadPlaceRequest(
             label: loadLine(try string(payload["label"], maximum: 65_536)),
             command: command,
             cwd: try string(payload["cwd"], maximum: 4_096),
             since: try payload["since"].map { try moment($0) },
             holding: holding,
+            parked: parked,
+            pauses: try payload["pauses"].map { try flag($0) } ?? false,
             inside: try payload["inside"].map(loadToken),
             loadClass: LoadClass(wire: try payload["class"].map { try string($0, maximum: 64) }),
             owner: try payload["owner"].map(processIdentifier))
@@ -2409,6 +2445,13 @@ extension HelperRouteRequest {
             throw HelperRouteValidationError.invalidPayload
         }
         return name
+    }
+
+    /// A run's id, `<number>-<count>`, of task [number].
+    private static func periodicRunID(_ value: JSONValue?, of number: Int) throws -> String {
+        guard case let .string(id)? = value, let count = PeriodicFormat.runCount(id), id == "\(number)-\(count)"
+        else { throw HelperRouteValidationError.invalidPayload }
+        return id
     }
 
     /// A mode this build has never heard of is refused rather than read as

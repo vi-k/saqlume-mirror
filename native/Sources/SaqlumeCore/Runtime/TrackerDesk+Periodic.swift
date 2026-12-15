@@ -20,11 +20,16 @@ struct PeriodicSettings: Equatable, Sendable {
     /// not leave it as it is, so an older window's save never takes it
     /// away; an explicit null does.
     var setsWhen = false
+    /// What its run does once the owner is back, as given: a word of
+    /// `AwayReturn`, nil for the setting's. Said as `when` is.
+    var onReturn: String?
+    var setsOnReturn = false
 
     init(
         rule: String, zone: String? = nil, runner: PeriodicRunner, command: String? = nil,
         agent: String? = nil, login: String? = nil, model: String? = nil,
-        limit: Int = PeriodicFormat.defaultLimit, when: String? = nil, setsWhen: Bool = false
+        limit: Int = PeriodicFormat.defaultLimit, when: String? = nil, setsWhen: Bool = false,
+        onReturn: String? = nil, setsOnReturn: Bool = false
     ) {
         self.rule = rule
         // A time of day with no zone said is the Mac's: the window has no
@@ -39,6 +44,8 @@ struct PeriodicSettings: Equatable, Sendable {
         self.limit = limit
         self.when = when
         self.setsWhen = setsWhen || when != nil
+        self.onReturn = onReturn
+        self.setsOnReturn = setsOnReturn || onReturn != nil
     }
 
     /// The agents a run may be: Claude Code and Codex.
@@ -56,6 +63,7 @@ struct PeriodicSettings: Equatable, Sendable {
             if let value, value.contains(where: \.isNewline) { return "periodic_bad_value" }
         }
         if let when, PeriodicCondition(rawValue: when) == nil { return "periodic_bad_value" }
+        if let onReturn, AwayReturn(rawValue: onReturn) == nil { return "periodic_bad_value" }
         return nil
     }
 
@@ -197,6 +205,7 @@ extension TrackerDesk {
             ("model", settings.runner == .command ? nil : settings.model),
             ("limit", PeriodicFormat.limitText(settings.limit)),
         ] + (settings.setsWhen ? [("when", settings.when)] : [])
+            + (settings.setsOnReturn ? [("on_return", settings.onReturn)] : [])
     }
 
     /// Writes [settings] into the header [doc] of a periodic task in

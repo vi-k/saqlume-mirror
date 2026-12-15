@@ -16,13 +16,14 @@ import '../core/model/hook_state.dart';
 import '../core/model/incident.dart';
 import '../core/model/ios_facts.dart';
 import '../core/model/load_desk.dart';
+import '../core/model/load_pause.dart';
 import '../core/model/snapshot.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import 'blocks/agent_marks.dart';
 import 'blocks/agents_block.dart';
-import 'blocks/load_desk_block.dart' show loadCores, loadShareMemory;
+import 'blocks/load_desk_block.dart' show loadCores, loadMemory, loadShareMemory;
 import 'blocks/session_sections.dart' show sessionNameColour;
 import 'blocks/vendor_mark.dart';
 import 'compact_block.dart';
@@ -840,6 +841,15 @@ Duration _since(DateTime moment, DateTime? now) {
 
 /// The day in front of the clock for anything that did not start today, by the
 /// same rule the card in the main window follows.
+/// What a run that stands [by] these reasons waits for, as
+/// `loadCardStandsTill` names it: all of them, for it goes on once the last is
+/// gone. The owner's hand lets go of every one.
+String _standsTill(List<LoadPauseBy> by) => by.isEmpty
+    ? 'place'
+    : by.contains(LoadPauseBy.owner)
+    ? LoadPauseBy.owner.name
+    : by.map((why) => why.name).join('_');
+
 String _clockOrDay(AppLocalizations words, DateTime moment, DateTime? now) {
   if (now == null) return formatClockTime(words, moment);
   final started = moment.toLocal();
@@ -2675,6 +2685,8 @@ class LoadRunHoverCard extends StatelessWidget {
     this.share,
     this.cpus,
     this.waitsForHold = false,
+    this.lowered = false,
+    this.awayReturn = AwayReturn.lower,
     this.who,
     this.session,
     this.link,
@@ -2691,6 +2703,12 @@ class LoadRunHoverCard extends StatelessWidget {
 
   /// Whether a waiter waits for the owner's hold while a place is free.
   final bool waitsForHold;
+
+  /// Whether a periodic task's run goes lowered: the owner is at the Mac.
+  final bool lowered;
+
+  /// What a run for while the owner is away does once the owner is back.
+  final AwayReturn awayReturn;
 
   /// The session's name as the window calls it.
   final String? who;
@@ -2737,14 +2755,30 @@ class LoadRunHoverCard extends StatelessWidget {
       style: plain,
     );
     // What the idle class means (task 152). Only a periodic task's run for
-    // while the owner is away stops as he comes back; a run that asked for
-    // the class by itself reads no presence.
+    // while the owner is away minds them coming back; a run that asked for
+    // the class by itself reads no presence. One that cannot stand ends
+    // where another would pause.
+    final stands = switch (row) {
+      LoadHolder(:final pausable) => pausable,
+      _ => true,
+    };
     final idle = switch (row) {
       LoadRun(idle: true, :final periodic) => [
         gap,
         line(words.loadCardIdle),
-        line(words.loadCardIdleNote, style: quiet),
-        if (periodic?.away == true) line(words.loadCardIdleAway, style: quiet),
+        line(
+          stands ? words.loadCardIdlePauses : words.loadCardIdleNote,
+          style: quiet,
+        ),
+        if (periodic?.away == true)
+          line(
+            lowered
+                ? words.loadCardLowered
+                : awayReturn == AwayReturn.pause && !stands
+                ? words.loadCardIdleAway
+                : words.loadCardAwayReturn(awayReturn.wire),
+            style: quiet,
+          ),
       ],
       _ => const <Widget>[],
     };
@@ -2813,6 +2847,39 @@ class LoadRunHoverCard extends StatelessWidget {
                     ),
                   ),
                   line(words.loadCardShareNote, style: quiet),
+                ],
+              ],
+            LoadStanding(
+              :final by,
+              :final stoodAt,
+              :final stopping,
+              :final memoryMb,
+            ) =>
+              [
+                line(
+                  words.loadCardStands(
+                    (by.firstOrNull?.name) ?? 'place',
+                    formatDuration(words, now.difference(stoodAt)),
+                    formatClockTime(words, stoodAt),
+                  ),
+                ),
+                if (stopping)
+                  line(
+                    words.loadRunStopping,
+                    style: plain?.copyWith(color: theme.colorScheme.error),
+                  )
+                else ...[
+                  line(
+                    memoryMb == null
+                        ? words.loadCardStandsFree
+                        : words.loadCardStandsMemory(
+                            loadMemory(words, memoryMb),
+                          ),
+                  ),
+                  gap,
+                  line(words.loadCardStandsTill(_standsTill(by)), style: quiet),
+                  if (run.periodic != null)
+                    line(words.loadCardStandsLimit, style: quiet),
                 ],
               ],
             LoadWaiter(:final position, :final since) => [

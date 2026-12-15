@@ -33,8 +33,17 @@ extension LiveHelperDaemon {
         )
         let changes = await desk.changes()
         let yields = await desk.yieldings()
+        let freezings = await desk.freezings()
+        let wiring = loadDeskWiring
+        let openFiles = dependencies.openFileIDs
         loadDeskShown = await desk.state()
-        loadDeskWiring.set(desk: desk)
+        loadDeskWiring.set(
+            desk: desk,
+            freezer: dependencies.runHands.freezer(holdsPlace: { process in
+                let places = wiring.placeFiles
+                return !places.isEmpty && !openFiles.fileIDs(of: process).isDisjoint(with: places)
+            }),
+            priority: dependencies.runHands.priority)
         loadDeskWatch = Task { [weak self] in
             for await _ in changes {
                 let state = await desk.state()
@@ -48,6 +57,12 @@ extension LiveHelperDaemon {
                 await self.giveUpPlace(stopping)
             }
         }
+        loadFreezeWatch = Task { [weak self] in
+            for await _ in freezings {
+                guard let self else { return }
+                await self.settleFreeze()
+            }
+        }
     }
 
     func stopLoadDesk() {
@@ -55,7 +70,9 @@ extension LiveHelperDaemon {
         loadDeskWatch = nil
         loadYieldWatch?.cancel()
         loadYieldWatch = nil
-        loadDeskWiring.set(desk: nil)
+        loadFreezeWatch?.cancel()
+        loadFreezeWatch = nil
+        loadDeskWiring.set(desk: nil, freezer: nil)
         clearLoadRuns()
     }
 
@@ -117,8 +134,28 @@ extension LiveHelperDaemon {
             let (desk, connection) = try loadDeskAndConnection(context)
             let counted = await desk.missed(token, connection: connection)
             return HelperRouteResponse(type: "load_place_missed", payload: ["counted": .bool(counted)])
+        case let .loadPlacePaused(token):
+            let (desk, connection) = try loadDeskAndConnection(context)
+            let counted = await desk.parked(token, connection: connection)
+            return HelperRouteResponse(type: "load_place_paused", payload: ["counted": .bool(counted)])
         case let .setLoadHold(held):
             return try await setLoadHold(held, context: context)
+        case let .pauseLoadRun(token, paused):
+            return try await pauseLoadRun(token, paused, context: context)
+        case let .periodicPauseRun(project, _, run, paused):
+            guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
+            guard try await pausePeriodic(RunKey(project: project, run: run), paused) else {
+                throw LoadDeskRefusal.cannotPause
+            }
+            return HelperRouteResponse(type: "periodic_run_paused", payload: ["paused": .bool(paused)])
+        case let .periodicReturnAnswer(project, _, run, answer):
+            guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
+            guard let periodic = loadDeskWiring.periodic,
+                  await periodic.answer(RunKey(project: project, run: run), answer)
+            else { throw LoadDeskRefusal.unknownRun }
+            await settleFreeze()
+            await notePeriodicSummary()
+            return HelperRouteResponse(type: "periodic_return_answered", payload: ["answer": .string(answer.rawValue)])
         case let .stopLoadRun(token):
             return try await stopLoadRun(token, context: context)
         case .describeLoad:
@@ -197,7 +234,7 @@ extension LiveHelperDaemon {
         var found: JSONValue?
         if periodic != nil {
             found = nil
-        } else if place.holding == nil, place.since == nil {
+        } else if place.holding == nil, place.parked == nil, place.since == nil {
             guard shared.settings().monitoringEnabled else { return .outside(.monitoringOff) }
             // `stageUnavailable` before the first cycle and `sessionUnsettled`
             // for an agent the last cycle did not see are thrown: the wrapper
@@ -226,9 +263,12 @@ extension LiveHelperDaemon {
                 periodic: periodic.map {
                     LoadPeriodic(
                         project: $0.project, number: $0.number, title: $0.title, run: $0.run, away: $0.isAway)
-                }),
+                },
+                pauses: place.pauses, keeper: caller),
             since: place.since,
             holding: place.holding,
+            parked: place.parked,
+            word: periodic?.word,
             inside: place.inside,
             ancestry: place.inside == nil ? [] : Self.ancestry(of: caller, in: processes)))
     }
@@ -343,6 +383,71 @@ extension LiveHelperDaemon {
         ])
     }
 
+    /// The owner pauses the run of `token` or lets it go on (task 152). The
+    /// answer waits for the tree to stand: a run that could not be stopped
+    /// goes on, and the press is refused.
+    private nonisolated func pauseLoadRun(
+        _ token: String, _ paused: Bool, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
+        guard let desk = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
+        switch await desk.pause(token, paused) {
+        case .unknown: throw LoadDeskRefusal.unknownRun
+        case .cannot: throw LoadDeskRefusal.cannotPause
+        case let .periodic(run):
+            guard try await pausePeriodic(RunKey(project: run.project, run: run.run), paused) else {
+                throw LoadDeskRefusal.cannotPause
+            }
+            return HelperRouteResponse(type: "load_run_paused", payload: ["paused": .bool(paused)])
+        case .done:
+            break
+        }
+        await settleFreeze()
+        // The stream of the desk's changes may have settled it first: what
+        // became of the run is asked of the desk, not read of this settling.
+        if paused, await desk.canPause(token) == false { throw LoadDeskRefusal.cannotPause }
+        return HelperRouteResponse(type: "load_run_paused", payload: ["paused": .bool(paused)])
+    }
+
+    /// The owner pauses a periodic run's command or lets it go on: its desk
+    /// keeps why it stands, for every request of it. False when it is not
+    /// going or its tree could not be stopped.
+    nonisolated func pausePeriodic(_ run: RunKey, _ paused: Bool) async throws -> Bool {
+        guard let periodic = loadDeskWiring.periodic, await periodic.pause(run, paused) else { return false }
+        await settleFreeze()
+        await notePeriodicSummary()
+        if !paused { return true }
+        return await periodic.canPause(run)
+    }
+
+    /// Brings the trees of runs to what the desks say is to stand and to run
+    /// lowered, and tells the desks what came of it. Nothing is read of the
+    /// processes while there is nothing to do.
+    ///
+    /// The load desk hears of the periodic runs here and nowhere else: each
+    /// settling reads the world after the one before it ended, so a later
+    /// word is never overtaken by an earlier one.
+    nonisolated func settleFreeze() async {
+        let wiring = loadDeskWiring
+        guard let desk = wiring.desk, let freezer = wiring.freezer else { return }
+        let periodic = wiring.periodic
+        let outcome = await freezer.settle {
+            var standing: [FreezeWorld.Standing] = []
+            if let periodic {
+                await desk.setRuns(await periodic.words())
+                standing = await periodic.standing()
+            }
+            var world = await desk.freezeWorld()
+            // Whole commands first: their trees stand from the root down.
+            world.standing = standing + world.standing
+            if !world.standing.isEmpty { wiring.set(placeFiles: await desk.placeFileIDs()) }
+            return world
+        }
+        await desk.settled(outcome)
+        await periodic?.settled(outcome)
+        await wiring.priority?.settle(await periodic?.lowered() ?? [])
+    }
+
     /// The signals of a stop the desk told: the line first, then TERM or
     /// KILL to the run's tree but its keeper. Whether the line was written
     /// in time, and how many processes were signalled.
@@ -351,6 +456,17 @@ extension LiveHelperDaemon {
         let told = await loadDeskWiring.waitForStop(
             connection, number: loadDeskWiring.toldStop(connection), timeout: Self.loadStopTold)
         let spared = loadDeskWiring.peer(connection)
+        if stopping.stood, stopping.stop == .term, let run = stopping.periodic, let periodic = loadDeskWiring.periodic,
+            await periodic.stop(RunKey(project: run.project, run: run.run))
+        {
+            return (told, 1)
+        }
+        if stopping.stood, stopping.stop == .term, let root = stopping.root {
+            // A run that stood hears TERM only once it goes on, and what is
+            // left of its tree past the grace is killed whether or not its
+            // wrapper is there to be asked of again.
+            return (told, dependencies.runHands.treeStop.stop(root, sparing: spared.map { [$0] } ?? []).count)
+        }
         let signal: StopSignal = stopping.stop == .kill ? .kill : .terminate
         var signalled = 0
         if let root = stopping.root {
@@ -459,6 +575,9 @@ extension LiveHelperDaemon {
 final class LoadDeskWiring: @unchecked Sendable {
     private let lock = NSLock()
     private var heldDesk: LoadDesk?
+    private var heldFreezer: RunFreezer?
+    private var heldPriority: RunTreePriority?
+    private var heldPlaceFiles: Set<LoadFileID> = []
     /// The connections the socket has opened and not yet closed.
     private var open: Set<UInt64> = []
     /// The connections that asked the desk, with their peers: the process a
@@ -483,8 +602,26 @@ final class LoadDeskWiring: @unchecked Sendable {
         lock.withLock { heldPeriodic = periodic }
     }
 
-    func set(desk: LoadDesk?) {
-        lock.withLock { heldDesk = desk }
+    func set(desk: LoadDesk?, freezer: RunFreezer? = nil, priority: RunTreePriority? = nil) {
+        lock.withLock {
+            heldDesk = desk
+            heldFreezer = freezer
+            heldPriority = priority
+        }
+    }
+
+    /// The hand that stops and wakes runs, one to a desk (task 152).
+    var freezer: RunFreezer? { lock.withLock { heldFreezer } }
+
+    /// The hand that lowers runs' priority, one to a desk.
+    var priority: RunTreePriority? { lock.withLock { heldPriority } }
+
+    /// The places' files as of the last settling: a process that has one
+    /// open keeps its place even stopped.
+    var placeFiles: Set<LoadFileID> { lock.withLock { heldPlaceFiles } }
+
+    func set(placeFiles: Set<LoadFileID>) {
+        lock.withLock { heldPlaceFiles = placeFiles }
     }
 
     func opened(_ connection: UInt64) {
@@ -592,6 +729,20 @@ struct PeriodicOnLoadDesk: Sendable {
     /// Interrupts the run so another may have its place; false when its
     /// command is not the helper's.
     var interrupt: @Sendable (RunKey) async -> Bool
+    /// The owner pauses the run or lets it go on; false when it cannot be.
+    var pause: @Sendable (RunKey, Bool) async -> Bool = { _, _ in false }
+    /// Whether it can be, asked again once the trees are settled.
+    var canPause: @Sendable (RunKey) async -> Bool = { _ in false }
+    /// The owner's answer to the run's question; false when it asks none.
+    var answer: @Sendable (RunKey, AwayReturn) async -> Bool = { _, _ in false }
+    /// The owner stops a run that stands, whole; false when its command is
+    /// not the helper's.
+    var stop: @Sendable (RunKey) async -> Bool = { _ in false }
+    /// Every run going and what it is to do.
+    var words: @Sendable () async -> [RunKey: LoadRunWord] = { [:] }
+    var standing: @Sendable () async -> [FreezeWorld.Standing] = { [] }
+    var lowered: @Sendable () async -> Set<ProcessIdentity> = { [] }
+    var settled: @Sendable (FreezeOutcome) async -> Void = { _ in }
 }
 
 /// A load route refused.
@@ -608,6 +759,9 @@ enum LoadDeskRefusal: Error, Equatable, Sendable {
     /// This helper keeps no load desk: an agent runs its heavy commands as
     /// usual (task 149, R9).
     case noDesk
+    /// A run that cannot be paused: an older wrapper's, a usual run of
+    /// tests, or one whose tree could not be stopped (task 152).
+    case cannotPause
 }
 
 extension LoadDeskRefusal: HelperRouteFailure, DiagnosticallyNameable {
@@ -618,16 +772,18 @@ extension LoadDeskRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .notTheOwner: "not_the_owner"
         case .noConnection: "no_connection"
         case .noDesk: "no_load_queue"
+        case .cannotPause: "cannot_pause"
         }
     }
 
     var routeFailureMessage: String {
         switch self {
-        case .ownerOnly: "only the owner's window may hold the load queue or stop a run"
+        case .ownerOnly: "only the owner's window may hold the load queue, pause a run or stop it"
         case .unknownRun: "no run holds a place under that token"
         case .notTheOwner: "the owner named is not the caller's parent"
         case .noConnection: "a place is asked over a connection of its own, which this request has not"
         case .noDesk: "this saqlume has no queue of heavy runs"
+        case .cannotPause: "this run cannot be paused"
         }
     }
 
@@ -638,7 +794,8 @@ extension HelperRouteRequest {
     /// The load desk's routes, which the daemon answers outside its actor.
     var isTheLoadDesks: Bool {
         switch self {
-        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .setLoadHold, .stopLoadRun, .describeLoad: true
+        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .stopLoadRun,
+             .pauseLoadRun, .periodicPauseRun, .periodicReturnAnswer, .describeLoad: true
         default: false
         }
     }

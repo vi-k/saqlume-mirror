@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:clock/clock.dart';
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/formatting.dart';
@@ -9,6 +9,8 @@ import '../../console/project_files.dart' show checkoutOf;
 import '../../console/project_history.dart' show projectOf;
 import '../../core/model/agent_session.dart';
 import '../../core/model/load_desk.dart';
+import '../../core/model/load_pause.dart';
+import '../../core/model/periodic_task.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/sign_beside.dart';
 import '../../tracker/tracker_row_parts.dart' show trackerPeriodicColour;
@@ -24,9 +26,13 @@ import 'vendor_mark.dart';
 /// window (`docs/conventions.md`), with no empty tenth, and the number and its
 /// unit never on two lines. «16.0 ГБ» put its number on a line of its own on
 /// the card (task 150, review 1). The unit and the digits are [formatBytes]'s.
-String loadShareMemory(AppLocalizations words, LoadShare share) {
+String loadShareMemory(AppLocalizations words, LoadShare share) =>
+    loadMemory(words, share.memoryMb);
+
+/// [memoryMb] MiB as [loadShareMemory] says them.
+String loadMemory(AppLocalizations words, int memoryMb) {
   final units = words.bytePrefixes.split(' ');
-  var value = share.memoryMb * 1048576.0;
+  var value = memoryMb * 1048576.0;
   var unit = 0;
   while (value >= 1024 && unit < units.length - 1) {
     value /= 1024;
@@ -125,7 +131,18 @@ class LoadPlaceMark extends StatelessWidget {
 /// The line a row stands under: the first waiter's, the first place's
 /// outside the queue, and the first session's run past the queue of each
 /// reason (task 150).
-enum _Group { waiting, idle, outside, noWrapper, sandbox, notQueued }
+enum _Group { standing, waiting, idle, outside, noWrapper, sandbox, notQueued }
+
+/// Why a run stands, in the word its row begins with (task 152): the reason
+/// most plain to the owner, and a place when nothing else keeps it.
+String loadPauseWord(AppLocalizations words, List<LoadPauseBy> by) =>
+    switch (by.firstOrNull) {
+      LoadPauseBy.owner => words.loadPausedOwner,
+      LoadPauseBy.hot => words.loadPausedHot,
+      LoadPauseBy.onBattery => words.loadPausedOnBattery,
+      LoadPauseBy.ownerBack => words.loadPausedOwnerBack,
+      null => words.loadPausedForPlace,
+    };
 
 /// The line of the sessions' runs past the queue for one reason.
 _Group _groupOf(LoadRunWhy why) => switch (why) {
@@ -163,6 +180,9 @@ class LoadDeskBlock extends StatefulWidget {
     this.home = '',
     this.onHold,
     this.onStop,
+    this.onPause,
+    this.tasks = const [],
+    this.awayReturn = AwayReturn.lower,
     this.onOpenTask,
     this.onDismissProblem,
     this.onHover,
@@ -199,8 +219,20 @@ class LoadDeskBlock extends StatefulWidget {
   /// Holds the queue, or lets it go.
   final void Function(bool held)? onHold;
 
-  /// Stops a holder's run, or kills one stopping already.
-  final void Function(LoadHolder holder, {required bool kill})? onStop;
+  /// Stops the run of a holder or one that stands, or kills one stopping
+  /// already.
+  final void Function(LoadRun run, {required bool kill})? onStop;
+
+  /// Pauses a run by its token, or lets one that stands go on (task 152).
+  final void Function(String token, {required bool paused})? onPause;
+
+  /// The periodic tasks as the helper sums them up: whether the run of one
+  /// goes lowered, and what it does once the owner is back.
+  final List<PeriodicTaskSummary> tasks;
+
+  /// What the settings say of a run once the owner is back; a task's own word
+  /// goes before it.
+  final AwayReturn awayReturn;
 
   /// Opens the tab of a periodic task, by its project and number: a press
   /// on the row of its run (task 152).
@@ -264,6 +296,8 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     if (widget.cardOpen &&
         (old.desk != widget.desk ||
             old.beat != widget.beat ||
+            old.awayReturn != widget.awayReturn ||
+            !listEquals(old.tasks, widget.tasks) ||
             !mapEquals(old.problems, widget.problems))) {
       widget.onCardChanged?.call();
     }
@@ -310,7 +344,10 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       // was never measured there. The runs past the queue are counted
       // whole after it: the block's name is cut instead (task 150).
       end:
-          (desk.taken == 0 && desk.waiting.isEmpty && !desk.held
+          (desk.taken == 0 &&
+                  desk.waiting.isEmpty &&
+                  desk.standing.isEmpty &&
+                  !desk.held
               ? words.loadDeskFree(desk.free, desk.places)
               : words.loadDeskTaken(desk.taken, desk.places) +
                     (desk.waiting.isEmpty
@@ -353,7 +390,8 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     });
   }
 
-  /// The rows to draw, in order: holders by place, the waiting by position,
+  /// The rows to draw, in order: holders by place, the runs that stand (task
+  /// 152) in the order they came, the waiting by position,
   /// the places outside the queue, then the sessions' runs past it by reason,
   /// the heaviest first; each with the line it stands under. Built anew on
   /// every desk, under the pointer too: a run of a new reason stands under
@@ -372,6 +410,8 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       });
     return [
       for (final holder in holders) (row: holder, group: null),
+      for (final (index, run) in desk.standing.indexed)
+        (row: run, group: index == 0 ? _Group.standing : null),
       // The idle class waits after every other run, under its own line
       // (task 152); the helper's positions already put it there.
       for (final (index, waiter) in waiting.indexed)
@@ -458,6 +498,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     _Group? group,
   ) {
     final groupLabel = switch (group) {
+      _Group.standing => words.loadDeskStandingGroup,
       _Group.waiting => words.loadDeskWaitingGroup,
       _Group.idle => words.loadDeskIdleGroup,
       _Group.outside => words.loadDeskOutsideGroup,
@@ -598,28 +639,53 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     // What the holder's tree uses, beside its time, when the helper measured
     // it (task 150, R8).
     final uses = switch (run) {
-      LoadHolder(:final cores?, :final heldSince?, stopping: false) => (
-        cores: cores,
-        length: loadRowLength(words, now.difference(heldSince)),
-      ),
+      LoadHolder(
+        :final cores?,
+        :final heldSince?,
+        stopping: false,
+        pausing: false,
+      ) =>
+        (cores: cores, length: loadRowLength(words, now.difference(heldSince))),
       _ => null,
     };
-    final (mark, said, sayStyle) = switch (run) {
-      LoadHolder(:final place, :final heldSince, :final stopping) => (
-        LoadPlaceMark(
-          place,
-          kind: stopping
-              ? LoadPlaceKind.stopping
+    final failing = quiet?.copyWith(color: theme.colorScheme.error);
+    final (Widget mark, said, sayStyle) = switch (run) {
+      LoadHolder(
+        :final place,
+        :final heldSince,
+        :final stopping,
+        :final pausing,
+      ) =>
+        (
+          LoadPlaceMark(
+            place,
+            kind: stopping
+                ? LoadPlaceKind.stopping
+                : heldSince == null
+                ? LoadPlaceKind.taking
+                : LoadPlaceKind.running,
+          ),
+          stopping
+              ? (run.yielding ? words.loadRunYielding : words.loadRunStopping)
+              : pausing
+              ? words.loadRunPausing
               : heldSince == null
-              ? LoadPlaceKind.taking
-              : LoadPlaceKind.running,
+              ? words.loadRunTaking
+              : loadRowLength(words, now.difference(heldSince)),
+          stopping ? failing : quiet,
+        ),
+      // No place, so no number: the sign of a pause stands for it.
+      LoadStanding(:final by, :final stoodAt, :final stopping) => (
+        Center(
+          child: AgentMark(AgentSign.pause, size: 11, color: quiet?.color),
         ),
         stopping
-            ? (run.yielding ? words.loadRunYielding : words.loadRunStopping)
-            : heldSince == null
-            ? words.loadRunTaking
-            : loadRowLength(words, now.difference(heldSince)),
-        stopping ? quiet?.copyWith(color: theme.colorScheme.error) : quiet,
+            ? words.loadRunStopping
+            : words.loadRunStands(
+                loadPauseWord(words, by),
+                loadRowLength(words, now.difference(stoodAt)),
+              ),
+        stopping ? failing : quiet,
       ),
       LoadWaiter(:final position, :final since) => (
         LoadPlaceMark(position, kind: LoadPlaceKind.queue),
@@ -629,9 +695,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     };
     final key = run.key;
     final waitsForHold = run is LoadWaiter && desk.held && desk.free > 0;
-    final button = run is LoadHolder
-        ? _stopButton(context, words, run, inCard: false)
-        : null;
+    final button = _rowButton(context, words, run);
     final periodic = run.periodic;
     return CompactRow(
       key: ValueKey(key),
@@ -654,7 +718,15 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
             )
           : _programMark(theme, known),
       // A waiting idle run stands under the line that says its class.
-      tag: run.idle && run is LoadHolder ? words.loadRunIdleTag : null,
+      // One that stands says why it does, and the tag would push its name out
+      // of the narrow panel; a lowered one says that instead (task 152).
+      tag: run is! LoadHolder
+          ? null
+          : _taskOf(run)?.lowered ?? false
+          ? words.loadRunLoweredTag
+          : run.idle
+          ? words.loadRunIdleTag
+          : null,
       label: periodic != null
           ? '${periodic.title} · ${_what(words, run)}'
           : _what(words, run),
@@ -707,30 +779,81 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     );
   }
 
-  /// The stop of a holder, or the turning of its press under way.
+  /// The one button of a run's row: the pause of a run that can stand, the
+  /// going on of one that does, the stop of any other that holds a place; the
+  /// stop of the first two is on the card (task 152).
+  Widget? _rowButton(
+    BuildContext context,
+    AppLocalizations words,
+    LoadRun run,
+  ) => switch (run) {
+    LoadWaiter() => null,
+    LoadHolder() || LoadStanding() =>
+      _pauseButton(context, words, run, inCard: false) ??
+          _stopButton(context, words, run, inCard: false),
+  };
+
+  /// The pause of a run that can stand, or the going on of one that something
+  /// keeps; one that waits for a place alone has nothing to let go, and may be
+  /// kept from going on. None for a run told to stop.
+  Widget? _pauseButton(
+    BuildContext context,
+    AppLocalizations words,
+    LoadRun run, {
+    required bool inCard,
+  }) {
+    final pause = widget.onPause;
+    if (pause == null) return null;
+    final bool paused;
+    switch (run) {
+      case LoadHolder(pausable: true, stopping: false, :final pausing):
+        paused = pausing;
+      case LoadStanding(stopping: false, :final by):
+        paused = by.isNotEmpty;
+      case _:
+        return null;
+    }
+    if (widget.underWay?.call(run.token) ?? false) {
+      return inCard ? null : _turning(context, run.token);
+    }
+    final verb = paused ? 'go-on' : 'pause';
+    return RowAction.sign(
+      key: Key(
+        inCard ? 'load-card-$verb-${run.token}' : 'load-$verb-${run.token}',
+      ),
+      sign: AgentMark(paused ? AgentSign.play : AgentSign.pause),
+      tooltip: paused ? words.rowActionGoOnRun : words.rowActionPauseRun,
+      onPressed: () => pause(run.token, paused: !paused),
+    );
+  }
+
+  /// The stop of a run that holds a place or stands, or the turning of its
+  /// press under way.
   Widget? _stopButton(
     BuildContext context,
     AppLocalizations words,
-    LoadHolder holder, {
+    LoadRun run, {
     required bool inCard,
   }) {
     final stop = widget.onStop;
     if (stop == null) return null;
-    if (widget.underWay?.call(holder.token) ?? false) {
-      return inCard ? null : _turning(context, holder.token);
+    if (widget.underWay?.call(run.token) ?? false) {
+      return inCard ? null : _turning(context, run.token);
     }
+    final stopping = switch (run) {
+      LoadHolder(:final stopping) || LoadStanding(:final stopping) => stopping,
+      LoadWaiter() => false,
+    };
     return RowAction.sign(
       key: Key(
-        inCard ? 'load-card-stop-${holder.token}' : 'load-stop-${holder.token}',
+        inCard ? 'load-card-stop-${run.token}' : 'load-stop-${run.token}',
       ),
       sign: AgentMark(
         AgentSign.power,
         color: Theme.of(context).colorScheme.error,
       ),
-      tooltip: holder.stopping
-          ? words.rowActionKillRun
-          : words.rowActionStopRun,
-      onPressed: () => stop(holder, kill: holder.stopping),
+      tooltip: stopping ? words.rowActionKillRun : words.rowActionStopRun,
+      onPressed: () => stop(run, kill: stopping),
     );
   }
 
@@ -806,6 +929,20 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       color: quieted(theme, theme.textTheme.bodySmall)?.color,
     ),
   );
+
+  /// The task whose run [run] is, while it is the run going on.
+  PeriodicTaskSummary? _taskOf(LoadRun run) => switch (run.periodic) {
+    LoadRunPeriodic(:final project, :final number, run: final id?) =>
+      widget.tasks
+          .where(
+            (task) =>
+                task.project == project &&
+                task.number == number &&
+                task.run == id,
+          )
+          .firstOrNull,
+    _ => null,
+  };
 
   AgentSession? _sessionRow(LoadRun run) => _sessionRowOf(run.session);
 
@@ -901,6 +1038,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     final desk = widget.desk;
     final rows = <LoadDeskRow>[
       ...?desk?.holders,
+      ...?desk?.standing,
       ...?desk?.waiting,
       ...?desk?.outside,
     ];
@@ -912,12 +1050,15 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     final row = _rowOf(key);
     final desk = widget.desk;
     if (row == null || desk == null) return const SizedBox.shrink();
+    final task = row is LoadRun ? _taskOf(row) : null;
     return LoadRunHoverCard(
       row: row,
       places: desk.places,
       share: desk.share,
       cpus: desk.cpus,
       waitsForHold: desk.held && desk.free > 0,
+      lowered: task?.lowered ?? false,
+      awayReturn: task?.onReturn ?? widget.awayReturn,
       who: switch (row) {
         LoadRun() => _name(words, row),
         LoadSessionRun(:final session, :final sessionName) => _nameOf(
@@ -938,20 +1079,21 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     );
   }
 
-  /// The stop along the card's edge, read as the card builds by the row's
+  /// The pause and the stop along the card's edge, read as the card builds by the row's
   /// key: the desk moves while it is open, and a stop pressed there stops this
   /// run, wherever it stands now, and none once it is gone.
   RowCardActions _actions(String key) => RowCardActions((context) {
     return switch (_rowOf(key)) {
-      final LoadHolder holder => [
-        ?_stopButton(
+      final LoadRun run && (LoadHolder() || LoadStanding()) => [
+        ?_pauseButton(
           context,
           AppLocalizations.of(context)!,
-          holder,
+          run,
           inCard: true,
         ),
+        ?_stopButton(context, AppLocalizations.of(context)!, run, inCard: true),
       ],
-      LoadWaiter() || LoadOutsideRow() || null => const [],
+      LoadRun() || LoadOutsideRow() || null => const [],
     };
   });
 }

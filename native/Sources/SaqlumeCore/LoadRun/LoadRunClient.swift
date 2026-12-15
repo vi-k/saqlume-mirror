@@ -34,6 +34,9 @@ struct LoadRunSettings {
     /// The signals put back to their default in the command.
     var defaultSignals: [Int32] = []
     var parentPID: () -> pid_t = { getppid() }
+    /// Lets a run that stands go on when no helper is there to do it (task
+    /// 152): CONT to every stopped process of the tree under the pid.
+    var wakeTree: (pid_t) -> Void = LoadRunCommand.wakeTree
     /// A line for whoever started the wrapper: its stderr.
     var say: (String) -> Void
 }
@@ -103,6 +106,9 @@ final class LoadRunClient {
     /// Why the run was stopped, as its log says it.
     private var stopWords = "stopped by the owner"
     private var readyWritten = false
+    /// What came with the answer that gave the place, or just before it: a
+    /// pause told before the lock was counted is `keep`'s to hear.
+    private var unread: [LoadRunLine.Message] = []
     private let startedAt = loadRunNow()
 
     init(options: LoadRunOptions, settings: LoadRunSettings) {
@@ -175,7 +181,7 @@ final class LoadRunClient {
         }
         var code: Int32? = events.watch(child: pid) ? nil : LoadRunCommand.reap(pid, wait: true)
         if code == nil {
-            keep(place) { wakes in
+            keep(place, root: pid) { wakes in
                 for case let .signal(signal) in wakes { kill(pid, signal) }
                 code = LoadRunCommand.reap(pid, wait: false)
                 return code != nil
@@ -212,7 +218,7 @@ final class LoadRunClient {
             readyWritten = true
             if stopped { note(stopWords) }
             var ownerAt = loadRunNow()
-            keep(given) { wakes in
+            keep(given, root: hold.owner) { wakes in
                 if wakes.contains(.signal(SIGUSR1)) { return true }
                 let now = loadRunNow()
                 guard now >= ownerAt else { return false }
@@ -259,6 +265,7 @@ final class LoadRunClient {
         func lost(_ reason: String) -> Obtained? {
             line?.close()
             line = nil
+            unread = []
             asking = nil
             confirming = nil
             guard answered else { return giveUp(reason) }
@@ -268,6 +275,22 @@ final class LoadRunClient {
             guard now < until else { return giveUp("lost the helper") }
             askAt = now + settings.retryEvery
             return nil
+        }
+
+        /// What came after the answer that ends this is `keep`'s; a stop
+        /// among it is heard now, or its command would start all the same.
+        func leaving(_ result: Obtained, _ rest: ArraySlice<LoadRunLine.Message>) -> Obtained {
+            guard case .held = result, line != nil else {
+                releaseLockUnlessHeld(result)
+                return result
+            }
+            for message in rest { heardStop(message) }
+            unread += rest
+            return result
+        }
+
+        func releaseLockUnlessHeld(_ result: Obtained) {
+            if case .quit = result { releaseLock() }
         }
 
         func handle(_ payload: [String: JSONValue], event: Bool) -> Obtained? {
@@ -333,6 +356,13 @@ final class LoadRunClient {
                 return .outside(reason)
             case "stop":
                 heardStop(.event(type: LoadPlaceWire.type, payload: payload))
+                // Its place is no longer its own, and nobody signals a
+                // command that has not started: it never does. A holder's
+                // script is signalled, and the holder goes with it.
+                if case .run = options.mode, stopped { return .quit(Self.stoppedCode) }
+            case "pause":
+                guard event, granted != nil else { return event ? nil : giveUp("a pause of no run") }
+                unread.append(.event(type: LoadPlaceWire.type, payload: payload))
             default:
                 return event ? nil : giveUp("an answer of an unknown kind, \(outcome)")
             }
@@ -388,7 +418,8 @@ final class LoadRunClient {
             }
 
             if let current = line {
-                for message in current.drain() {
+                var messages = current.drain()[...]
+                while let message = messages.popFirst() {
                     switch message {
                     case let .answer(id, payload, error) where id == asking?.id:
                         asking = nil
@@ -403,18 +434,20 @@ final class LoadRunClient {
                             answered = true
                             retryUntil = nil
                             reconnectUntil = nil
-                            if let result = handle(payload, event: false) { return result }
+                            if let result = handle(payload, event: false) { return leaving(result, messages) }
                         }
                     case let .answer(id, payload, _) where id == confirming?.id:
                         confirming = nil
-                        if payload?["counted"] == .bool(true), let granted { return .held(granted) }
+                        if payload?["counted"] == .bool(true), let granted {
+                            return leaving(.held(granted), messages)
+                        }
                         // Not a grant the desk knows: the lock goes, and the
                         // request is made afresh on a new connection.
                         releaseLock()
                         granted = nil
                         if let gone = lost("the desk did not count the lock") { return gone }
                     case let .event(type, payload) where type == LoadPlaceWire.type:
-                        if let result = handle(payload, event: true) { return result }
+                        if let result = handle(payload, event: true) { return leaving(result, messages) }
                     default:
                         break
                     }
@@ -449,95 +482,35 @@ final class LoadRunClient {
         }
     }
 
-    /// Holds the place while `going` says the run goes on: reads the owner's
-    /// stop, and finds the helper again when the connection breaks, with
-    /// `holding`, so a new helper counts the place as this run's. The lock
-    /// stays the whole while: the command goes on whatever the helper does.
-    private func keep(_ start: Place?, until finished: ([LoadRunEvents.Wake]) -> Bool) {
-        var place = line == nil ? nil : start
-        var asking: (id: String, by: Double)?
-        var askAt: Double?
-        var reconnectUntil: Double?
-        var retryUntil: Double?
+    /// Holds the place while `finished` says the run goes on: reads the
+    /// owner's stop and the desk's pauses, and finds the helper again when
+    /// the connection breaks, with `holding`, or `parked` for a run that
+    /// stands, so a new helper counts it as it is. The lock stays the whole
+    /// while but for a pause: the command goes on whatever the helper does.
+    /// `root` is the process whose tree the run is.
+    private func keep(_ start: Place?, root: pid_t, until finished: ([LoadRunEvents.Wake]) -> Bool) {
+        let keeper = Keeper(client: self, place: line == nil ? nil : start, root: root)
+        let before = unread
+        unread = []
+        for message in before { keeper.hear(message) }
         let tick = min(1, settings.ownerEvery)
-
-        func stopLooking(_ why: String) {
-            if place != nil { note("\(why); the place is held until the end all the same") }
-            line?.close()
-            line = nil
-            place = nil
-            askAt = nil
-            asking = nil
-        }
-
-        func lost() {
-            line?.close()
-            line = nil
-            asking = nil
-            guard place != nil else { return }
-            let now = loadRunNow()
-            let until = reconnectUntil ?? now + settings.reconnectFor
-            reconnectUntil = until
-            guard now < until else { return stopLooking("lost the helper") }
-            askAt = now + settings.retryEvery
-        }
-
         while true {
+            keeper.act()
             let now = loadRunNow()
-            if let at = askAt, now >= at, let held = place {
-                askAt = nil
-                if line == nil {
-                    if let opened = try? openLine() {
-                        events.watch(socket: opened.descriptor)
-                        line = opened
-                    } else if let until = reconnectUntil, now < until {
-                        askAt = now + settings.retryEvery
-                    } else {
-                        stopLooking("lost the helper")
-                    }
-                }
-                if let current = line {
-                    if let id = current.send("take_load_place", takeRequest(holding: held)) {
-                        asking = (id, now + settings.answerPatience)
-                    } else {
-                        lost()
-                    }
-                }
-            }
-
-            let deadline = ([asking?.by, askAt].compactMap { $0 } + [now + tick]).min()!
+            let deadline = min(keeper.deadline ?? .infinity, now + tick)
             let wakes = events.wait(deadline - loadRunNow())
             if let current = line {
-                for message in current.drain() {
-                    switch message {
-                    case let .answer(id, payload, error) where id == asking?.id:
-                        asking = nil
-                        if let error {
-                            let now = loadRunNow()
-                            let until = retryUntil ?? now + settings.retryFor
-                            retryUntil = until
-                            if Self.asksLater(error.code), now < until {
-                                askAt = now + settings.retryEvery
-                            } else {
-                                stopLooking("the helper refused the place back (\(error.code))")
-                            }
-                        } else if case .string("holding")? = payload?["outcome"] {
-                            // A new helper may give a token of its own; the
-                            // command keeps the one it started with.
-                            if case let .string(token)? = payload?["token"] { place?.token = token }
-                            reconnectUntil = nil
-                            retryUntil = nil
-                        } else {
-                            stopLooking("the helper did not take the place back")
-                        }
-                    default:
-                        heardStop(message)
-                    }
-                }
-                if current.closed, line === current { lost() }
+                for message in current.drain() { keeper.hear(message) }
+                if current.closed, line === current { keeper.lost() }
             }
-            if let pending = asking, loadRunNow() >= pending.by { lost() }
+            keeper.expire()
             if finished(wakes) { return }
+            if keeper.stands, wakes.contains(where: { if case .signal = $0 { true } else { false } }) {
+                // The run is told to end: its tree goes on to hear it, with
+                // no place and no helper to stop it again.
+                keeper.leave()
+                if case .hold = options.mode { return }
+            }
         }
     }
 
@@ -596,6 +569,22 @@ final class LoadRunClient {
         }
     }
 
+    /// The words of a pause by its `by` (task 152).
+    static func pauseWords(_ by: String) -> String {
+        switch by {
+        case "owner": "paused by the owner"
+        case "yield": "paused to make room for a run that cannot wait"
+        case "owner_back": "paused: the owner is back"
+        case "on_battery": "paused: the Mac is on battery"
+        case "hot": "paused: the Mac is too hot"
+        default: "paused by the helper"
+        }
+    }
+
+    static let waitWords = "may go on, waiting for a place"
+
+    static func goneOnWords(after seconds: Double) -> String { "went on after " + span(seconds) }
+
     /// A run that waits ends on INT, TERM or HUP as its command would; a
     /// holder ends only on USR1, the word of `release_check_slot`.
     private func quitting(on signal: Int32) -> Int32? {
@@ -612,17 +601,23 @@ final class LoadRunClient {
         code == "runtime_stage_unavailable" || code == "runtime_unavailable"
     }
 
-    private func takeRequest(holding: Place?) -> [String: JSONValue] {
+    private func takeRequest(holding: Place?, parked: Standing? = nil) -> [String: JSONValue] {
         var payload: [String: JSONValue] = [
             "label": .string(String(label.prefix(LoadPlaceRequest.wordCharacters))),
             "command": .array(commandWords.map { .string($0) }),
             "cwd": .string(String(settings.cwd.prefix(4_096))),
+            "pauses": .bool(true),
         ]
         if let thread = settings.environment["CODEX_THREAD_ID"], thread.count == 36, UUID(uuidString: thread) != nil {
             payload["thread"] = .string(thread)
         }
         if let since { payload["since"] = .string(ProtocolCodec.wireMoment(since)) }
-        if let holding {
+        if let parked {
+            payload["parked"] = .object([
+                "token": .string(parked.token), "by": .string(parked.by),
+                "since": .string(ProtocolCodec.wireMoment(parked.since)),
+            ])
+        } else if let holding {
             payload["holding"] = .object([
                 "place": .number(Double(holding.number)), "token": .string(holding.token),
             ])
@@ -747,6 +742,324 @@ final class LoadRunClient {
         defer { close(descriptor) }
         let bytes = Array((line + "\n").utf8)
         _ = bytes.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+    }
+
+    // MARK: - Keeping a place
+
+    /// A run that stands without a place (task 152).
+    private struct Standing {
+        var token: String
+        /// The last reason heard, as the desk spelled it: a helper that
+        /// comes back is told it.
+        var by: String
+        let since: Date
+        let at: Double
+        /// Its log is the desk of periodic tasks' to write.
+        var silent: Bool
+    }
+
+    /// What `keep` knows of the place, between one wait and the next. The
+    /// helper stops the run's tree and lets it go on; here is only the lock:
+    /// let go on `pause`, taken again on `granted`. Where no helper is left
+    /// to do it, the run takes a place and goes on by itself: for want of
+    /// the queue no run stands for good.
+    private final class Keeper {
+        private unowned let client: LoadRunClient
+        private let root: pid_t
+        /// The place held, or held last; nil once the desk is let go.
+        private var place: Place?
+        private var standing: Standing?
+        /// The tree was stopped, and this run did not wake it itself: the
+        /// helper that counted the lock may be gone before it did.
+        private var asleep = false
+        /// The helper knows of pauses and wakes what it lets go on.
+        private var helperWakes = true
+        private var asking: (id: String, by: Double)?
+        private var parking: (id: String, by: Double)?
+        /// A lock taken after a pause and not counted yet.
+        private var confirming: (id: String, by: Double, place: Place)?
+        private var askAt: Double?
+        /// When the places are tried without the helper.
+        private var lockAt: Double?
+        private var reconnectUntil: Double?
+        private var retryUntil: Double?
+
+        init(client: LoadRunClient, place: Place?, root: pid_t) {
+            self.client = client
+            self.place = place
+            self.root = root
+        }
+
+        var stands: Bool { standing != nil }
+
+        var deadline: Double? {
+            [asking?.by, parking?.by, confirming?.by, askAt, lockAt].compactMap { $0 }.min()
+        }
+
+        private var settings: LoadRunSettings { client.settings }
+
+        // MARK: What is due
+
+        func act() {
+            let now = loadRunNow()
+            if let at = lockAt, now >= at { lockAlone(now) }
+            guard let at = askAt, now >= at, let held = place else { return }
+            askAt = nil
+            if client.line == nil {
+                guard let opened = try? client.openLine() else {
+                    if let until = reconnectUntil, now < until || mustWaitForHelper {
+                        askAt = now + settings.retryEvery
+                    } else {
+                        stopLooking("lost the helper")
+                    }
+                    return
+                }
+                client.events.watch(socket: opened.descriptor)
+                client.line = opened
+            }
+            let request = client.takeRequest(holding: held, parked: standing)
+            if let id = client.line?.send("take_load_place", request) {
+                asking = (id, now + settings.answerPatience)
+            } else {
+                lost()
+            }
+        }
+
+        func expire() {
+            let now = loadRunNow()
+            if [asking?.by, parking?.by, confirming?.by].contains(where: { $0.map { now >= $0 } ?? false }) { lost() }
+        }
+
+        // MARK: What is heard
+
+        func hear(_ message: LoadRunLine.Message) {
+            switch message {
+            case let .answer(id, payload, error) where id == asking?.id:
+                asking = nil
+                if let error {
+                    refused(error.code)
+                } else {
+                    answered(payload ?? [:])
+                }
+            case let .answer(id, payload, _) where id == parking?.id:
+                parking = nil
+                if payload?["counted"] != .bool(true), !client.stopped { takeBack() }
+            case let .answer(id, payload, _) where id == confirming?.id:
+                guard let taken = confirming?.place else { return }
+                confirming = nil
+                if payload?["counted"] == .bool(true) {
+                    goOn(in: taken, waking: !helperWakes)
+                } else if !client.stopped {
+                    client.releaseLock()
+                    lost()
+                }
+            case let .event(type, payload) where type == LoadPlaceWire.type:
+                switch payload["outcome"] {
+                case .string("pause"): paused(payload)
+                case .string("granted"): granted(payload)
+                default: client.heardStop(message)
+                }
+            default:
+                break
+            }
+        }
+
+        private func refused(_ code: String) {
+            let now = loadRunNow()
+            let until = retryUntil ?? now + settings.retryFor
+            retryUntil = until
+            if LoadRunClient.asksLater(code), now < until || mustWaitForHelper {
+                askAt = now + settings.retryEvery
+            } else {
+                stopLooking("the helper refused the place back (\(code))")
+            }
+        }
+
+        private func answered(_ payload: [String: JSONValue]) {
+            let outcome: String = if case let .string(word)? = payload["outcome"] { word } else { "" }
+            switch (outcome, standing != nil) {
+            case ("holding", false):
+                // A new helper may give a token of its own; the command
+                // keeps the one it started with.
+                if case let .string(token)? = payload["token"] { place?.token = token }
+                wake()
+            case ("pause", true):
+                helperWakes = true
+                if case let .string(token)? = payload["token"] { standing?.token = token }
+                paused(payload)
+            case ("queued", true):
+                // A helper from before the pauses: it gives a place, and
+                // the tree is this run's own to wake.
+                helperWakes = false
+            case ("granted", true):
+                helperWakes = false
+                granted(payload)
+            default:
+                return stopLooking("the helper did not take the place back")
+            }
+            reconnectUntil = nil
+            retryUntil = nil
+        }
+
+        /// The tree is stopped by the helper already: the lock goes, and the
+        /// desk is told. Told again, only the reason is new.
+        private func paused(_ payload: [String: JSONValue]) {
+            guard !client.stopped, let held = place else { return }
+            let by: String = if case let .string(word)? = payload["by"] { word } else { "" }
+            let silent = payload["silent"] == .bool(true)
+            // Paused again before the last lock was said to be counted.
+            if let taken = confirming?.place {
+                confirming = nil
+                goOn(in: taken, waking: false)
+            }
+            if var now = standing {
+                if now.by != by, !silent {
+                    client.note(by == "yield" ? LoadRunClient.waitWords : LoadRunClient.pauseWords(by))
+                }
+                now.by = by
+                now.silent = silent
+                standing = now
+                return
+            }
+            client.releaseLock()
+            asleep = true
+            standing = Standing(
+                token: held.token, by: by, since: Date(), at: loadRunNow(), silent: silent)
+            if !silent { client.note(LoadRunClient.pauseWords(by)) }
+            if let id = client.line?.send("load_place_paused", ["token": .string(held.token)]) {
+                parking = (id, loadRunNow() + settings.answerPatience)
+            } else {
+                lost()
+            }
+        }
+
+        private func granted(_ payload: [String: JSONValue]) {
+            guard standing != nil, confirming == nil, !client.stopped, let given = LoadRunClient.place(payload)
+            else { return }
+            switch client.lock(given.number) {
+            case .busy:
+                _ = client.line?.send("load_place_missed", ["token": .string(given.token)])
+                return
+            case let .locked(descriptor):
+                client.lockDescriptor = descriptor
+            case .fileless:
+                break
+            }
+            if let id = client.line?.send("load_place_locked", ["token": .string(given.token)]) {
+                confirming = (id, loadRunNow() + settings.answerPatience, given)
+            } else {
+                confirming = ("", loadRunNow(), given)
+                lost()
+            }
+        }
+
+        /// The desk did not count the pause: to it the run goes on in its
+        /// place. The lock is taken again, or the desk asked afresh.
+        private func takeBack() {
+            guard standing != nil, let held = place else { return }
+            switch client.lock(held.number) {
+            case .busy: return lost()
+            case let .locked(descriptor): client.lockDescriptor = descriptor
+            case .fileless: break
+            }
+            goOn(in: held, waking: true)
+        }
+
+        // MARK: Going on
+
+        private func goOn(in taken: Place, waking: Bool) {
+            if let standing, !standing.silent {
+                client.note(LoadRunClient.goneOnWords(after: loadRunNow() - standing.at))
+            }
+            place = taken
+            standing = nil
+            lockAt = nil
+            if waking { wake() }
+        }
+
+        private func wake() {
+            guard asleep else { return }
+            asleep = false
+            settings.wakeTree(root)
+        }
+
+        /// The run is told to end: off the desk first, so nobody stops its
+        /// tree again, and then it goes on.
+        func leave() {
+            forget()
+            standing = nil
+            lockAt = nil
+            wake()
+        }
+
+        /// No helper: the place files are the queue, as they are for the
+        /// runs outside the desk.
+        private func lockAlone(_ now: Double) {
+            guard standing != nil, let held = place else { return }
+            for number in 1...max(1, held.places) {
+                switch client.lock(number) {
+                case .busy: continue
+                case let .locked(descriptor): client.lockDescriptor = descriptor
+                case .fileless: break
+                }
+                goOn(in: held, waking: true)
+                place = nil
+                return
+            }
+            lockAt = now + settings.retryEvery
+        }
+
+        // MARK: The helper gone
+
+        /// A periodic command is ended whole by the helper that comes next:
+        /// no one else lets it go on.
+        private var mustWaitForHelper: Bool { standing?.silent == true && !client.stopped }
+
+        private func forget() {
+            client.line?.close()
+            client.line = nil
+            asking = nil
+            parking = nil
+            confirming = nil
+            askAt = nil
+        }
+
+        func lost() {
+            // A lock taken and not counted is held all the same, and asked
+            // back with `holding`; the tree goes on once the helper said so.
+            if let taken = confirming?.place {
+                goOn(in: taken, waking: false)
+            }
+            forget()
+            guard place != nil else { return }
+            // Stopped while it stood: the helper that said so ends it, and
+            // one that went before it could is not waited for.
+            if client.stopped, standing != nil {
+                place = nil
+                return leave()
+            }
+            let now = loadRunNow()
+            let until = reconnectUntil ?? now + settings.reconnectFor
+            reconnectUntil = until
+            guard now < until || mustWaitForHelper else { return stopLooking("lost the helper") }
+            askAt = now + settings.retryEvery
+        }
+
+        private func stopLooking(_ why: String) {
+            forget()
+            if mustWaitForHelper {
+                askAt = loadRunNow() + settings.retryEvery
+                return
+            }
+            if standing != nil {
+                client.note("\(why); taking a place without it")
+                lockAt = loadRunNow()
+                return
+            }
+            if place != nil { client.note("\(why); the place is held until the end all the same") }
+            place = nil
+            wake()
+        }
     }
 
     // MARK: - Reading the desk

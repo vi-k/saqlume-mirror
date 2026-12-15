@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
@@ -96,6 +98,45 @@ void main() {
     expect(edit.touchesCommand, isFalse);
     expect(edit.recommend, isNull);
     expect(edit.text, isNull);
+  });
+
+  // A key the window does not know leaves the whole edit with no card: the
+  // owner is asked and has nothing to press (review of the pause of task
+  // 152).
+  test('An edit of every setting the helper lets change reads back', () {
+    final source = File('native/Sources/SaqlumeCore/Domain/PeriodicEdits.swift')
+        .readAsStringSync();
+    final keys = [
+      for (final key in RegExp('"([a-z_]+)"').allMatches(
+        RegExp(r'static let keys = \[([^\]]+)\]').firstMatch(source)![1]!,
+      ))
+        key[1]!,
+    ];
+    expect(keys, contains('on_return'));
+    expect(trackerEditKeys, keys);
+    final edit = trackerPeriodicEditOf(
+      'edit 1 by s: why\nbase: ab\n'
+      '${[for (final key in keys) 'set $key: null → "x"\n'].join()}',
+    );
+    expect(edit?.settings.keys, keys);
+    for (final locale in const [Locale('en'), Locale('ru')]) {
+      final words = lookupAppLocalizations(locale);
+      final names = {for (final key in keys) words.trackerEditSettingName(key)};
+      expect(names, hasLength(keys.length), reason: '$locale: $names');
+      expect(names, isNot(contains('?')), reason: '$locale');
+      expect(
+        trackerEditValue(words, 'when', 'away'),
+        words.trackerPeriodicOnlyAway,
+      );
+      expect(
+        trackerEditValue(words, 'on_return', 'pause'),
+        words.awayReturnName('pause'),
+      );
+      expect(
+        trackerEditValue(words, 'on_return', null),
+        words.trackerEditNoValue,
+      );
+    }
   });
 
   test('A note not of an edit is none', () {

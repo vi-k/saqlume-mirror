@@ -574,22 +574,23 @@ agent's session with the agent, login and model you pick, or a command and then
 a session with what the command found. A run longer than its limit, 2 hours
 unless you pick another, is stopped and fails; a session's time waiting for you
 does not count. The **Periodic** block lists each task with its rule, its next
-run, its last run and a pill: **RUNNING**, **WAITING FOR YOU**, **AWAITING
-IDLE**, **PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. The
-tasks whose pill says **PAUSED** stand last, under **Paused · N**, folded until
-you press it; one paused while its run goes keeps its place and the run's pill
-until the run ends. A task's tab holds the rule, what it runs, the limit and
-the next run, which a press moves once, with a reason, while no run goes; **Run
-now**, **Pause** and **Resume**, and **Close** as done or dropped. **Runs**
-above the conversation lists the latest runs, each with when, how long, its end
-and its report; a press opens the run's log, or the console of its session
-while it lives. saqlume's helper keeps the schedule, so commands run while the
-window is closed, and a session waits until the window is open. Runs missed
-while the Mac slept or saqlume did not run make one line, **missed**, and one
-run that catches up. The task's folder holds `periodic.md`, `runs.jsonl` with
-the last 500 runs and `state.json`, the task's memory that its runs read and
-write; the logs, the last 30 a task, lie in
-`~/Library/Application Support/Saqlume/periodic/`.
+run, its last run and a pill: **RUNNING**, **RUN PAUSED**, **WAITING FOR YOU**,
+**AWAITING IDLE**, **PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or
+**OVERDUE**. The tasks whose pill says **PAUSED** stand last, under **Paused ·
+N**, folded until you press it; one paused while its run goes keeps its place
+and the run's pill until the run ends. A task's tab holds the rule, what it
+runs, the limit and the next run, which a press moves once, with a reason,
+while no run goes; **Run now**, **Pause** and **Resume** for the schedule,
+**Pause the run** and **Go on** for the run itself, and **Close** as done or
+dropped. **Runs** above the conversation lists the latest runs, each with when,
+how long, its end and its report; a press opens the run's log, or the console
+of its session while it lives. saqlume's helper keeps the schedule, so commands
+run while the window is closed, and a session waits until the window is open.
+Runs missed while the Mac slept or saqlume did not run make one line,
+**missed**, and one run that catches up. The task's folder holds `periodic.md`,
+`runs.jsonl` with the last 500 runs and `state.json`, the task's memory that
+its runs read and write; the logs, the last 30 a task, lie in
+`~/Library/Caches/com.saqlume.Saqlume.helper/periodic-runs/`.
 
 A command runs in the project's folder through your shell, with the PATH your
 terminal has. The helper runs it, so macOS gives it neither the local network
@@ -726,9 +727,10 @@ and so is the one right before it when that one is longer. It is a tab of its ow
 no close. The **Console** tab
 is indigo, the **Conversation** tab orange, and a task's tab wears the colour
 of the block its task stands in, In Progress, Backlog, Deferred, Releases or
-Archive, whether a session holds it or not, grey while the block has none: a
-filled tab while shown and its name alone in a muted colour otherwise; a line
-in the shown tab's colour runs under the tabs. The right button on the
+Archive, whether a session holds it or not, grey while the block has none. A
+task done or dropped wears the Archive's colour at once, even while its epic
+is open. A tab is filled while shown and its name alone in a muted colour
+otherwise; a line in the shown tab's colour runs under the tabs. The right button on the
 **Console** or the **Conversation** tab offers the palette, and the colour
 picked holds for every session of the window; a task's tab takes its colour
 from its block's. The Conversation's colour is worn by its filters and the line
@@ -1504,23 +1506,51 @@ Beside a run that holds a place, the block shows the cores its whole tree uses.
 **While you are away.** A heavy run that can wait, such as the full check of
 models at night, should neither take the Mac from under you nor keep your own
 runs waiting. Two things serve any project for this. A periodic task with
-**Only when you're away from the Mac** ticked runs only while you are away: the
-screen is locked, your user is not the one at the console, the lid is closed
-with no external display, or there has been no input for longer than the Mac's
-own idle time, the shorter of display sleep and the screen saver. It also waits
-while the Mac is on battery or hot. A run that is due shows **AWAITING IDLE**
-and when it came due. When you come back, the power goes or the Mac heats up,
-saqlume stops the run's whole tree quietly, says "interrupted" in its last run,
-and the run waits for the next time you are away. While such a run goes or
-waits on the mains and cool, saqlume keeps the Mac from idle sleep in the modes
-that keep it awake for agents. Second, a run can stand in the queue as idle:
+**Only when you're away from the Mac** ticked starts only while you are away:
+the screen is locked, your user is not the one at the console, the lid is
+closed with no external display, or there has been no input for longer than the
+Mac's own idle time, the shorter of display sleep and the screen saver. It also
+waits while the Mac is on battery or hot. A run that is due shows **AWAITING
+IDLE** and when it came due. While such a run goes or waits on the mains and
+cool, saqlume keeps the Mac from idle sleep in the modes that keep it awake for
+agents. Second, a run can stand in the queue as idle:
 `saqlume-run --class idle -- <command>`, or `SAQLUME_RUN_CLASS=idle`. An idle
 run waits behind every other run, and when another run waits with no place
-free, the idle one is stopped to make room, killed if it is still there 30
-seconds later. The Runs block tags it "idle", lists idle runs that wait under
-their own line and says "making room" beside one that gives its place up. A
-periodic task's command stands in the queue as its task, `#N`: its away runs
-are idle, **Run now** is not.
+free, the idle one is paused and gives its place up. The Runs block tags it
+"idle", lists idle runs that wait under their own line and says "making room"
+beside one that cannot be paused and is stopped instead. A periodic task's
+command stands in the queue as its task, `#N`: its away runs are idle, **Run
+now** is not.
+
+What a run does when you come back while it goes is your choice, in
+**Settings** under **Runs for when you're away, once you're back**, and a
+task's own settings can say otherwise:
+
+- **Go on**: at full speed, as without you.
+- **Lower the priority**, unless you pick another: the run gives way to your
+  work, goes slower and speeds up once you leave.
+- **Pause**: it stands until you leave.
+- **Ask**: a notification with **Lower the priority** and **Pause**. Until you
+  answer, the run goes on.
+
+A new run does not start while you are at the Mac. On battery every run meant
+for your absence pauses, and a hot Mac pauses it too, unless you are at the Mac
+and chose that it goes on. It goes on by itself once the reason is gone.
+
+**Pausing a run.** A paused run stands where it was: its processes are frozen,
+its place goes to the next run, and it goes on from the same point, so no work
+is lost. Its memory stays taken, and the run's card says how much. You can
+pause an idle run and a periodic task's command by hand, with the button on its
+row in the **Runs** block or on its card, and a task's run in its tab as well;
+other runs have only **Stop**. Paused runs stand under "paused" with the reason
+and how long, and **Go on** puts one back in the queue, before runs that came
+after it. The time a run stands, or goes at a lowered priority, does not count
+towards its limit. A run meant for your absence that cannot be frozen is
+stopped instead, says "interrupted" in its last run and waits for the next time
+you are away. A periodic task's command, paused or not, does not outlive a
+restart of the helper: its run fails as "the helper restarted". Its log says
+when the run gave its place up, waited for one and went on. An agent's session
+is never paused.
 
 ## Agent requests
 

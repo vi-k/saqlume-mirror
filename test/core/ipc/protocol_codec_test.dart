@@ -46,7 +46,7 @@ void main() {
         .whereType<File>()
         .where((file) => file.path.endsWith('.jsonl'))
         .toList();
-    expect(files.length, 114);
+    expect(files.length, 118);
 
     // A route whose payload has several shapes (`tracker_change`) has a line
     // for each.

@@ -751,6 +751,369 @@ final class LoadDeskRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    // MARK: - A run stands (task 152)
+
+    func testThePausesFieldsAreRead() throws {
+        let base: [String: JSONValue] = ["label": .string("l"), "command": .array([]), "cwd": .string("/")]
+        func read(_ more: [String: JSONValue]) throws -> LoadPlaceRequest {
+            let request = try HelperRouteRequest.decode(
+                kind: .takeLoadPlace, payload: base.merging(more) { $1 })
+            guard case let .takeLoadPlace(place) = request else { throw POSIXError(.EINVAL) }
+            return place
+        }
+        XCTAssertFalse(try read([:]).pauses)
+        func parked(_ by: String) -> [String: JSONValue] {
+            ["pauses": .bool(true), "parked": .object([
+                "token": .string("t"), "by": .string(by), "since": .string("2026-12-13T10:00:00Z"),
+            ])]
+        }
+        let place = try read(parked("owner"))
+        XCTAssertTrue(place.pauses)
+        XCTAssertEqual(place.parked?.by, .owner)
+        XCTAssertEqual(place.parked?.since, ProtocolCodec.moment(from: "2026-12-13T10:00:00Z"))
+        XCTAssertEqual(try read(parked("a later word")).parked?.by, .yield)
+        XCTAssertThrowsError(try read(parked("owner").merging([
+            "holding": .object(["place": .number(1), "token": .string("t")]),
+        ]) { $1 }), "it stands or it holds")
+        XCTAssertTrue(HelperRouteKind.pauseLoadRun.leavesTheLine)
+        XCTAssertFalse(HelperRouteKind.loadPlacePaused.leavesTheLine)
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .pauseLoadRun, payload: ["token": .string("t")]))
+    }
+
+    /// A run of the idle class whose wrapper lets its lock go, holding its
+    /// place; the token and the wrapper's connection.
+    private func night(
+        _ running: RunningDaemon, pauses: Bool = true, loadClass: LoadClass = .idle
+    ) async throws -> (String, RequestContext) {
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        var place = LoadPlaceRequest(label: "night", command: ["models"], cwd: "/private/project")
+        place.loadClass = loadClass
+        place.pauses = pauses
+        let wrapper = caller(Self.wrapper, running)
+        let given = try await running.daemon.handle(.takeLoadPlace(place), context: wrapper)
+        let token = try XCTUnwrap(Self.string(given.payload["token"]), "\(given.payload)")
+        _ = try await running.daemon.handle(.loadPlaceLocked(token: token), context: wrapper)
+        return (token, wrapper)
+    }
+
+    private func pause(_ token: String, _ paused: Bool, _ running: RunningDaemon) async throws -> HelperRouteResponse {
+        try await running.daemon.handle(
+            .pauseLoadRun(token: token, paused: paused), context: caller(Self.window, running))
+    }
+
+    /// The owner's button there and back: the command's tree stands before
+    /// the answer, the wrapper itself never does, and the tree goes on once
+    /// the lock is taken again, not at the press.
+    func testTheOwnersPauseStandsTheTreeAndWakesItWithItsPlace() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (token, wrapper) = try await night(running)
+        let hands = fixture.runHands
+
+        let paused = try await pause(token, true, running)
+        XCTAssertEqual(paused.payload, ["paused": .bool(true)])
+        XCTAssertEqual(hands.standing, [Self.command.identity, Self.step.identity])
+        let counted = try await running.daemon.handle(.loadPlacePaused(token: token), context: wrapper)
+        XCTAssertEqual(counted.payload, ["counted": .bool(true)])
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        var shown = await desk.state()
+        XCTAssertEqual(shown.holders, [])
+        XCTAssertEqual(shown.standing.map(\.by), [[.owner]])
+        XCTAssertEqual(shown.standing.first?.memoryMB, 0)
+        let read = try await describeLoad(wrapper, running)
+        let rows = Self.objects(read.payload["standing"])
+        XCTAssertEqual(rows.map { $0["by"] }, [.array([.string("owner")])])
+        XCTAssertEqual(rows.first?["yours"], .bool(true))
+        XCTAssertNil(rows.first?["token"], "the owner's key")
+
+        _ = try await pause(token, false, running)
+        shown = await desk.state()
+        XCTAssertEqual(shown.holders.map(\.token), [token])
+        XCTAssertEqual(hands.sent(SIGCONT), [], "woken without its lock")
+        _ = try await running.daemon.handle(.loadPlaceLocked(token: token), context: wrapper)
+        let woken = await DaemonFixture.poll { hands.standing.isEmpty }
+        XCTAssertTrue(woken)
+        XCTAssertEqual(hands.sent(SIGCONT), [Self.step.identity, Self.command.identity], "the leaves first")
+        XCTAssertFalse(hands.sent.contains { $0.process == Self.wrapper.identity })
+        await running.runtime.shutdown()
+    }
+
+    func testAPauseIsTheOwnersAndOnlyOfARunThatCanStand() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (token, wrapper) = try await night(running, loadClass: .default)
+
+        let agents = await Self.failureCode {
+            try await running.daemon.handle(.pauseLoadRun(token: token, paused: true), context: wrapper)
+        }
+        let usual = await Self.failureCode { try await pause(token, true, running) }
+        let nobody = await Self.failureCode { try await pause("nobody", true, running) }
+
+        XCTAssertEqual([agents, usual, nobody], ["owner_only", "cannot_pause", "unknown_load_run"])
+        XCTAssertEqual(fixture.runHands.sent, [])
+        await running.runtime.shutdown()
+    }
+
+    /// A process of the tree that cannot be stopped: all go on, and the
+    /// press says no.
+    func testAPauseThatCannotBeIsRefusedAndTheRunGoesOn() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (token, _) = try await night(running)
+        fixture.runHands.refuse(Self.step.identity)
+
+        let refused = await Self.failureCode { try await pause(token, true, running) }
+
+        XCTAssertEqual(refused, "cannot_pause")
+        XCTAssertEqual(fixture.runHands.standing, [])
+        let shown = await running.daemon.loadDeskWiring.desk?.state()
+        XCTAssertEqual(shown?.holders.map(\.token), [token])
+        XCTAssertEqual(shown?.standing, [])
+        await running.runtime.shutdown()
+    }
+
+    /// The stop of a standing run: TERM, then CONT for it to be heard, and
+    /// KILL past the grace though the wrapper has long gone.
+    func testAStandingRunToldToStopGoesOnToHearItAndIsKilledPastTheGrace() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (token, wrapper) = try await night(running)
+        _ = try await pause(token, true, running)
+        _ = try await running.daemon.handle(.loadPlacePaused(token: token), context: wrapper)
+        let hands = fixture.runHands
+
+        let stopped = try await running.daemon.handle(.stopLoadRun(token: token), context: caller(Self.window, running))
+        XCTAssertEqual(stopped.payload["signalled"], .number(2))
+        XCTAssertEqual(hands.sent(SIGTERM), [Self.step.identity, Self.command.identity])
+        let woken = await DaemonFixture.poll { hands.standing.isEmpty }
+        XCTAssertTrue(woken)
+        // It cleans up for longer than a cycle: nothing stops it again.
+        await running.daemon.runSamplingCycle()
+        XCTAssertEqual(hands.standing, [])
+
+        await running.daemon.connectionClosed(try XCTUnwrap(wrapper.connection))
+        hands.passGrace()
+        XCTAssertEqual(hands.sent(SIGKILL), [Self.step.identity, Self.command.identity])
+        await running.runtime.shutdown()
+    }
+
+    /// A periodic run's whole command is the agent's here, its request the
+    /// wrapper's below it. Its desk's double holds one run.
+    private final class PeriodicDouble: @unchecked Sendable {
+        static let key = RunKey(project: "/p", run: "152-3")
+        private let lock = NSLock()
+        private var word = LoadRunWord(idle: true)
+        private var quiet = false
+        private var can = true
+        private var stops = 0
+
+        var stopped: Int { lock.withLock { stops } }
+        func say(_ reasons: Set<LoadPauseBy>, lowered: Bool = false) {
+            lock.withLock {
+                word.reasons = reasons
+                quiet = lowered
+            }
+        }
+
+        var wired: PeriodicOnLoadDesk {
+            PeriodicOnLoadDesk(
+                runs: { true },
+                owning: { [self] chain in
+                    guard chain.contains(LoadDeskRouteTests.agent.identity) else { return nil }
+                    return PeriodicRunOwner(
+                        project: "/p", number: 152, title: "Models", run: "152-3", by: .schedule, whenAway: true,
+                        word: lock.withLock { word })
+                },
+                interrupt: { _ in false },
+                pause: { [self] key, paused in
+                    guard key == Self.key else { return false }
+                    say(paused ? [.owner] : [])
+                    return true
+                },
+                canPause: { [self] _ in lock.withLock { can } },
+                answer: { [self] key, answer in
+                    guard key == Self.key else { return false }
+                    say(answer == .pause ? [.ownerBack] : [], lowered: answer == .lower)
+                    return true
+                },
+                stop: { [self] _ in
+                    lock.withLock { stops += 1 }
+                    say([])
+                    return true
+                },
+                words: { [self] in [Self.key: lock.withLock { word }] },
+                standing: { [self] in
+                    lock.withLock {
+                        word.reasons.isEmpty ? [] : [.init(want: .run(Self.key), root: LoadDeskRouteTests.agent.identity)]
+                    }
+                },
+                lowered: { [self] in lock.withLock { quiet ? [LoadDeskRouteTests.agent.identity] : [] } },
+                settled: { [self] outcome in
+                    guard !outcome.refused.isEmpty else { return }
+                    lock.withLock { can = false }
+                    say([])
+                })
+        }
+    }
+
+    private func periodicNight(_ running: RunningDaemon) async throws -> (PeriodicDouble, String, RequestContext) {
+        let periodic = PeriodicDouble()
+        running.daemon.loadDeskWiring.set(periodic: periodic.wired)
+        let (token, wrapper) = try await night(running)
+        return (periodic, token, wrapper)
+    }
+
+    /// The whole command of a periodic run stands but the wrapper, which is
+    /// to let the lock go; it goes on by parts, the command's shell at once
+    /// and the request's tree with its place.
+    func testAPeriodicRunStandsWholeAndGoesOnByParts() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (_, token, wrapper) = try await periodicNight(running)
+        let hands = fixture.runHands
+
+        _ = try await pause(token, true, running)
+        XCTAssertTrue(hands.standing.isSuperset(of: [Self.agent.identity, Self.command.identity, Self.step.identity]))
+        XCTAssertFalse(hands.standing.contains(Self.wrapper.identity))
+        _ = try await running.daemon.handle(.loadPlacePaused(token: token), context: wrapper)
+
+        _ = try await pause(token, false, running)
+        XCTAssertEqual(hands.standing, [Self.command.identity, Self.step.identity])
+        _ = try await running.daemon.handle(.loadPlaceLocked(token: token), context: wrapper)
+        let woken = await DaemonFixture.poll { hands.standing.isEmpty }
+        XCTAssertTrue(woken)
+        await running.runtime.shutdown()
+    }
+
+    /// Its desk's own reason reaches the request in the next cycle, and so
+    /// does the lower priority.
+    func testAPeriodicRunsDeskIsHeardInTheCycle() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (periodic, token, _) = try await periodicNight(running)
+        let hands = fixture.runHands
+
+        periodic.say([], lowered: true)
+        await running.daemon.runSamplingCycle()
+        XCTAssertTrue(hands.lowered.isSuperset(of: [Self.agent.identity, Self.command.identity, Self.step.identity]))
+        periodic.say([.hot])
+        await running.daemon.runSamplingCycle()
+        XCTAssertEqual(hands.lowered, [])
+        XCTAssertTrue(hands.standing.isSuperset(of: [Self.agent.identity, Self.command.identity, Self.step.identity]))
+        XCTAssertFalse(hands.standing.contains(Self.wrapper.identity))
+        let shown = await running.daemon.loadDeskWiring.desk?.state()
+        XCTAssertEqual(shown?.holders.map(\.token), [token])
+        XCTAssertEqual(shown?.holders.map(\.pausing), [true])
+        await running.runtime.shutdown()
+    }
+
+    func testAPeriodicRunThatCannotStandRefusesThePress() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (_, token, _) = try await periodicNight(running)
+        fixture.runHands.refuse(Self.step.identity)
+
+        let refused = await Self.failureCode { try await pause(token, true, running) }
+
+        XCTAssertEqual(refused, "cannot_pause")
+        let woken = await DaemonFixture.poll { fixture.runHands.standing.isEmpty }
+        XCTAssertTrue(woken)
+        await running.runtime.shutdown()
+    }
+
+    /// The task's own presses, from the owner's window alone.
+    func testATasksRunIsPausedAndAnsweredByTheOwnersWindow() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (_, _, wrapper) = try await periodicNight(running)
+        let window = caller(Self.window, running)
+        func press(_ paused: Bool, run: String = "152-3", as context: RequestContext) async throws {
+            _ = try await running.daemon.handle(
+                .periodicPauseRun(project: "/p", number: 152, run: run, paused: paused), context: context)
+        }
+        func answer(_ answer: AwayReturn, run: String = "152-3", as context: RequestContext) async throws {
+            _ = try await running.daemon.handle(
+                .periodicReturnAnswer(project: "/p", number: 152, run: run, answer: answer), context: context)
+        }
+
+        try await press(true, as: window)
+        XCTAssertTrue(fixture.runHands.standing.contains(Self.agent.identity))
+        try await press(false, as: window)
+        XCTAssertFalse(fixture.runHands.standing.contains(Self.agent.identity))
+        try await answer(.lower, as: window)
+        XCTAssertTrue(fixture.runHands.lowered.contains(Self.agent.identity))
+        let refused = [
+            await Self.failureCode { try await press(true, as: wrapper); return HelperRouteResponse(type: "", payload: [:]) },
+            await Self.failureCode { try await answer(.pause, as: wrapper); return HelperRouteResponse(type: "", payload: [:]) },
+            await Self.failureCode { try await press(true, run: "152-2", as: window); return HelperRouteResponse(type: "", payload: [:]) },
+            await Self.failureCode { try await answer(.pause, run: "152-2", as: window); return HelperRouteResponse(type: "", payload: [:]) },
+        ]
+        XCTAssertEqual(refused, ["owner_only", "owner_only", "cannot_pause", "unknown_load_run"])
+        await running.runtime.shutdown()
+    }
+
+    func testAPeriodicRunsPressesAreDecodedWhole() throws {
+        let payload: [String: JSONValue] = [
+            "project": .string("/p"), "number": .number(152), "run": .string("152-3"), "answer": .string("ask"),
+        ]
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .periodicReturnAnswer, payload: payload), "no answer")
+        var other = payload
+        other["answer"] = .string("pause")
+        other["run"] = .string("151-3")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .periodicReturnAnswer, payload: other))
+    }
+
+    /// Stopped, a standing periodic run ends whole, through its desk: the
+    /// shell around the request stands too.
+    func testTheStopOfAStandingPeriodicRunIsItsDesks() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (periodic, token, wrapper) = try await periodicNight(running)
+        _ = try await pause(token, true, running)
+        _ = try await running.daemon.handle(.loadPlacePaused(token: token), context: wrapper)
+
+        _ = try await running.daemon.handle(.stopLoadRun(token: token), context: caller(Self.window, running))
+
+        XCTAssertEqual(periodic.stopped, 1)
+        XCTAssertEqual(fixture.runHands.sent(SIGTERM), [], "the desk's own stop signals the tree")
+        await running.runtime.shutdown()
+    }
+
+    /// The helper goes: what stands stays so, or it would run on without a
+    /// place.
+    func testAHelperGoingWakesNobody() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (token, wrapper) = try await night(running)
+        _ = try await pause(token, true, running)
+        _ = try await running.daemon.handle(.loadPlacePaused(token: token), context: wrapper)
+
+        await running.runtime.shutdown()
+
+        XCTAssertEqual(fixture.runHands.sent(SIGCONT), [])
+        XCTAssertEqual(fixture.runHands.standing, [Self.command.identity, Self.step.identity])
+    }
+
+    /// The wrapper's connection ends. Alive, it may be back: its tree is
+    /// left. Dead, the next cycle wakes what it left behind.
+    func testATreeWhoseWrapperDiedIsWokenInTheNextCycle() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (token, wrapper) = try await night(running)
+        _ = try await pause(token, true, running)
+        _ = try await running.daemon.handle(.loadPlacePaused(token: token), context: wrapper)
+        let hands = fixture.runHands
+
+        await running.daemon.connectionClosed(try XCTUnwrap(wrapper.connection))
+        await running.daemon.runSamplingCycle()
+        XCTAssertEqual(hands.sent(SIGCONT), [])
+
+        fixture.processProvider.list(Self.table.filter { $0.identity != Self.wrapper.identity })
+        await running.daemon.runSamplingCycle()
+        XCTAssertEqual(hands.standing, [])
+        await running.runtime.shutdown()
+    }
+
     // MARK: - Helpers
 
     private func start(

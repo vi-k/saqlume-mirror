@@ -186,12 +186,19 @@ void main() {
     );
   }
 
-  /// A tracker of [_project] listing [items] in [_workflow], read.
+  /// A tracker of [_project] listing [items] in [_workflow], its archive
+  /// holding [archive], read.
   Future<TrackerBook> trackerOf(
     WidgetTester tester,
-    List<Map<String, Object?>> items,
-  ) async {
+    List<Map<String, Object?>> items, {
+    List<Map<String, Object?>> archive = const [],
+  }) async {
     final helper = FakeHelper()
+      ..reply('tracker_archive', {
+        'version': 'v1',
+        'rows': archive,
+        'next': null,
+      })
       ..reply('tracker_list', {
         'project': _project,
         'exists': true,
@@ -200,6 +207,7 @@ void main() {
         'items': items,
         'aliases': <String, Object?>{},
         'notes': null,
+        if (archive.isNotEmpty) 'archive': {'version': 'v1'},
       });
     final controller = AppController(
       client: HelperClient(
@@ -955,6 +963,86 @@ void main() {
         );
       }
       expect(fillOf(tester, '#14'), solid(tester, defaultSectionPaint));
+    });
+
+    // «закрытая задача цвета архива, полоса эпика остаётся его цвета» (the
+    // owner's task 360, 2026-12-15): a task closed wears the Archive's
+    // colour at once, wherever its epic stands, in the list still or in the
+    // archive already.
+    testWidgets("a closed task's tab wears the Archive's colour whatever "
+        'the block of its epic, its epic and the open ones theirs', (
+      tester,
+    ) async {
+      final book = await trackerOf(
+        tester,
+        [
+          {..._epic(20), 'session': 'lead'},
+          {..._item(21, status: 'done'), 'epic': 20},
+          {..._item(22, status: 'dropped'), 'epic': 20},
+          {..._item(23), 'epic': 20},
+          _epic(30),
+          {..._item(31, status: 'done'), 'epic': 30},
+        ],
+        archive: [
+          for (final (number, epic) in [(24, 20), (32, 30)])
+            {
+              'number': number,
+              'kind': 'task',
+              'status': 'done',
+              'title': 'Task $number',
+              'epic': epic,
+              'path': '$epic-task/$number-task',
+              'created': '2026-11-19T15:40:00+05:00',
+              'closed': '2026-11-30T14:02:11+05:00',
+              'commit': 'c0ffee12',
+            },
+        ],
+      );
+      expect(book.archived(_project, 24), isNotNull);
+      const closedOnes = [21, 22, 24, 31, 32];
+      const withArchive = {
+        ...blocks,
+        CompactBlockKind.trackerArchive: DrawerColour.hue(SectionHue.pink),
+      };
+      final files = [
+        for (final number in [20, 23, 30, ...closedOnes]) task(number),
+      ];
+      await show(
+        tester,
+        FileTabs(files: files, shown: task(20)),
+        width: 1600,
+        tracker: book,
+        blocks: withArchive,
+      );
+      final pink = chosen(SectionHue.pink);
+      for (final number in closedOnes) {
+        expect(
+          wordsOf(tester, '#$number'),
+          muted(tester, pink),
+          reason: '#$number',
+        );
+      }
+      final yellow = chosen(SectionHue.yellow);
+      expect(fillOf(tester, 'Epic #20'), solid(tester, yellow));
+      expect(wordsOf(tester, '#23'), muted(tester, yellow));
+      expect(
+        wordsOf(tester, 'Epic #30'),
+        muted(tester, chosen(SectionHue.green)),
+      );
+      for (final number in [21, 24]) {
+        await show(
+          tester,
+          FileTabs(files: files, shown: task(number)),
+          width: 1600,
+          tracker: book,
+          blocks: withArchive,
+        );
+        expect(
+          lineOf(tester),
+          drawerLineColours(Brightness.light, pink).line,
+          reason: '#$number',
+        );
+      }
     });
 
     // «убери показ карточки задачи из Беседы, из Задачи, из таба Задачи»

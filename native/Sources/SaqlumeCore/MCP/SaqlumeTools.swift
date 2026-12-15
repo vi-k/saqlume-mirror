@@ -476,8 +476,9 @@ enum SaqlumeTools {
                 "description": .string(
                     "The settings that change, by the keys of the task's periodic: rule, zone, runner "
                         + "(agent, command or command_then_agent), command, agent, login, model, limit (as "
-                        + "90m or 2h) and when (away: only while the owner is not at the Mac); null takes one "
-                        + "away. What is not named stays."),
+                        + "90m or 2h), when (away: only while the owner is not at the Mac) and on_return (what "
+                        + "such a run does once the owner is back: go_on, lower, pause or ask; none, as the "
+                        + "owner's settings say); null takes one away. What is not named stays."),
             ]),
             "script": .object([
                 "type": .string("string"),

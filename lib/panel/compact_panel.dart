@@ -1404,30 +1404,36 @@ class _CompactPanelState extends State<CompactPanel>
     unawaited(runProcessesStopFlow(context, widget.controller, processes));
   }
 
+  /// Pauses a run of the load desk or lets it go on (task 152): nothing is
+  /// lost by either, so neither asks.
+  void _pauseLoadRun(String token, {required bool paused}) =>
+      unawaited(widget.controller.pauseLoadRun(token, paused: paused));
+
   /// Stops a run of the load desk, or kills one stopping already, once the
   /// owner says so: the card goes first, as a process's does, so the
   /// question is not drawn under it.
-  Future<void> _stopLoadRun(LoadHolder holder, {required bool kill}) async {
+  Future<void> _stopLoadRun(LoadRun run, {required bool kill}) async {
     _closeCard();
     final words = AppLocalizations.of(context)!;
     final desk = widget.controller.loadDesk;
-    final row = switch (holder.session) {
+    final row = switch (run.session) {
       final id? => _sessionRow(id),
       null => null,
     };
     final agreed = await askLoadStop(
       context,
-      holder: holder,
-      who: switch (row) {
-        final row? => panelLabel(row),
-        null => holder.sessionName ?? words.loadRunUnknownSession,
+      run: run,
+      who: switch ((run.periodic, row)) {
+        (final periodic?, _) => '#${periodic.number}',
+        (_, final row?) => panelLabel(row),
+        _ => run.sessionName ?? words.loadRunUnknownSession,
       },
-      places: desk?.places ?? holder.place,
+      places: desk?.places ?? 1,
       kill: kill,
       now: clock.now(),
     );
     if (!agreed || !mounted) return;
-    await widget.controller.stopLoadRun(holder.token, kill: kill);
+    await widget.controller.stopLoadRun(run.token, kill: kill);
   }
 
   /// The side's blocks under a scope of the controller, each built again
@@ -2201,6 +2207,9 @@ class _CompactPanelState extends State<CompactPanel>
         home: Platform.environment['HOME'] ?? '',
         onHold: (held) => unawaited(widget.controller.setLoadHold(held)),
         onStop: _stopLoadRun,
+        onPause: _pauseLoadRun,
+        tasks: widget.controller.periodicTasks,
+        awayReturn: widget.controller.settings.awayReturn,
         onOpenTask: (project, number) =>
             widget.todo?.links?.pressItem?.call(project, number),
         onDismissProblem: widget.controller.dismissLoadProblem,
@@ -2261,7 +2270,7 @@ class _CompactPanelState extends State<CompactPanel>
       CompactBlockKind.trackerPeriodic => switch (widget.todo) {
         final todo? => TrackerPeriodicBlock(
           book: todo.book,
-          tasks: widget.controller.snapshot?.periodicTasks ?? const [],
+          tasks: widget.controller.periodicTasks,
           awayHold: widget.controller.snapshot?.presence?.hold,
           links: todo.links,
           tracker: todo.tracker,
@@ -2494,7 +2503,7 @@ class _CompactPanelState extends State<CompactPanel>
         // The helper's summary, and the sessions that may wait for the
         // owner; a minute moves an overdue mark.
         CompactBlockKind.trackerPeriodic => [
-          snapshot?.periodicTasks,
+          controller.periodicTasks,
           clock.now().minute,
           ...sessions(),
         ],
@@ -2503,10 +2512,14 @@ class _CompactPanelState extends State<CompactPanel>
           controller.loadDeskProblems,
           controller.loadDeskBeat,
           controller.loadPressUnderWay(loadDeskHoldKey),
+          // Whose run goes lowered, and what a return does to it (task 152).
+          controller.periodicTasks,
+          settings.awayReturn,
           // The name and the sign of each run's session, and whether its
           // stop waits for an answer.
           for (final run in <LoadRun>[
             ...?controller.loadDesk?.holders,
+            ...?controller.loadDesk?.standing,
             ...?controller.loadDesk?.waiting,
           ]) ...[
             controller.loadPressUnderWay(run.token),

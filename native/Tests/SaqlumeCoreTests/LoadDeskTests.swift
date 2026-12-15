@@ -479,6 +479,236 @@ final class LoadDeskTests: XCTestCase {
         XCTAssertEqual(heardOther, [])
     }
 
+    // MARK: - A run stands (task 152)
+
+    private func night(_ label: String = "night", pid: Int32 = 10, run: String? = nil) -> LoadAsk {
+        LoadAsk(
+            label: label, command: ["models"], cwd: "/w",
+            root: ProcessIdentity(pid: pid, startTime: 1, uid: 501), loadClass: .idle,
+            periodic: run.map { LoadPeriodic(project: "/p", number: 1, title: "t", run: $0, away: true) },
+            pauses: true, keeper: ProcessIdentity(pid: pid + 1, startTime: 1, uid: 501))
+    }
+
+    /// The helper's hand: what is to stand is stopped, and the desk hears it.
+    private func freeze(_ desk: LoadDesk, megabytes: UInt64 = 7) async {
+        let world = await desk.freezeWorld()
+        await desk.settled(FreezeOutcome(
+            memory: Dictionary(uniqueKeysWithValues: world.standing.map { ($0.want, megabytes << 20) })))
+    }
+
+    private func pauses(_ events: [LoadEvent]) -> [LoadEvent] {
+        events.filter { if case .queued = $0 { false } else { true } }
+    }
+
+    /// The whole way there and back: the tree first, then the lock, then
+    /// the place to the next; the same place granted again is told again.
+    func testAPausedRunLetsItsPlaceGoAndTakesItAgain() async {
+        let files = HandPlaceFiles()
+        files.take(2, label: "perl")
+        let desk = await readyDesk(files: files)
+        let (_, events) = await desk.take(LoadTake(ask: night()), connection: one)
+        let token = HandTokens.name(1)
+        await desk.locked(token, connection: one)
+        let worlds = await desk.freezings()
+        var woken = worlds.makeAsyncIterator()
+        let done = await desk.pause(token, true)
+        XCTAssertEqual(done, .done)
+        let woke: Void? = await woken.next()
+        XCTAssertNotNil(woke)
+        var shown = await desk.state()
+        XCTAssertEqual(shown.holders.first?.pausing, true)
+        XCTAssertEqual(shown.holders.first?.pausable, true)
+        let world = await desk.freezeWorld()
+        XCTAssertEqual(world.standing, [.init(want: .entry(token), root: ProcessIdentity(pid: 10, startTime: 1, uid: 501))])
+        XCTAssertEqual(world.keepers, [ProcessIdentity(pid: 11, startTime: 1, uid: 501)])
+
+        await freeze(desk)
+        let parked = await desk.parked(token, connection: one)
+        XCTAssertTrue(parked)
+        shown = await desk.state()
+        XCTAssertEqual(shown.holders, [])
+        XCTAssertEqual(shown.waiting, [])
+        XCTAssertEqual(shown.standing.map(\.by), [[.owner]])
+        XCTAssertNil(shown.standing.first?.position)
+        XCTAssertEqual(shown.standing.first?.memoryMB, 7)
+        XCTAssertEqual(shown.standing.first?.stoodAt, clock.now)
+
+        _ = await desk.pause(token, false)
+        shown = await desk.state()
+        XCTAssertEqual(shown.holders.map(\.token), [token])
+        await desk.locked(token, connection: one)
+        let after = await desk.freezeWorld()
+        XCTAssertEqual(after.standing, [])
+        let heard = await told(desk, one, events)
+        XCTAssertEqual(heard, [.pause(by: .owner, silent: false), .granted(granted(1, place: 1))])
+    }
+
+    func testAWrapperIsNotToldToLetGoBeforeItsTreeIsSeenStopped() async {
+        let desk = await readyDesk()
+        let (_, events) = await desk.take(LoadTake(ask: night()), connection: one)
+        let token = HandTokens.name(1)
+        await desk.locked(token, connection: one)
+        _ = await desk.pause(token, true)
+        await desk.poll()
+        // Refused: it goes on, and its wrapper hears nothing.
+        await desk.settled(FreezeOutcome(refused: [.entry(token)]))
+        let shown = await desk.state()
+        XCTAssertNil(shown.holders.first?.pausing)
+        XCTAssertNil(shown.holders.first?.pausable)
+        let again = await desk.pause(token, true)
+        XCTAssertEqual(again, .cannot)
+        let heard = await told(desk, one, events)
+        XCTAssertEqual(heard, [])
+    }
+
+    func testAnIdleRunStandsForAUsualOneAndComesBackAfterIt() async {
+        let files = HandPlaceFiles()
+        files.take(2, label: "perl")
+        let desk = await readyDesk(files: files)
+        let (_, events) = await desk.take(LoadTake(ask: night()), connection: one)
+        let token = HandTokens.name(1)
+        await desk.locked(token, connection: one)
+        _ = await desk.take(LoadTake(ask: ask("busy")), connection: two)
+        await freeze(desk)
+        await desk.parked(token, connection: one)
+        var shown = await desk.state()
+        XCTAssertEqual(shown.holders.map(\.token), [HandTokens.name(2)])
+        XCTAssertEqual(shown.standing.map(\.by), [[]])
+        XCTAssertEqual(shown.standing.map(\.position), [1])
+        await desk.leave(two)
+        shown = await desk.state()
+        XCTAssertEqual(shown.holders.map(\.token), [token])
+        let heard = await told(desk, one, events)
+        XCTAssertEqual(heard, [.pause(by: .yield, silent: false), .granted(granted(1, place: 1))])
+    }
+
+    /// A run that stands while the reason changes says the new one; the
+    /// wrapper brings the last it heard to a new helper.
+    func testAChangedReasonIsToldAndAPeriodicRunIsSilent() async {
+        let desk = await readyDesk()
+        let run = RunKey(project: "/p", run: "1-1")
+        let (_, events) = await desk.take(LoadTake(ask: night(run: "1-1")), connection: one)
+        let token = HandTokens.name(1)
+        await desk.locked(token, connection: one)
+        let hand = await desk.pause(token, true)
+        XCTAssertEqual(hand, .periodic(LoadPeriodic(project: "/p", number: 1, title: "t", run: "1-1", away: true)))
+        await desk.setRun(run, LoadRunWord(reasons: [.hot], idle: true))
+        await freeze(desk)
+        await desk.parked(token, connection: one)
+        await desk.setRun(run, LoadRunWord(reasons: [.hot, .owner], idle: true))
+        let shown = await desk.state()
+        XCTAssertEqual(shown.standing.first?.by, [.owner, .hot])
+        let waiting = await desk.waitingRuns()
+        XCTAssertEqual(waiting, [run], "its limit does not count it")
+        let heard = await told(desk, one, events)
+        XCTAssertEqual(heard, [.pause(by: .hot, silent: true), .pause(by: .owner, silent: true)])
+    }
+
+    func testAStandingRunComesBackToANewHelper() async {
+        let desk = await readyDesk()
+        let token = HandTokens.name(40)
+        let (answer, _) = await desk.take(
+            LoadTake(
+                ask: night(), since: start,
+                parked: LoadTake.Parked(token: token, by: .owner, since: start.addingTimeInterval(1))),
+            connection: one)
+        XCTAssertEqual(answer, .paused(token: token, by: .owner, silent: false))
+        let shown = await desk.state()
+        XCTAssertEqual(shown.standing.map(\.by), [[.owner]])
+        XCTAssertEqual(shown.standing.first?.stoodAt, start.addingTimeInterval(1))
+        // A run inside it is known by the token it was started with.
+        let inner = await desk.take(
+            LoadTake(
+                ask: ask("inner"), inside: token, ancestry: [ProcessIdentity(pid: 10, startTime: 1, uid: 501)]),
+            connection: two)
+        XCTAssertEqual(inner.answer, .nested(share))
+    }
+
+    /// The connection ends and the wrapper may live: its tree is left as it
+    /// is, till it is back or dead.
+    func testAPartedRunIsToldOfTillItsWrapperIsBackOrDead() async {
+        let desk = await readyDesk()
+        _ = await desk.take(LoadTake(ask: night()), connection: one)
+        let token = HandTokens.name(1)
+        await desk.locked(token, connection: one)
+        _ = await desk.pause(token, true)
+        await freeze(desk)
+        await desk.leave(one)
+        let parted = PartedRun(
+            root: ProcessIdentity(pid: 10, startTime: 1, uid: 501), keeper: ProcessIdentity(pid: 11, startTime: 1, uid: 501))
+        var world = await desk.freezeWorld()
+        XCTAssertEqual(world, FreezeWorld(parted: [parted]))
+        _ = await desk.take(
+            LoadTake(ask: night(), parked: LoadTake.Parked(token: token, by: .owner, since: start)), connection: two)
+        world = await desk.freezeWorld()
+        XCTAssertEqual(world.parted, [])
+        XCTAssertEqual(world.standing.count, 1)
+        await desk.leave(two)
+        await desk.settled(FreezeOutcome(gone: [parted]))
+        world = await desk.freezeWorld()
+        XCTAssertEqual(world, FreezeWorld())
+    }
+
+    func testAStandingRunToldToStopStandsNoMore() async {
+        let desk = await readyDesk()
+        let (_, events) = await desk.take(LoadTake(ask: night()), connection: one)
+        let token = HandTokens.name(1)
+        await desk.locked(token, connection: one)
+        _ = await desk.pause(token, true)
+        await freeze(desk)
+        await desk.parked(token, connection: one)
+        let stopping = await desk.stopping(token)
+        XCTAssertEqual(stopping?.stood, true)
+        XCTAssertEqual(stopping?.stop, .term)
+        let world = await desk.freezeWorld()
+        XCTAssertEqual(world.standing, [], "frozen again, it would not clean up")
+        let shown = await desk.state()
+        XCTAssertEqual(shown.standing.first?.stopping, true)
+        XCTAssertEqual(shown.holders, [], "given no place meanwhile")
+        let heard = await told(desk, one, events)
+        XCTAssertEqual(heard, [.pause(by: .owner, silent: false), .stop(kill: false)])
+    }
+
+    /// A command of the helper before this one is stopped by its tree: its
+    /// wrapper, back with no run of a periodic task to its name, stands no
+    /// more, whether it came before the stop or after.
+    func testAStandingRunWhoseTreeIsStoppedStandsNoMore() async {
+        let keeper = ProcessIdentity(pid: 11, startTime: 1, uid: 501)
+        let other = ProcessIdentity(pid: 12, startTime: 1, uid: 501)
+        for comesFirst in [true, false] {
+            let desk = await readyDesk()
+            let back = LoadTake(
+                ask: night(), since: start,
+                parked: LoadTake.Parked(token: HandTokens.name(40), by: .owner, since: start))
+            if comesFirst {
+                _ = await desk.take(back, connection: one)
+                await desk.treesStopped([other])
+                let stands = await desk.freezeWorld().standing.count
+                XCTAssertEqual(stands, 1, "another's tree")
+            }
+            await desk.treesStopped([keeper, other])
+            if !comesFirst { _ = await desk.take(back, connection: one) }
+            let world = await desk.freezeWorld()
+            XCTAssertEqual(world.standing, [], "comes first: \(comesFirst)")
+            let shown = await desk.state()
+            XCTAssertEqual(shown.standing.map(\.stopping), [true])
+            XCTAssertEqual(shown.holders, [])
+            // It goes: nothing is left to stand as it was.
+            await desk.leave(one)
+            let after = await desk.freezeWorld()
+            XCTAssertEqual(after.parted, [])
+        }
+    }
+
+    func testTheWordsOfAPauseOnTheWire() throws {
+        XCTAssertEqual(
+            LoadPlaceWire.payload(.pause(by: .ownerBack, silent: true)),
+            ["outcome": .string("pause"), "by": .string("owner_back"), "silent": .bool(true)])
+        XCTAssertEqual(
+            LoadPlaceWire.payload(.paused(token: "t", by: .yield, silent: false)),
+            ["outcome": .string("pause"), "by": .string("yield"), "silent": .bool(false), "token": .string("t")])
+    }
+
     // MARK: - Streams and changes
 
     /// The route writes the first answer after `take` returns; what happens

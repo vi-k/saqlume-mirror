@@ -601,7 +601,8 @@ extension LiveHelperDaemon {
                 outcome: TrackerStageOutcome(text: outcome, asked: known), context: context)
         case let .postReview(task, review):
             return try await postReview(task: task, review: review, context: context)
-        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .setLoadHold, .stopLoadRun, .describeLoad:
+        case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .stopLoadRun,
+             .pauseLoadRun, .periodicPauseRun, .periodicReturnAnswer, .describeLoad:
             // `handle` sends these past this actor; a call made here goes the
             // same way.
             return try await loadRoute(request, context: context)

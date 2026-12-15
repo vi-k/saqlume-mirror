@@ -61,11 +61,13 @@ final class RunTreeStopTests: XCTestCase {
 
     // MARK: - The decision, over a table
 
-    private func process(_ pid: Int32, parent: Int32, start: UInt64 = 10, group: Int32? = nil) -> ProcessSnapshot {
+    private func process(
+        _ pid: Int32, parent: Int32, start: UInt64 = 10, group: Int32? = nil, stopped: Bool = false
+    ) -> ProcessSnapshot {
         ProcessSnapshot(
             identity: ProcessIdentity(pid: pid, startTime: start, uid: 501), parentPID: parent,
             resolvedExecutablePath: nil, cwd: nil, cpuPercent: MachineCPUShare(percent: 0), residentBytes: 0,
-            basename: "x", processGroupID: group)
+            basename: "x", stopped: stopped, processGroupID: group)
     }
 
     private final class Recorder: @unchecked Sendable {
@@ -106,5 +108,42 @@ final class RunTreeStopTests: XCTestCase {
         recorder.table = [process(200, parent: 1)]
         stop(recorder).stop(ProcessIdentity(pid: 100, startTime: 10, uid: 501))
         XCTAssertTrue(recorder.signals.isEmpty)
+    }
+
+    /// A stopped process hears TERM only once it goes on: CONT after it, so
+    /// that its trap cleans up (task 152, R21).
+    func testAStandingTreeHearsTermAndGoesOn() {
+        let recorder = Recorder()
+        let root = process(100, parent: 1, stopped: true)
+        recorder.table = [root, process(101, parent: 100, stopped: true), process(102, parent: 100)]
+        stop(recorder).stop(root.identity)
+        XCTAssertEqual(recorder.signals.filter { $0.1 == SIGTERM }.count, 3)
+        XCTAssertEqual(recorder.signals.suffix(2).map(\.1), [SIGCONT, SIGCONT], "after every TERM")
+        XCTAssertEqual(Set(recorder.signals.filter { $0.1 == SIGCONT }.map(\.0)), [100, 101])
+    }
+
+    /// The wrapper keeps the place and says why its command ended: spared by
+    /// both signals. KILL reaches what is left though the root is gone.
+    func testTheWrapperIsSparedAndADescendantIsKilledAfterItsRoot() {
+        let recorder = Recorder()
+        let root = process(100, parent: 1)
+        recorder.table = [root, process(101, parent: 100), process(102, parent: 100)]
+        stop(recorder).stop(root.identity, sparing: [ProcessIdentity(pid: 101, startTime: 10, uid: 501)])
+        XCTAssertEqual(Set(recorder.signals.map(\.0)), [100, 102])
+        recorder.signals = []
+        recorder.table = [process(101, parent: 1), process(102, parent: 1)]
+        recorder.later.first?()
+        XCTAssertEqual(recorder.signals.map(\.0), [102])
+        XCTAssertEqual(recorder.signals.map(\.1), [SIGKILL])
+    }
+
+    func testKillAtOnceWaitsForNoGrace() {
+        let recorder = Recorder()
+        let root = process(100, parent: 1, stopped: true)
+        recorder.table = [root, process(101, parent: 100)]
+        stop(recorder).kill(root.identity, sparing: [root.identity])
+        XCTAssertEqual(recorder.signals.map(\.0), [101])
+        XCTAssertEqual(recorder.signals.map(\.1), [SIGKILL])
+        XCTAssertTrue(recorder.later.isEmpty)
     }
 }

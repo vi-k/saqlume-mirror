@@ -173,6 +173,9 @@ final class PeriodicEditsFormatTests: XCTestCase {
         var away = doc
         away.set("when", "away")
         XCTAssertNotEqual(PeriodicEdits.base(away, script: nil), base)
+        var back = doc
+        back.set("on_return", "ask")
+        XCTAssertNotEqual(PeriodicEdits.base(back, script: nil), base)
         let old = (["t", TrackerTextDiff.lines(of: doc.body).joined(separator: "\n")]
             + ["rule", "zone", "runner", "command", "agent", "login", "model", "limit"].map { doc.nonEmpty($0) ?? "" }
             + [""]).joined(separator: "\u{1F}")

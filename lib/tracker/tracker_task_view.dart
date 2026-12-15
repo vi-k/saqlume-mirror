@@ -71,6 +71,7 @@ import 'tracker_page.dart'
         trackerSignOf,
         trackerSplitQuote;
 import 'tracker_periodic_tab.dart';
+import 'tracker_periodic_words.dart' show periodicRunNote;
 import 'tracker_pill.dart'
     show
         TrackerEpicState,
@@ -218,7 +219,7 @@ String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
 /// stands in a line ([TrackerHeldPill.flush]); whether it is [calling] the owner — a task
 /// on review not accepted or stopped at a limit, an epic at a gate
 /// ([trackerEpicWaits]) — and whether its state is [plainWork], at work
-/// and no more; the [block] of the panel it stands in
+/// and no more; the [block] of the panel whose colour it wears
 /// ([trackerItemBlock]); an epic's [progress] ([TrackerList.epicCount]),
 /// none with no task counted; the epic a task is [within]; and its
 /// [stages], none with no cycle. The «!» of a task that waits gave way to
@@ -1662,6 +1663,15 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   Set<String> _shownTags() =>
       widget.book.tags(widget.project, shelf: _tagShelf());
 
+  /// What the run of a periodic task did when the tab last heard of it.
+  Object? _runShown;
+
+  Object? _runNow() =>
+      switch (widget.book.periodicLive(widget.project, widget.number)) {
+        final live? => (live.run, live.paused, live.pausable, live.lowered),
+        null => null,
+      };
+
   void _bookChanged() {
     // An offers pill pressed on a row or a card while the tab is up: drawn
     // again, the feed goes to the offer ([_offersAsked]).
@@ -1675,6 +1685,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final archive = widget.book.archive(widget.project);
     if (!identical(archive, _archive)) {
       _archive = archive;
+      if (mounted) setState(() {});
+    }
+    // What a periodic task's run does is in no list and no answer: drawn
+    // again, not read again (task 152).
+    final live = _runNow();
+    if (live != _runShown) {
+      _runShown = live;
       if (mounted) setState(() {});
     }
     final where = _whereNow();
@@ -3971,7 +3988,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               : TrackerStatus.dropped,
         );
       case _:
-        final summary = task.periodicSummary(widget.project);
+        final summary = _periodicSummary(task);
         if (summary == null) return null;
         final state = PeriodicRowState.of(
           summary,
@@ -3985,6 +4002,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           colour: periodicPillColour(theme, state),
           outlined:
               state == PeriodicRowState.paused ||
+              state == PeriodicRowState.standing ||
               state == PeriodicRowState.awaitingAway,
         );
     }
@@ -3995,10 +4013,19 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
   }
 
+  /// What periodic task [task] is at, its run as the snapshot has it.
+  PeriodicTaskSummary? _periodicSummary(TrackerTask task) =>
+      task.periodicSummary(
+        widget.project,
+        live: widget.book.periodicLive(widget.project, task.item.number),
+      );
+
   /// The bar of periodic task [task]: its buttons while the tab takes
   /// changes and the task is not closed; Run now and Pause while it is
   /// open and no run goes, Resume while it is paused or its condition
-  /// came, Allow while its command was changed past the window.
+  /// came, Allow while its command was changed past the window; the pause of
+  /// its run while its command can stand, the going on while it does (task
+  /// 152).
   Widget _periodicBar(
     TrackerTask task,
     TrackerPeriodic periodic,
@@ -4012,8 +4039,23 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     // A run waiting for the owner to be away has not begun: it may be run
     // now (task 152).
     final awaiting = open && periodic.phase == PeriodicPhase.away;
+    final summary = _periodicSummary(task);
+    final run = changes && (summary?.running ?? false) ? summary?.run : null;
+    final stands = summary?.paused;
+    // One that waits for a place alone has nothing to let go; it may be kept
+    // from going on.
+    final kept = stands != null && stands.by.isNotEmpty;
     return TrackerPeriodicBar(
       periodic: periodic,
+      runNote: summary == null
+          ? null
+          : periodicRunNote(AppLocalizations.of(context)!, summary),
+      onPauseRun: run != null && !kept && (summary?.pausable ?? false)
+          ? () => unawaited(_pausePeriodicRun(number, run, paused: true))
+          : null,
+      onGoOnRun: run != null && kept
+          ? () => unawaited(_pausePeriodicRun(number, run, paused: false))
+          : null,
       look: look,
       commandChanged: task.commandChanged,
       onSettings: changes ? () => unawaited(_periodicSettings(task)) : null,
@@ -4104,6 +4146,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             periodic.phase != null &&
             periodic.phase != PeriodicPhase.waiting &&
             periodic.phase != PeriodicPhase.away,
+        stands: _periodicSummary(task)?.paused != null,
         style: trackerPlateType(theme, 12).copyWith(color: look.loud),
         quiet: look.quiet,
         onOpenLog: widget.onOpenFile,
@@ -4159,9 +4202,27 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// The owner's Run now of periodic task [number]: a refusal is said in
   /// the tab as a change's is.
-  Future<void> _runPeriodicNow(int number) async {
+  Future<void> _runPeriodicNow(int number) =>
+      _pressed(() => widget.book.runPeriodic(widget.project, number));
+
+  /// The owner's pause of run [run] of periodic task [number], or its going
+  /// on: a refusal is said in the tab.
+  Future<void> _pausePeriodicRun(
+    int number,
+    String run, {
+    required bool paused,
+  }) => _pressed(
+    () => widget.book.pausePeriodicRun(
+      widget.project,
+      number,
+      run,
+      paused: paused,
+    ),
+  );
+
+  Future<void> _pressed(Future<void> Function() ask) async {
     try {
-      await widget.book.runPeriodic(widget.project, number);
+      await ask();
     } on Object catch (error) {
       if (mounted) setState(() => _refused = trackerRefusalSaid(_words, error));
       return;

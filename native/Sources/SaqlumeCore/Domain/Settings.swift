@@ -327,6 +327,10 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
     /// See `AgentRunPolicy`.
     private(set) var agentRunPolicy: AgentRunPolicy
 
+    /// What a run for while the owner is away does once the owner is back
+    /// (task 152); a periodic task's own `on_return` goes before it.
+    private(set) var awayReturn: AwayReturn
+
     /// The sessions the owner made Saqlume's, and the ones Saqlume launched.
     /// Written by the helper alone — see `keepingOwnSessions(of:)`.
     var ownSessions: [OwnSessionEntry]
@@ -356,6 +360,7 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
         sectionColours: [SectionColourEntry] = [],
         agentCapturePolicy: AgentRunPolicy = .ask,
         agentRunPolicy: AgentRunPolicy = .ask,
+        awayReturn: AwayReturn = .lower,
         ownSessions: [OwnSessionEntry] = []
     ) {
         self.sleepMode = sleepMode
@@ -394,6 +399,7 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
         self.sectionColours = sectionColours
         self.agentCapturePolicy = agentCapturePolicy
         self.agentRunPolicy = agentRunPolicy
+        self.awayReturn = awayReturn
         self.ownSessions = ownSessions
     }
 
@@ -772,6 +778,7 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
         case sectionColours
         case agentCapturePolicy
         case agentRunPolicy
+        case awayReturn
         case ownSessions
     }
 
@@ -914,6 +921,10 @@ enum AppTheme: String, Codable, Equatable, Sendable, CaseIterable {
         // one answer that lends nothing without him.
         agentRunPolicy = Self.known(AgentRunPolicy.self, in: container, forKey: .agentRunPolicy)
             ?? .ask
+        // Absent is a settings file from before a run could go on beside the
+        // owner, and an unknown word a newer window's: the lowered run, which
+        // loses no work and gives way.
+        awayReturn = Self.known(AwayReturn.self, in: container, forKey: .awayReturn) ?? .lower
         // Absent is a settings file from before a session could be Saqlume's,
         // and none was then.
         ownSessions = try container.decodeIfPresent(

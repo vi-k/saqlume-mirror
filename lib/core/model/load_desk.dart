@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show listEquals;
 
 import '../ipc/protocol_codec.dart';
+import 'load_pause.dart';
 
 /// The load desk as the helper's snapshot shows it (task 148, R16): who holds
 /// the places of heavy runs, who waits for one, which places runs outside the
@@ -19,6 +20,7 @@ final class LoadDesk {
     this.holders = const [],
     this.waiting = const [],
     this.outside = const [],
+    this.standing = const [],
     this.cpus,
   });
 
@@ -45,6 +47,9 @@ final class LoadDesk {
   /// The places held outside the desk, by place, and after them the
   /// sessions' heavy runs past the queue, the heaviest first (task 150).
   final List<LoadOutsideRow> outside;
+
+  /// The runs that stand without a place, in the order they came (task 152).
+  final List<LoadStanding> standing;
 
   /// The cores of this Mac, for «of 14 cores»; null from a helper that
   /// measures none (task 150).
@@ -85,6 +90,10 @@ final class LoadDesk {
           for (final item in _list(map, 'outside'))
             ?LoadOutsideRow.tryFromJson(item),
         ]),
+        standing: List.unmodifiable([
+          for (final item in _list(map, 'standing'))
+            ?LoadStanding.tryFromJson(item),
+        ]),
         cpus: switch (map['cpus']) {
           final int cpus when cpus > 0 => cpus,
           _ => null,
@@ -112,28 +121,51 @@ final class LoadDesk {
           holders: holders,
           waiting: waiting,
           outside: outside,
+          standing: standing,
           cpus: cpus,
         );
 
-  /// The same desk with the holders of [tokens] stopping, as the owner asked.
-  LoadDesk stopping(Set<String> tokens) {
-    if (!holders.any((h) => !h.stopping && tokens.contains(h.token))) {
-      return this;
-    }
-    return LoadDesk(
-      held: held,
-      places: places,
-      share: share,
-      files: files,
-      holders: List.unmodifiable([
-        for (final holder in holders)
-          tokens.contains(holder.token) ? holder.asStopping() : holder,
-      ]),
-      waiting: waiting,
-      outside: outside,
-      cpus: cpus,
-    );
-  }
+  /// The same desk with the runs of [tokens] stopping, as the owner asked:
+  /// those that hold a place and those that stand.
+  LoadDesk stopping(Set<String> tokens) =>
+      holders.any((h) => !h.stopping && tokens.contains(h.token)) ||
+          standing.any((s) => !s.stopping && tokens.contains(s.token))
+      ? _withRuns(
+          (holder) =>
+              tokens.contains(holder.token) ? holder.asStopping() : holder,
+          (run) => tokens.contains(run.token) ? run.asStopping() : run,
+        )
+      : this;
+
+  /// The same desk with the owner's [presses] on it: by token, whether the
+  /// run was paused or let go on (task 152). A holder paused gives its place
+  /// up; a run let go on waits for a place, whatever kept it.
+  LoadDesk pausing(Map<String, bool> presses) => presses.isEmpty
+      ? this
+      : _withRuns(
+          (holder) =>
+              presses[holder.token] == true ? holder.asPausing() : holder,
+          (run) => switch (presses[run.token]) {
+            true => run.asPaused(),
+            false => run.asGoingOn(),
+            null => run,
+          },
+        );
+
+  LoadDesk _withRuns(
+    LoadHolder Function(LoadHolder holder) holderOf,
+    LoadStanding Function(LoadStanding run) standingOf,
+  ) => LoadDesk(
+    held: held,
+    places: places,
+    share: share,
+    files: files,
+    holders: List.unmodifiable(holders.map(holderOf)),
+    waiting: waiting,
+    outside: outside,
+    standing: List.unmodifiable(standing.map(standingOf)),
+    cpus: cpus,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -145,7 +177,8 @@ final class LoadDesk {
       other.files == files &&
       listEquals(other.holders, holders) &&
       listEquals(other.waiting, waiting) &&
-      listEquals(other.outside, outside);
+      listEquals(other.outside, outside) &&
+      listEquals(other.standing, standing);
 
   @override
   int get hashCode => Object.hash(
@@ -156,6 +189,7 @@ final class LoadDesk {
     Object.hashAll(holders),
     Object.hashAll(waiting),
     Object.hashAll(outside),
+    Object.hashAll(standing),
     cpus,
   );
 }
@@ -207,7 +241,7 @@ sealed class LoadDeskRow {
   String get key;
 }
 
-/// What a run of the desk says of itself, waiting or holding.
+/// What a run of the desk says of itself, waiting, holding or standing.
 sealed class LoadRun extends LoadDeskRow {
   const LoadRun();
 
@@ -309,6 +343,8 @@ final class LoadHolder extends LoadRun {
     this.idle = false,
     this.periodic,
     this.stoppingBy,
+    this.pausable = false,
+    this.pausing = false,
   });
 
   @override
@@ -324,6 +360,12 @@ final class LoadHolder extends LoadRun {
   /// Why it was told to stop: `owner`, or `yield` for a run of the idle
   /// class giving its place up, `owner_back`, `on_battery`, `hot`.
   final String? stoppingBy;
+
+  /// The owner may pause it (task 152).
+  final bool pausable;
+
+  /// Its processes stand, and its place is on its way to the next run.
+  final bool pausing;
 
   /// It gives its place up to a run that cannot wait.
   bool get yielding => stopping && stoppingBy == 'yield';
@@ -371,6 +413,8 @@ final class LoadHolder extends LoadRun {
     idle: _idle(json),
     periodic: LoadRunPeriodic.tryFromJson(json['periodic']),
     stoppingBy: optionalString(json, 'stopping_by'),
+    pausable: json['pausable'] == true,
+    pausing: json['pausing'] == true,
   );
 
   static LoadHolder? tryFromJson(Object? json) {
@@ -381,24 +425,30 @@ final class LoadHolder extends LoadRun {
     }
   }
 
-  LoadHolder asStopping() => stopping
-      ? this
-      : LoadHolder(
-          token: token,
-          place: place,
-          session: session,
-          sessionName: sessionName,
-          cwd: cwd,
-          label: label,
-          command: command,
-          since: since,
-          heldSince: heldSince,
-          stopping: true,
-          cores: cores,
-          idle: idle,
-          periodic: periodic,
-          stoppingBy: stoppingBy ?? 'owner',
-        );
+  LoadHolder asStopping() =>
+      stopping ? this : _as(stopping: true, stoppingBy: stoppingBy ?? 'owner');
+
+  LoadHolder asPausing() => pausing ? this : _as(pausing: true);
+
+  LoadHolder _as({bool? stopping, String? stoppingBy, bool? pausing}) =>
+      LoadHolder(
+        token: token,
+        place: place,
+        session: session,
+        sessionName: sessionName,
+        cwd: cwd,
+        label: label,
+        command: command,
+        since: since,
+        heldSince: heldSince,
+        stopping: stopping ?? this.stopping,
+        cores: cores,
+        idle: idle,
+        periodic: periodic,
+        stoppingBy: stoppingBy ?? this.stoppingBy,
+        pausable: pausable,
+        pausing: pausing ?? this.pausing,
+      );
 
   @override
   bool operator ==(Object other) =>
@@ -416,7 +466,9 @@ final class LoadHolder extends LoadRun {
       other.cores == cores &&
       other.idle == idle &&
       other.periodic == periodic &&
-      other.stoppingBy == stoppingBy;
+      other.stoppingBy == stoppingBy &&
+      other.pausable == pausable &&
+      other.pausing == pausing;
 
   @override
   int get hashCode => Object.hash(
@@ -434,6 +486,8 @@ final class LoadHolder extends LoadRun {
     idle,
     periodic,
     stoppingBy,
+    pausable,
+    pausing,
   );
 }
 
@@ -520,6 +574,157 @@ final class LoadWaiter extends LoadRun {
     label,
     Object.hashAll(command),
     since,
+    idle,
+    periodic,
+  );
+}
+
+/// A run that stands without a place (task 152): its processes are stopped,
+/// their memory kept.
+final class LoadStanding extends LoadRun {
+  const LoadStanding({
+    required this.token,
+    this.session,
+    this.sessionName,
+    required this.cwd,
+    required this.label,
+    required this.command,
+    required this.since,
+    required this.stoodAt,
+    this.by = const [],
+    this.position,
+    this.stopping = false,
+    this.memoryMb,
+    this.idle = false,
+    this.periodic,
+  });
+
+  /// Throws [FormatException] for a run that cannot be read.
+  factory LoadStanding.fromJson(Map<String, Object?> json) => LoadStanding(
+    token: requiredString(json, 'token'),
+    session: optionalString(json, 'session'),
+    sessionName: optionalString(json, 'session_name'),
+    cwd: requiredString(json, 'cwd'),
+    label: requiredString(json, 'label'),
+    command: _command(json),
+    since: requiredDateTime(json, 'since'),
+    stoodAt: requiredDateTime(json, 'stood_at'),
+    by: LoadPauseBy.listFromWire(json['by']),
+    position: switch (json['position']) {
+      final int position => position,
+      _ => null,
+    },
+    stopping: json['stopping'] == true,
+    memoryMb: switch (json['memory_mb']) {
+      final int memory when memory > 0 => memory,
+      _ => null,
+    },
+    idle: _idle(json),
+    periodic: LoadRunPeriodic.tryFromJson(json['periodic']),
+  );
+
+  static LoadStanding? tryFromJson(Object? json) {
+    try {
+      return LoadStanding.fromJson(objectMap(json));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  final String token;
+  @override
+  final String? session;
+  @override
+  final String? sessionName;
+  @override
+  final String cwd;
+  @override
+  final String label;
+  @override
+  final List<String> command;
+  @override
+  final DateTime since;
+
+  /// When its processes stopped.
+  final DateTime stoodAt;
+
+  /// Why it stands, the reason most plain to the owner first; empty when it
+  /// waits only for a place.
+  final List<LoadPauseBy> by;
+
+  /// Its number in the queue, from 1, when only a place keeps it.
+  final int? position;
+
+  /// Told to stop: its processes go on to end.
+  final bool stopping;
+
+  /// What its processes keep in memory, in MiB, as they stopped.
+  final int? memoryMb;
+  @override
+  final bool idle;
+  @override
+  final LoadRunPeriodic? periodic;
+
+  LoadStanding asStopping() => stopping ? this : _as(by: by, stopping: true);
+
+  LoadStanding asPaused() => by.isNotEmpty
+      ? this
+      : _as(by: const [LoadPauseBy.owner], stopping: stopping);
+
+  LoadStanding asGoingOn() =>
+      by.isEmpty ? this : _as(by: const [], stopping: stopping);
+
+  LoadStanding _as({required List<LoadPauseBy> by, required bool stopping}) =>
+      LoadStanding(
+        token: token,
+        session: session,
+        sessionName: sessionName,
+        cwd: cwd,
+        label: label,
+        command: command,
+        since: since,
+        stoodAt: stoodAt,
+        by: by,
+        position: position,
+        stopping: stopping,
+        memoryMb: memoryMb,
+        idle: idle,
+        periodic: periodic,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is LoadStanding &&
+      other.token == token &&
+      other.session == session &&
+      other.sessionName == sessionName &&
+      other.cwd == cwd &&
+      other.label == label &&
+      listEquals(other.command, command) &&
+      other.since == since &&
+      other.stoodAt == stoodAt &&
+      listEquals(other.by, by) &&
+      other.position == position &&
+      other.stopping == stopping &&
+      other.memoryMb == memoryMb &&
+      other.idle == idle &&
+      other.periodic == periodic;
+
+  @override
+  int get hashCode => Object.hash(
+    token,
+    session,
+    sessionName,
+    cwd,
+    label,
+    Object.hashAll(command),
+    since,
+    stoodAt,
+    Object.hashAll(by),
+    position,
+    stopping,
+    memoryMb,
     idle,
     periodic,
   );

@@ -10487,6 +10487,15 @@ void main() {
     );
     final terminals = opened.consoles.conductor;
 
+    // A button of a banner goes to the helper and opens nothing (task 152).
+    helper.reply('periodic_return_answer', const {'answer': 'lower'});
+    await hostAsks(tester, 'pressBannerButton', {
+      'id': 'periodic:tracker:/p#84@back 84-12',
+      'button': 'lower',
+    });
+    expect(helper.requests.last.type, 'periodic_return_answer');
+    expect(helper.requests.last.payload['answer'], 'lower');
+
     expect(
       await hostAsks(tester, 'openSession', {'session': 'process-codex-x'}),
       isFalse,

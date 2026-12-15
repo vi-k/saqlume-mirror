@@ -383,6 +383,221 @@ final class LoadRunClientTests: XCTestCase {
         }
     }
 
+    // MARK: - A run stands (task 152)
+
+    private static func pause(_ by: String, silent: Bool = false, token: String? = nil) -> [String: JSONValue] {
+        var payload: [String: JSONValue] = [
+            "outcome": .string("pause"), "by": .string(by), "silent": .bool(silent),
+        ]
+        payload["token"] = token.map(JSONValue.string)
+        return payload
+    }
+
+    /// A command that counts on, one line a step, till its `stop` file is
+    /// there.
+    private var counting: [String] {
+        let steps = work.appendingPathComponent("steps").path
+        let stop = work.appendingPathComponent("stop").path
+        return [
+            "--", "sh", "-c",
+            "echo $$ > '\(work.path)/pid'; while [ ! -e '\(stop)' ]; do echo x >> '\(steps)'; sleep 0.02; done",
+        ]
+    }
+
+    private func commandPID() throws -> Int32 {
+        let file = work.appendingPathComponent("pid")
+        XCTAssertTrue(helper.wait { (try? String(contentsOf: file, encoding: .utf8))?.hasSuffix("\n") == true })
+        return try XCTUnwrap(Int32(String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .newlines)))
+    }
+
+    private var steps: Int {
+        ((try? String(contentsOf: work.appendingPathComponent("steps"), encoding: .utf8)) ?? "").count
+    }
+
+    private func moves() -> Bool {
+        let before = steps
+        return helper.wait(2) { steps > before + 1 }
+    }
+
+    private func endCounting() { FileManager.default.createFile(atPath: work.appendingPathComponent("stop").path, contents: nil) }
+
+    private func takesAndCounts() {
+        helper.reply { request in
+            request.type == "take_load_place" ? .payload(Self.granted(place: 1)) : .payload(["counted": .bool(true)])
+        }
+    }
+
+    /// There and back: the lock goes and the desk is told; the second place
+    /// given is locked and counted, and its tree is the helper's to wake.
+    func testAPausedRunLetsItsLockGoAndTakesAnotherPlace() throws {
+        takesAndCounts()
+        let run = start(counting)
+        let pid = try commandPID()
+        XCTAssertEqual(helper.requests("take_load_place").first?.payload["pauses"], .bool(true))
+        kill(pid, SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        XCTAssertEqual(helper.requests("load_place_paused").first?.payload, ["token": .string(Self.token)])
+        XCTAssertFalse(isLocked(place: 1))
+        helper.send(event: Self.pause("yield"), to: 0)
+        helper.send(event: Self.granted(place: 2), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_locked").count == 2 })
+        XCTAssertTrue(isLocked(place: 2))
+        XCTAssertFalse(moves(), "the wrapper woke what the helper is to wake")
+        kill(pid, SIGCONT)
+        XCTAssertTrue(moves())
+        endCounting()
+
+        XCTAssertEqual(run.finish(), 0)
+        XCTAssertEqual(Array(run.lines.all.dropFirst()), [
+            "saqlume-run: paused by the owner", "saqlume-run: may go on, waiting for a place",
+            "saqlume-run: went on after 0m00s",
+        ], "\(run.lines)")
+        XCTAssertEqual(helper.requests("load_place_paused").count, 1, "its lock went once")
+    }
+
+    /// A pause told before the lock was said to be counted is not lost, and
+    /// a stop told then keeps the command from starting.
+    func testWhatComesBeforeTheLockIsCountedIsHeard() throws {
+        let double = helper!
+        helper.reply { request in
+            switch request.type {
+            case "take_load_place": return .payload(Self.granted(place: 1))
+            case "load_place_locked":
+                double.send(event: Self.pause("hot"), to: 0)
+                return .payload(["counted": .bool(true)])
+            default: return .payload(["counted": .bool(true)])
+            }
+        }
+        let run = start(counting)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        XCTAssertFalse(isLocked(place: 1))
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
+        XCTAssertTrue(run.lines.contains("saqlume-run: paused: the Mac is too hot"), "\(run.lines)")
+    }
+
+    func testAWaiterToldToStopNeverStartsItsCommand() throws {
+        let started = work.appendingPathComponent("started")
+        helper.reply { _ in .payload(Self.queued(position: 1)) }
+        let run = start(["--", "touch", started.path])
+        XCTAssertTrue(helper.wait { run.lines.contains { $0.contains("waiting for a place") } })
+        helper.send(event: ["outcome": .string("stop"), "by": .string("owner"), "kill": .bool(false)], to: 0)
+        XCTAssertEqual(run.finish(), LoadRunClient.stoppedCode)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: started.path))
+    }
+
+    /// The helper restarts under a run that stands: it comes back with the
+    /// last reason it heard, its token kept.
+    func testAStandingRunComesBackParked() throws {
+        takesAndCounts()
+        let run = start(counting)
+        kill(try commandPID(), SIGSTOP)
+        helper.send(event: Self.pause("hot"), to: 0)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { run.lines.contains("saqlume-run: paused by the owner") })
+        helper.reply { request in
+            request.type == "take_load_place"
+                ? .payload(Self.pause("owner", token: Self.token)) : .payload(["counted": .bool(true)])
+        }
+        helper.close(connection: 0)
+
+        XCTAssertTrue(helper.wait { helper.requests("take_load_place").count == 2 })
+        let back = try XCTUnwrap(helper.requests("take_load_place").last)
+        XCTAssertNil(back.payload["holding"])
+        guard case let .object(parked)? = back.payload["parked"] else { return XCTFail("\(back.payload)") }
+        XCTAssertEqual(parked["token"], .string(Self.token))
+        XCTAssertEqual(parked["by"], .string("owner"))
+        XCTAssertNoThrow(try HelperRouteRequest.decode(kind: .takeLoadPlace, payload: back.payload))
+        XCTAssertFalse(moves())
+        helper.send(event: Self.granted(place: 1), to: back.connection)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_locked").count == 2 })
+        kill(try commandPID(), SIGCONT)
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
+    }
+
+    /// The helper stays gone: the run takes a free place by its file and
+    /// goes on by itself, past one that is taken.
+    func testAStandingRunWhoseHelperStaysGoneGoesOnByItself() throws {
+        takesAndCounts()
+        let run = start(counting)
+        kill(try commandPID(), SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        let first = try takePlace(1), second = try takePlace(2)
+        helper.shutdown()
+        XCTAssertTrue(helper.wait { run.lines.contains { $0.contains("taking a place without it") } }, "\(run.lines)")
+        XCTAssertFalse(moves(), "it went on without a place")
+
+        close(second)
+        XCTAssertTrue(moves(), "\(run.lines)")
+        XCTAssertTrue(isLocked(place: 2))
+        close(first)
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
+    }
+
+    /// The helper dies between counting the lock and waking the tree, and
+    /// never comes back.
+    func testARunTheHelperDidNotLiveToWakeWakesItself() throws {
+        takesAndCounts()
+        let run = start(counting)
+        kill(try commandPID(), SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        helper.send(event: Self.granted(place: 1), to: 0)
+        XCTAssertTrue(helper.wait { run.lines.contains { $0.contains("went on") } })
+        helper.shutdown()
+        XCTAssertTrue(moves(), "\(run.lines)")
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
+    }
+
+    /// A periodic command is the helper's to end: the wrapper neither says
+    /// anything nor wakes it, however long the helper is away.
+    func testAPeriodicCommandWaitsForItsHelper() throws {
+        takesAndCounts()
+        let run = start(counting)
+        let pid = try commandPID()
+        kill(pid, SIGSTOP)
+        helper.send(event: Self.pause("hot", silent: true), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        helper.shutdown()
+        XCTAssertFalse(moves())
+        XCTAssertEqual(run.lines.all.count, 1, "\(run.lines)")
+        kill(pid, SIGKILL)
+        XCTAssertEqual(run.finish(), 128 + SIGKILL)
+    }
+
+    /// The built wrapper told to end while its command stands, as an agent
+    /// ends a command of its own: the command hears it and cleans up, though
+    /// nobody else wakes it. Its step has a group of its own (`set -m`).
+    func testTermToAStandingRunReachesItsCommand() throws {
+        takesAndCounts()
+        let cleaned = work.appendingPathComponent("cleaned")
+        let step = work.appendingPathComponent("step")
+        let process = try launch([
+            "--", "bash", "-c",
+            "set -m; trap 'touch \"\(cleaned.path)\"; kill %1; exit 5' TERM; sleep 60 & echo $! > '\(step.path)'; "
+                + "echo $$ > '\(work.path)/pid'; while :; do sleep 0.05; done",
+        ])
+        let pid = try commandPID()
+        let child = try XCTUnwrap(Int32(String(contentsOf: step, encoding: .utf8).trimmingCharacters(in: .newlines)))
+        kill(pid, SIGSTOP)
+        kill(child, SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+
+        process.terminate()
+        process.waitUntilExit()
+
+        XCTAssertEqual(process.terminationStatus, 5)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cleaned.path))
+        XCTAssertTrue(helper.wait { kill(child, 0) != 0 }, "its step stands for good")
+    }
+
     /// The class a run asks for: `--class`, else `SAQLUME_RUN_CLASS`, the
     /// flag the stronger; none asked, none sent (task 152).
     func testARunAsksForItsClassByFlagOrEnvironmentTheFlagFirst() throws {
@@ -652,6 +867,27 @@ final class LoadRunClientTests: XCTestCase {
         }
     }
 
+    /// The holder told to end while its script stands: it goes, and the
+    /// script goes on to hear what it was sent itself (task 152).
+    func testAHolderOfAStandingScriptGoesOnASignalAndWakesIt() throws {
+        takesAndCounts()
+        let ready = work.appendingPathComponent("ready")
+        let holderFile = work.appendingPathComponent("holder")
+        let owner = try launchOwner(ready: ready, holder: holderFile)
+        XCTAssertTrue(helper.wait { FileManager.default.fileExists(atPath: ready.path) })
+        kill(owner.processIdentifier, SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        XCTAssertFalse(isLocked(place: 1))
+
+        let holder = try XCTUnwrap(
+            Int32(String(contentsOf: holderFile, encoding: .utf8).trimmingCharacters(in: .newlines)))
+        kill(holder, SIGTERM)
+
+        owner.waitUntilExit()
+        XCTAssertEqual(owner.terminationStatus, 0)
+    }
+
     // MARK: - Parts
 
     /// Records the command's environment in `work/environment`, and whether
@@ -698,6 +934,13 @@ final class LoadRunClientTests: XCTestCase {
         let text = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
         return (process.terminationStatus, text.split(separator: "\n").map(String.init))
+    }
+
+    /// A run outside the desk in place `place`, till its descriptor closes.
+    private func takePlace(_ place: Int) throws -> Int32 {
+        let descriptor = open(places.appendingPathComponent("\(place)").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard descriptor >= 0, flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw POSIXError(.EBUSY) }
+        return descriptor
     }
 
     private func isLocked(place: Int) -> Bool {

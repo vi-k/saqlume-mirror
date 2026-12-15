@@ -14,7 +14,7 @@ import Foundation
 /// The names agents read are kept for good: `holders`, `waiting`,
 /// `position`, `yours`, `you`, `runs` with its `queued`, `at_once`,
 /// `not_known_yet`, `reason`, `ahead`, `session_name`, `held_by_owner`,
-/// `outside`, `places`, `share`, `files`. A field may be added, none renamed.
+/// `outside`, `places`, `share`, `files`, `standing` with its `by`. A field may be added, none renamed.
 enum LoadDeskReading {
     static let type = "load_desk"
 
@@ -62,15 +62,26 @@ enum LoadDeskReading {
                 since: waiter.since, yours: yours(waiter.session), class: waiter.class,
                 periodic: waiter.periodic.map(OfTask.init))
         }
+        // A run that stands waits for no one but its place or its owner
+        // (task 152); one with a position is ahead of those behind it.
+        let standing = state.standing.map { run in
+            Standing(
+                position: run.position, sessionName: named(run.session, run.sessionName),
+                label: run.label, command: run.command,
+                cwd: LiveHelperDaemon.homeRelative(run.cwd, home: home),
+                since: run.since, stoodAt: run.stoodAt, by: run.by, yours: yours(run.session),
+                class: run.class, periodic: run.periodic.map(OfTask.init))
+        }
         let taken = state.outside.map { Ahead(place: $0.place, label: $0.label, outside: true) }
         let mineWaiting = waiting.filter(\.yours).map { waiter in
             MyWait(
                 position: waiter.position, label: waiter.label,
                 ahead: holders.map { Ahead(place: $0.place, sessionName: $0.sessionName, label: $0.label) }
                     + taken
-                    + waiting.filter { $0.position < waiter.position }.map {
-                        Ahead(position: $0.position, sessionName: $0.sessionName, label: $0.label)
-                    })
+                    + (waiting.map { Ahead(position: $0.position, sessionName: $0.sessionName, label: $0.label) }
+                        + standing.map { Ahead(position: $0.position, sessionName: $0.sessionName, label: $0.label) })
+                    .filter { $0.position.map { $0 < waiter.position } == true }
+                    .sorted { ($0.position ?? 0) < ($1.position ?? 0) })
         }
         let (word, reason): (String, String?) = switch runs {
         case .queued: ("queued", nil)
@@ -82,7 +93,7 @@ enum LoadDeskReading {
             holding: holders.filter(\.yours).map { MyHold(place: $0.place, label: $0.label) })
         let reading = Reading(
             places: state.places, share: state.share, heldByOwner: state.held, files: state.files,
-            holders: holders, waiting: waiting,
+            holders: holders, waiting: waiting, standing: standing.isEmpty ? nil : standing,
             outside: state.outside.map { Taken(place: $0.place, label: $0.label) }, you: you)
         return (try? ProtocolCodec.encodeDomain(reading)) ?? [:]
     }
@@ -96,6 +107,7 @@ enum LoadDeskReading {
         let files: Bool
         let holders: [Holder]
         let waiting: [Waiter]
+        let standing: [Standing]?
         let outside: [Taken]
         let you: You
     }
@@ -135,6 +147,20 @@ enum LoadDeskReading {
         let command: [String]
         let cwd: String
         let since: Date
+        let yours: Bool
+        let `class`: LoadClass?
+        let periodic: OfTask?
+    }
+
+    private struct Standing: Encodable {
+        let position: Int?
+        let sessionName: String?
+        let label: String
+        let command: [String]
+        let cwd: String
+        let since: Date
+        let stoodAt: Date
+        let by: [LoadPauseBy]
         let yours: Bool
         let `class`: LoadClass?
         let periodic: OfTask?

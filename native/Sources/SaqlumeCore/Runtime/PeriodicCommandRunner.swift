@@ -17,6 +17,8 @@ final class PeriodicCommandRunner: Sendable {
     private let stopper: RunTreeStop
     /// The logs a task keeps; the oldest go after each run.
     static let keptLogs = 30
+    /// The logs of the commands going, by path.
+    private let writers = OpenLogs()
 
     init(
         root: String, path: TerminalPath, shell: String = TerminalPath.ownersShell(),
@@ -88,10 +90,13 @@ final class PeriodicCommandRunner: Sendable {
         let identity = ProcessIdentity.current(pid)
         let reading = output[0]
         let path = self.path
+        let writers = self.writers
+        writers.open(logPath, writer)
         Thread.detachNewThread {
             let tail = Self.read(reading, into: writer)
             close(reading)
             let code = SpawnedProcess.wait(pid) ?? -1
+            writers.close(logPath)
             writer.close()
             if code == 127 { path.forget() }
             ended(Self.result(
@@ -105,8 +110,22 @@ final class PeriodicCommandRunner: Sendable {
 
     /// Stops the command [identity] and everything below it: TERM to the
     /// tree, KILL after [grace] (`RunTreeStop`).
-    func stop(_ identity: ProcessIdentity, grace: TimeInterval = RunTreeStop.grace) {
+    @discardableResult
+    func stop(_ identity: ProcessIdentity, grace: TimeInterval = RunTreeStop.grace) -> Set<ProcessIdentity> {
         stopper.stop(identity, grace: grace)
+    }
+
+    /// A line of the helper's own in [log], a command's going; nothing once
+    /// it ended. The report is read of the command's output, not of this.
+    func note(_ line: String, log: String) { writers.note(line, log: log) }
+
+    private final class OpenLogs: @unchecked Sendable {
+        private let lock = NSLock()
+        private var logs: [String: PeriodicLog] = [:]
+
+        func open(_ path: String, _ log: PeriodicLog) { lock.withLock { logs[path] = log } }
+        func close(_ path: String) { lock.withLock { logs[path] = nil } }
+        func note(_ line: String, log path: String) { lock.withLock { logs[path] }?.note(line) }
     }
 
     /// Whether [identity] is a process that still runs: its pid lives and
@@ -230,6 +249,8 @@ final class PeriodicLog: @unchecked Sendable {
     static let defaultTail = 1 << 20
     private static let denial = Data("Operation not permitted".utf8)
 
+    /// The command's output and the helper's notes are written by two.
+    private let lock = NSLock()
     private let handle: FileHandle
     private let head: Int
     private let tail: Int
@@ -237,7 +258,11 @@ final class PeriodicLog: @unchecked Sendable {
     private var kept = Data()
     private var dropped = 0
     private var seam = Data()
-    private(set) var sawDenial = false
+    private var denied = false
+    private var closed = false
+    private var midLine = false
+
+    var sawDenial: Bool { lock.withLock { denied } }
 
     init?(path: String, head: Int = PeriodicLog.defaultHead, tail: Int = PeriodicLog.defaultTail) {
         guard FileManager.default.createFile(atPath: path, contents: nil),
@@ -249,11 +274,26 @@ final class PeriodicLog: @unchecked Sendable {
     }
 
     func write(_ data: Data) {
-        if !sawDenial {
-            let look = seam + data
-            if look.range(of: Self.denial) != nil { sawDenial = true }
-            seam = look.suffix(Self.denial.count - 1)
+        lock.withLock {
+            if !denied {
+                let look = seam + data
+                if look.range(of: Self.denial) != nil { denied = true }
+                seam = look.suffix(Self.denial.count - 1)
+            }
+            append(data)
         }
+    }
+
+    /// A line of the helper's, on a line of its own.
+    func note(_ line: String) {
+        lock.withLock {
+            guard !closed else { return }
+            append(Data(((midLine ? "\n" : "") + "saqlume: " + line + "\n").utf8))
+        }
+    }
+
+    private func append(_ data: Data) {
+        if let last = data.last { midLine = last != UInt8(ascii: "\n") }
         var rest = data
         if written < head {
             let part = rest.prefix(head - written)
@@ -270,12 +310,16 @@ final class PeriodicLog: @unchecked Sendable {
     }
 
     func close() {
-        if dropped > 0 {
-            try? handle.write(contentsOf: Data("\n… \(dropped) bytes left out …\n".utf8))
+        lock.withLock {
+            guard !closed else { return }
+            closed = true
+            if dropped > 0 {
+                try? handle.write(contentsOf: Data("\n… \(dropped) bytes left out …\n".utf8))
+            }
+            if !kept.isEmpty { try? handle.write(contentsOf: kept) }
+            kept = Data()
+            try? handle.close()
         }
-        if !kept.isEmpty { try? handle.write(contentsOf: kept) }
-        kept = Data()
-        try? handle.close()
     }
 }
 

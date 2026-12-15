@@ -30,7 +30,7 @@ extension PeriodicSettings {
         self.init(
             rule: rule, zone: doc.nonEmpty("zone"), runner: runner, command: doc.periodicCommand,
             agent: doc.periodicAgent, login: doc.periodicLogin, model: doc.periodicModel, limit: doc.periodicLimit,
-            when: doc.nonEmpty("when"), setsWhen: true)
+            when: doc.nonEmpty("when"), setsWhen: true, onReturn: doc.nonEmpty("on_return"), setsOnReturn: true)
     }
 }
 

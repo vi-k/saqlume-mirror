@@ -203,6 +203,22 @@ final class PeriodicCommandRunnerTests: XCTestCase {
             "0123456789\n… 5 bytes left out …\nfghXYZ")
     }
 
+    /// The helper's own line stands on a line of its own, and is nothing of
+    /// the command's.
+    func testTheHelpersNoteIsALineOfItsOwn() throws {
+        let path = folder + "/note.log"
+        let log = try XCTUnwrap(PeriodicLog(path: path))
+        log.write(Data("half".utf8))
+        log.note("paused by the owner")
+        log.note("went on after 1m00s")
+        log.write(Data("done\n".utf8))
+        log.close()
+        log.note("late")
+        XCTAssertEqual(
+            try String(contentsOfFile: path, encoding: .utf8),
+            "half\nsaqlume: paused by the owner\nsaqlume: went on after 1m00s\ndone\n")
+    }
+
     func testADenialSplitAcrossWritesIsSeen() throws {
         let log = try XCTUnwrap(PeriodicLog(path: folder + "/split.log"))
         log.write(Data("Operation not".utf8))

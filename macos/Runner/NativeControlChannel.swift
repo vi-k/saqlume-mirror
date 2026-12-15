@@ -30,6 +30,24 @@ struct SystemLoginService: LoginService {
 /// the episode of waiting, so a banner asked for twice replaces itself rather than
 /// stacking.
 struct OwnerNotification: Equatable {
+  /// A button of a banner: the word Dart hears it pressed by, and what it
+  /// says in the owner's language.
+  struct Button: Equatable {
+    let id: String
+    let title: String
+
+    /// The buttons of a call, those of another shape left out: a banner says
+    /// what it has to without them.
+    static func read(_ value: [Any]?) -> [Button] {
+      (value ?? []).compactMap { item in
+        guard let item = item as? [String: Any], let id = item["id"] as? String,
+          let title = item["title"] as? String, BannerDestination.isPlaceName(id), !title.isEmpty
+        else { return nil }
+        return Button(id: id, title: title)
+      }
+    }
+  }
+
   let id: String
   let title: String
   let body: String
@@ -51,6 +69,9 @@ struct OwnerNotification: Equatable {
   var item: String? = nil
   /// No sound: the banner says better what one already shown said.
   var quiet = false
+  /// What the owner can answer right on the banner (task 152). A press on
+  /// one answers and leaves the window where it is.
+  var buttons: [Button] = []
 
   var destination: BannerDestination {
     BannerDestination(
@@ -150,6 +171,11 @@ struct BannerDestination: Equatable {
 final class OwnerNotificationCenter: NSObject, UNUserNotificationCenterDelegate {
   private let center = UNUserNotificationCenter.current()
   private let onOpen: (BannerDestination) -> Void
+  /// A button pressed: the banner's id and the button's.
+  private let onButton: (String, String) -> Void
+  /// The sets of buttons of the banners posted, by their names: the centre
+  /// keeps one list of them for the app, and takes it whole.
+  private var categories: [String: UNNotificationCategory] = [:]
 
   /// Where the terminal and the job ride inside the notification, so the click
   /// finds them.
@@ -160,13 +186,22 @@ final class OwnerNotificationCenter: NSObject, UNUserNotificationCenterDelegate 
   static let anchorKey = "anchor"
   static let itemKey = "item"
 
-  init(onOpen: @escaping (BannerDestination) -> Void) {
+  init(
+    onOpen: @escaping (BannerDestination) -> Void,
+    onButton: @escaping (String, String) -> Void = { _, _ in }
+  ) {
     self.onOpen = onOpen
+    self.onButton = onButton
     super.init()
     center.delegate = self
   }
 
   func post(_ notification: OwnerNotification) {
+    let category = Self.category(of: notification.buttons)
+    if let category {
+      categories[category.identifier] = category
+      center.setNotificationCategories(Set(categories.values))
+    }
     center.requestAuthorization(options: [.alert, .sound]) { [center] granted, _ in
       // Refused is the owner's answer, and the panel marks the row either way.
       guard granted else { return }
@@ -175,9 +210,26 @@ final class OwnerNotificationCenter: NSObject, UNUserNotificationCenterDelegate 
       content.body = notification.body
       content.sound = notification.quiet ? nil : .default
       content.userInfo = Self.userInfo(for: notification.destination)
+      if let category { content.categoryIdentifier = category.identifier }
       center.add(
         UNNotificationRequest(identifier: notification.id, content: content, trigger: nil))
     }
+  }
+
+  /// The buttons as the centre takes them, none for a banner without any.
+  /// None of them brings the app forward: the owner is at other work.
+  static func category(of buttons: [OwnerNotification.Button]) -> UNNotificationCategory? {
+    guard !buttons.isEmpty else { return nil }
+    return UNNotificationCategory(
+      identifier: buttons.map(\.id).joined(separator: "."),
+      actions: buttons.map { UNNotificationAction(identifier: $0.id, title: $0.title, options: []) },
+      intentIdentifiers: [], options: [])
+  }
+
+  /// The button [action] of a response names; none for a press on the banner
+  /// itself.
+  static func button(of action: String) -> String? {
+    BannerDestination.isPlaceName(action) ? action : nil
   }
 
   static func userInfo(for destination: BannerDestination) -> [AnyHashable: Any] {
@@ -228,7 +280,14 @@ final class OwnerNotificationCenter: NSObject, UNUserNotificationCenterDelegate 
     _ center: UNUserNotificationCenter,
     didReceive response: UNNotificationResponse
   ) async {
-    let destination = Self.destination(in: response.notification.request.content.userInfo)
+    let request = response.notification.request
+    if let button = Self.button(of: response.actionIdentifier) {
+      await MainActor.run { onButton(request.identifier, button) }
+      return
+    }
+    // Put away without a press: nothing to open.
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+    let destination = Self.destination(in: request.content.userInfo)
     await MainActor.run { onOpen(destination) }
   }
 }
@@ -1124,7 +1183,8 @@ final class NativeControlChannel {
         OwnerNotification(
           id: id, title: title, body: body, tty: tty, job: job, session: session,
           section: section, anchor: anchor, item: item,
-          quiet: (call.arguments(named: "quiet") as Bool?) ?? false))
+          quiet: (call.arguments(named: "quiet") as Bool?) ?? false,
+          buttons: OwnerNotification.Button.read(call.arguments(named: "buttons"))))
       result(nil)
     case "deliveredNotifications":
       // The centre answers on a queue of its own; Flutter takes answers on

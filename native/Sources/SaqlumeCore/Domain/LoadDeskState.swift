@@ -17,7 +17,7 @@ struct LoadDeskState: Codable, Equatable, Sendable {
     /// handed out without files, and runs of the file queue are not counted.
     let files: Bool
     /// The requests granted or holding a place, by place.
-    let holders: [LoadDeskHolder]
+    var holders: [LoadDeskHolder]
     /// The queue, in the order it is served.
     let waiting: [LoadDeskWaiter]
     /// The places locked by runs the desk does not count, by place.
@@ -29,11 +29,14 @@ struct LoadDeskState: Codable, Equatable, Sendable {
     /// "session_run"`: a window of task 151 reads a row without `kind` as a
     /// place and passes by one of a kind it does not know.
     var sessionRuns: [LoadSessionRun] = []
+    /// The runs that stand without a place, in the order they came (task
+    /// 152). A window that does not know the list shows none of them.
+    var standing: [LoadDeskStanding] = []
 }
 
 extension LoadDeskState {
     private enum CodingKeys: String, CodingKey {
-        case held, places, share, files, holders, waiting, outside, cpus
+        case held, places, share, files, holders, waiting, outside, cpus, standing
     }
 
     /// One row of `outside`: a place, a session's run, or a row of a kind
@@ -66,7 +69,8 @@ extension LoadDeskState {
             waiting: try container.decode([LoadDeskWaiter].self, forKey: .waiting),
             outside: outside.compactMap { if case let .place(place) = $0 { place } else { nil } },
             cpus: try container.decodeIfPresent(Int.self, forKey: .cpus),
-            sessionRuns: outside.compactMap { if case let .run(run) = $0 { run } else { nil } })
+            sessionRuns: outside.compactMap { if case let .run(run) = $0 { run } else { nil } },
+            standing: try container.decodeIfPresent([LoadDeskStanding].self, forKey: .standing) ?? [])
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -78,6 +82,7 @@ extension LoadDeskState {
         try container.encode(files, forKey: .files)
         try container.encode(holders, forKey: .holders)
         try container.encode(waiting, forKey: .waiting)
+        if !standing.isEmpty { try container.encode(standing, forKey: .standing) }
         var rows = container.nestedUnkeyedContainer(forKey: .outside)
         for place in outside { try rows.encode(place) }
         for run in sessionRuns { try rows.encode(run) }
@@ -149,6 +154,39 @@ struct LoadDeskHolder: Codable, Equatable, Sendable {
     var periodic: LoadPeriodic? = nil
     /// Why it was told to stop, when it was.
     var stoppingBy: LoadStopBy? = nil
+    /// The owner may pause it (task 152); nil on the wire else.
+    var pausable: Bool? = nil
+    /// Its tree stands and its place is on its way to the next.
+    var pausing: Bool? = nil
+}
+
+/// A run that stands without a place (task 152): its tree is stopped, its
+/// memory kept.
+struct LoadDeskStanding: Codable, Equatable, Sendable {
+    let token: String
+    let session: String?
+    let cwd: String
+    let label: String
+    let command: [String]
+    let since: Date
+    let stoodAt: Date
+    /// Why it stands; empty when it only waits for a place.
+    let by: [LoadPauseBy]
+    /// Its number in the queue, from 1, when nothing but a place keeps it.
+    var position: Int? = nil
+    /// Told to stop: it goes on to end.
+    var stopping: Bool = false
+    var sessionName: String? = nil
+    var `class`: LoadClass? = nil
+    var periodic: LoadPeriodic? = nil
+    /// The resident memory of its tree as it stopped.
+    var memoryMB: Int? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case token, session, cwd, label, command, since, stoodAt, by, position, stopping, sessionName
+        case `class`, periodic
+        case memoryMB = "memoryMb"
+    }
 }
 
 /// A request in the queue.

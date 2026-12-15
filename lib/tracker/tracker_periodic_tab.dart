@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/app_dialog.dart';
 import '../app/formatting.dart';
 import '../console/console_palette.dart' show consoleTextStyle;
+import '../core/model/load_pause.dart';
 import '../core/model/periodic_task.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launch_login.dart';
@@ -58,6 +59,9 @@ class TrackerPeriodicBar extends StatelessWidget {
     required this.periodic,
     required this.look,
     this.commandChanged = false,
+    this.runNote,
+    this.onPauseRun,
+    this.onGoOnRun,
     this.onSettings,
     this.onNextOnce,
     this.onRunNow,
@@ -72,6 +76,14 @@ class TrackerPeriodicBar extends StatelessWidget {
 
   /// Its command was edited past the window: Allow stands at its buttons.
   final bool commandChanged;
+
+  /// Why its run stands, or that it goes lowered (`periodicRunNote`).
+  final String? runNote;
+
+  /// Pauses its run, or lets it go on (task 152); [onPause] and [onResume]
+  /// are its schedule's.
+  final VoidCallback? onPauseRun;
+  final VoidCallback? onGoOnRun;
 
   /// A press on the rule, the runner or the limit: the settings' dialog.
   final VoidCallback? onSettings;
@@ -167,6 +179,13 @@ class TrackerPeriodicBar extends StatelessWidget {
           children: [value(words.trackerPeriodicOnlyAway)],
         ),
       ],
+      if (runNote case final note?) ...[
+        trackerBarSeparator(look.quiet),
+        KeyedSubtree(
+          key: const ValueKey('tracker-periodic-run-note'),
+          child: value(note),
+        ),
+      ],
       if (p.status == PeriodicStatus.open && next != null) ...[
         trackerBarSeparator(look.quiet),
         TrackerBarButton(
@@ -222,6 +241,22 @@ class TrackerPeriodicBar extends StatelessWidget {
           AgentSign.play,
           words.trackerPeriodicRunNow,
           run,
+        ),
+      if (onPauseRun case final pause?)
+        action(
+          'tracker-periodic-pause-run',
+          AgentSign.pause,
+          words.trackerPeriodicPauseRun,
+          pause,
+          tip: words.rowActionPauseRun,
+        ),
+      if (onGoOnRun case final goOn?)
+        action(
+          'tracker-periodic-go-on',
+          AgentSign.play,
+          words.trackerPeriodicGoOn,
+          goOn,
+          tip: words.rowActionGoOnRun,
         ),
       if (onPause case final pause?)
         action(
@@ -291,6 +326,7 @@ class TrackerPeriodicRuns extends StatelessWidget {
     required this.style,
     required this.quiet,
     this.going = false,
+    this.stands = false,
     this.onOpenLog,
     this.consoleOf,
   });
@@ -300,6 +336,9 @@ class TrackerPeriodicRuns extends StatelessWidget {
 
   /// Whether a run goes on: with none ended, it is the first.
   final bool going;
+
+  /// Whether that run stands (task 152).
+  final bool stands;
 
   /// How many runs it has had, all told.
   final int count;
@@ -406,7 +445,11 @@ class TrackerPeriodicRuns extends StatelessWidget {
         ),
         if (newest.isEmpty)
           Text(
-            going ? words.trackerPeriodicFirstRun : words.trackerPeriodicNoRuns,
+            !going
+                ? words.trackerPeriodicNoRuns
+                : stands
+                ? words.trackerPeriodicFirstRunPaused
+                : words.trackerPeriodicFirstRun,
             style: quietStyle,
           )
         else
@@ -438,7 +481,9 @@ final class PeriodicSettingsForm extends ChangeNotifier {
       model = TextEditingController(text: from?.model ?? ''),
       limit = from == null || from.limit <= 0 ? null : from.limit ~/ 60,
       away = from?.whenAway ?? false,
-      _hadAway = from?.whenAway ?? false {
+      onReturn = from?.onReturn,
+      _hadAway = from?.whenAway ?? false,
+      _hadReturn = from?.onReturn {
     _choice = PeriodicRuleChoice.parse(rule.text);
     _count.text = '${_choice?.count ?? 30}';
   }
@@ -453,7 +498,8 @@ final class PeriodicSettingsForm extends ChangeNotifier {
       login = text.login.trim().isEmpty ? null : text.login.trim(),
       model = TextEditingController(text: text.model),
       limit = int.tryParse(text.limit.trim()),
-      away = text.away {
+      away = text.away,
+      onReturn = text.onReturn {
     _choice = PeriodicRuleChoice.parse(rule.text);
     _count.text = '${_choice?.count ?? 30}';
   }
@@ -471,6 +517,7 @@ final class PeriodicSettingsForm extends ChangeNotifier {
     model: model.text,
     limit: limit == null ? '' : '$limit',
     away: away,
+    onReturn: onReturn,
   );
 
   /// Told when a choice or a field changes.
@@ -498,6 +545,22 @@ final class PeriodicSettingsForm extends ChangeNotifier {
   /// Whether the header had the condition: only then does an unticked box
   /// say to take it away.
   bool _hadAway = false;
+
+  /// What its run does once the owner is back, none as the settings say
+  /// (task 152).
+  AwayReturn? onReturn;
+
+  /// The way its header had: only a change of it is said.
+  AwayReturn? _hadReturn;
+
+  void setOnReturn(AwayReturn? value) {
+    onReturn = value;
+    notifyListeners();
+  }
+
+  /// Whether the way of a return is asked: for a command that runs while
+  /// the owner is away; a session's run goes on whatever it says.
+  bool get asksReturn => away && runner.hasCommand;
 
   void setAway(bool value) {
     away = value;
@@ -586,6 +649,7 @@ final class PeriodicSettingsForm extends ChangeNotifier {
       model: runner.hasAgent ? text(model) : null,
       limit: limit == null ? null : limit! * 60,
       away: away ? true : (_hadAway ? false : null),
+      onReturn: asksReturn && onReturn != _hadReturn ? (way: onReturn) : null,
     );
   }
 
@@ -798,6 +862,42 @@ class PeriodicSettingsFields extends StatelessWidget {
               ],
             ),
           ),
+          if (form.asksReturn)
+            Padding(
+              padding: const EdgeInsets.only(top: 2, left: 8),
+              child: Row(
+                children: [
+                  Text(words.trackerPeriodicOnReturnLabel),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: DropdownButton<AwayReturn?>(
+                      key: const ValueKey('periodic-settings-return'),
+                      value: form.onReturn,
+                      isExpanded: true,
+                      onChanged: enabled ? form.setOnReturn : null,
+                      items: [
+                        for (final way in [null, ...AwayReturn.values])
+                          DropdownMenuItem<AwayReturn?>(
+                            key: ValueKey(
+                              'periodic-settings-return-'
+                              '${way?.wire ?? 'settings'}',
+                            ),
+                            value: way,
+                            child: Text(
+                              way == null
+                                  ? words.trackerPeriodicOnReturnAsSettings(
+                                      choices.awayReturn.wire,
+                                    )
+                                  : words.awayReturnName(way.wire),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ];
         // The project's, the shared one as such, then the window's own:
         // «Shared» runs under the shared login, whatever a new session in

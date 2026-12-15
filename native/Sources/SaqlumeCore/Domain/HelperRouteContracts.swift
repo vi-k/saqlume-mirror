@@ -112,6 +112,10 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case loadPlaceMissed = "load_place_missed"
     case setLoadHold = "set_load_hold"
     case stopLoadRun = "stop_load_run"
+    case pauseLoadRun = "pause_load_run"
+    case periodicPauseRun = "periodic_pause_run"
+    case periodicReturnAnswer = "periodic_return_answer"
+    case loadPlacePaused = "load_place_paused"
     case finishRun = "finish_run"
     case runPeriodic = "run_periodic"
     case describeLoad = "describe_load"
@@ -173,6 +177,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // and waits for the wrapper's line to be written before the
              // signals (`LiveHelperDaemon+LoadDesk.swift`).
              .stopLoadRun,
+             // So does his pause, which answers once the tree stands.
+             .pauseLoadRun, .periodicPauseRun, .periodicReturnAnswer,
              // An agent's read of the queue: it finds its caller in the
              // process table, as the lease does (task 149).
              .describeLoad:
@@ -260,6 +266,10 @@ struct LoadPlaceRequest: Equatable, Sendable {
     var since: Date?
     /// The run holds the lock of this place and its command runs.
     var holding: LoadTake.Holding?
+    /// The run stands without a place (task 152).
+    var parked: LoadTake.Parked?
+    /// The wrapper lets its lock go on `pause`.
+    var pauses = false
     /// The token of the place the caller says it runs inside.
     var inside: String?
     var loadClass: LoadClass = .default
@@ -811,6 +821,17 @@ enum HelperRouteRequest: Equatable, Sendable {
     case setLoadHold(held: Bool)
     /// The owner stops the run holding the place of `token`.
     case stopLoadRun(token: String)
+    /// The owner pauses the run of `token` or lets it go on (task 152).
+    case pauseLoadRun(token: String, paused: Bool)
+    /// The same of the command of `run`, periodic task `number`'s: it stands
+    /// whole, whether a request of it holds a place or not.
+    case periodicPauseRun(project: String, number: Int, run: String, paused: Bool)
+    /// The owner's answer to «the run goes, you are back» (`ask` of
+    /// `away_return`): what the run does till they leave. Refused to any
+    /// caller but the window.
+    case periodicReturnAnswer(project: String, number: Int, run: String, answer: AwayReturn)
+    /// The wrapper of a run that stands let its lock go.
+    case loadPlacePaused(token: String)
     /// An agent reads the queue, and where its own runs stand in it
     /// (`describe_load`, task 149).
     case describeLoad
@@ -930,6 +951,10 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .loadPlaceMissed: .loadPlaceMissed
         case .setLoadHold: .setLoadHold
         case .stopLoadRun: .stopLoadRun
+        case .pauseLoadRun: .pauseLoadRun
+        case .periodicPauseRun: .periodicPauseRun
+        case .periodicReturnAnswer: .periodicReturnAnswer
+        case .loadPlacePaused: .loadPlacePaused
         case .describeLoad: .describeLoad
         }
     }

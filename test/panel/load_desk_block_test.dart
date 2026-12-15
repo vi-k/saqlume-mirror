@@ -9,6 +9,8 @@ import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/app/localized_app.dart' show saqlumeTheme;
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/load_desk.dart';
+import 'package:saqlume/core/model/load_pause.dart';
+import 'package:saqlume/core/model/periodic_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/load_desk_block.dart';
@@ -38,6 +40,8 @@ void main() {
     bool idle = false,
     LoadRunPeriodic? periodic,
     String? stoppingBy,
+    bool pausable = false,
+    bool pausing = false,
   }) => LoadHolder(
     token: token,
     place: place,
@@ -52,6 +56,8 @@ void main() {
     idle: idle,
     periodic: periodic,
     stoppingBy: stoppingBy,
+    pausable: pausable,
+    pausing: pausing,
   );
 
   LoadWaiter waiter({
@@ -73,6 +79,50 @@ void main() {
     since: DateTime.utc(2026, 8, 20, 0, 7),
     idle: idle,
     periodic: periodic,
+  );
+
+  const night = LoadRunPeriodic(
+    project: '/nowhere/saqlume',
+    number: 349,
+    title: 'Models',
+    run: '349-7',
+    away: true,
+  );
+
+  LoadStanding standing({
+    String token = 's1',
+    List<LoadPauseBy> by = const [LoadPauseBy.owner],
+    DateTime? stoodAt,
+    bool stopping = false,
+    int? memoryMb = 4301,
+    LoadRunPeriodic? periodic = night,
+  }) => LoadStanding(
+    token: token,
+    cwd: '/nowhere/saqlume',
+    label: 'models full',
+    command: const ['scripts/models_full.sh'],
+    since: DateTime.utc(2026, 8, 19, 23),
+    stoodAt: stoodAt ?? DateTime.utc(2026, 8, 20),
+    by: by,
+    stopping: stopping,
+    memoryMb: memoryMb,
+    idle: true,
+    periodic: periodic,
+  );
+
+  PeriodicTaskSummary nightTask({
+    bool lowered = false,
+    String run = '349-7',
+    AwayReturn? onReturn,
+  }) => PeriodicTaskSummary(
+    project: '/nowhere/saqlume',
+    number: 349,
+    title: 'Models',
+    status: PeriodicStatus.open,
+    runner: PeriodicRunner.command,
+    run: run,
+    lowered: lowered,
+    onReturn: onReturn,
   );
 
   LoadSessionRun bypass({
@@ -103,6 +153,7 @@ void main() {
     List<LoadHolder> holders = const [],
     List<LoadWaiter> waiting = const [],
     List<LoadOutsideRow> outside = const [],
+    List<LoadStanding> standing = const [],
     int? cpus,
   }) => LoadDesk(
     held: held,
@@ -112,6 +163,7 @@ void main() {
     holders: holders,
     waiting: waiting,
     outside: outside,
+    standing: standing,
     cpus: cpus,
   );
 
@@ -135,6 +187,8 @@ void main() {
     DateTime? at,
     String home = '',
     double width = 400,
+    List<PeriodicTaskSummary> tasks = const [],
+    AwayReturn awayReturn = AwayReturn.lower,
   }) => withClock(
     Clock.fixed(at ?? now),
     () => tester.pumpWidget(
@@ -164,6 +218,10 @@ void main() {
                     onHold: (held) => pressed.add('hold $held'),
                     onStop: (holder, {required kill}) =>
                         pressed.add('stop ${holder.token} kill $kill'),
+                    onPause: (token, {required paused}) =>
+                        pressed.add('pause $token $paused'),
+                    tasks: tasks,
+                    awayReturn: awayReturn,
                     onOpenTask: (project, number) =>
                         pressed.add('task $project #$number'),
                     onDismissProblem: (key) => pressed.add('dismiss $key'),
@@ -201,6 +259,228 @@ void main() {
   }
 
   Finder row(String key) => find.byKey(ValueKey(key));
+
+  group('a run that stands (task 152)', () {
+    testWidgets('is under a line of its own between the holders and the '
+        'waiting, with why and for how long', (tester) async {
+      await pump(
+        tester,
+        desk(
+          holders: [holder()],
+          waiting: [waiter()],
+          standing: [
+            standing(),
+            standing(
+              token: 's2',
+              by: const [LoadPauseBy.hot],
+              stoodAt: DateTime.utc(2026, 8, 20, 0, 9),
+            ),
+            standing(token: 's3', by: const [LoadPauseBy.onBattery]),
+            standing(token: 's4', by: const [LoadPauseBy.ownerBack]),
+            standing(token: 's5', by: const []),
+          ],
+        ),
+      );
+      expect(_rows(tester).map((row) => (row.key! as ValueKey).value), [
+        'run:t1',
+        'run:s1',
+        'run:s2',
+        'run:s3',
+        'run:s4',
+        'run:s5',
+        'run:w1',
+      ]);
+      expect(_row(tester, 'run:s1').groupLabel, 'на паузе');
+      expect(_row(tester, 'run:s2').groupLabel, isNull);
+      expect(_row(tester, 'run:w1').groupLabel, 'ждут');
+      // Neither «idle» nor a place's number: its name stays whole.
+      expect(_row(tester, 'run:s1').tag, isNull);
+      expect(_row(tester, 'run:s1').lead, '#349');
+      for (final says in [
+        'пауза · 12 мин',
+        'перегрев · 3 мин',
+        'батарея · 12 мин',
+        'ты здесь · 12 мин',
+        'ждёт · 12 мин',
+      ]) {
+        expect(find.text(says), findsOneWidget, reason: says);
+      }
+      // Standing takes no place.
+      expect(find.text('1 из 2 · ждут 1'), findsOneWidget);
+    });
+
+    testWidgets('goes on from its row, and is stopped from its card', (
+      tester,
+    ) async {
+      await pump(tester, desk(standing: [standing()]));
+      expect(find.byKey(const Key('load-stop-s1')), findsNothing);
+      final goOn = find.byKey(const Key('load-go-on-s1'));
+      expect(tooltipOf(tester, goOn), startsWith('Продолжить'));
+      await tester.tap(goOn);
+      expect(pressed, ['pause s1 false']);
+
+      await mouseOn(tester, row('run:s1'));
+      expect(
+        find.text(
+          'На паузе 12 мин, с 00:00: '
+          'так решил ты',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Места не занимает, процессор свободен, в памяти 4.2\u00a0ГБ',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Сам не продолжит: нажми «Продолжить».'),
+        findsOneWidget,
+      );
+      expect(find.text('Пауза в предел не входит.'), findsOneWidget);
+      expect(find.byKey(const Key('load-card-go-on-s1')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('load-card-stop-s1')));
+      expect(pressed.last, 'stop s1 kill false');
+    });
+
+    for (final (by, says) in const [
+      (
+        [LoadPauseBy.hot, LoadPauseBy.onBattery],
+        'Остынет Mac и подключишь питание — продолжит сам.',
+      ),
+      (
+        [LoadPauseBy.hot, LoadPauseBy.ownerBack],
+        'Остынет Mac и ты уйдёшь — продолжит сам.',
+      ),
+      (
+        [LoadPauseBy.onBattery, LoadPauseBy.ownerBack],
+        'Подключишь питание и уйдёшь — продолжит сам.',
+      ),
+      (
+        [LoadPauseBy.hot, LoadPauseBy.onBattery, LoadPauseBy.ownerBack],
+        'Остынет Mac, подключишь питание и уйдёшь — продолжит сам.',
+      ),
+      // The owner's hand lets go of every reason.
+      (
+        [LoadPauseBy.owner, LoadPauseBy.hot],
+        'Сам не продолжит: нажми «Продолжить».',
+      ),
+    ]) {
+      final names = by.map((why) => why.name).join(', ');
+      testWidgets('its card names everything it waits for: $names', (
+        tester,
+      ) async {
+        await pump(tester, desk(standing: [standing(by: by)]));
+        await mouseOn(tester, row('run:s1'));
+        expect(find.text(says), findsOneWidget);
+      });
+    }
+
+    testWidgets('waiting for a place alone is paused, not let go', (
+      tester,
+    ) async {
+      await pump(tester, desk(standing: [standing(by: const [])]));
+      await tester.tap(find.byKey(const Key('load-pause-s1')));
+      expect(pressed, ['pause s1 true']);
+    });
+
+    testWidgets('told to stop, it can only be killed', (tester) async {
+      await pump(tester, desk(standing: [standing(stopping: true)]));
+      expect(find.text('останавливается'), findsOneWidget);
+      expect(find.byKey(const Key('load-go-on-s1')), findsNothing);
+      await tester.tap(find.byKey(const Key('load-stop-s1')));
+      expect(pressed, ['stop s1 kill true']);
+    });
+
+    testWidgets('its button turns while its press waits', (tester) async {
+      await pump(
+        tester,
+        desk(standing: [standing()]),
+        underWay: (key) => key == 's1',
+      );
+      expect(find.byKey(const Key('load-busy-s1')), findsOneWidget);
+      expect(find.byType(RowAction), findsNothing);
+    });
+  });
+
+  group('a run that can stand (task 152)', () {
+    testWidgets('has the pause on its row and the stop on its card', (
+      tester,
+    ) async {
+      await pump(tester, desk(holders: [holder(pausable: true)]));
+      expect(find.byKey(const Key('load-stop-t1')), findsNothing);
+      await tester.tap(find.byKey(const Key('load-pause-t1')));
+      expect(pressed, ['pause t1 true']);
+      await mouseOn(tester, row('run:t1'));
+      expect(find.byKey(const Key('load-card-pause-t1')), findsOneWidget);
+      expect(find.byKey(const Key('load-card-stop-t1')), findsOneWidget);
+    });
+
+    testWidgets('giving its place up, it says so and can go on', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        desk(holders: [holder(pausable: true, pausing: true)]),
+      );
+      expect(find.text('встаёт на паузу'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('load-go-on-t1')));
+      expect(pressed, ['pause t1 false']);
+    });
+
+    testWidgets('a lowered one is quiet, not idle; another run of the task '
+        'is not', (tester) async {
+      final shown = desk(
+        holders: [holder(pausable: true, idle: true, periodic: night)],
+      );
+      await pump(tester, shown, tasks: [nightTask(lowered: true)]);
+      expect(_row(tester, 'run:t1').tag, 'тихо');
+      await mouseOn(tester, row('run:t1'));
+      expect(
+        find.text(
+          'Ты за машиной: приоритет понижен. Уйдёшь — вернётся обычный.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Вернёшься к Mac — прервётся.'), findsNothing);
+      await pump(
+        tester,
+        shown,
+        tasks: [nightTask(lowered: true, run: '349-6')],
+      );
+      expect(_row(tester, 'run:t1').tag, 'простой');
+    });
+
+    testWidgets('its card says what a return does: the task\'s word, then '
+        'the settings\'', (tester) async {
+      final shown = desk(
+        holders: [holder(pausable: true, idle: true, periodic: night)],
+      );
+      await pump(tester, shown, tasks: [nightTask()]);
+      await mouseOn(tester, row('run:t1'));
+      expect(find.text('Вернёшься — приоритет понизится.'), findsOneWidget);
+      expect(
+        find.text('Понадобится обычному — встанет на паузу и потом продолжит.'),
+        findsOneWidget,
+      );
+      await pump(tester, shown, tasks: [nightTask(onReturn: AwayReturn.ask)]);
+      await tester.pump();
+      expect(find.text('Вернёшься — спросит уведомлением.'), findsOneWidget);
+    });
+
+    testWidgets('one that cannot stand ends where another would pause', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        desk(holders: [holder(idle: true, periodic: night)]),
+        awayReturn: AwayReturn.pause,
+      );
+      expect(find.byKey(const Key('load-stop-t1')), findsOneWidget);
+      await mouseOn(tester, row('run:t1'));
+      expect(find.text('Вернёшься к Mac — прервётся.'), findsOneWidget);
+    });
+  });
 
   group('what the block shows', () {
     testWidgets('no desk is one line and no buttons (R8)', (tester) async {
@@ -973,8 +1253,8 @@ void main() {
         inCard('В простое: место — когда обычные прогоны не ждут.'),
         findsOneWidget,
       );
-      // A run for while the owner is away stops as he comes back.
-      expect(inCard('Вернёшься к Mac — прервётся.'), findsOneWidget);
+      // What the owner's return does to it, by the settings here.
+      expect(inCard('Вернёшься — приоритет понизится.'), findsOneWidget);
       // What idle means stands before what the run uses and its share, as
       // the mock-up has it (scene 9).
       expect(

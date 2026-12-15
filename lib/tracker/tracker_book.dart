@@ -84,6 +84,7 @@ final class TrackerBook extends ChangeNotifier {
     logins: _logins?.call() ?? const [],
     chooseFile: _chooseFile,
     startingAt: project,
+    awayReturn: _controller.settings.awayReturn,
   );
 
   /// Where the tasks' drafts wait over a closed tab and a restart; none in
@@ -1014,6 +1015,30 @@ final class TrackerBook extends ChangeNotifier {
   /// them, is told to the window ([TrackerSessions.missed]).
   /// Starts a run of [project]'s periodic task [number] now (task 84):
   /// the helper refuses one going or a task not open.
+  /// [project]'s periodic task [number] as the screen has it
+  /// ([AppController.periodicTasks]): what its run does now, which its header
+  /// does not say (task 152).
+  PeriodicTaskSummary? periodicLive(String project, int number) {
+    final key = _keyOf(project);
+    return _controller.periodicTasks
+        .where((task) => task.number == number && task.project == key)
+        .firstOrNull;
+  }
+
+  /// Pauses the run [run] of [project]'s periodic task [number], or lets it
+  /// go on (task 152).
+  Future<void> pausePeriodicRun(
+    String project,
+    int number,
+    String run, {
+    required bool paused,
+  }) => _controller.periodicPauseRun(
+    _keyOf(project),
+    number,
+    run,
+    paused: paused,
+  );
+
   Future<void> runPeriodic(String project, int number) =>
       _controller.periodicRun(_keyOf(project), number);
 
@@ -2262,7 +2287,12 @@ final class TrackerBook extends ChangeNotifier {
     final mark = workflowMark;
     final marked = mark != _workflowMark;
     _workflowMark = mark;
-    if (changed || marked) _notify();
+    // What a periodic task's run does is in no list: a tab reads it from the
+    // snapshot (task 152).
+    final runs = _runsOf(_controller.periodicTasks);
+    final moved = !listEquals(runs, _runs);
+    _runs = runs;
+    if (changed || marked || moved) _notify();
     if (_watched.isEmpty) return;
     final revisions = _controller.snapshot?.trackers;
     for (final key in _watched) {
@@ -2296,6 +2326,16 @@ final class TrackerBook extends ChangeNotifier {
       }
     }
   }
+
+  /// What the runs of periodic tasks did when last heard of: the part
+  /// of each summary a tab draws ([periodicLive]).
+  List<Object> _runs = const [];
+
+  static List<Object> _runsOf(List<PeriodicTaskSummary> tasks) => [
+    for (final task in tasks)
+      if (task.run case final run?)
+        (task.project, run, task.paused, task.pausable, task.lowered),
+  ];
 
   void _notify() {
     if (!_disposed) notifyListeners();

@@ -9,6 +9,7 @@ import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/claude_theme.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/dashboard/desktop_controls.dart';
@@ -230,6 +231,7 @@ void main() {
       'compact_process_rows': defaultCompactProcessRows,
       'agent_capture_policy': 'ask',
       'agent_run_policy': 'ask',
+      'away_return': 'lower',
     });
 
     await tester.tap(find.text('Keep awake'));
@@ -251,6 +253,25 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(payloadOf('update_settings')['lid_hold_enabled'], true);
+  });
+
+  /// What a run for while the owner is away does once they are back (task
+  /// 152): the lowered run until they choose.
+  testWidgets('carries the way of a return to the helper', (tester) async {
+    helper.reply('update_settings', settingsJson(awayReturn: 'pause'));
+    await openSettings(tester);
+    final group = find.byType(RadioGroup<AwayReturn>);
+    await reveal(tester, group);
+    expect(
+      tester.widget<RadioGroup<AwayReturn>>(group).groupValue,
+      AwayReturn.lower,
+    );
+
+    await reveal(tester, find.byKey(const Key('setting-away-return-pause')));
+    await tester.tap(find.byKey(const Key('setting-away-return-pause')));
+    await tester.pumpAndSettle();
+
+    expect(payloadOf('update_settings')['away_return'], 'pause');
   });
 
   /// The clock is the only guard that keeps working when the readings the other

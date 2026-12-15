@@ -3270,6 +3270,14 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             widget.links.pressItem?.call(project, number);
           }
         }
+      case 'pressBannerButton':
+        // A button of a banner, which leaves the window where it is (task
+        // 152).
+        final id = arguments['id'];
+        final button = arguments['button'];
+        if (id is String && button is String) {
+          unawaited(widget.controller.pressBannerButton(id, button));
+        }
       case 'answerConsent':
         // A button of the panel in the corner of the screen, which the host
         // shows for the plaque while the window is hidden. Answered as the

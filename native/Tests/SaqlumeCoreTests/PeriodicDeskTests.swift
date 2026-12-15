@@ -89,8 +89,14 @@ final class PeriodicDeskTests: XCTestCase {
             return started
         }
 
-        func stop(_ identity: ProcessIdentity) { lock.withLock { killed.append(identity.pid) } }
+        func stop(_ identity: ProcessIdentity) -> Set<ProcessIdentity> {
+            lock.withLock { killed.append(identity.pid) }
+            return [identity, ProcessIdentity(pid: identity.pid + 1000, startTime: 1, uid: 501)]
+        }
         func running(_ identity: ProcessIdentity) -> Bool { lock.withLock { alive.contains(identity.pid) } }
+        private var said: [String] = []
+        var notes: [String] { lock.withLock { said } }
+        func note(_ line: String, log: String) { lock.withLock { said.append(line) } }
 
         /// Ends run [id] as its runner's thread would.
         func end(_ id: String, _ result: PeriodicCommandResult) {
@@ -314,8 +320,11 @@ final class PeriodicDeskTests: XCTestCase {
             "run: 1-4 schedule \(stamp(begun)) \(stamp(begun)) command \(stamp(begun))",
             "run_process: 4242 7 501", "runs: 4",
         ]))
+        let told = RunBox<Set<ProcessIdentity>>()
+        await desk.setTreesStopped { told.set($0) }
         await desk.tick(PeriodicTickFacts(windowOpen: false))
         XCTAssertEqual(commands.killed, [4242])
+        XCTAssertEqual(told.get()?.map(\.pid).sorted(), [4242, 5242], "the load desk hears whose requests stand no more")
         XCTAssertEqual(runs().map(\.why), ["helper restarted"])
         XCTAssertNil(header().periodicRun)
         XCTAssertTrue(commands.orders.isEmpty)
@@ -580,7 +589,8 @@ final class PeriodicSummaryFixtureTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("protocol/fixtures/periodic-summaries.json")
         let data = try Data(contentsOf: url)
         let read = try JSONDecoder().decode([PeriodicSummary].self, from: data)
-        XCTAssertEqual(read.count, 2)
+        XCTAssertEqual(read.count, 3)
+        XCTAssertEqual(read.last?.paused?.by, [.owner, .hot])
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         let written = try JSONSerialization.jsonObject(with: try encoder.encode(read)) as? NSArray
@@ -597,24 +607,276 @@ extension PeriodicDeskTests {
          "next: \(stamp(next))", "limit: 10m", "runs: 0", "when: away"]
     }
 
-    func testAShutGateInterruptsTheAwayRunAndItEndsQuietlyWithTheNextWaiting() async throws {
+    /// The cycle's word: the owner away or here, with what keeps a start.
+    private func world(
+        here: Bool, battery: Bool = false, hot: Bool = false, _ way: AwayReturn = .lower, mayHold: Bool = true
+    ) -> AwayWorld {
+        AwayWorld(
+            hold: here ? .ownerHere : hot ? .hot : battery ? .onBattery : nil,
+            facts: AwayFacts(ownerHere: here, onBattery: battery, hot: hot), way: way, mayHold: mayHold)
+    }
+
+    private static let root = ProcessIdentity(pid: 5001, startTime: 1, uid: 501)
+    private var closed: PeriodicTickFacts { PeriodicTickFacts(windowOpen: false) }
+
+    /// A run for while the owner is away, going.
+    private func awayRun(onReturn: String? = nil) async throws -> (PeriodicDesk, RunKey) {
+        let desk = try await makeTask(
+            awayTask(next: start.addingTimeInterval(-30)) + (onReturn.map { ["on_return: \($0)"] } ?? []))
+        await desk.gate(world(here: false), facts: closed)
+        await desk.tick(closed)
+        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
+        return (desk, RunKey(project: project, run: "1-1"))
+    }
+
+    /// The tree of the run was seen standing, or could not be stopped.
+    private func stood(_ key: RunKey) -> FreezeOutcome { FreezeOutcome(memory: [.run(key): 1]) }
+    private func refused(_ key: RunKey) -> FreezeOutcome { FreezeOutcome(refused: [.run(key)]) }
+
+    func testTheOwnerBackLowersTheRunAndTheirLeavingGivesThePriorityBack() async throws {
+        let (desk, key) = try await awayRun()
+        await desk.gate(world(here: true), facts: closed)
+        var lowered = await desk.lowered
+        XCTAssertEqual(lowered, [Self.root])
+        var words = await desk.words
+        XCTAssertEqual(words, [key: LoadRunWord(reasons: [], ownerHere: true, idle: true)])
+        XCTAssertTrue(commands.killed.isEmpty)
+        await desk.gate(world(here: false), facts: closed)
+        lowered = await desk.lowered
+        XCTAssertEqual(lowered, [])
+        words = await desk.words
+        XCTAssertEqual(words[key]?.ownerHere, false)
+        XCTAssertEqual(commands.notes, [
+            "the owner is back: going on at a lower priority", "back to the usual priority",
+        ])
+    }
+
+    func testHeatStandsTheRunAndItGoesOnOnceItPasses() async throws {
+        let (desk, key) = try await awayRun()
+        await desk.gate(world(here: false, hot: true), facts: closed)
+        var standing = await desk.standing
+        XCTAssertEqual(standing, [.init(want: .run(key), root: Self.root)])
+        let words = await desk.words
+        XCTAssertEqual(words[key]?.reasons, [.hot])
+        XCTAssertEqual(commands.notes, [], "not before it stands")
+        await desk.settled(stood(key))
+        await desk.settled(stood(key))
+        clock.pass(192)
+        await desk.gate(world(here: false, battery: true), facts: closed)
+        await desk.gate(world(here: false), facts: closed)
+        standing = await desk.standing
+        XCTAssertEqual(standing, [])
+        XCTAssertEqual(commands.notes, [
+            "paused: the Mac is too hot", "paused: the Mac is on battery", "went on after 3m12s",
+        ])
+    }
+
+    /// The log of a run says where its time went: its wrapper is silent of a
+    /// pause, the place it gave up or waits for included.
+    func testTheLogSaysThePlaceTheRunGaveUpAndWaitsFor() async throws {
+        let (desk, key) = try await awayRun()
+        let stands = PeriodicTickFacts(windowOpen: false, standsForPlace: { $0 == key })
+        await desk.gate(world(here: false), facts: stands)
+        await desk.gate(world(here: false), facts: stands)
+        let paused = await desk.summary.first?.paused
+        XCTAssertNil(paused, "no reason of its own")
+        clock.pass(60)
+        await desk.gate(world(here: false, hot: true), facts: stands)
+        await desk.settled(stood(key))
+        clock.pass(60)
+        await desk.gate(world(here: false), facts: stands)
+        await desk.gate(world(here: false), facts: stands)
+        XCTAssertEqual(commands.notes, [
+            "paused to make room for a run that cannot wait", "paused: the Mac is too hot",
+            "may go on, waiting for a place",
+        ])
+        clock.pass(72)
+        await desk.gate(world(here: false), facts: closed)
+        XCTAssertEqual(commands.notes.last, "went on after 3m12s")
+        XCTAssertEqual(commands.notes.count, 4)
+
+        _ = await desk.pause(key, true)
+        await desk.settled(stood(key))
+        _ = await desk.pause(key, false)
+        XCTAssertEqual(commands.notes.last, "paused by the owner", "not before it has its place")
+        await desk.gate(world(here: false), facts: stands)
+        XCTAssertEqual(commands.notes.last, "may go on, waiting for a place")
+    }
+
+    /// «Continue» on a run the heat stopped puts the heat aside.
+    func testTheOwnersHandThereAndBack() async throws {
+        let (desk, key) = try await awayRun()
+        let paused = await desk.pause(key, true)
+        XCTAssertTrue(paused)
+        let wants = await desk.gate(world(here: false, hot: true), facts: closed)
+        XCTAssertFalse(wants, "a run the owner paused keeps no Mac awake")
+        var words = await desk.words
+        XCTAssertEqual(words[key]?.reasons, [.owner, .hot])
+        _ = await desk.pause(key, false)
+        await desk.gate(world(here: false, hot: true), facts: closed)
+        words = await desk.words
+        XCTAssertEqual(words[key]?.reasons, [])
+        let nobody = await desk.pause(RunKey(project: project, run: "1-9"), true)
+        XCTAssertFalse(nobody)
+    }
+
+    /// A run of any task is the owner's to pause; nothing else stops one
+    /// that does not wait for them to be away.
+    func testARunOfAnyTaskIsPausedOnlyByHand() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
+        await desk.tick(closed)
+        let key = RunKey(project: project, run: "1-1")
+        await desk.gate(world(here: true, battery: true, hot: true, .pause), facts: closed)
+        var words = await desk.words
+        XCTAssertEqual(words, [key: LoadRunWord()])
+        _ = await desk.pause(key, true)
+        words = await desk.words
+        XCTAssertEqual(words[key]?.reasons, [.owner])
+    }
+
+    /// What the window draws and presses by.
+    func testTheSummarySaysWhatTheRunDoes() async throws {
+        let (desk, key) = try await awayRun()
+        var row = await desk.summary.first
+        XCTAssertEqual(row?.run, "1-1")
+        XCTAssertEqual(row?.pausable, true)
+        XCTAssertNil(row?.paused)
+        XCTAssertNil(row?.lowered)
+        _ = await desk.pause(key, true)
+        clock.pass(60)
+        await desk.gate(world(here: false, hot: true), facts: closed)
+        row = await desk.summary.first
+        XCTAssertEqual(row?.paused, PeriodicPause(by: [.owner, .hot], since: stamp(start)))
+        _ = await desk.pause(key, false)
+        await desk.gate(world(here: true), facts: closed)
+        row = await desk.summary.first
+        XCTAssertNil(row?.paused)
+        XCTAssertEqual(row?.lowered, true)
+        await desk.interrupt(key, why: .yielded)
+        row = await desk.summary.first
+        XCTAssertNil(row?.run, "being stopped, it takes no presses")
+    }
+
+    func testTheAnswerHoldsForThisReturn() async throws {
+        let (desk, key) = try await awayRun()
+        await desk.gate(world(here: true, .ask), facts: closed)
+        let asks = await desk.summary.first?.asks
+        XCTAssertEqual(asks, true)
+        let answered = await desk.answer(key, .pause)
+        XCTAssertTrue(answered)
+        var words = await desk.words
+        XCTAssertEqual(words[key]?.reasons, [.ownerBack])
+        await desk.gate(world(here: false, .ask), facts: closed)
+        await desk.gate(world(here: true, .ask), facts: closed)
+        words = await desk.words
+        XCTAssertEqual(words[key]?.reasons, [])
+    }
+
+    /// The task's own way goes before the settings', and one changed while
+    /// the run goes holds from the next look.
+    func testTheTasksOwnWayGoesBeforeTheSettings() async throws {
+        let (desk, key) = try await awayRun(onReturn: "pause")
+        await desk.gate(world(here: true, .goOn), facts: closed)
+        var words = await desk.words
+        XCTAssertEqual(words[key]?.reasons, [.ownerBack])
+        let said = await desk.summary.first?.onReturn
+        XCTAssertEqual(said, "pause")
+        let path = tracker + "/1-mail/periodic.md"
+        try String(contentsOfFile: path, encoding: .utf8)
+            .replacingOccurrences(of: "on_return: pause", with: "on_return: lower")
+            .write(toFile: path, atomically: true, encoding: .utf8)
+        await desk.refresh(project: project)
+        await desk.gate(world(here: true, .goOn), facts: closed)
+        words = await desk.words
+        XCTAssertEqual(words[key]?.reasons, [])
+        let lowered = await desk.lowered
+        XCTAssertFalse(lowered.isEmpty)
+    }
+
+    /// Standing and lowered time is no work: a working day of the owner's
+    /// would end a night's run by its limit.
+    func testStandingAndLoweredTimeIsNotWork() async throws {
+        let (desk, key) = try await awayRun()
+        for world in [world(here: true), world(here: false, hot: true)] {
+            await desk.gate(world, facts: closed)
+            for _ in 0..<30 {
+                clock.pass(60)
+                await desk.gate(world, facts: closed)
+                await desk.tick(closed)
+            }
+        }
+        XCTAssertTrue(commands.killed.isEmpty)
+        await desk.gate(world(here: false), facts: closed)
+        for _ in 0..<11 {
+            clock.pass(60)
+            await desk.tick(closed)
+        }
+        XCTAssertEqual(commands.killed, [5001])
+        let words = await desk.words
+        XCTAssertNil(words[key])
+    }
+
+    /// A tree that cannot be stopped: from the owner's hand it goes on, and
+    /// for any other reason it is interrupted, as every run was.
+    func testARunThatCannotStandGoesOnFromTheHandAndIsInterruptedByHeat() async throws {
+        let (desk, key) = try await awayRun()
+        _ = await desk.pause(key, true)
+        await desk.settled(refused(key))
+        var can = await desk.canPause(key)
+        XCTAssertFalse(can)
+        let standing = await desk.standing
+        XCTAssertEqual(standing, [])
+        XCTAssertTrue(commands.killed.isEmpty)
+        let again = await desk.pause(key, true)
+        XCTAssertFalse(again)
+        await desk.gate(world(here: false, hot: true), facts: closed)
+        XCTAssertEqual(commands.killed, [5001])
+        can = await desk.canPause(key)
+        XCTAssertFalse(can)
+        let words = await desk.words
+        XCTAssertEqual(words, [:], "what is stopped is not made to stand")
+    }
+
+    func testTheOwnersStopOfAStandingRunStopsItsWholeCommand() async throws {
+        let (desk, key) = try await awayRun()
+        _ = await desk.pause(key, true)
+        let stopped = await desk.stop(key)
+        XCTAssertTrue(stopped)
+        XCTAssertEqual(commands.killed, [5001])
+        let standing = await desk.standing
+        XCTAssertEqual(standing, [])
+        commands.end("1-1", PeriodicCommandResult(outcome: .failed, report: "", why: "signal 15", log: "1-1"))
+        await eventually { !self.runs().isEmpty }
+        XCTAssertEqual(runs().last?.outcome, .failed)
+    }
+
+    /// The condition taken off midway: the gate is read while the run goes.
+    func testTheGateIsReadWhileARunGoes() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
+        var needs = await desk.needsGate
+        XCTAssertFalse(needs)
+        await desk.tick(closed)
+        needs = await desk.needsGate
+        XCTAssertTrue(needs)
+    }
+
+    func testAnInterruptedRunEndsQuietlyWithTheNextWaiting() async throws {
         let due = start.addingTimeInterval(-30)
         let desk = try await makeTask(awayTask(next: due))
-        await desk.gate(nil, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        await desk.gate(world(here: false), facts: closed)
         await desk.tick(PeriodicTickFacts(windowOpen: false))
         XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
         XCTAssertEqual(commands.orders.first?.idle, true, "a run for while away asks for the idle class")
-        let wants = await desk.gate(.ownerHere, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
-        XCTAssertTrue(wants)
-        XCTAssertEqual(commands.killed, [5001])
-        // Shut again: no second stop.
-        await desk.gate(.ownerHere, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
-        XCTAssertEqual(commands.killed, [5001])
+        let key = RunKey(project: project, run: "1-1")
+        await desk.interrupt(key, why: .yielded)
+        await desk.gate(world(here: true), facts: closed)
+        await desk.interrupt(key, why: .yielded)
+        XCTAssertEqual(commands.killed, [5001], "no second stop")
         commands.end("1-1", PeriodicCommandResult(outcome: .failed, report: "", why: "signal 15", log: "1-1"))
         await eventually { !self.runs().isEmpty }
         let line = try XCTUnwrap(runs().last)
         XCTAssertEqual(line.outcome, .nothing, "not failed exit 143")
-        XCTAssertEqual(line.why, "owner back")
+        XCTAssertEqual(line.why, "yielded")
         XCTAssertEqual(line.interrupted, 1)
         await eventually { self.header().periodicRun?.id == "1-2" }
         XCTAssertEqual(header().periodicRun?.phase, .away)
@@ -628,11 +890,11 @@ extension PeriodicDeskTests {
         XCTAssertTrue(commands.orders.isEmpty)
         XCTAssertEqual(header().periodicRun?.phase, .away)
         XCTAssertNil(header().periodicNext)
-        let wants = await desk.gate(.ownerHere, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        let wants = await desk.gate(world(here: true), facts: closed)
         XCTAssertTrue(wants, "a run waiting for the owner to go keeps the Mac from idle sleep")
-        let onBattery = await desk.gate(.ownerHere, mayHold: false, facts: PeriodicTickFacts(windowOpen: false))
+        let onBattery = await desk.gate(world(here: true, mayHold: false), facts: closed)
         XCTAssertFalse(onBattery)
-        await desk.gate(nil, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        await desk.gate(world(here: false), facts: closed)
         XCTAssertEqual(commands.orders.map(\.id), ["1-1"], "not a minute later")
         XCTAssertEqual(header().periodicRun?.phase, .command)
     }
@@ -644,8 +906,9 @@ extension PeriodicDeskTests {
         XCTAssertTrue(started)
         XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
         XCTAssertEqual(commands.orders.first?.idle, false)
-        await desk.gate(.ownerHere, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
-        XCTAssertTrue(commands.killed.isEmpty, "the owner's word is not interrupted")
+        await desk.gate(world(here: true, hot: true, .pause), facts: closed)
+        let standing = await desk.standing
+        XCTAssertEqual(standing, [], "the owner's word waits for no idle spell")
     }
 
     func testWorkingTimeDoesNotGrowWhileARequestWaitsForAPlace() async throws {
@@ -671,13 +934,14 @@ extension PeriodicDeskTests {
 
     func testTheRunOwningACallerIsFoundAmongItsAncestors() async throws {
         let desk = try await makeTask(awayTask(next: start.addingTimeInterval(-30)))
-        await desk.gate(nil, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        await desk.gate(world(here: false), facts: closed)
         await desk.tick(PeriodicTickFacts(windowOpen: false))
         let root = ProcessIdentity(pid: 5001, startTime: 1, uid: 501)
         let other = ProcessIdentity(pid: 77, startTime: 1, uid: 501)
         let owner = await desk.runOwning(ancestry: [other, root])
         XCTAssertEqual(owner, PeriodicRunOwner(
-            project: project, number: 1, title: "Почта", run: "1-1", by: .schedule, whenAway: true))
+            project: project, number: 1, title: "Почта", run: "1-1", by: .schedule, whenAway: true,
+            word: LoadRunWord(idle: true)))
         XCTAssertEqual(owner?.isAway, true)
         let none = await desk.runOwning(ancestry: [other])
         XCTAssertNil(none)
@@ -694,11 +958,12 @@ extension PeriodicDeskTests {
             let identity = started.identity!
             done.set(Task { asked.set(await desk.runOwning(ancestry: [identity])) })
         }
-        await desk.gate(nil, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        await desk.gate(world(here: false), facts: closed)
         await desk.tick(PeriodicTickFacts(windowOpen: false))
         await done.get()??.value
         XCTAssertEqual(asked.get() ?? nil, PeriodicRunOwner(
-            project: project, number: 1, title: "Почта", run: "1-1", by: .schedule, whenAway: true))
+            project: project, number: 1, title: "Почта", run: "1-1", by: .schedule, whenAway: true,
+            word: LoadRunWord(idle: true)))
     }
 
     func testAWaitingRunIsNoRunGoingForTheGuards() {

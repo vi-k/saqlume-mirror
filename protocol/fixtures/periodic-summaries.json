@@ -62,5 +62,29 @@
     "unannounced_others": 0,
     "command_changed": true,
     "edits_open": 0
+  },
+  {
+    "project": "/Users/owner/dev/app",
+    "number": 152,
+    "title": "Check the models",
+    "status": "open",
+    "rule": "daily at 02:00",
+    "runner": "command",
+    "phase": "command",
+    "when": "away",
+    "on_return": "pause",
+    "run": "152-7",
+    "pausable": true,
+    "lowered": true,
+    "paused": {
+      "by": [
+        "owner",
+        "hot"
+      ],
+      "since": "2026-12-14T09:12:00+05:00"
+    },
+    "unannounced_others": 0,
+    "command_changed": false,
+    "edits_open": 0
   }
 ]

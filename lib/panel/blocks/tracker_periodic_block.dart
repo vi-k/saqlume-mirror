@@ -309,6 +309,7 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
                           // Neither waits for the owner's press (task 152).
                           outlined:
                               state == PeriodicRowState.paused ||
+                              state == PeriodicRowState.standing ||
                               state == PeriodicRowState.awaitingAway,
                         ),
                       ),
@@ -352,7 +353,10 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
                         final last? => periodicRunWords(words, last, now: now),
                         // The first run going is no run «not yet» (the
                         // owner's word, 2026-12-14).
-                        null when task.atWork => words.trackerPeriodicFirstRun,
+                        null when task.atWork =>
+                          task.paused == null
+                              ? words.trackerPeriodicFirstRun
+                              : words.trackerPeriodicFirstRunPaused,
                         null => words.trackerPeriodicNoRuns,
                       },
                       maxLines: 1,
@@ -386,6 +390,7 @@ Color periodicPillColour(ThemeData theme, PeriodicRowState state) =>
       PeriodicRowState.conditionMet => markCalling(theme.brightness),
       PeriodicRowState.commandChanged ||
       PeriodicRowState.overdue => theme.colorScheme.error,
+      PeriodicRowState.standing ||
       PeriodicRowState.paused ||
       PeriodicRowState.awaitingAway ||
       PeriodicRowState.idle => theme.colorScheme.onSurfaceVariant,

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/model/settings.dart';
 
 /// What the owner lets an agent do through the window: have it drawn into a
@@ -8,6 +9,17 @@ import 'package:saqlume/core/model/settings.dart';
 /// before the window hears of it, and the window asks for the rest beside the
 /// plaque, because the answers live there.
 void main() {
+  test('the way of a return is read softly and written back (task 152)', () {
+    Settings read(Object? way) =>
+        Settings.fromJson({'sleep_mode': 'off', 'away_return': ?way});
+    expect(read(null).awayReturn, AwayReturn.lower);
+    expect(read('a_later_build').awayReturn, AwayReturn.lower);
+    final chosen = read('go_on');
+    expect(chosen.awayReturn, AwayReturn.goOn);
+    expect(chosen.toJson()['away_return'], 'go_on');
+    expect(chosen == chosen.copyWith(awayReturn: AwayReturn.ask), isFalse);
+  });
+
   test('both policies are read as the helper writes them', () {
     final settings = Settings.fromJson(const {
       'sleep_mode': 'off',

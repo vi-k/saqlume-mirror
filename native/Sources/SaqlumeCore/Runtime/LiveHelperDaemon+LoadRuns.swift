@@ -25,14 +25,17 @@ extension LoadDeskState {
     /// The desk with what the cycle measured laid over it; itself without.
     func measured(by shown: LoadRunsShown?) -> LoadDeskState {
         guard let shown else { return self }
-        let measuredHolders = holders.map { holder -> LoadDeskHolder in
+        // A copy with the measures put in, not the fields named one by one: a
+        // list the desk learnt later, as `standing`, went missing that way.
+        var desk = self
+        desk.holders = holders.map { holder in
             var holder = holder
             holder.cores = shown.cores[holder.token]
             return holder
         }
-        return LoadDeskState(
-            held: held, places: places, share: share, files: files, holders: measuredHolders, waiting: waiting,
-            outside: outside, cpus: shown.cpus, sessionRuns: shown.rows)
+        desk.cpus = shown.cpus
+        desk.sessionRuns = shown.rows
+        return desk
     }
 }
 

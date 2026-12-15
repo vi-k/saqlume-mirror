@@ -128,6 +128,8 @@ TypeOK ==
     /\ held \subseteq Evs
     /\ answer \subseteq Evs
     /\ console \subseteq Evs \X Procs
+    \* Консоль живёт, пока жив её процесс (`Sleep`, `Die`, `WindowGone`).
+    /\ \A c \in console : alive[c[2]]
     /\ box \in [Ids -> SUBSET Evs]
     /\ heard \in [Procs -> SUBSET Evs]
     /\ twice \in BOOLEAN
@@ -290,7 +292,7 @@ Paste(c) ==
     /\ c \in console
     /\ console' = console \ {c}
     /\ held' = held \ {c[1]}
-    /\ IF alive[c[2]] THEN Hear(c[2], {c[1]}) ELSE UNCHANGED <<heard, twice>>
+    /\ Hear(c[2], {c[1]})
     /\ UNCHANGED <<conv, alive, handed, winConv, holder, lead, released, addr, owed,
                    made, answer, box, sleepVars, noteVars,
                    clears, restarts, crashes, deaths, sleeps,
@@ -360,7 +362,8 @@ Crash ==
 (***************************************************************************)
 (* Цикл helper: разговор, пошедший дальше, получает задачи и эпики старого *)
 (* id; старый id больше не жив. При "follow" непрочитанное из ящиков       *)
-(* старых id уходит к новому.                                              *)
+(* старых id уходит к новому, и одолженное окну тоже, одолженным же       *)
+(* (`LeaseNoticeBox.handOn`): вернётся оно уже под новый id.               *)
 (***************************************************************************)
 Hand(p) ==
     /\ alive[p]
@@ -377,19 +380,25 @@ Hand(p) ==
                               THEN box[i] \cup UNION {box[j] : j \in {k \in Ids : old(k)}}
                               ELSE box[i]]
                  ELSE box
+       /\ lent' = IF Notes = "follow"
+                  THEN [i \in Ids |->
+                          IF old(i) THEN {}
+                          ELSE IF i = now
+                               THEN lent[i] \cup UNION {lent[j] : j \in {k \in Ids : old(k)}}
+                               ELSE lent[i]]
+                  ELSE lent
        \* Отметка «будит» едет с запиской: она в имени её файла (`handOn`).
-       \* Одолженное передача не видит: оно остаётся под старым id.
        /\ wake' = IF Notes = "follow"
                   THEN [i \in Ids |->
-                          IF old(i) THEN wake[i] \cap lent[i]
+                          IF old(i) THEN {}
                           ELSE IF i = now
-                               THEN wake[i] \cup UNION {wake[j] \cap box[j] : j \in {k \in Ids : old(k)}}
+                               THEN wake[i] \cup UNION {wake[j] : j \in {k \in Ids : old(k)}}
                                ELSE wake[i]]
                   ELSE wake
     /\ UNCHANGED <<conv, alive, winConv, released, addr, owed, made, held, answer,
                    console, heard, twice, asleep, woken, tried, waking, noteVars,
                    clears, restarts, crashes, deaths, sleeps,
-                   lendVars, winGone>>
+                   got, relent, winGone>>
 
 (* Окно получает снимок: строка панели несёт нынешний id процесса.         *)
 Snapshot(p) ==
@@ -444,6 +453,11 @@ Release ==
                    clears, restarts, crashes, deaths, sleeps,
                    lendVars, winGone>>
 
+(* Процесс ушёл, и его консоль кончилась: набранное, но не вставленное,    *)
+(* она бросает (`ConsoleSession._ended`, `onDropped`), и событие говорит   *)
+(* helper, как после `Drop`.                                               *)
+ConsoleGone(p) == console' = {c \in console : c[2] # p}
+
 (* Умирает и спящий: его серый ряд убрали, беседы больше нет.             *)
 Die(p) ==
     /\ Up(p)
@@ -451,8 +465,9 @@ Die(p) ==
     /\ deaths' = deaths + 1
     /\ alive' = [alive EXCEPT ![p] = FALSE]
     /\ asleep' = [asleep EXCEPT ![p] = FALSE]
+    /\ ConsoleGone(p)
     /\ UNCHANGED <<conv, handed, winConv, holder, lead, released, addr, owed, made,
-                   held, answer, console, box, heard, twice,
+                   held, answer, box, heard, twice,
                    wake, woken, tried, waking, noteVars,
                    clears, restarts, crashes, sleeps,
                    lendVars, winGone>>
@@ -470,8 +485,9 @@ Sleep(p) ==
     /\ sleeps' = sleeps + 1
     /\ alive' = [alive EXCEPT ![p] = FALSE]
     /\ asleep' = [asleep EXCEPT ![p] = TRUE]
+    /\ ConsoleGone(p)
     /\ UNCHANGED <<conv, handed, winConv, holder, lead, released, addr, owed, made,
-                   held, answer, console, box, heard, twice,
+                   held, answer, box, heard, twice,
                    wake, woken, tried, waking, noteVars,
                    clears, restarts, crashes, deaths,
                    lendVars, winGone>>

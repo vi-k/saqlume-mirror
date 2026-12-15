@@ -15,6 +15,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Control/StopPlan.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Control/StopValidator.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AdbFacts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AwayGate.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AwayPlan.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/IosFacts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AgentSample.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AgentSession.swift
@@ -281,6 +282,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetSleepDisableCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProcessStart.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/QuestionDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RuntimeSupervisor.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RunFreezer.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RunTreePriority.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RunTreeStop.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SleepController.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SleepDecision.swift

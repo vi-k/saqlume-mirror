@@ -87,11 +87,17 @@ struct LoadAsk: Equatable, Sendable {
     /// The run of a periodic task whose command the request is of (task
     /// 152): the route finds it among the caller's ancestors.
     var periodic: LoadPeriodic?
+    /// The wrapper says it lets its lock go on `pause` and takes it again
+    /// (task 152); an older one is stopped where a newer one stands.
+    var pauses: Bool
+    /// The wrapper's own process, which holds the lock: it is never frozen,
+    /// nor stopped with its run.
+    var keeper: ProcessIdentity?
 
     init(
         label: String, command: [String] = [], cwd: String = "", session: String? = nil,
         sessionName: String? = nil, root: ProcessIdentity? = nil, loadClass: LoadClass = .default,
-        periodic: LoadPeriodic? = nil
+        periodic: LoadPeriodic? = nil, pauses: Bool = false, keeper: ProcessIdentity? = nil
     ) {
         self.label = label
         self.command = command
@@ -101,7 +107,38 @@ struct LoadAsk: Equatable, Sendable {
         self.root = root
         self.loadClass = loadClass
         self.periodic = periodic
+        self.pauses = pauses
+        self.keeper = keeper
     }
+}
+
+/// Why a run stands, as the `pause` event's `by` says it (task 152).
+enum LoadPauseBy: String, Codable, Sendable, CaseIterable {
+    case owner
+    case ownerBack = "owner_back"
+    case onBattery = "on_battery"
+    case hot
+    /// Nothing keeps it but the place it gave up.
+    case yield
+
+    /// The one of [reasons] most plain to the owner, as a row and a log say
+    /// it; `yield` for none.
+    static func told(_ reasons: Set<LoadPauseBy>) -> LoadPauseBy {
+        [.owner, .hot, .onBattery, .ownerBack].first(where: reasons.contains) ?? .yield
+    }
+}
+
+/// What the desk of periodic tasks says of a run going: it lies on every
+/// request of the run, those that come later too.
+struct LoadRunWord: Equatable, Sendable {
+    /// Why the run may not go now.
+    var reasons: Set<LoadPauseBy> = []
+    /// A run for while the owner is away, and the owner is here: it is not
+    /// begun, so no first place. The next step of one begun has its place,
+    /// or «go on» would be a pause.
+    var ownerHere = false
+    /// Its requests are of the idle class.
+    var idle = false
 }
 
 /// A periodic task's run, as a request of its command names it.
@@ -171,6 +208,24 @@ struct LoadEntry: Equatable, Sendable {
     /// `LoadBook.yieldPatience`.
     var yieldingSince: Date? = nil
     var yieldKilled = false
+    /// Its tree stands, or is to (task 152): while it still holds its place,
+    /// while it waits for one, and till it says it has the lock again.
+    /// Waiting, it is a request like any: its order, its grant and its lock
+    /// go the same way.
+    var stands = false
+    /// Since when it stands.
+    var stoodAt: Date? = nil
+    /// Its tree was seen stopped: only then is its wrapper told to let the
+    /// lock go, so that a tree that cannot be stopped keeps its place.
+    var frozen = false
+    /// The resident memory its tree kept as it stopped.
+    var standingMemoryMB: Int? = nil
+    /// Why it may not go, its own reasons; those of a periodic run are the
+    /// run's (`LoadBook.runs`).
+    var reasons: Set<LoadPauseBy> = []
+    /// It came back holding its place: to a new helper its tree may stand
+    /// from the one before.
+    var cameBack = false
 
     /// The place the book counts as this request's, granted or held.
     var place: Int? {
@@ -181,6 +236,33 @@ struct LoadEntry: Equatable, Sendable {
     }
 
     var isWaiting: Bool { state == .waiting }
+
+    /// Whether the owner may pause it: never a usual run of tests, which
+    /// would fail by its own limits.
+    var canPause: Bool { ask.pauses && (ask.loadClass == .idle || ask.periodic != nil) }
+
+    /// The periodic run it is of.
+    var run: RunKey? { ask.periodic.map { RunKey(project: $0.project, run: $0.run) } }
+
+    /// It stands no more, whatever it was to wait for.
+    mutating func goesOn() {
+        stands = false
+        stoodAt = nil
+        frozen = false
+        standingMemoryMB = nil
+    }
+
+    /// Its run is told to stop: it stands no more and is given no place, for
+    /// frozen again it would not clean up after itself.
+    mutating func stopped(by: LoadStopBy?) {
+        let stood = stoodAt
+        stops += 1
+        stopBy = by
+        goesOn()
+        // Till its connection goes a row says what it was.
+        if isWaiting { stoodAt = stood }
+        reasons = []
+    }
 
     /// Queue order: by class, then by first arrival, then by arrival here.
     static func precedes(_ a: LoadEntry, _ b: LoadEntry) -> Bool {
@@ -288,6 +370,10 @@ struct LoadBook: Equatable, Sendable {
     private(set) var held: Bool
     /// When this helper's first sampling cycle ran; nil before it.
     private(set) var firstCycle: Date?
+    /// The periodic runs going, as their desk last said it.
+    private(set) var runs: [RunKey: LoadRunWord] = [:]
+    /// Those of them that have had a place.
+    private var begun: Set<RunKey> = []
     private var nextSeq = 0
 
     init(places: Int = LoadBook.defaultPlaces, held: Bool = false) {
@@ -295,9 +381,41 @@ struct LoadBook: Equatable, Sendable {
         self.held = held
     }
 
-    /// The waiters in the order they are served.
+    /// The waiters in the order they are served: those that may go, then
+    /// those passed by till they may.
     var queue: [LoadEntry] {
-        entries.values.filter(\.isWaiting).sorted(by: LoadEntry.precedes)
+        let waiting = entries.values.filter(\.isWaiting).sorted(by: LoadEntry.precedes)
+        let mayGo = Dictionary(uniqueKeysWithValues: waiting.map { ($0.token, isAdmitted($0)) })
+        return waiting.filter { mayGo[$0.token] == true } + waiting.filter { mayGo[$0.token] != true }
+    }
+
+    /// The waiters that may be given a place, in order: what is granted,
+    /// what asks an idle run for its place, and the numbers in the queue.
+    var admitted: [LoadEntry] {
+        entries.values.filter { $0.isWaiting && isAdmitted($0) }.sorted(by: LoadEntry.precedes)
+    }
+
+    /// Why [entry] may not go: its own reasons and its periodic run's.
+    func reasons(_ entry: LoadEntry) -> Set<LoadPauseBy> {
+        entry.reasons.union(entry.run.flatMap { runs[$0]?.reasons } ?? [])
+    }
+
+    /// Whether a waiter may be given a place. Passed by are: one told to
+    /// stop, one with a reason to stand, one of a run not to be begun while
+    /// the owner is here, and an idle one while another idle run stands —
+    /// each standing run keeps its memory, and a Mac full of them would
+    /// have none.
+    private func isAdmitted(_ entry: LoadEntry) -> Bool {
+        // An older wrapper told to stop before its command began waits for
+        // its place all the same, and ends with it.
+        guard entry.stops == 0 || !entry.ask.pauses, reasons(entry).isEmpty else { return false }
+        if let run = entry.run, runs[run]?.ownerHere == true, !begun.contains(run) { return false }
+        guard entry.ask.loadClass == .idle, !entry.stands else { return true }
+        let another = entries.values.contains {
+            $0.stands && $0.ask.loadClass == .idle && $0.token != entry.token
+                && ($0.run == nil || $0.run != entry.run)
+        }
+        return !another && !runs.contains { $0.key != entry.run && $0.value.idle && !$0.value.reasons.isEmpty }
     }
 
     /// The requests granted or holding a place, by place.
@@ -380,17 +498,57 @@ struct LoadBook: Equatable, Sendable {
         if let same = entries[shown], same.place == place {
             var moved = same
             moved.connection = connection
+            moved.ask.keeper = ask.keeper
             moved.state = .holding(place: place, since: heldSince(same) ?? now)
+            moved.goesOn()
+            moved.cameBack = true
             entries[shown] = moved
+            if let run = moved.run { begun.insert(run) }
             return shown
         }
         let token = LoadToken.isWellFormed(shown) && entries[shown] == nil ? shown : fresh(newToken)
         for (other, entry) in entries where entry.place == place {
             if case .granted = entry.state { entries[other]?.state = .waiting }
         }
-        entries[token] = LoadEntry(
+        var entry = LoadEntry(
             token: token, connection: connection, ask: ask, since: min(since ?? now, now),
             seq: takeSeq(), state: .holding(place: place, since: now))
+        entry.cameBack = true
+        entries[token] = entry
+        if let run = entry.run { begun.insert(run) }
+        return token
+    }
+
+    /// Registers a run that stands without a place, its wrapper back after
+    /// its connection broke: under its token by the rules of `reclaim`, its
+    /// command knowing its inner runs by it. [by] is the last the wrapper
+    /// heard, all that is left of the owner's hand after a restart; a
+    /// periodic run's reasons are its desk's to say.
+    mutating func park(
+        token shown: String, ask: LoadAsk, connection: LoadConnection, by: LoadPauseBy, since: Date?,
+        stoodAt: Date, now: Date, token newToken: () -> String
+    ) -> String {
+        if let same = entries[shown] {
+            var moved = same
+            moved.connection = connection
+            moved.ask.keeper = ask.keeper
+            moved.state = .waiting
+            moved.stands = moved.stops == 0
+            moved.stoodAt = moved.stoodAt ?? min(stoodAt, now)
+            moved.frozen = true
+            entries[shown] = moved
+            return shown
+        }
+        let token = LoadToken.isWellFormed(shown) ? shown : fresh(newToken)
+        var entry = LoadEntry(
+            token: token, connection: connection, ask: ask, since: min(since ?? now, now),
+            seq: takeSeq(), state: .waiting)
+        entry.stands = true
+        entry.stoodAt = min(stoodAt, now)
+        entry.frozen = true
+        if by == .owner, ask.periodic == nil { entry.reasons = [.owner] }
+        entries[token] = entry
+        if let run = entry.run { begun.insert(run) }
         return token
     }
 
@@ -403,8 +561,107 @@ struct LoadBook: Equatable, Sendable {
               case .granted(let place, _) = entry.state
         else { return false }
         entry.state = .holding(place: place, since: now)
+        entry.goesOn()
         entries[token] = entry
+        if let run = entry.run { begun.insert(run) }
         return true
+    }
+
+    // MARK: - Standing (task 152)
+
+    /// The owner pauses the run of [token] or lets it go on; false for one
+    /// that cannot stand. A periodic run's hand is its desk's (`setRun`).
+    @discardableResult
+    mutating func pause(_ token: String, _ paused: Bool) -> Bool {
+        guard let entry = entries[token], entry.canPause, entry.stops == 0 else { return false }
+        if paused { entries[token]?.reasons.insert(.owner) } else { entries[token]?.reasons.remove(.owner) }
+        dropUntold(token)
+        return true
+    }
+
+    /// The word of periodic run [run] now; false when it is no news.
+    @discardableResult
+    mutating func setRun(_ run: RunKey, _ word: LoadRunWord) -> Bool {
+        guard runs[run] != word else { return false }
+        runs[run] = word
+        for token in entries.keys where entries[token]?.run == run { dropUntold(token) }
+        return true
+    }
+
+    /// [words] are the runs going, and no other: one not among them ended or
+    /// is being stopped.
+    mutating func setRuns(_ words: [RunKey: LoadRunWord]) {
+        for run in runs.keys where words[run] == nil { forgetRun(run) }
+        for (run, word) in words { setRun(run, word) }
+    }
+
+    /// A request of run [run] came with its word, before the desk heard it.
+    mutating func meet(_ run: RunKey, _ word: LoadRunWord) {
+        if runs[run] == nil { setRun(run, word) }
+    }
+
+    /// Periodic run [run] ended, or is being stopped.
+    mutating func forgetRun(_ run: RunKey) {
+        runs[run] = nil
+        begun.remove(run)
+        stopStanding { $0.run == run }
+    }
+
+    /// The trees of the requests [ended] says are being stopped past the
+    /// desk: those that stand go on to hear it.
+    mutating func stopStanding(_ ended: (LoadEntry) -> Bool) {
+        for entry in entries.values where entry.stands && entry.stops == 0 && ended(entry) {
+            entries[entry.token]?.stopped(by: nil)
+        }
+    }
+
+    /// The runs that hold a place and have a reason to stand: they stand
+    /// from now, each returned once. A place granted and not locked yet is
+    /// let come first.
+    mutating func stand(now: Date) -> [String] {
+        var stood: [String] = []
+        for entry in entries.values.sorted(by: { $0.seq < $1.seq })
+        where entry.canPause && !entry.stands && entry.stops == 0 && !reasons(entry).isEmpty {
+            guard case .holding = entry.state else { continue }
+            entries[entry.token]?.stands = true
+            entries[entry.token]?.stoodAt = now
+            stood.append(entry.token)
+        }
+        return stood
+    }
+
+    /// The tree of [token]'s run was seen stopped, keeping [memoryMB].
+    mutating func froze(_ token: String, memoryMB: Int?) {
+        guard let entry = entries[token], entry.stands, !entry.frozen || entry.standingMemoryMB == nil else { return }
+        entries[token]?.frozen = true
+        entries[token]?.standingMemoryMB = memoryMB
+    }
+
+    /// The tree of [token]'s run could not be stopped: it goes on, and
+    /// another time it is stopped as one that cannot stand.
+    mutating func refused(_ token: String) {
+        entries[token]?.goesOn()
+        entries[token]?.reasons = []
+        entries[token]?.ask.pauses = false
+    }
+
+    /// The wrapper of [token]'s standing run let its lock go: it waits at
+    /// its old place in the order.
+    @discardableResult
+    mutating func parked(_ token: String, by connection: LoadConnection) -> Bool {
+        guard let entry = entries[token], entry.connection == connection, entry.stands || entry.stops > 0,
+              case .holding = entry.state
+        else { return false }
+        entries[token]?.state = .waiting
+        return true
+    }
+
+    /// A run to stand whose wrapper has not been told yet, its reason gone
+    /// meanwhile: it just goes on.
+    private mutating func dropUntold(_ token: String) {
+        guard let entry = entries[token], entry.stands, !entry.frozen, !entry.isWaiting, reasons(entry).isEmpty
+        else { return }
+        entries[token]?.goesOn()
     }
 
     /// The request of `token` could not lock the file it was granted: a run
@@ -448,24 +705,37 @@ struct LoadBook: Equatable, Sendable {
     }
 
     /// The owner asks the run of `token` to stop: TERM the first time, KILL
-    /// every time after. Only a run given a place is stopped; a waiter or an
-    /// unknown token is nil. The place stays the run's until its connection
-    /// goes: the wrapper waits for its command, the holder for its owner.
+    /// every time after. A run given a place is stopped, and one that
+    /// stands; a waiter or an unknown token is nil. The place stays the run's
+    /// until its connection goes: the wrapper waits for its command, the
+    /// holder for its owner.
     mutating func stop(_ token: String, by: LoadStopBy = .owner) -> LoadStop? {
-        guard var entry = entries[token], !entry.isWaiting else { return nil }
-        entry.stops += 1
-        entry.stopBy = by
+        guard var entry = entries[token], !entry.isWaiting || entry.stands || entry.stops > 0 else { return nil }
+        entry.stopped(by: by)
         entries[token] = entry
         return entry.stops == 1 ? .term : .kill
     }
 
+    /// The waiter [token] of a run being stopped: it is given no place, and
+    /// told once.
+    mutating func stopWaiting(_ token: String, by: LoadStopBy) -> Bool {
+        guard let entry = entries[token], entry.isWaiting, !entry.stands, entry.stops == 0 else { return false }
+        entries[token]?.stops = 1
+        entries[token]?.stopBy = by
+        return true
+    }
+
     /// Which runs of the idle class give their places up, called after
-    /// `settle` (task 152): as many as the `default` requests that wait
-    /// past the free places, less those already giving theirs up; the ones
-    /// that came latest first, losing least. None while the book hands out
-    /// nothing — held or within the grace — since a place given up would go
-    /// to nobody. A run giving up for `yieldPatience` and still there is
-    /// stopped again, KILL.
+    /// `settle` (task 152): as many as the `default` requests that may go
+    /// and wait past the free places, less the places already on their way —
+    /// of a run that stands, or is stopped; the ones that came latest first,
+    /// losing least. None while the book hands out nothing — held or within
+    /// the grace — since a place given up would go to nobody.
+    ///
+    /// A run whose wrapper lets its lock go stands (`stands`) and loses
+    /// nothing; returned are only those to be stopped: of an older wrapper,
+    /// or standing for `yieldPatience` with its lock still held. One told to
+    /// stop for as long and still there is stopped again, KILL.
     mutating func yields(now: Date, freePlaces: [Int]) -> [LoadYield] {
         var out: [LoadYield] = []
         for entry in entries.values.sorted(by: { $0.seq < $1.seq })
@@ -477,14 +747,29 @@ struct LoadBook: Equatable, Sendable {
         guard mayGrant(now: now) else { return out }
         let taken = counted
         let free = Set(freePlaces).filter { (1...places).contains($0) && !taken.contains($0) }.count
-        let waiting = entries.values.filter { $0.isWaiting && $0.ask.loadClass == .default }.count
-        let yielding = entries.values.filter { $0.yieldingSince != nil }.count
-        let need = max(0, waiting - free) - yielding
+        let waiting = admitted.filter { $0.ask.loadClass == .default }.count
+        func overdue(_ entry: LoadEntry) -> Bool {
+            // One that stood and has just been given its place is on its way.
+            guard entry.stands, case .holding = entry.state, let since = entry.stoodAt else { return false }
+            return now.timeIntervalSince(since) >= Self.yieldPatience
+        }
+        let onTheirWay = entries.values.filter {
+            !$0.isWaiting && ($0.stops > 0 || ($0.stands && !overdue($0)))
+        }.count
+        let need = max(0, waiting - free) - onTheirWay
         guard need > 0 else { return out }
         let idle = entries.values
-            .filter { !$0.isWaiting && $0.ask.loadClass == .idle && $0.yieldingSince == nil }
+            .filter { !$0.isWaiting && $0.ask.loadClass == .idle && $0.stops == 0 && (!$0.stands || overdue($0)) }
             .sorted { (placeSince($0), $0.seq) > (placeSince($1), $1.seq) }
         for entry in idle.prefix(need) {
+            if entry.ask.pauses, !entry.stands {
+                // One granted and not locked yet is asked once it is.
+                guard case .holding = entry.state else { continue }
+                entries[entry.token]?.stands = true
+                entries[entry.token]?.stoodAt = now
+                continue
+            }
+            entries[entry.token]?.goesOn()
             entries[entry.token]?.yieldingSince = now
             entries[entry.token]?.stops += 1
             entries[entry.token]?.stopBy = .yield
@@ -499,14 +784,14 @@ struct LoadBook: Equatable, Sendable {
     /// those the book counts as granted or held are left out (a granted
     /// file looks free until its lock is taken), and so is any number past
     /// `places`. A waiter is given one file at a time, and only the first
-    /// in the queue: a place is never handed past someone ahead.
+    /// in the queue: a place is never handed past someone ahead who may go.
     mutating func settle(now: Date, freePlaces: [Int]) -> [LoadGrant] {
         guard mayGrant(now: now) else { return [] }
         let taken = counted
         var free = Array(Set(freePlaces)).filter { (1...places).contains($0) && !taken.contains($0) }
             .sorted()
         var given: [LoadGrant] = []
-        for waiter in queue {
+        for waiter in admitted {
             guard !free.isEmpty else { break }
             let place = free.removeFirst()
             entries[waiter.token]?.state = .granted(place: place, at: now)
@@ -516,13 +801,12 @@ struct LoadBook: Equatable, Sendable {
     }
 
     /// Whether a caller inside the run of `inside` goes in that run's place:
-    /// the token holds a place and the run's root is among the caller's
-    /// ancestors. Otherwise the caller stands in the queue like anyone,
+    /// the token holds a place, or stands between two, and the run's root is
+    /// among the caller's ancestors. Otherwise the caller stands in the queue like anyone,
     /// whatever token it shows.
     func nests(inside: String, ancestry: [ProcessIdentity]) -> Bool {
-        guard let entry = entries[inside], case .holding = entry.state,
-              let root = entry.ask.root
-        else { return false }
+        guard let entry = entries[inside], let root = entry.ask.root else { return false }
+        if !entry.stands { guard case .holding = entry.state else { return false } }
         return ancestry.contains(root)
     }
 

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/load_desk.dart';
+import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/model/snapshot.dart';
 
 import '../../support/snapshot_fixtures.dart';
@@ -99,6 +100,47 @@ void main() {
     expect(next.sessionName, isNull);
     expect(got.taken, 1);
     expect(got.free, 1);
+  });
+
+  test('the runs that stand are read, and a press is laid over them '
+      '(task 152)', () {
+    final got = read({
+      ...desk(holders: [holder()..['pausable'] = true]),
+      'standing': [
+        {
+          'token': 's1',
+          'cwd': '/p',
+          'label': 'models',
+          'command': ['scripts/models.sh'],
+          'since': '2026-08-20T00:00:00Z',
+          'stood_at': '2026-08-20T00:05:00Z',
+          'by': ['on_battery', 'owner'],
+          'stopping': false,
+          'class': 'idle',
+          'memory_mb': 4300,
+        },
+        {'token': 's2', 'by': <Object?>[]},
+      ],
+    })!;
+    final run = got.standing.single;
+    expect(run.key, 'run:s1');
+    expect(run.by, [LoadPauseBy.owner, LoadPauseBy.onBattery]);
+    expect(run.stoodAt, DateTime.utc(2026, 8, 20, 0, 5));
+    expect(run.memoryMb, 4300);
+    expect(run.idle, isTrue);
+    expect(run.position, isNull);
+    // It takes no place.
+    expect(got.taken, 1);
+
+    final pressed = got.pausing({'t1': true, 's1': false});
+    expect(pressed.holders.single.pausing, isTrue);
+    expect(pressed.standing.single.by, isEmpty);
+    expect(pressed == got, isFalse);
+    expect(pressed.pausing({'s1': true}).standing.single.by, [
+      LoadPauseBy.owner,
+    ]);
+    expect(got.stopping({'s1'}).standing.single.stopping, isTrue);
+    expect(got.withHeld(true).standing, got.standing);
   });
 
   test('a desk without held or places is no desk', () {

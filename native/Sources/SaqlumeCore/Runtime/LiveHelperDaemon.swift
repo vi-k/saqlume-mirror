@@ -269,6 +269,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// The files a process has open, by vnode: whether a run of the file
     /// queue holds a place's file (task 150).
     let openFileIDs: any OpenFileIDReading
+    /// What the trees of paused runs are read and signalled with (task 152).
+    let runHands: RunHands
     let clock: @Sendable () -> Date
     /// The machine's zone now: a tracker's desk writes its feed's times in
     /// it with their offset, and reads a time written without one in the
@@ -426,6 +428,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         loadPlaceFiles: any LoadPlaceFiles = DirectoryLoadPlaceFiles(),
         runTimes: any RunTimeReading = DarwinRunTimeReader(),
         openFileIDs: any OpenFileIDReading = DarwinOpenFileIDs(),
+        runHands: RunHands = .live,
         clock: @escaping @Sendable () -> Date = Date.init,
         timeZone: @escaping @Sendable () -> TimeZone = {
             // The system's zone is kept from its first asking: a change of
@@ -495,6 +498,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.loadPlaceFiles = loadPlaceFiles
         self.runTimes = runTimes
         self.openFileIDs = openFileIDs
+        self.runHands = runHands
         self.clock = clock
         self.timeZone = timeZone
         self.builtAt = builtAt
@@ -708,6 +712,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// Signals the runs of the idle class the load desk tells to give their
     /// places up (task 152).
     var loadYieldWatch: Task<Void, Never>?
+    /// Stops and wakes the trees of paused runs whenever the desk's word of
+    /// them changes (task 152).
+    var loadFreezeWatch: Task<Void, Never>?
     /// Publishes the snapshot again whenever the desk changes a lease, the
     /// timer's hand-overs included, which no route is there to answer.
     var deviceLeaseWatch: Task<Void, Never>?
@@ -1305,6 +1312,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         // After the socket, whatever its stop threw: the connections it
         // drained have left the desk by then.
         defer { stopLoadDesk() }
+        // Before it: every connection ends with the socket, and a run woken
+        // then would go on without its place (task 152).
+        await loadDeskWiring.freezer?.close()
         try await socket?.server.stop()
         socket = nil
     }

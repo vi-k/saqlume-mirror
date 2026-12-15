@@ -1,6 +1,7 @@
 import Cocoa
 import FlutterMacOS
 import ServiceManagement
+import UserNotifications
 import XCTest
 
 @testable import saqlume
@@ -511,6 +512,39 @@ final class NativeControlChannelTests: XCTestCase {
 
     XCTAssertEqual(world.posted.map(\.section), ["settings", nil])
     XCTAssertEqual(world.posted.map(\.anchor), ["hooks", nil])
+  }
+
+  /// A banner the owner can answer on the spot carries its buttons (task
+  /// 152); one of another shape is dropped, and the banner still goes up.
+  func testABannerCarriesItsButtonsAndDropsTheOneItCannotUse() throws {
+    let world = World()
+
+    _ = world.call(
+      "postNotification",
+      [
+        "id": "a", "title": "x", "body": "y",
+        "buttons": [
+          ["id": "lower", "title": "Lower the priority"], ["id": "pause", "title": "Pause"],
+          ["id": "rm -rf /", "title": "z"], ["id": "bare"], ["id": "empty", "title": ""],
+        ],
+      ])
+    _ = world.call("postNotification", ["id": "b", "title": "x", "body": "y"])
+
+    XCTAssertEqual(world.posted.map(\.buttons.count), [2, 0])
+    let category = try XCTUnwrap(OwnerNotificationCenter.category(of: world.posted[0].buttons))
+    XCTAssertEqual(category.actions.map(\.identifier), ["lower", "pause"])
+    XCTAssertEqual(category.actions.map(\.title), ["Lower the priority", "Pause"])
+    // An answer leaves the owner where they are.
+    XCTAssertEqual(category.actions.map(\.options), [[], []])
+    XCTAssertNil(OwnerNotificationCenter.category(of: world.posted[1].buttons))
+  }
+
+  /// A press on a button and one on the banner itself are told apart by the
+  /// action the centre names.
+  func testAPressOnABannersButtonIsNotAPressOnTheBanner() {
+    XCTAssertEqual(OwnerNotificationCenter.button(of: "pause"), "pause")
+    XCTAssertNil(OwnerNotificationCenter.button(of: UNNotificationDefaultActionIdentifier))
+    XCTAssertNil(OwnerNotificationCenter.button(of: UNNotificationDismissActionIdentifier))
   }
 
   /// A banner outlives its reason unless it is taken back: the episode it

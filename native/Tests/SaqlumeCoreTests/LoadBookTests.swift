@@ -431,4 +431,314 @@ final class LoadBookTests: XCTestCase {
         _ = book.arrive(ask("busy"), connection: three, now: later, token: tokens.next)
         XCTAssertEqual(book.yields(now: later, freePlaces: []).map(\.token), [second])
     }
+
+    // MARK: - A run stands (task 152, R18)
+
+    private func able(_ label: String, idle: Bool = true, run: String? = nil) -> LoadAsk {
+        LoadAsk(
+            label: label, command: ["models"], cwd: "/w", session: nil,
+            root: ProcessIdentity(pid: 10, startTime: 10, uid: 501), loadClass: idle ? .idle : .default,
+            periodic: run.map { LoadPeriodic(project: "/p", number: 1, title: "t", run: $0, away: idle) }, pauses: true)
+    }
+
+    /// Puts a request of [asked] on a place.
+    private func hold(
+        _ asked: LoadAsk, _ connection: LoadConnection, place: Int = 1, in book: inout LoadBook, at now: Date,
+        _ tokens: Tokens
+    ) -> String {
+        let token = book.arrive(asked, connection: connection, now: now, token: tokens.next)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [place]).map(\.token), [token])
+        XCTAssertTrue(book.locked(token, by: connection, now: now))
+        return token
+    }
+
+    func testTheOwnersPauseStandsARunAndItsPlaceGoesOn() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let night = hold(able("night"), one, in: &book, at: now, tokens)
+        let busy = book.arrive(ask("busy"), connection: two, now: now, token: tokens.next)
+        XCTAssertTrue(book.pause(night, true))
+        XCTAssertEqual(book.stand(now: now), [night])
+        XCTAssertEqual(book.stand(now: now), [], "stands already")
+        XCTAssertEqual(book.entries[night]?.place, 1, "its wrapper holds the lock still")
+        XCTAssertFalse(book.parked(night, by: two), "another's connection")
+        XCTAssertTrue(book.parked(night, by: one))
+        XCTAssertNil(book.entries[night]?.place)
+        XCTAssertEqual(book.entries[night]?.stoodAt, now)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), [busy])
+        _ = book.leave(two)
+        XCTAssertTrue(book.settle(now: now, freePlaces: [1]).isEmpty, "the owner's hand")
+        XCTAssertTrue(book.pause(night, false))
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), [night])
+        XCTAssertTrue(book.entries[night]!.stands, "till it has the lock")
+        XCTAssertTrue(book.locked(night, by: one, now: now))
+        XCTAssertFalse(book.entries[night]!.stands)
+        XCTAssertNil(book.entries[night]?.stoodAt)
+    }
+
+    func testOnlyARunThatCanStandIsPausedByHand() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        var old = able("old")
+        old.pauses = false
+        let token = hold(old, one, in: &book, at: now, tokens)
+        let tests = hold(able("tests", idle: false), two, place: 2, in: &book, at: now, tokens)
+        XCTAssertFalse(book.pause(token, true), "an older wrapper")
+        XCTAssertFalse(book.pause(tests, true), "tests would fail by their own limits")
+        XCTAssertFalse(book.pause("nobody", true))
+        _ = book.leave(two)
+        let daily = hold(able("daily", idle: false, run: "1-1"), three, place: 2, in: &book, at: now, tokens)
+        XCTAssertTrue(book.entries[daily]!.canPause, "a periodic task's run of any class")
+    }
+
+    func testPausedAgainWhileItsPlaceIsGivenItStandsAtOnce() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let night = hold(able("night"), one, in: &book, at: now, tokens)
+        book.pause(night, true)
+        _ = book.stand(now: now)
+        book.parked(night, by: one)
+        book.pause(night, false)
+        _ = book.settle(now: now, freePlaces: [1])
+        XCTAssertTrue(book.pause(night, true))
+        XCTAssertEqual(book.stand(now: now), [], "its lock is not told of yet")
+        book.locked(night, by: one, now: now)
+        XCTAssertEqual(book.stand(now: now), [night])
+    }
+
+    func testTheReasonsOfAPeriodicRunLieOnItsRequestsAsTheyCome() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        let run = RunKey(project: "/p", run: "1-1")
+        let first = hold(able("first", run: "1-1"), one, in: &book, at: now, tokens)
+        XCTAssertTrue(book.setRun(run, LoadRunWord(reasons: [.hot])))
+        XCTAssertFalse(book.setRun(run, LoadRunWord(reasons: [.hot])), "no news")
+        XCTAssertEqual(book.stand(now: now), [first])
+        let second = book.arrive(able("second", run: "1-1"), connection: two, now: now, token: tokens.next)
+        XCTAssertTrue(book.settle(now: now, freePlaces: [2]).isEmpty)
+        book.parked(first, by: one)
+        book.setRun(run, LoadRunWord())
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1, 2]).map(\.token), [first, second])
+    }
+
+    /// The owner at the Mac: a run for while he is away is given no first
+    /// place, but the next step of one that had a place is.
+    func testARunIsNotBegunWhileTheOwnerIsHere() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let run = RunKey(project: "/p", run: "1-1")
+        book.setRun(run, LoadRunWord(ownerHere: true))
+        let first = book.arrive(able("first", run: "1-1"), connection: one, now: now, token: tokens.next)
+        let busy = book.arrive(idle("other"), connection: two, now: now, token: tokens.next)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), [busy], "passed by")
+        _ = book.leave(two)
+        book.setRun(run, LoadRunWord())
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), [first])
+        book.locked(first, by: one, now: now)
+        book.setRun(run, LoadRunWord(ownerHere: true))
+        _ = book.leave(one)
+        let next = book.arrive(able("next", run: "1-1"), connection: three, now: now, token: tokens.next)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), [next])
+        book.forgetRun(run)
+        XCTAssertNil(book.runs[run])
+    }
+
+    func testAnIdleRunThatCanStandGivesItsPlaceUpByStanding() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let night = hold(able("night"), one, in: &book, at: now, tokens)
+        let busy = book.arrive(ask("busy"), connection: two, now: now, token: tokens.next)
+        XCTAssertTrue(book.yields(now: now, freePlaces: []).isEmpty, "no TERM")
+        XCTAssertTrue(book.entries[night]!.stands)
+        XCTAssertEqual(book.entries[night]?.stops, 0)
+        book.parked(night, by: one)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), [busy])
+        _ = book.leave(two)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), [night], "its turn, no reason left")
+    }
+
+    /// A wrapper that does not let its lock go within the patience is told
+    /// to stop as before: the waiting run must not wait for ever.
+    func testAStandingRunThatKeepsItsPlaceIsStopped() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let night = hold(able("night"), one, in: &book, at: now, tokens)
+        _ = book.arrive(ask("busy"), connection: two, now: now, token: tokens.next)
+        _ = book.yields(now: now, freePlaces: [])
+        XCTAssertTrue(book.yields(now: now.addingTimeInterval(29), freePlaces: []).isEmpty)
+        XCTAssertEqual(
+            book.yields(now: now.addingTimeInterval(30), freePlaces: []),
+            [LoadYield(token: night, connection: one, stop: .term, by: .yield)])
+        XCTAssertFalse(book.entries[night]!.stands, "what is stopped does not stand")
+        XCTAssertEqual(
+            book.yields(now: now.addingTimeInterval(60), freePlaces: []).map(\.stop), [.kill])
+    }
+
+    /// A run that stood for long and has just been given its place is no
+    /// late one: till it says it locked the file, the place is on its way.
+    func testARunGivenItsPlaceAfterALongPauseIsNotStopped() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let night = hold(able("night"), one, in: &book, at: now, tokens)
+        book.pause(night, true)
+        _ = book.stand(now: now)
+        book.froze(night, memoryMB: 1)
+        book.parked(night, by: one)
+        book.pause(night, false)
+        let later = now.addingTimeInterval(3600)
+        XCTAssertEqual(book.settle(now: later, freePlaces: [1]).map(\.token), [night])
+        _ = book.arrive(ask("busy"), connection: two, now: later, token: tokens.next)
+        XCTAssertEqual(book.yields(now: later, freePlaces: []), [])
+        XCTAssertEqual(book.entries[night]?.stops, 0)
+        book.locked(night, by: one, now: later)
+        XCTAssertEqual(book.yields(now: later, freePlaces: []), [])
+        XCTAssertTrue(book.entries[night]!.stands, "asked to stand again once it has the lock")
+    }
+
+    /// The run ended or is being stopped: every request of it that stands
+    /// goes on to clean up, and none is given a place.
+    func testTheRequestsOfAnEndedRunStandNoMore() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        let run = RunKey(project: "/p", run: "1-1")
+        let first = hold(able("first", run: "1-1"), one, in: &book, at: now, tokens)
+        let second = hold(able("second", run: "1-1"), two, place: 2, in: &book, at: now, tokens)
+        book.setRun(run, LoadRunWord(reasons: [.hot]))
+        XCTAssertEqual(book.stand(now: now), [first, second])
+        for token in [first, second] { book.froze(token, memoryMB: 1) }
+        book.parked(first, by: one)
+        book.setRuns([:])
+        for token in [first, second] {
+            XCTAssertFalse(book.entries[token]!.stands, token)
+            XCTAssertEqual(book.entries[token]?.stops, 1)
+        }
+        XCTAssertEqual(book.entries[first]?.stoodAt, now, "its row says what it was")
+        XCTAssertTrue(book.settle(now: now, freePlaces: [1]).isEmpty)
+        XCTAssertEqual(book.stand(now: now), [])
+        XCTAssertTrue(book.parked(second, by: two), "its lock goes as it was told")
+        XCTAssertEqual(book.stop(first), .kill, "the owner's press after it")
+    }
+
+    /// A place already being given up is not asked of a second run, whether
+    /// its run stands or is stopped by the owner.
+    func testAPlaceOnItsWayIsNotAskedTwice() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        let first = hold(able("first"), one, in: &book, at: now, tokens)
+        let second = hold(able("second"), two, place: 2, in: &book, at: now, tokens)
+        XCTAssertEqual(book.stop(second), .term)
+        _ = book.arrive(ask("busy"), connection: three, now: now, token: tokens.next)
+        XCTAssertTrue(book.yields(now: now, freePlaces: []).isEmpty)
+        XCTAssertFalse(book.entries[first]!.stands)
+        _ = book.arrive(ask("busy too"), connection: LoadConnection(4), now: now, token: tokens.next)
+        XCTAssertTrue(book.yields(now: now, freePlaces: []).isEmpty)
+        XCTAssertTrue(book.entries[first]!.stands)
+    }
+
+    func testARunThatMayNotGoAsksNobodysPlace() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let night = hold(able("night"), one, in: &book, at: now, tokens)
+        let run = RunKey(project: "/p", run: "2-1")
+        book.setRun(run, LoadRunWord(reasons: [.owner]))
+        _ = book.arrive(able("daily", idle: false, run: "2-1"), connection: two, now: now, token: tokens.next)
+        XCTAssertTrue(book.yields(now: now, freePlaces: []).isEmpty)
+        XCTAssertFalse(book.entries[night]!.stands)
+    }
+
+    /// Standing runs hold their memory: another idle run does not begin
+    /// while one stands, and a request of the same run does.
+    func testNoOtherIdleRunBeginsWhileOneStands() {
+        var (book, now) = readyBook(places: 2)
+        let tokens = Tokens()
+        let night = hold(able("night", run: "1-1"), one, in: &book, at: now, tokens)
+        book.setRun(RunKey(project: "/p", run: "1-1"), LoadRunWord(reasons: [.owner], idle: true))
+        _ = book.stand(now: now)
+        book.parked(night, by: one)
+        _ = book.arrive(idle("other"), connection: two, now: now, token: tokens.next)
+        XCTAssertTrue(book.settle(now: now, freePlaces: [1, 2]).isEmpty)
+        let busy = book.arrive(ask("busy"), connection: three, now: now, token: tokens.next)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1, 2]).map(\.token), [busy], "the others go past")
+        // Between two of its places the run has no request, and stands all the same.
+        _ = book.leave(one)
+        XCTAssertTrue(book.settle(now: now, freePlaces: [2]).isEmpty)
+        book.forgetRun(RunKey(project: "/p", run: "1-1"))
+        XCTAssertEqual(book.settle(now: now, freePlaces: [2]).count, 1)
+    }
+
+    func testARunInsideAStandingOneIsNested() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let night = hold(able("night"), one, in: &book, at: now, tokens)
+        book.pause(night, true)
+        _ = book.stand(now: now)
+        book.parked(night, by: one)
+        XCTAssertTrue(book.nests(inside: night, ancestry: [ProcessIdentity(pid: 10, startTime: 10, uid: 501)]))
+    }
+
+    func testAStandingRunIsStoppedAndGivenNoPlaceMeanwhile() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let night = hold(able("night"), one, in: &book, at: now, tokens)
+        book.pause(night, true)
+        _ = book.stand(now: now)
+        book.parked(night, by: one)
+        XCTAssertEqual(book.stop(night), .term)
+        XCTAssertFalse(book.entries[night]!.stands)
+        XCTAssertTrue(book.settle(now: now, freePlaces: [1]).isEmpty)
+        XCTAssertEqual(book.stand(now: now), [])
+        XCTAssertEqual(book.stop(night), .kill)
+    }
+
+    func testAStandingRunComesBackUnderItsToken() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let shown = Tokens.name(7)
+        let token = book.park(
+            token: shown, ask: able("night"), connection: one, by: .owner, since: start, stoodAt: start, now: now,
+            token: tokens.next)
+        XCTAssertEqual(token, shown, "its command knows its inner runs by it")
+        XCTAssertTrue(book.entries[shown]!.stands)
+        XCTAssertEqual(book.entries[shown]?.stoodAt, start)
+        XCTAssertEqual(book.entries[shown]?.reasons, [.owner])
+        XCTAssertTrue(book.settle(now: now, freePlaces: [1]).isEmpty, "the owner's hand is whole")
+        // On a new connection before the old one is seen to close.
+        XCTAssertEqual(
+            book.park(
+                token: shown, ask: able("night"), connection: two, by: .yield, since: start, stoodAt: start, now: now,
+                token: tokens.next), shown)
+        XCTAssertTrue(book.leave(one).isEmpty)
+        XCTAssertEqual(book.entries[shown]?.reasons, [.owner], "what the book knows wins")
+        // A reason of a periodic run is its desk's to say, not the wrapper's.
+        let daily = book.park(
+            token: Tokens.name(8), ask: able("daily", run: "1-1"), connection: three, by: .owner, since: start,
+            stoodAt: start, now: now, token: tokens.next)
+        XCTAssertEqual(book.entries[daily]?.reasons, [])
+    }
+
+    func testARunBackWithItsPlaceDoesNotStand() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let night = hold(able("night"), one, in: &book, at: now, tokens)
+        book.pause(night, true)
+        _ = book.stand(now: now)
+        XCTAssertEqual(
+            book.reclaim(place: 1, token: night, ask: able("night"), connection: two, now: now, token: tokens.next), night)
+        XCTAssertFalse(book.entries[night]!.stands)
+        XCTAssertEqual(book.stand(now: now), [night], "and is told again")
+    }
+
+    func testARefusedFreezeLetsTheRunGoOnAndIsNotTriedAgain() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let night = hold(able("night"), one, in: &book, at: now, tokens)
+        book.pause(night, true)
+        _ = book.stand(now: now)
+        book.refused(night)
+        XCTAssertFalse(book.entries[night]!.stands)
+        XCTAssertFalse(book.entries[night]!.canPause)
+        XCTAssertEqual(book.stand(now: now), [])
+        _ = book.arrive(ask("busy"), connection: two, now: now, token: tokens.next)
+        XCTAssertEqual(book.yields(now: now, freePlaces: []).map(\.stop), [.term], "the old way")
+    }
 }

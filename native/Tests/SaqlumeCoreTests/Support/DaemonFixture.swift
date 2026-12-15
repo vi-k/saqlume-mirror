@@ -112,6 +112,9 @@ final class DaemonFixture: @unchecked Sendable {
     /// case says otherwise.
     var openFileIDs: (any OpenFileIDReading)?
 
+    /// The signals of paused runs (task 152), over the made-up processes.
+    let runHands: FixtureRunHands
+
     /// The app's binary, by which the helper knows a caller as the window.
     var windowExecutable: String? = DaemonFixture.windowPath
     static let windowPath = "/Applications/Saqlume.app/Contents/MacOS/saqlume"
@@ -282,6 +285,7 @@ final class DaemonFixture: @unchecked Sendable {
         self.makeIPCServer = makeIPCServer
         let provider = FixtureProcessProvider(processes, processorCount: processorCount)
         processProvider = provider
+        runHands = FixtureRunHands(provider)
         stopSignals = FixtureStopSignalSender { pid in
             guard signalsRetireProcesses else { return }
             provider.retire(pid: pid)
@@ -420,6 +424,7 @@ final class DaemonFixture: @unchecked Sendable {
                 directory: root.appendingPathComponent("check-slots").path),
             runTimes: runTimes ?? NoRunTimes(),
             openFileIDs: openFileIDs ?? NoOpenFileIDs(),
+            runHands: runHands.hands,
             clock: clock.now,
             timeZone: { [timeZone] in timeZone },
             monotonicClock: clock.monotonic,
@@ -1595,6 +1600,72 @@ struct FixtureCommandLines: CommandLineReading {
 /// No process's times can be read.
 struct NoRunTimes: RunTimeReading {
     func times(of identity: ProcessIdentity) -> RunTimes? { nil }
+}
+
+/// The hand that pauses runs, over a case's made-up processes: what it
+/// stopped reads as stopped, and what it was to do later waits for the case.
+final class FixtureRunHands: @unchecked Sendable {
+    struct Sent: Equatable {
+        let process: ProcessIdentity
+        let signal: Int32
+    }
+
+    private let lock = NSLock()
+    private let provider: FixtureProcessProvider
+    private var log: [Sent] = []
+    private var stopped: Set<ProcessIdentity> = []
+    private var refusing: Set<ProcessIdentity> = []
+    private var pending: [@Sendable () -> Void] = []
+    private var quiet: Set<ProcessIdentity> = []
+
+    init(_ provider: FixtureProcessProvider) { self.provider = provider }
+
+    var sent: [Sent] { lock.withLock { log } }
+    var standing: Set<ProcessIdentity> { lock.withLock { stopped } }
+    /// Those that run at a lower priority.
+    var lowered: Set<ProcessIdentity> { lock.withLock { quiet } }
+
+    func sent(_ signal: Int32) -> [ProcessIdentity] { sent.filter { $0.signal == signal }.map(\.process) }
+
+    func refuse(_ process: ProcessIdentity) { lock.withLock { _ = refusing.insert(process) } }
+
+    /// What was put off for the grace is done now.
+    func passGrace() {
+        let work = lock.withLock {
+            defer { pending = [] }
+            return pending
+        }
+        for work in work { work() }
+    }
+
+    var hands: RunHands {
+        RunHands(
+            table: { [self] in
+                (try? provider.snapshot())?.map { process in
+                    ProcessSnapshot(
+                        identity: process.identity, parentPID: process.parentPID,
+                        resolvedExecutablePath: process.resolvedExecutablePath, cwd: process.cwd,
+                        cpuPercent: process.cpuPercent, residentBytes: process.residentBytes,
+                        basename: process.basename, tty: process.tty,
+                        stopped: standing.contains(process.identity), processGroupID: process.processGroupID)
+                }
+            },
+            signal: { [self] process, signal in
+                lock.withLock {
+                    if refusing.contains(process), signal == SIGSTOP { return .refused }
+                    log.append(Sent(process: process, signal: signal))
+                    if signal == SIGSTOP { stopped.insert(process) }
+                    if signal == SIGCONT { stopped.remove(process) }
+                    return .sent
+                }
+            },
+            later: { [self] _, work in lock.withLock { pending.append(work) } },
+            lower: { [self] process, lowered in
+                lock.withLock {
+                    if lowered { quiet.insert(process) } else { quiet.remove(process) }
+                }
+            })
+    }
 }
 
 /// No process has a file open.

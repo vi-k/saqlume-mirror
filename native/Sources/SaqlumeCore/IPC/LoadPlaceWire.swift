@@ -32,6 +32,7 @@ enum LoadPlaceWire {
         case let .granted(given): encoded(Granted(outcome: "granted", given))
         case let .holding(given): encoded(Granted(outcome: "holding", given))
         case let .nested(share): encoded(Nested(share: share))
+        case let .paused(token, by, silent): encoded(Pause(token: token, by: by, silent: silent))
         }
     }
 
@@ -40,6 +41,7 @@ enum LoadPlaceWire {
         case let .queued(line): encoded(Queued(line))
         case let .granted(given): encoded(Granted(outcome: "granted", given))
         case let .stop(kill, by): encoded(Stop(by: by.rawValue, kill: kill))
+        case let .pause(by, silent): encoded(Pause(token: nil, by: by, silent: silent))
         }
     }
 
@@ -113,6 +115,15 @@ enum LoadPlaceWire {
         /// `hot`; an older wrapper says «stopped by the owner» for any.
         let by: String
         let kill: Bool
+    }
+
+    /// Told only to a wrapper that said `pauses` (task 152).
+    private struct Pause: Encodable {
+        let outcome = "pause"
+        /// In the answer to a run that came back standing.
+        let token: String?
+        let by: LoadPauseBy
+        let silent: Bool
     }
 
     /// The shape through the protocol's codec; these shapes always encode.

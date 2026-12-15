@@ -3,8 +3,8 @@ import XCTest
 @testable import SaqlumeCore
 
 /// R1, R6, R7: a task with `when: away` — its due run waits in phase `away`,
-/// goes when the gate opens, is interrupted quietly when it closes, and its
-/// limit counts working time alone.
+/// goes when the gate opens, an interrupted one ends quietly, and its limit
+/// counts working time alone.
 final class PeriodicBookAwayTests: XCTestCase {
     private let zone = TimeZone(identifier: "UTC")!
     private let t0 = ISO8601DateFormatter().date(from: "2026-12-13T03:00:00Z")!
@@ -115,7 +115,7 @@ final class PeriodicBookAwayTests: XCTestCase {
         XCTAssertEqual(PeriodicBook.tick(waiting, w), .none)
     }
 
-    func testRunNowOnAWaitingRunStartsItAndTheGateNoLongerInterruptsIt() {
+    func testRunNowOnAWaitingRunStartsItWithTheGateShut() {
         let waiting = task(run: run(.away, started: 0.5, phaseStarted: 0.5), runs: 5)
         let begin = begun(PeriodicBook.startNow(waiting, by: .owner, world(10, gate: .ownerHere)))
         XCTAssertEqual(begin?.run.id, "152-5")
@@ -134,16 +134,14 @@ final class PeriodicBookAwayTests: XCTestCase {
 
     // MARK: - Interrupting
 
-    func testEachClosedGateInterruptsARunForWhileAway() {
-        for (hold, why) in [(AwayHold.ownerHere, PeriodicInterruption.ownerBack), (.onBattery, .onBattery), (.hot, .hot)] {
+    /// The gate is for a start; what a run going does is `AwayPlan`'s.
+    func testTheGateStopsNoRunGoing() {
+        for hold in [AwayHold.ownerHere, .onBattery, .hot] {
             for by in [PeriodicTrigger.schedule, .catchUp] {
                 let going = task(run: run(.command, by: by, started: 1, phaseStarted: 1))
-                XCTAssertEqual(PeriodicBook.tick(going, world(5, gate: hold)), .interrupt(why), "\(hold) \(by)")
+                XCTAssertEqual(PeriodicBook.tick(going, world(5, gate: hold)), .none, "\(hold) \(by)")
             }
         }
-    }
-
-    func testTheGateDoesNotInterruptASessionOrAnOwnersRunOrATaskWithoutTheCondition() {
         XCTAssertEqual(PeriodicBook.tick(task(run: run(.command, by: .owner)), world(5, gate: .ownerHere)), .none)
         XCTAssertEqual(PeriodicBook.tick(task(run: run(.command, by: .trigger)), world(5, gate: .ownerHere)), .none)
         XCTAssertEqual(PeriodicBook.tick(task(away: false, run: run(.command)), world(5, gate: .ownerHere)), .none)

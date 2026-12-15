@@ -694,7 +694,10 @@ final class NativeControl {
   /// host's `openSection` passes them back. A banner about a tracker's task
   /// names its tab [item] (`trackerTabPath`), which the host's `openItem`
   /// passes back. The overview when there is nothing. A [quiet] banner makes
-  /// no sound: one that says better what a banner already shown said.
+  /// no sound: one that says better what a banner already shown said. Its
+  /// [buttons] answer on the spot and leave the window where it is: the host
+  /// tells the window which was pressed (`pressBannerButton`) by [id] and the
+  /// button's own id, ASCII letters.
   Future<void> postNotification({
     required String id,
     required String title,
@@ -706,6 +709,7 @@ final class NativeControl {
     String? anchor,
     String? item,
     bool quiet = false,
+    List<({String id, String title})> buttons = const [],
   }) => _channel.invokeMethod<void>('postNotification', {
     'id': id,
     'title': title,
@@ -717,6 +721,10 @@ final class NativeControl {
     'anchor': ?anchor,
     'item': ?item,
     if (quiet) 'quiet': true,
+    if (buttons.isNotEmpty)
+      'buttons': [
+        for (final (:id, :title) in buttons) {'id': id, 'title': title},
+      ],
   });
 
   /// The ids of the banners the notification centre still holds for this app,

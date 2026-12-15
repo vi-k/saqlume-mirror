@@ -44,9 +44,15 @@ class AppDelegate: FlutterAppDelegate {
   private var launchPrepared = false
   /// Built once and kept: the centre's delegate is held weakly by the system,
   /// and a banner clicked after the object went away would open nothing.
-  private lazy var notifications = OwnerNotificationCenter(onOpen: { [weak self] destination in
-    self?.openFromBanner(destination)
-  })
+  private lazy var notifications = OwnerNotificationCenter(
+    onOpen: { [weak self] destination in
+      self?.openFromBanner(destination)
+    },
+    onButton: { [weak self] banner, button in
+      // The window stays where it is: the owner answered from other work.
+      Self.log.notice("banner button: \(button, privacy: .public)")
+      self?.toWindow("pressBannerButton", ["id": banner, "button": button])
+    })
   /// The last banner press, for an activation that outruns its handover.
   private var bannerHandover = BannerHandover()
   /// The lock that keeps a second copy from starting beside this one. `nil`

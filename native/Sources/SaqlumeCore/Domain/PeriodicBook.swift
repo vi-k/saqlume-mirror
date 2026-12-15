@@ -170,11 +170,9 @@ enum PeriodicBook {
         switch run.phase {
         case .command:
             if !world.ownsCommand { return fail(.helperRestarted, kill: true) }
-            if task.whenAway, run.by == .schedule || run.by == .catchUp, let hold = world.away {
-                return .interrupt(PeriodicInterruption(hold))
-            }
-            // Working time when the desk counts it: no sleep, no wait for a
-            // place on the load desk (R7).
+            // The gate is for a start: what a run going does once it shuts
+            // is `AwayPlan`'s. Working time when the desk counts it: no
+            // sleep, no pause, no wait for a place on the load desk (R7).
             let worked = world.commandSeconds.map(TimeInterval.init) ?? inPhase
             if worked > TimeInterval(task.limit) { return fail(.timeout, kill: true) }
             return .none
@@ -379,9 +377,6 @@ enum PeriodicStep: Equatable, Sendable {
     case begin(PeriodicBegin)
     /// End the run as failed: stop what runs, then `PeriodicBook.finish`.
     case fail(PeriodicFailure)
-    /// Interrupt the run for while the owner is away: stop its command,
-    /// then `PeriodicBook.interrupted`.
-    case interrupt(PeriodicInterruption)
 }
 
 struct PeriodicBegin: Equatable, Sendable {

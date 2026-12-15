@@ -150,12 +150,14 @@ enum PeriodicInterruption: String, Sendable, Codable, CaseIterable {
     case onBattery = "on battery"
     case hot
 
-    /// The gate's reason as an interruption.
-    init(_ hold: AwayHold) {
-        switch hold {
-        case .ownerHere: self = .ownerBack
-        case .onBattery: self = .onBattery
+    /// What ends a run that cannot stand for [reasons]; nil when nothing but
+    /// the owner's hand keeps it.
+    init?(_ reasons: Set<LoadPauseBy>) {
+        switch LoadPauseBy.told(reasons.subtracting([.owner])) {
         case .hot: self = .hot
+        case .onBattery: self = .onBattery
+        case .ownerBack: self = .ownerBack
+        case .owner, .yield: return nil
         }
     }
 }
@@ -385,6 +387,11 @@ extension TrackerDocument {
     /// The condition over the rule; nil for none or one it cannot read.
     var periodicWhen: PeriodicCondition? {
         nonEmpty("when").flatMap(PeriodicCondition.init(rawValue:))
+    }
+    /// What the run does once the owner is back; nil for none or one it
+    /// cannot read: as the settings say.
+    var periodicOnReturn: AwayReturn? {
+        nonEmpty("on_return").flatMap(AwayReturn.init(rawValue:))
     }
     var periodicRunner: PeriodicRunner? {
         nonEmpty("runner").flatMap(PeriodicRunner.init(rawValue:))

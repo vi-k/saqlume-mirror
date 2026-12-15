@@ -2300,6 +2300,7 @@ void main() {
       'compact_process_rows': defaultCompactProcessRows,
       'agent_capture_policy': 'ask',
       'agent_run_policy': 'ask',
+      'away_return': 'lower',
     });
   });
 
@@ -4047,6 +4048,122 @@ void main() {
       );
       time.flushMicrotasks();
       expect(_withdrawn(host), [banner['id']]);
+    });
+
+    waitingTest('a run that asks what to do once the owner is back is said '
+        'once per return with its answers, and taken back once it asks no '
+        'more (task 152)', (time, controller) {
+      Map<String, Object?> asking({bool asks = true, bool away = false}) =>
+          snapshotJson()
+            ..['presence'] = {'away': away}
+            ..['periodic_tasks'] = [
+              {
+                ...periodic(phase: 'command'),
+                'run': '84-12',
+                'pausable': true,
+                if (asks) 'asks': true,
+              },
+            ];
+      void publish({bool asks = true, bool away = false}) {
+        helper.publish(asking(asks: asks, away: away));
+        time.flushMicrotasks();
+      }
+
+      publish();
+      publish();
+      final banner = _banners(host).single;
+      expect(banner['id'], 'periodic:${trackerTabPath('/p', 84)}@back 84-12');
+      expect(banner['title'], "You're back, and a run is going");
+      expect(banner['body'], '#84 “Watch”. Without an answer it goes on.');
+      expect(banner['item'], trackerTabPath('/p', 84));
+      expect(banner['buttons'], [
+        {'id': 'lower', 'title': 'Lower the priority'},
+        {'id': 'pause', 'title': 'Pause'},
+      ]);
+
+      // The Mac on battery for a while, or the owner's own pause let go:
+      // the question is gone and back, and the owner was here all along.
+      publish(asks: false);
+      expect(_withdrawn(host), [banner['id']]);
+      publish(asks: false);
+      publish();
+      expect(_banners(host), hasLength(1), reason: 'one return, one question');
+      publish(asks: false);
+      expect(_withdrawn(host), [banner['id']], reason: 'taken back once');
+
+      // Away, then back once more.
+      publish(asks: false, away: true);
+      publish();
+      expect(_banners(host), hasLength(2));
+
+      helper.reply('periodic_return_answer', const {'answer': 'pause'});
+      unawaited(controller.pressBannerButton(banner['id']! as String, 'pause'));
+      time.flushMicrotasks();
+      final answer = helper.requests.last;
+      expect(answer.type, 'periodic_return_answer');
+      expect(answer.payload, {
+        'project': '/p',
+        'number': 84,
+        'run': '84-12',
+        'answer': 'pause',
+      });
+      publish();
+      expect(_banners(host), hasLength(2), reason: 'the answer is on its way');
+
+      // An answer that did not get through: the press took the banner away,
+      // so the run asks again.
+      helper.refuse('periodic_return_answer', code: 'x', message: 'x');
+      unawaited(controller.pressBannerButton(banner['id']! as String, 'lower'));
+      time.flushMicrotasks();
+      publish();
+      expect(_banners(host), hasLength(3));
+
+      // A run under the desk's queue says how long it has gone, from its
+      // place (fixedCapturedAt is 09:00Z).
+      publish(asks: false, away: true);
+      helper.publish(
+        asking()
+          ..['load_desk'] = {
+            'held': false,
+            'places': 1,
+            'share': {'cpus': 7, 'memory_mb': 16384},
+            'files': true,
+            'holders': [
+              {
+                'token': 't1',
+                'place': 1,
+                'cwd': '/p',
+                'label': 'models.sh full',
+                'command': ['models.sh', 'full'],
+                'since': '2026-08-24T07:00:00Z',
+                'held_since': '2026-08-24T07:48:00Z',
+                'stopping': false,
+                'periodic': {
+                  'project': '/p',
+                  'number': 84,
+                  'title': 'Watch',
+                  'run': '84-12',
+                },
+              },
+            ],
+            'waiting': const <Object?>[],
+            'outside': const <Object?>[],
+          },
+      );
+      time.flushMicrotasks();
+      expect(
+        _banners(host).last['body'],
+        '#84 “Watch”: running for 1 h 12 min. Without an answer it goes on.',
+      );
+
+      // No banner of this kind, or no answer of ours: nothing is asked.
+      final asked = helper.requests.length;
+      unawaited(controller.pressBannerButton('session-1@since', 'pause'));
+      unawaited(
+        controller.pressBannerButton(banner['id']! as String, 'explode'),
+      );
+      time.flushMicrotasks();
+      expect(helper.requests, hasLength(asked));
     });
 
     // A task whose stage's time ran out (task 72): its session works on and

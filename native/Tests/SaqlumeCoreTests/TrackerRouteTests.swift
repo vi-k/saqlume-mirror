@@ -14612,6 +14612,76 @@ extension TrackerRouteTests {
         XCTAssertNil(gone?.presence, "no task waits for the owner to be away")
     }
 
+    /// What a run does once the owner is back (task 152), as the condition is
+    /// kept: said with the settings, left by a save that does not name it,
+    /// taken away by a null; and the prints of the command stay the owner's.
+    func testTheWayOfAReturnIsWrittenKeptAndTakenAway() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        func settings(_ way: JSONValue?) -> JSONValue {
+            guard case var .object(fields) = Self.periodicSettings("tool/mail.sh") else { return .null }
+            if let way { fields["on_return"] = way }
+            return .object(fields)
+        }
+        func change(_ way: JSONValue?) throws -> HelperRouteRequest {
+            try Self.change(project, [
+                "kind": .string("periodic"), "number": .number(2), "action": .string("settings"),
+                "settings": settings(way),
+            ])
+        }
+        func header() throws -> TrackerDocument {
+            TrackerFormat.parse(
+                try String(contentsOfFile: project + "/.tracker/2-mail/periodic.md", encoding: .utf8))
+        }
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("add_periodic"), "title": .string("Mail"), "settings": settings(.string("ask")),
+        ]), context: Self.windowCaller)
+        XCTAssertEqual(try header().periodicOnReturn, .ask)
+        _ = try await running.daemon.handle(try change(nil), context: Self.windowCaller)
+        XCTAssertEqual(try header().periodicOnReturn, .ask, "a save without the key keeps it")
+        let bad = await Self.periodicRefusal(try change(.string("stop")), running)
+        XCTAssertEqual(bad, .badPeriodic("periodic_bad_value"))
+        _ = try await running.daemon.handle(try change(.null), context: Self.windowCaller)
+        XCTAssertNil(try header().nonEmpty("on_return"))
+        await running.runtime.shutdown()
+    }
+
+    /// A run due since the cycle before, when the owner was away, and they are
+    /// back by this one (a Mac that woke): it does not begin. The gate is
+    /// read before the tick.
+    func testARunDueAsTheOwnerCameBackDoesNotBegin() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        guard case var .object(settings) = Self.periodicSettings("true") else { return XCTFail("no settings") }
+        settings["when"] = .string("away")
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("add_periodic"), "title": .string("Mail"), "settings": .object(settings),
+        ]), context: Self.windowCaller)
+        func presence(locked: Bool) -> PresenceFacts {
+            PresenceFacts(
+                locked: locked, onConsole: true, lidClosed: false, externalDisplay: false, idleSeconds: 5,
+                threshold: 600)
+        }
+        fixture.presence.set(presence(locked: true))
+        fixture.clock.advance(by: 61)
+        await running.daemon.runSamplingCycle()
+
+        fixture.clock.advance(by: 31 * 60)
+        fixture.presence.set(presence(locked: false))
+        await running.daemon.runSamplingCycle()
+
+        let header = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/2-mail/periodic.md", encoding: .utf8))
+        XCTAssertEqual(header.periodicRun?.phase, .away)
+        await running.runtime.shutdown()
+    }
+
     /// The owner's settings keep their print in the helper; an edit of the
     /// file past the window does not.
     func testTheOwnersSettingsKeepTheirPrintAndAnEditPastTheWindowDoesNot() async throws {

@@ -3,6 +3,8 @@
 /// helper keeps the schedule; the window draws what the helper says of it.
 library;
 
+import 'load_pause.dart';
+
 /// Where a periodic task stands, as its header says it.
 enum PeriodicStatus {
   open,
@@ -240,6 +242,7 @@ final class TrackerPeriodic {
     this.editOpen,
     this.when,
     this.due,
+    this.onReturn,
   });
 
   /// None for a header this build cannot read.
@@ -275,6 +278,7 @@ final class TrackerPeriodic {
       runs: (json['runs'] as num?)?.toInt() ?? 0,
       when: text('when'),
       due: moment('due'),
+      onReturn: AwayReturn.fromWire(json['on_return']),
       editOpen: switch (json['edit_open']) {
         {'number': final num number} && final Map<String, Object?> open => (
           number: number.toInt(),
@@ -336,6 +340,9 @@ final class TrackerPeriodic {
 
   /// When the run waiting for the owner to be away fell due.
   final DateTime? due;
+
+  /// What its run does once the owner is back; none as the settings say.
+  final AwayReturn? onReturn;
 }
 
 /// A periodic task's edit waiting for the owner, as the list carries it.
@@ -364,6 +371,12 @@ final class PeriodicTaskSummary {
     this.editsOpen = 0,
     this.when,
     this.due,
+    this.onReturn,
+    this.run,
+    this.paused,
+    this.pausable = false,
+    this.lowered = false,
+    this.asks = false,
   });
 
   /// One the helper wrote, or null for an entry this build cannot read.
@@ -402,10 +415,44 @@ final class PeriodicTaskSummary {
           final String value => DateTime.tryParse(value),
           null => null,
         },
+        onReturn: AwayReturn.fromWire(json['on_return']),
+        run: text('run'),
+        paused: PeriodicPause.tryFromJson(json['paused']),
+        pausable: json['pausable'] == true,
+        lowered: json['lowered'] == true,
+        asks: json['asks'] == true,
       );
     }
     return null;
   }
+
+  /// It with its run [paused], or going with none.
+  PeriodicTaskSummary withPaused(PeriodicPause? paused) => PeriodicTaskSummary(
+    project: project,
+    number: number,
+    title: title,
+    status: status,
+    runner: runner,
+    rule: rule,
+    next: next,
+    nextReason: nextReason,
+    phase: phase,
+    last: last,
+    unannounced: unannounced,
+    unannouncedOthers: unannouncedOthers,
+    unannouncedThrough: unannouncedThrough,
+    session: session,
+    commandChanged: commandChanged,
+    editsOpen: editsOpen,
+    when: when,
+    due: due,
+    onReturn: onReturn,
+    run: run,
+    paused: paused,
+    pausable: pausable,
+    lowered: lowered,
+    asks: asks,
+  );
 
   final String project;
   final int number;
@@ -448,6 +495,25 @@ final class PeriodicTaskSummary {
   /// When the run waiting for the owner to be away fell due.
   final DateTime? due;
 
+  /// What its run does once the owner is back; none as the settings say.
+  final AwayReturn? onReturn;
+
+  /// The run going on, by its id: what the pause and the answer to its
+  /// question name (task 152).
+  final String? run;
+
+  /// Why its command stands, and since when; none while it goes.
+  final PeriodicPause? paused;
+
+  /// The owner may pause its run: a command is at work and can stand.
+  final bool pausable;
+
+  /// Its run goes at a lowered priority while the owner is at the Mac.
+  final bool lowered;
+
+  /// Its run asks what to do now that the owner is back.
+  final bool asks;
+
   /// It runs only while the owner is away.
   bool get whenAway => when == 'away';
 
@@ -488,6 +554,10 @@ enum PeriodicRowState {
   /// session's edit of it does (task 334).
   waitingForYou,
   running,
+
+  /// The command of its run stands (task 152): the run goes on later.
+  /// [paused] is its schedule's.
+  standing,
   paused,
 
   /// The condition it waited for came.
@@ -519,7 +589,9 @@ enum PeriodicRowState {
           (waitsForOwner?.call(session) ?? false)) {
         return waitingForYou;
       }
-      if (task.phase != PeriodicPhase.waiting) return running;
+      if (task.phase != PeriodicPhase.waiting) {
+        return task.paused == null ? running : standing;
+      }
     }
     switch (task.status) {
       case PeriodicStatus.paused:

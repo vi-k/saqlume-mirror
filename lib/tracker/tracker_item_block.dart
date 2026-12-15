@@ -8,14 +8,17 @@ import 'tracker_filter.dart';
 import 'tracker_model.dart';
 import 'tracker_task_view.dart' show trackerTabItem;
 
-/// The block of the panel the tracker's item whose tab is [path] stands
-/// in, by the rule that lays the items out in the blocks ([TrackerPlacing]):
-/// In progress, the Backlog (the To Do's block), the Deferred, the Releases
-/// or the Archive. A task under way stands in In progress, apart from its
-/// epic too; a task archived with its live epic, an epic's place. A new
-/// item's draft stands where the item will: a task of an epic with its
-/// epic, a periodic task in Periodic, any other in the Backlog. Null for an item [book] has read
-/// nothing of.
+/// The block of the panel whose colour the tracker's item whose tab is
+/// [path] wears: the one it stands in, by the rule that lays the items out
+/// in the blocks ([TrackerPlacing]): In progress, the Backlog (the To Do's
+/// block), the Deferred, the Releases or the Archive. A task under way
+/// stands in In progress, apart from its epic too. A task closed, in the
+/// list still or archived, wears the Archive's at once, though the panel
+/// stands it under its live epic as well: «закрытая задача цвета архива,
+/// полоса эпика остаётся его цвета» (the owner, task 360). A new item's
+/// draft stands where the item will: a task of an epic with its epic, a
+/// periodic task in Periodic, any other in the Backlog. Null for an item
+/// [book] has read nothing of.
 ///
 /// Task 238, requirement 12: «Цвет вкладки и её текста — цвет блока
 /// панели, в котором стоит пункт... держит его сессия или нет».
@@ -37,6 +40,9 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
     if (item.isRelease) return CompactBlockKind.trackerReleases;
     if (item.isPeriodic) return CompactBlockKind.trackerPeriodic;
     if (item.isEpic) return _blockOf(trackerEpicShelf(item));
+    // Before its place: a closed task of an epic in In progress stands there
+    // with it.
+    if (trackerTaskClosed(item)) return CompactBlockKind.trackerArchive;
     final placing = TrackerPlacing.of(list);
     if (placing.atWork(item)) return CompactBlockKind.trackerWorking;
     return _blockOf(placing.shelfOf(item));
@@ -44,8 +50,7 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
   final row = book.archived(tab.project, tab.number);
   if (row == null) return null;
   if (row.isRelease) return CompactBlockKind.trackerReleases;
-  if (row.isEpic || list == null) return CompactBlockKind.trackerArchive;
-  return _blockOf(TrackerPlacing.of(list).shelfOfArchived(row));
+  return CompactBlockKind.trackerArchive;
 }
 
 /// The paint of the tab of the tracker's item [path] and of the lines its

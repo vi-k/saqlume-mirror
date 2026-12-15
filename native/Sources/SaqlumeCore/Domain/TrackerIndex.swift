@@ -194,6 +194,9 @@ struct TrackerItemPeriodic: Equatable, Sendable, Codable {
     var editOpen: TrackerItemEditOpen?
     /// The condition over the rule, `when: away` (task 152).
     var when: PeriodicCondition?
+    /// What its run does once the owner is back, `on_return`; nil for the
+    /// setting's.
+    var onReturn: AwayReturn?
     /// The due moment of a run waiting in phase `away`.
     var due: String?
 
@@ -221,6 +224,7 @@ struct TrackerItemPeriodic: Equatable, Sendable, Codable {
         phaseStarted = going.map { PeriodicFormat.stamp($0.phaseStarted, zone: writing) }
         runs = doc.periodicRuns
         when = doc.periodicWhen
+        onReturn = doc.periodicOnReturn
         due = going.flatMap { $0.phase == .away ? PeriodicFormat.stamp($0.due, zone: writing) : nil }
         editOpen = doc.openEdit.flatMap { open in
             PeriodicEdits.edits(in: doc).first { $0.number == open }.map {

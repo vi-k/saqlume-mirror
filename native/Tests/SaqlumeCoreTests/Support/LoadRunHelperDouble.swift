@@ -107,7 +107,10 @@ final class LoadRunHelperDouble: @unchecked Sendable {
             Darwin.shutdown(descriptor, SHUT_RDWR)
             Darwin.close(descriptor)
         }
-        if listening >= 0 { Darwin.close(listening) }
+        // Once: shut down again as it goes, it would take away the socket of
+        // a double made at the same path since.
+        guard listening >= 0 else { return }
+        Darwin.close(listening)
         unlink(socketPath)
     }
 

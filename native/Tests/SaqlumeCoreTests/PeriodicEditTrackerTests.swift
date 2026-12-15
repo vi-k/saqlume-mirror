@@ -206,6 +206,24 @@ final class PeriodicEditTrackerTests: XCTestCase {
         XCTAssertNil(doc.periodicWhen)
     }
 
+    /// An edit sets what the run does once the owner is back, and takes it
+    /// away.
+    func testAnEditSetsTheWayOfAReturnAndTakesItAway() async throws {
+        let desk = try await makeDesk()
+        let bad = await refusal { _ = try await self.propose(desk, self.proposal(settings: ["on_return": "stop"])) }
+        XCTAssertEqual(bad, .badPeriodic("periodic_bad_value"))
+
+        _ = try await propose(desk, proposal(settings: ["on_return": "pause"]))
+        let first = try XCTUnwrap(edit(1))
+        _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: first.base))
+        XCTAssertEqual(doc.periodicOnReturn, .pause)
+
+        _ = try await propose(desk, proposal(settings: ["on_return": nil]))
+        let second = try XCTUnwrap(edit(2))
+        _ = try await desk.apply(.decideEdit(number: 1, edit: 2, decision: .accept, base: second.base))
+        XCTAssertNil(doc.periodicOnReturn)
+    }
+
     func testANewRuleCountsTheNextRunAgain() async throws {
         let desk = try await makeDesk()
         _ = try await desk.apply(.periodic(number: 1, change: .arm(now.addingTimeInterval(600))))

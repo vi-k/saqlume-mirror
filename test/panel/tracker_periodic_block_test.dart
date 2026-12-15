@@ -7,6 +7,7 @@ import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/model/periodic_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart'
@@ -229,6 +230,8 @@ void main() {
     int editsOpen = 0,
     String? when,
     DateTime? due,
+    PeriodicPause? paused,
+    bool lowered = false,
   }) => PeriodicTaskSummary(
     project: of ?? project,
     number: number,
@@ -243,6 +246,8 @@ void main() {
     editsOpen: editsOpen,
     when: when,
     due: due,
+    paused: paused,
+    lowered: lowered,
   );
 
   CompactBlock head(WidgetTester tester) =>
@@ -360,6 +365,35 @@ void main() {
     );
   });
 
+  blockTest('a run that stands has a quiet outlined pill and its reason, '
+      'whole in the narrowest panel (task 152)', (tester) async {
+    await withClock(Clock.fixed(now), () async {
+      await shown(tester, [
+        periodic(
+          349,
+          'The full tier of the models while away',
+          rule: 'every 10m',
+          when: 'away',
+          phase: PeriodicPhase.command,
+          paused: PeriodicPause(
+            by: const [LoadPauseBy.hot],
+            since: now.subtract(const Duration(minutes: 3)),
+          ),
+        ),
+        periodic(350, 'Mail', phase: PeriodicPhase.command, lowered: true),
+      ], width: 244);
+    });
+    expect(tester.takeException(), isNull);
+    expect(pill(tester, 349), 'RUN PAUSED');
+    expect(
+      tester.widget<TrackerPill>(key('tracker-periodic-pill-349')).outlined,
+      isTrue,
+    );
+    expect(find.textContaining('the Mac is hot'), findsOneWidget);
+    expect(pill(tester, 350), 'RUNNING');
+    expect(find.textContaining('running quietly'), findsOneWidget);
+  });
+
   // The block of the narrowest panel, 260 less its sides: the pill of a
   // task waiting for the owner to be away stands whole beside a long title
   // in English, the longest of its languages (review of task 152, finding
@@ -459,6 +493,21 @@ void main() {
     await shown(tester, [periodic(84, 'Mail', phase: PeriodicPhase.agent)]);
     expect(find.text(words.trackerPeriodicFirstRun), findsOneWidget);
     expect(find.text(words.trackerPeriodicNoRuns), findsNothing);
+  });
+
+  blockTest('a first run that stands is not said to go (task 152)', (
+    tester,
+  ) async {
+    await shown(tester, [
+      periodic(
+        84,
+        'Mail',
+        phase: PeriodicPhase.command,
+        paused: PeriodicPause(by: const [LoadPauseBy.hot], since: now),
+      ),
+    ]);
+    expect(find.text(words.trackerPeriodicFirstRun), findsNothing);
+    expect(find.text(words.trackerPeriodicFirstRunPaused), findsOneWidget);
   });
 
   blockTest('a first run waiting for the window is no run going: it has '

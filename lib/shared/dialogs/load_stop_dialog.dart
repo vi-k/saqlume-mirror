@@ -18,7 +18,7 @@ import '../../l10n/app_localizations.dart';
 /// outside.
 Future<bool> askLoadStop(
   BuildContext context, {
-  required LoadHolder holder,
+  required LoadRun run,
   required String who,
   required int places,
   required bool kill,
@@ -27,7 +27,7 @@ Future<bool> askLoadStop(
   final agreed = await showDialog<bool>(
     context: context,
     builder: (context) => _LoadStopDialog(
-      holder: holder,
+      run: run,
       who: who,
       places: places,
       kill: kill,
@@ -39,14 +39,14 @@ Future<bool> askLoadStop(
 
 class _LoadStopDialog extends StatelessWidget {
   const _LoadStopDialog({
-    required this.holder,
+    required this.run,
     required this.who,
     required this.places,
     required this.kill,
     required this.now,
   });
 
-  final LoadHolder holder;
+  final LoadRun run;
   final String who;
   final int places;
   final bool kill;
@@ -59,21 +59,25 @@ class _LoadStopDialog extends StatelessWidget {
     final quiet = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    final length = formatDuration(
-      words,
-      now.difference(holder.heldSince ?? holder.since),
-    );
+    final command = run.command.join(' ');
+    String ofTime(DateTime moment) =>
+        formatDuration(words, now.difference(moment));
     final facts = [
-      Text(words.loadStopWho(who, holder.label)),
-      Text(
-        words.loadStopFacts(
-          holder.command.join(' '),
-          holder.place,
-          places,
-          length,
+      Text(words.loadStopWho(who, run.label)),
+      Text(switch (run) {
+        LoadHolder(:final place, :final heldSince, :final since) =>
+          words.loadStopFacts(
+            command,
+            place,
+            places,
+            ofTime(heldSince ?? since),
+          ),
+        LoadStanding(:final stoodAt) => words.loadStopStandingFacts(
+          command,
+          ofTime(stoodAt),
         ),
-        style: quiet,
-      ),
+        LoadWaiter() => command,
+      }, style: quiet),
     ];
     if (kill) {
       return AppDialog(
@@ -122,9 +126,19 @@ class _LoadStopDialog extends StatelessWidget {
         const SizedBox(height: 8),
         _Step(words.loadStopStepTell),
         _Step(words.loadStopStepTerm),
-        _Step(words.loadStopStepPlace),
+        if (run is LoadHolder) _Step(words.loadStopStepPlace),
         const SizedBox(height: 12),
-        Text(words.loadStopSessionStays),
+        // A periodic task's run is no session's (task 152). One that stands
+        // is stopped whole: none of its command goes on without the part that
+        // stood. Of one going only this step is, and its script goes on as it
+        // would after a command that failed.
+        Text(switch (run.periodic) {
+          final periodic? =>
+            run is LoadStanding
+                ? words.loadStopTaskStays(periodic.number)
+                : words.loadStopTaskStep(periodic.number),
+          null => words.loadStopSessionStays,
+        }),
       ],
     );
   }

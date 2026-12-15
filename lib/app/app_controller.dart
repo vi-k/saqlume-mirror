@@ -30,6 +30,7 @@ import '../core/model/incident.dart';
 import '../core/model/ios_facts.dart';
 import '../core/model/lid_display_state.dart';
 import '../core/model/load_desk.dart';
+import '../core/model/load_pause.dart';
 import '../core/model/own_rules.dart';
 import '../core/model/pending_picker.dart';
 import '../core/model/release_status.dart';
@@ -1568,6 +1569,45 @@ final class AppController extends ChangeNotifier {
         type: 'periodic_run',
         payload: {'project': project, 'number': number},
       );
+
+  /// Pauses the run [run] of [project]'s periodic task [number], or lets it
+  /// go on (task 152): shown at once ([periodicTasks]), answered once its
+  /// command stands. Refusals take the mark back and reach the caller:
+  /// `cannot_pause` for a run that cannot stand, or is over.
+  Future<void> periodicPauseRun(
+    String project,
+    int number,
+    String run, {
+    required bool paused,
+  }) async {
+    final key = _periodicRunKey(project, number, run);
+    _loadPressesAnswered.remove(key)?.call();
+    final asked = (paused: paused, at: _clock(), answered: false);
+    _periodicPausesAsked[key] = asked;
+    _notify();
+    try {
+      await _client.request<Map<String, Object?>>(
+        type: 'periodic_pause_run',
+        payload: {
+          'project': project,
+          'number': number,
+          'run': run,
+          'paused': paused,
+        },
+      );
+    } catch (_) {
+      if (identical(_periodicPausesAsked[key], asked)) {
+        _periodicPausesAsked.remove(key);
+        _notify();
+      }
+      rethrow;
+    }
+    // The snapshot that shows it may be in already, and the mark gone.
+    if (!identical(_periodicPausesAsked[key], asked)) return;
+    _periodicPausesAsked[key] = (paused: paused, at: asked.at, answered: true);
+    _waitForLoadSnapshot(key);
+    _notify();
+  }
 
   /// Marks the ends [ids] of [project]'s periodic task [number] announced,
   /// and every one up to [through]: the window showed their banner (task
@@ -3313,6 +3353,19 @@ final class AppController extends ChangeNotifier {
   /// snapshot having nothing to show of it.
   final Map<String, ({bool kill, bool answered})> _loadStopsAsked = {};
 
+  /// By a run's token, the pause pressed or the going on (task 152): laid over
+  /// the desk until a snapshot shows it.
+  final Map<String, ({bool paused, bool answered})> _loadPausesAsked = {};
+
+  /// By a periodic task's run ([_periodicRunKey]), the pause pressed in its
+  /// tab or the going on (task 152), and when: laid over its summary until a
+  /// snapshot shows it.
+  final Map<String, ({bool paused, DateTime at, bool answered})>
+  _periodicPausesAsked = {};
+
+  static String _periodicRunKey(String project, int number, String run) =>
+      '${trackerTabPath(project, number)}@$run';
+
   /// What the last press of each key could not do: [loadHoldKey] or a run's
   /// token. It stands until the owner takes it away or presses the same again
   /// — not until its row goes, as a phone's does: «the run has already
@@ -3334,16 +3387,65 @@ final class AppController extends ChangeNotifier {
     if (desk == null) return null;
     final hold = _loadHoldAsked;
     final shown = hold == null ? desk : desk.withHeld(hold.held);
-    return _loadStopsAsked.isEmpty
-        ? shown
-        : shown.stopping(_loadStopsAsked.keys.toSet());
+    return shown.stopping(_loadStopsAsked.keys.toSet()).pausing({
+      for (final MapEntry(:key, :value) in _loadPausesAsked.entries)
+        key: value.paused,
+    });
   }
+
+  /// The periodic tasks as the screen shows them: the snapshot's, with the
+  /// owner's presses on their runs laid over them.
+  List<PeriodicTaskSummary> get periodicTasks {
+    final tasks = _snapshot?.periodicTasks ?? const [];
+    if (_periodicPausesAsked.isEmpty) return tasks;
+    return [for (final task in tasks) _withPausePressed(task)];
+  }
+
+  PeriodicTaskSummary _withPausePressed(PeriodicTaskSummary task) {
+    final run = task.run;
+    if (run == null) return task;
+    final asked =
+        _periodicPausesAsked[_periodicRunKey(task.project, task.number, run)];
+    if (asked == null || _periodicPauseShown(task, paused: asked.paused)) {
+      return task;
+    }
+    final since = task.paused?.since ?? asked.at;
+    if (asked.paused) {
+      return task.withPaused(
+        PeriodicPause(
+          by: [LoadPauseBy.owner, ...?task.paused?.by],
+          since: since,
+        ),
+      );
+    }
+    // One let go on under the desk's queue waits for a place first.
+    final queued =
+        _snapshot?.loadDesk?.standing.any(
+          (standing) =>
+              standing.periodic?.run == run &&
+              standing.periodic?.project == task.project,
+        ) ??
+        false;
+    return task.withPaused(
+      queued ? PeriodicPause(by: const [], since: since) : null,
+    );
+  }
+
+  /// Whether [task] says its run is [paused] by the owner, or let go on: with
+  /// no reason left it waits at most for a place.
+  static bool _periodicPauseShown(
+    PeriodicTaskSummary task, {
+    required bool paused,
+  }) => paused
+      ? task.paused?.by.contains(LoadPauseBy.owner) ?? false
+      : task.paused?.by.isEmpty ?? true;
 
   /// Whether the press of [key] — [loadHoldKey] or a run's token — waits for
   /// its answer: its button stands still until then.
   bool loadPressUnderWay(String key) => key == loadHoldKey
       ? _loadHoldAsked?.answered == false
-      : _loadStopsAsked[key]?.answered == false;
+      : _loadStopsAsked[key]?.answered == false ||
+            _loadPausesAsked[key]?.answered == false;
 
   /// What the presses on the desk could not do, by key: see [_loadProblems].
   Map<String, String> get loadDeskProblems => Map.unmodifiable(_loadProblems);
@@ -3396,6 +3498,7 @@ final class AppController extends ChangeNotifier {
   Future<void> stopLoadRun(String token, {required bool kill}) async {
     _loadProblems.remove(token);
     _loadPressesAnswered.remove(token)?.call();
+    _loadPausesAsked.remove(token);
     final asked = (kill: kill, answered: false);
     _loadStopsAsked[token] = asked;
     _notify();
@@ -3413,10 +3516,9 @@ final class AppController extends ChangeNotifier {
             .failureLoadNothingSignalled;
       }
       if (identical(_loadStopsAsked[token], asked)) {
-        final shown = _snapshot?.loadDesk?.holders
-            .where((holder) => holder.token == token)
-            .firstOrNull;
-        if (kill || answer['kill'] == true || shown == null || shown.stopping) {
+        if (kill ||
+            answer['kill'] == true ||
+            _stopShown(_snapshot?.loadDesk, token)) {
           _loadStopsAsked.remove(token);
         } else {
           _loadStopsAsked[token] = (kill: kill, answered: true);
@@ -3431,6 +3533,57 @@ final class AppController extends ChangeNotifier {
     }
     _notify();
   }
+
+  /// Pauses the run of [token], or lets it go on (task 152): shown at once,
+  /// then `pause_load_run`, which answers once its processes stand.
+  Future<void> pauseLoadRun(String token, {required bool paused}) async {
+    _loadProblems.remove(token);
+    _loadPressesAnswered.remove(token)?.call();
+    final asked = (paused: paused, answered: false);
+    _loadPausesAsked[token] = asked;
+    _notify();
+    try {
+      await _client.request<Map<String, Object?>>(
+        type: 'pause_load_run',
+        payload: {'token': token, 'paused': paused},
+      );
+      if (identical(_loadPausesAsked[token], asked)) {
+        if (_pauseShown(_snapshot?.loadDesk, token, paused: paused)) {
+          _loadPausesAsked.remove(token);
+        } else {
+          _loadPausesAsked[token] = (paused: paused, answered: true);
+          _waitForLoadSnapshot(token);
+        }
+      }
+    } catch (error) {
+      if (identical(_loadPausesAsked[token], asked)) {
+        _loadPausesAsked.remove(token);
+      }
+      _loadProblems[token] = _describeLoad(error);
+    }
+    _notify();
+  }
+
+  /// Whether [desk] shows the run of [token] stopping, or has it no more.
+  static bool _stopShown(LoadDesk? desk, String token) => desk == null
+      ? true
+      : desk.holders.every((run) => run.token != token || run.stopping) &&
+            desk.standing.every((run) => run.token != token || run.stopping);
+
+  /// Whether [desk] shows the run of [token] [paused] or let go on, or has it
+  /// no more.
+  static bool _pauseShown(
+    LoadDesk? desk,
+    String token, {
+    required bool paused,
+  }) => desk == null
+      ? true
+      : paused
+      ? desk.holders.every((run) => run.token != token || run.pausing) &&
+            desk.standing.every(
+              (run) => run.token != token || run.by.isNotEmpty,
+            )
+      : desk.standing.every((run) => run.token != token || run.by.isEmpty);
 
   bool _holdsAPlace(String token) =>
       _snapshot?.loadDesk?.holders.any((holder) => holder.token == token) ??
@@ -3451,10 +3604,36 @@ final class AppController extends ChangeNotifier {
     _loadPressesAnswered.remove(key)?.call();
     if (key == loadHoldKey) {
       if (_loadHoldAsked?.answered ?? false) _loadHoldAsked = null;
-    } else if (_loadStopsAsked[key]?.answered ?? false) {
-      _loadStopsAsked.remove(key);
+    } else {
+      if (_loadStopsAsked[key]?.answered ?? false) _loadStopsAsked.remove(key);
+      if (_loadPausesAsked[key]?.answered ?? false) {
+        _loadPausesAsked.remove(key);
+      }
+      if (_periodicPausesAsked[key]?.answered ?? false) {
+        _periodicPausesAsked.remove(key);
+      }
     }
     _notify();
+  }
+
+  /// Takes off the pauses pressed in a task's tab that [tasks] show, or whose
+  /// run is gone.
+  void _acceptPeriodicPauses(List<PeriodicTaskSummary> tasks) {
+    _periodicPausesAsked.removeWhere((key, asked) {
+      final task = tasks
+          .where(
+            (task) => switch (task.run) {
+              final run? =>
+                _periodicRunKey(task.project, task.number, run) == key,
+              null => false,
+            },
+          )
+          .firstOrNull;
+      final done =
+          task == null || _periodicPauseShown(task, paused: asked.paused);
+      if (done) _loadPressesAnswered.remove(key)?.call();
+      return done;
+    });
   }
 
   /// Takes off the marks [desk] shows, or that cannot be shown any more, and
@@ -3466,10 +3645,17 @@ final class AppController extends ChangeNotifier {
       _loadPressesAnswered.remove(loadHoldKey)?.call();
     }
     _loadStopsAsked.removeWhere((token, asked) {
-      final holder = desk?.holders
-          .where((holder) => holder.token == token)
-          .firstOrNull;
-      final done = holder == null || (!asked.kill && holder.stopping);
+      // A kill has nothing to show until the run is gone.
+      final gone =
+          desk == null ||
+          (desk.holders.every((run) => run.token != token) &&
+              desk.standing.every((run) => run.token != token));
+      final done = gone || (!asked.kill && _stopShown(desk, token));
+      if (done) _loadPressesAnswered.remove(token)?.call();
+      return done;
+    });
+    _loadPausesAsked.removeWhere((token, asked) {
+      final done = _pauseShown(desk, token, paused: asked.paused);
       if (done) _loadPressesAnswered.remove(token)?.call();
       return done;
     });
@@ -3478,6 +3664,7 @@ final class AppController extends ChangeNotifier {
         desk != null &&
         (desk.holders.isNotEmpty ||
             desk.waiting.isNotEmpty ||
+            desk.standing.isNotEmpty ||
             desk.bypassing > 0);
     if (moving && _stopLoadDeskBeat == null) {
       _stopLoadDeskBeat = _ticker(loadDeskBeatPeriod, () {
@@ -3509,6 +3696,7 @@ final class AppController extends ChangeNotifier {
         // The helper is up and its desk is not, yet.
         'runtime_stage_unavailable' => words.failureRuntimeUnavailable,
         'unknown_load_run' => words.failureLoadRunEnded,
+        'cannot_pause' => words.failureLoadCannotPause,
         _ => _describe(error),
       },
       _ => _describe(error),
@@ -4523,6 +4711,7 @@ final class AppController extends ChangeNotifier {
     // stand again.
     if (_leasePressesAnswered.isNotEmpty) _endLeaseWaits();
     _acceptLoadDesk(snapshot.loadDesk);
+    _acceptPeriodicPauses(snapshot.periodicTasks);
     _heardFromHelper(snapshot);
     if (_sectionsAsked.isNotEmpty) {
       // Answered: the helper says the same, or has written it and says what
@@ -5048,14 +5237,20 @@ final class AppController extends ChangeNotifier {
   /// many others there are, and then marks them all announced
   /// ([periodicAnnounced]); and a task overdue half an hour. A press opens
   /// the task's tab, its project in the window or not. An overdue banner is
-  /// taken back once the task is overdue no more. «Nothing» and missed
-  /// times say nothing. See «Окно» of
+  /// taken back once the task is overdue no more. A run that asks what to do
+  /// now that the owner is back (task 152) is said with its answers for
+  /// buttons, and taken back once it asks no more; asking again, the Mac off
+  /// its battery or the pause let go, it is said no second time until the
+  /// owner was away. «Nothing»
+  /// and missed times say nothing. See «Окно» of
   /// `docs/records/2026-12-13-periodic-tasks-design.md`.
   void _announcePeriodic(Snapshot snapshot) {
     if (!speaksToHost || _disposed || !isConnected) return;
     final words = lookupAppLocalizations(resolvedLocale);
     final now = _clock();
-    final late = <String>{};
+    final standing = <String>{};
+    final going = <String>{};
+    final away = snapshot.presence?.away ?? false;
     for (final task in snapshot.periodicTasks) {
       final tab = trackerTabPath(task.project, task.number);
       final title = '#${task.number} ${task.title}';
@@ -5086,13 +5281,54 @@ final class AppController extends ChangeNotifier {
           );
         }
       }
+      if (task.run case final run?) {
+        going.add('$_periodicPrefix$tab$_askMark$run');
+      }
+      if (task.run case final run? when task.asks) {
+        final id = '$_periodicPrefix$tab$_askMark$run';
+        standing.add(id);
+        if (_announcedPeriodic.add(id)) {
+          _standingAsks.add(id);
+          // Under the desk's queue its work began with its place.
+          final holder = snapshot.loadDesk?.holders
+              .where(
+                (holder) =>
+                    holder.periodic?.run == run &&
+                    holder.periodic?.project == task.project,
+              )
+              .firstOrNull;
+          final since = holder?.heldSince ?? holder?.since;
+          unawaited(
+            _native
+                .postNotification(
+                  id: id,
+                  title: words.periodicAsksTitle,
+                  body: since == null
+                      ? words.periodicAsks(task.number, task.title)
+                      : words.periodicAsksSince(
+                          task.number,
+                          task.title,
+                          formatDuration(words, now.difference(since)),
+                        ),
+                  item: tab,
+                  buttons: [
+                    for (final way in [AwayReturn.lower, AwayReturn.pause])
+                      (id: way.wire, title: words.awayReturnName(way.wire)),
+                  ],
+                )
+                .catchError((Object _) {
+                  _announcedPeriodic.remove(id);
+                }),
+          );
+        }
+      }
       final since = task.overdueSince(now);
       if (since == null ||
           now.difference(since) < PeriodicTaskSummary.overdueAnnounced) {
         continue;
       }
       final id = '$_periodicPrefix$tab@late ${since.toIso8601String()}';
-      late.add(id);
+      standing.add(id);
       if (_announcedPeriodic.add(id)) {
         post(
           id,
@@ -5103,9 +5339,45 @@ final class AppController extends ChangeNotifier {
       }
     }
     for (final id in _announcedPeriodic.toList()) {
-      if (!id.contains('@late ') || late.contains(id)) continue;
-      _announcedPeriodic.remove(id);
+      final asks = id.contains(_askMark);
+      if (!id.contains('@late ') && !asks) continue;
+      if (standing.contains(id)) continue;
+      if (!asks || away || !going.contains(id)) _announcedPeriodic.remove(id);
+      if (asks && !_standingAsks.remove(id)) continue;
       unawaited(_native.withdrawNotification(id).catchError((Object _) {}));
+    }
+  }
+
+  /// Between the task's tab and the run's id in the banner of a run that
+  /// asks.
+  static const _askMark = '@back ';
+
+  /// The banners of runs that ask still to be taken back: [_announcedPeriodic]
+  /// keeps one till the owner leaves, so that a return asks once.
+  final Set<String> _standingAsks = {};
+
+  /// The owner's press on [button] of the banner [id]: an answer to a run that
+  /// asks what to do now that they are back (task 152). One that did not reach
+  /// the helper is asked again with the next snapshot, if the run asks still;
+  /// the centre took the banner away with the press.
+  Future<void> pressBannerButton(String id, String button) async {
+    final mark = id.lastIndexOf(_askMark);
+    if (!id.startsWith(_periodicPrefix) || mark < 0) return;
+    final tab = trackerTabOf(id.substring(_periodicPrefix.length, mark));
+    final answer = AwayReturn.fromWire(button);
+    if (tab == null || answer == null) return;
+    try {
+      await _client.request<Map<String, Object?>>(
+        type: 'periodic_return_answer',
+        payload: {
+          'project': tab.project,
+          'number': tab.number,
+          'run': id.substring(mark + _askMark.length),
+          'answer': answer.wire,
+        },
+      );
+    } on Object catch (_) {
+      _announcedPeriodic.remove(id);
     }
   }
 

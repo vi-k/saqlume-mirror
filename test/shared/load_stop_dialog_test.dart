@@ -27,6 +27,7 @@ void main() {
     WidgetTester tester, {
     required bool kill,
     String locale = 'ru',
+    LoadRun? run,
   }) async {
     final answers = <bool>[];
     await tester.pumpWidget(
@@ -41,7 +42,7 @@ void main() {
               onPressed: () async => answers.add(
                 await askLoadStop(
                   context,
-                  holder: holder,
+                  run: run ?? holder,
                   who: 'saqlume-149',
                   places: 2,
                   kill: kill,
@@ -89,6 +90,65 @@ void main() {
     expect(find.text('Место освободится, когда обёртка выйдет.'), findsOne);
     expect(find.textContaining('Сессию это не останавливает'), findsOneWidget);
     expect(focused(tester), 'Отмена');
+  });
+
+  testWidgets('a run that stands has no place to free, and a periodic task '
+      'stays on its schedule (task 152)', (tester) async {
+    await open(
+      tester,
+      kill: false,
+      run: LoadStanding(
+        token: 't1',
+        cwd: '/Users/me/development/my/saqlume',
+        label: 'models',
+        command: const ['scripts/models.sh'],
+        since: DateTime.utc(2026, 8, 19, 23),
+        stoodAt: DateTime.utc(2026, 8, 20),
+        periodic: const LoadRunPeriodic(
+          project: '/p',
+          number: 349,
+          title: 'Models',
+        ),
+      ),
+    );
+    expect(find.text('scripts/models.sh · на паузе 12 мин'), findsOneWidget);
+    expect(find.text('Место освободится, когда обёртка выйдет.'), findsNothing);
+    expect(find.textContaining('Сессию это не останавливает'), findsNothing);
+    expect(
+      find.text(
+        'Запуск задачи #349 на этом кончится. Сама задача останется '
+        'в расписании.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  // TERM reaches the command under the wrapper alone: the script around it
+  // goes on, and its run ends as that script ends (review of the pause of
+  // task 152).
+  testWidgets('a periodic run that is going is stopped at its step', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      kill: false,
+      run: LoadHolder(
+        token: 't1',
+        place: 1,
+        cwd: '/p',
+        label: 'models',
+        command: const ['scripts/models.sh'],
+        since: DateTime.utc(2026, 8, 19, 23, 58),
+        heldSince: DateTime.utc(2026, 8, 20),
+        periodic: const LoadRunPeriodic(
+          project: '/p',
+          number: 349,
+          title: 'Models',
+        ),
+      ),
+    );
+    expect(find.textContaining('Остановится идущий шаг.'), findsOneWidget);
+    expect(find.textContaining('на этом кончится'), findsNothing);
   });
 
   testWidgets('the stop says the same in English', (tester) async {

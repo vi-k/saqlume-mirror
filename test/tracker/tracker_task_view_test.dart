@@ -20,11 +20,14 @@ import 'package:saqlume/console/conversation_view.dart'
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/held_header.dart' show HeldHeader;
+import 'package:saqlume/console/held_plates.dart'
+    show HeldSection, heldPlateGround;
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/console/session_words.dart'
     show HeldKind, HeldTask, recommendedSign;
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart' show MdFrame, MdGround;
@@ -36,7 +39,7 @@ import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
 import 'package:saqlume/panel/blocks/agent_marks.dart'
     show AgentMark, AgentSign;
 import 'package:saqlume/panel/blocks/section_colours.dart'
-    show SectionHue, defaultSectionPaint, sectionHueColour;
+    show SectionHue, SectionPaint, defaultSectionPaint, sectionHueColour;
 import 'package:saqlume/panel/compact_block.dart' show loudIn, tintedGround;
 import 'package:saqlume/shared/app_buttons.dart' show PlainPress;
 import 'package:saqlume/shared/sign_beside.dart';
@@ -5221,6 +5224,7 @@ void main() {
       Map<String, Object?> itemKeys = const {},
       Map<String, Object?>? workflow,
       List<Map<String, Object?>> items = const [],
+      Map<CompactBlockKind, DrawerColour>? blocks,
     }) async {
       archiveOf({
         'v1': [
@@ -5245,6 +5249,7 @@ void main() {
         locale: locale,
         list: _list(items: items, archive: 'v1', workflow: workflow),
         onOpenTask: onOpenTask,
+        blocks: blocks,
       );
       // A change answered with the list as it was: 13 stays archived.
       helper.reply(
@@ -5272,6 +5277,85 @@ void main() {
         () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
       );
       return texts;
+    }
+
+    // «закрытая задача цвета архива, полоса эпика остаётся его цвета» (the
+    // owner's task 360, 2026-12-15).
+    for (final archived in [true, false]) {
+      testWidgets('a closed task ${archived ? 'archived' : 'in the list'} '
+          "wears the Archive's colour under its epic at work, whose band "
+          'keeps its own', (tester) async {
+        final epic = {
+          ..._item(isEpic: true),
+          'number': 7,
+          'folder': '7-billing',
+          'title': 'Billing',
+          'status': null,
+          'session': 'lead',
+        };
+        const blocks = {
+          CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.yellow),
+          CompactBlockKind.trackerArchive: DrawerColour.hue(SectionHue.pink),
+        };
+        if (archived) {
+          await pumpArchived(
+            tester,
+            rowKeys: {'epic': 7},
+            itemKeys: {'epic': 7},
+            items: [epic],
+            blocks: blocks,
+          );
+        } else {
+          final row = {..._item(status: 'done'), 'epic': 7};
+          await pumpTab(
+            tester,
+            list: _list(items: [epic, row]),
+            answer: {...task(), 'item': row},
+            blocks: blocks,
+          );
+        }
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        const pink = SectionPaint(hue: SectionHue.pink, step: 0, byOwner: true);
+        const yellow = SectionPaint(
+          hue: SectionHue.yellow,
+          step: 0,
+          byOwner: true,
+        );
+        final theme = Theme.of(tester.element(_key('tracker-heading')));
+        expect(
+          tester.widget<Text>(find.text('#13').first).style!.color,
+          pink.words(theme.brightness),
+        );
+        expect(
+          (tester.widget<Container>(_key('tracker-heading-plate')).decoration!
+                  as BoxDecoration)
+              .color,
+          heldPlateGround(theme, pink.colour(theme.brightness), 1),
+        );
+        expect(
+          tester
+              .widget<ColoredBox>(
+                find.descendant(
+                  of: _key('tracker-heading-rule'),
+                  matching: find.byType(ColoredBox),
+                ),
+              )
+              .color,
+          pink.colour(theme.brightness),
+        );
+        expect(
+          tester
+              .widget<HeldSection>(
+                find.ancestor(
+                  of: _key('tracker-heading-epic-band'),
+                  matching: find.byType(HeldSection),
+                ),
+              )
+              .paint,
+          yellow,
+        );
+      });
     }
 
     /// The cycle task 13 went by, as its archive row keeps it (task 82),
@@ -9007,6 +9091,83 @@ void main() {
       });
     });
 
+    testWidgets('its run is paused and goes on from the bar, as the snapshot '
+        'has it (task 152)', (tester) async {
+      helper.reply('periodic_pause_run', const {'paused': true});
+      await pumpPeriodic(
+        tester,
+        more: {'run': '13-3', 'phase': 'command', 'when': 'away'},
+      );
+      Map<String, Object?> live(Map<String, Object?> more) =>
+          _snapshot(1)
+            ..['periodic_tasks'] = [
+              {
+                'project': _project,
+                'number': 13,
+                'title': 'Mail',
+                'status': 'open',
+                'runner': 'command',
+                'phase': 'command',
+                'run': '13-3',
+                ...more,
+              },
+            ];
+      // A header alone says nothing of it.
+      expect(_key('tracker-periodic-pause-run'), findsNothing);
+      expect(_headingPill(tester).words, 'RUNNING');
+
+      await answered(
+        tester,
+        () async => helper.publish(live({'pausable': true, 'lowered': true})),
+      );
+      expect(find.text('running quietly'), findsOneWidget);
+      // The schedule's own Pause stays beside it.
+      expect(_key('tracker-periodic-pause'), findsOneWidget);
+      helper.hold('periodic_pause_run');
+      await tester.ensureVisible(_key('tracker-periodic-pause-run'));
+      await tester.tap(_key('tracker-periodic-pause-run'));
+      await tester.pumpAndSettle();
+      // Before the helper answers: a second press would let it go on.
+      expect(_headingPill(tester).words, 'RUN PAUSED');
+      expect(_key('tracker-periodic-pause-run'), findsNothing);
+      expect(_key('tracker-periodic-go-on'), findsOneWidget);
+      await answered(tester, () async => helper.letGo('periodic_pause_run'));
+      expect(helper.requests.last.type, 'periodic_pause_run');
+      expect(helper.requests.last.payload, {
+        'project': _project,
+        'number': 13,
+        'run': '13-3',
+        'paused': true,
+      });
+
+      await answered(
+        tester,
+        () async => helper.publish(
+          live({
+            'pausable': true,
+            'paused': {
+              'by': ['owner'],
+              'since': '2026-12-14T09:10:00Z',
+            },
+          }),
+        ),
+      );
+      expect(_headingPill(tester).words, 'RUN PAUSED');
+      expect(_key('tracker-periodic-pause-run'), findsNothing);
+      helper.refuse('periodic_pause_run', code: 'cannot_pause', message: 'no');
+      await tester.ensureVisible(_key('tracker-periodic-go-on'));
+      await tester.tap(_key('tracker-periodic-go-on'));
+      await tester.pumpAndSettle();
+      expect(helper.requests.last.payload['paused'], false);
+      expect(
+        find.text('The run can\'t be paused, or it is over.'),
+        findsOneWidget,
+      );
+      // Refused: it stands as it stood.
+      expect(_headingPill(tester).words, 'RUN PAUSED');
+      expect(_key('tracker-periodic-go-on'), findsOneWidget);
+    });
+
     testWidgets('a paused one has Resume, and no Run now or Pause', (
       tester,
     ) async {
@@ -9247,6 +9408,57 @@ void main() {
       expect(none.draft().toJson().containsKey('when'), isFalse);
     });
 
+    testWidgets('what the run does on a return is asked under the condition '
+        'and said only when changed (task 152)', (tester) async {
+      await pumpPeriodic(tester);
+      await tester.tap(_key('tracker-periodic-rule'));
+      await tester.pumpAndSettle();
+      expect(_key('periodic-settings-return'), findsNothing);
+      await tester.ensureVisible(_key('periodic-settings-away'));
+      await tester.tap(_key('periodic-settings-away'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_key('periodic-settings-return'));
+      expect(find.text('As in Settings (lower the priority)'), findsOneWidget);
+      await tester.tap(_key('periodic-settings-return'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('periodic-settings-return-pause').last);
+      await tester.pumpAndSettle();
+      await tester.tap(_key('periodic-settings-save'));
+      await tester.pumpAndSettle();
+      expect((changes().last['settings']! as Map)['on_return'], 'pause');
+
+      PeriodicSettingsForm form(
+        AwayReturn? way, {
+        PeriodicRunner runner = PeriodicRunner.command,
+      }) {
+        final made = PeriodicSettingsForm(
+          from: TrackerPeriodic(
+            status: PeriodicStatus.open,
+            runner: runner,
+            rule: 'every 2h',
+            command: 'x',
+            agent: 'claude',
+            when: 'away',
+            onReturn: way,
+          ),
+        );
+        addTearDown(made.dispose);
+        return made;
+      }
+
+      final kept = form(AwayReturn.ask);
+      expect(kept.draft().toJson().containsKey('on_return'), isFalse);
+      kept.setOnReturn(null);
+      final cleared = kept.draft().toJson();
+      expect(cleared.containsKey('on_return'), isTrue);
+      expect(cleared['on_return'], isNull);
+      // Unticked, the choice is hidden: nothing is said of it.
+      kept.setAway(false);
+      expect(kept.draft().toJson().containsKey('on_return'), isFalse);
+      // A session's run goes on whatever the key says.
+      expect(form(null, runner: PeriodicRunner.agent).asksReturn, isFalse);
+    });
+
     test('a time of day keeps the zone its header has, and another rule '
         'says none', () {
       final form = PeriodicSettingsForm(
@@ -9291,6 +9503,24 @@ void main() {
         tester.element(find.byType(TrackerPeriodicRuns)),
       )!;
       expect(find.text(words.trackerPeriodicFirstRun), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Material(
+            child: TrackerPeriodicRuns(
+              runs: const [],
+              count: 1,
+              going: true,
+              stands: true,
+              style: const TextStyle(),
+              quiet: const Color(0xff888888),
+            ),
+          ),
+        ),
+      );
+      expect(find.text(words.trackerPeriodicFirstRun), findsNothing);
+      expect(find.text(words.trackerPeriodicFirstRunPaused), findsOneWidget);
     });
 
     testWidgets('a run going on offers no next run once: its end sets '

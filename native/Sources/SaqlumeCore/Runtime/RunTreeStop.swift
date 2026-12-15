@@ -26,16 +26,25 @@ struct RunTreeStop: Sendable {
         },
         later: { delay, work in DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work) })
 
-    func stop(_ root: ProcessIdentity, grace: TimeInterval = Self.grace) {
-        guard let processes = table() else { return }
-        let tree = Self.tree(of: root, in: processes)
-        guard !tree.isEmpty else { return }
+    /// TERM to [root]'s tree but [sparing], CONT after it to what stands —
+    /// a stopped process hears no TERM till it goes on — and KILL after
+    /// [grace] to what is left, whether the root itself still lives. The
+    /// processes told.
+    @discardableResult
+    func stop(
+        _ root: ProcessIdentity, grace: TimeInterval = Self.grace, sparing: Set<ProcessIdentity> = []
+    ) -> Set<ProcessIdentity> {
+        guard let processes = table() else { return [] }
+        let tree = Self.tree(of: root, in: processes).filter { !sparing.contains($0) }
+        guard !tree.isEmpty else { return [] }
         for process in tree { signal(process, SIGTERM) }
+        let standing = Set(processes.filter(\.stopped).map(\.identity))
+        for process in tree where standing.contains(process) { signal(process, SIGCONT) }
         let table = self.table
         let signal = self.signal
         later(grace) {
             let fresh = table() ?? []
-            var seen = Set<ProcessIdentity>()
+            var seen = sparing
             var living: [ProcessIdentity] = []
             for member in tree {
                 for process in LiveHelperDaemon.runTree(of: member, in: fresh) where seen.insert(process).inserted {
@@ -43,6 +52,15 @@ struct RunTreeStop: Sendable {
                 }
             }
             for process in living { signal(process, SIGKILL) }
+        }
+        return Set(tree)
+    }
+
+    /// KILL to [root]'s tree but [sparing], now: the second press.
+    func kill(_ root: ProcessIdentity, sparing: Set<ProcessIdentity> = []) {
+        guard let processes = table() else { return }
+        for process in Self.tree(of: root, in: processes) where !sparing.contains(process) {
+            signal(process, SIGKILL)
         }
     }
 

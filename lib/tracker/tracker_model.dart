@@ -4,6 +4,7 @@
 /// window sends back through `tracker_change`.
 library;
 
+import '../core/model/load_pause.dart';
 import '../core/model/periodic_task.dart';
 import 'tracker_stage_visits.dart';
 
@@ -1734,8 +1735,12 @@ final class TrackerTask {
 
   /// What a periodic task's tab says of it as the panel's row would, in
   /// [project]: its header, its holder and its last run; none for any
-  /// other item, or a header this build cannot read.
-  PeriodicTaskSummary? periodicSummary(String project) {
+  /// other item, or a header this build cannot read. Whether its run stands or
+  /// goes lowered is in no header: [live] is the helper's own summary.
+  PeriodicTaskSummary? periodicSummary(
+    String project, {
+    PeriodicTaskSummary? live,
+  }) {
     final periodic = item.periodic;
     if (periodic == null) return null;
     return PeriodicTaskSummary(
@@ -1756,6 +1761,12 @@ final class TrackerTask {
       editsOpen: periodic.editOpen == null ? 0 : 1,
       when: periodic.when,
       due: periodic.due,
+      onReturn: periodic.onReturn,
+      run: live?.run,
+      paused: live?.paused,
+      pausable: live?.pausable ?? false,
+      lowered: live?.lowered ?? false,
+      asks: live?.asks ?? false,
     );
   }
 
@@ -2639,7 +2650,8 @@ enum TrackerStageAdvice {
 /// The fields of a new periodic task's settings as typed, kept in its
 /// tab's draft (task 84): the runner and agent chosen, the words of the
 /// rule, the command, the login, the model, the limit in minutes, and
-/// whether it runs only while the owner is away (task 152).
+/// whether it runs only while the owner is away and what its run does once
+/// the owner is back (task 152).
 typedef PeriodicFormText = ({
   PeriodicRunner runner,
   String agent,
@@ -2649,6 +2661,7 @@ typedef PeriodicFormText = ({
   String model,
   String limit,
   bool away,
+  AwayReturn? onReturn,
 });
 
 /// A periodic task's settings as the owner sets them (task 84): its rule
@@ -2665,6 +2678,7 @@ final class PeriodicSettingsDraft {
     this.model,
     this.limit,
     this.away,
+    this.onReturn,
   });
 
   /// The settings [periodic]'s header has, to change one of them.
@@ -2699,6 +2713,11 @@ final class PeriodicSettingsDraft {
   /// has it — the helper keeps it for a save that does not name it.
   final bool? away;
 
+  /// What its run does once the owner is back (task 152): a way to write,
+  /// none of it to take the key away, so that the settings' holds; null
+  /// leaves it as the header has it.
+  final ({AwayReturn? way})? onReturn;
+
   Map<String, Object?> toJson() => {
     'rule': ?rule,
     'zone': ?zone,
@@ -2709,6 +2728,7 @@ final class PeriodicSettingsDraft {
     'model': ?model,
     'limit': ?limit,
     if (away case final away?) 'when': away ? 'away' : null,
+    if (onReturn case (:final way)) 'on_return': way?.wire,
   };
 }
 

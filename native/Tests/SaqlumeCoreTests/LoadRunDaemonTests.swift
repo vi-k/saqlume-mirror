@@ -71,6 +71,31 @@ final class LoadRunDaemonTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// A run on pause holds no place: the snapshot shows it in a list of its
+    /// own, and the cycle's measures laid over the desk leave it there.
+    func testTheCycleLeavesAStandingRunOnTheDesk() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        try await takePlace(running)
+        try await cycles(26, fixture, running)
+        let read = await running.daemon.loadDeskWiring.desk?.state()
+        var state = try XCTUnwrap(read)
+        let standing = LoadDeskStanding(
+            token: "stood", session: nil, cwd: "/Users/me/p", label: "night", command: ["night.sh"],
+            since: Self.now, stoodAt: Self.now, by: [.owner], position: nil, stopping: false,
+            sessionName: nil, class: .idle, periodic: nil, memoryMB: 512)
+        state.standing = [standing]
+
+        await running.daemon.showLoadDesk(state)
+
+        let desk = try await shownDesk(running)
+        XCTAssertEqual(desk.standing, [standing])
+        XCTAssertEqual(desk.sessionRuns.count, 1, "the cycle's rows are not laid over the desk")
+        XCTAssertEqual(desk.holders.first?.cores ?? 0, 3, accuracy: 0.01)
+        await running.runtime.shutdown()
+    }
+
     /// Monitoring off: the rows and the measures leave the snapshot.
     func testMonitoringOffTakesTheRowsAway() async throws {
         let (fixture, running) = try await start()

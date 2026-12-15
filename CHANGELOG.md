@@ -606,7 +606,9 @@ and this project uses
   open from the panel. Where the tabs do not fit, the files go into **Files N**
   at the right and the tasks' tabs scroll sideways, never cut. A task's tab
   wears the colour of the block its task stands in, grey while the block has
-  none; the tab's own colour in its menu is gone.
+  none; the tab's own colour in its menu is gone. A task done or dropped wears
+  the Archive's colour at once, on its tab and on its page's heading, even
+  while its epic is open; the epic's band over it keeps the epic's.
 
 - **A click on a task shows its session's Conversation first.** A click on a
   task, an epic or a release in the panel, or on its banner, shows the

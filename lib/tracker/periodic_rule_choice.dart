@@ -3,6 +3,7 @@
 // typed by hand («всё остальное я должен в свободной форме писать?»,
 // the owner at the trial).
 
+import '../core/model/load_pause.dart';
 import '../launch/launch_login.dart';
 
 /// How a periodic task's rule runs it.
@@ -144,6 +145,7 @@ final class PeriodicChoices {
     this.logins = const [],
     this.chooseFile,
     this.startingAt,
+    this.awayReturn = AwayReturn.lower,
   });
 
   /// The logins the new session dialog offers, the shared one among them.
@@ -154,4 +156,8 @@ final class PeriodicChoices {
 
   /// Where the panel of a command's file opens: the project's folder.
   final String? startingAt;
+
+  /// The settings' way of a run once the owner is back, which a task with
+  /// none of its own takes.
+  final AwayReturn awayReturn;
 }

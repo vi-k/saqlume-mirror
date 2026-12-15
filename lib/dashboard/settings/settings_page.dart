@@ -13,6 +13,7 @@ import '../../core/model/agent_session.dart';
 import '../../core/model/binding_challenge.dart';
 import '../../core/model/diagnostics.dart';
 import '../../core/model/hook_state.dart';
+import '../../core/model/load_pause.dart';
 import '../../core/model/release_status.dart';
 import '../../core/model/rule_catalogue.dart';
 import '../../core/model/settings.dart';
@@ -218,6 +219,32 @@ class SettingsPage extends StatelessWidget {
                   controller: _controller,
                 ),
               ),
+          ],
+        ),
+        // Beside sleep: both say what the Mac does while the owner is away
+        // and as they come back (task 152).
+        _Section(
+          title: words.settingsAwayReturnTitle,
+          description: words.settingsAwayReturnDescription,
+          children: [
+            RadioGroup<AwayReturn>(
+              groupValue: settings.awayReturn,
+              onChanged: (way) => _controller.updateSettings(
+                (settings) => settings.copyWith(awayReturn: way),
+              ),
+              child: Column(
+                children: [
+                  for (final way in AwayReturn.values)
+                    RadioListTile<AwayReturn>(
+                      key: Key('setting-away-return-${way.wire}'),
+                      value: way,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(words.awayReturnName(way.wire)),
+                      subtitle: Text(words.awayReturnMeans(way.wire)),
+                    ),
+                ],
+              ),
+            ),
           ],
         ),
         // Last of what saqlume does: it starts sessions, and these are the

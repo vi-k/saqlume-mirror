@@ -74,14 +74,16 @@ extension LiveHelperDaemon {
         // editor outside, and nothing watches it but this.
         await noticeTrackerWorkflowChange()
         await tickTrackerStageClocks()
-        await tickPeriodicTasks()
         await gateAwayRuns()
+        await tickPeriodicTasks()
         await reviewWokenTrackerHolders()
         await sampleOnce()
         // Monitoring on or off: the first cycle starts the load desk's grace,
         // and a waiter back from the helper before is served after it
         // whether or not sessions are watched.
         await loadDeskWiring.desk?.cycle()
+        // A child born to a paused run since, a wrapper that died.
+        await settleFreeze()
     }
 
     /// Writes the contexts to their file once a cycle at most, when the book
