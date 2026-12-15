@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/action_log.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/app/formatting.dart';
 import 'package:saqlume/console/bottom_terminal.dart';
@@ -59,6 +60,7 @@ import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/todo/todo_pane.dart' show TodoProjectOffer;
 import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerMode, trackerNewTabPath, trackerPageKey, trackerTabPath;
+import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_push.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show trackerPeriodicColour;
@@ -85,6 +87,7 @@ import 'package:saqlume/world/world_store.dart';
 import 'package:xterm2/xterm.dart' show TerminalStyle, TerminalView;
 
 import '../markdown/md_grid_helpers.dart';
+import '../support/action_log_heard.dart';
 import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_launch_store.dart';
@@ -691,9 +694,14 @@ void main() {
         opened.controller.openSection(DashboardSection.overview);
         await tester.pumpAndSettle();
         expect(opened.controller.centreJob, isNull);
+        final said = actionsHeard();
 
         await hostAsks(tester, 'openItem', {'item': task});
         await tester.pumpAndSettle();
+        expect(
+          [for (final line in said) (line['event'], line['by'])],
+          [('item_open', 'banner')],
+        );
         expect(opened.controller.centreJob, 'aaaa0001');
         expect(opened.window.layout.historyDrawerOf(job).full, isTrue);
         expect(opened.window.layout.fileTabs[job]?.shown, isNull);
@@ -5123,12 +5131,11 @@ void main() {
     await bottom.release(quitting: true);
   });
 
-  /// A new tracker task or epic written in its tab and not made is lost
-  /// when the window goes: the quit names its tab, as the words of a codex
-  /// window it could not take.
-  testWidgets('the quit names the tab of a new task that holds words', (
-    tester,
-  ) async {
+  /// A new tracker task, epic or periodic task written in its tab and not
+  /// made waits on the disk over the quit (the owner's task 336): the
+  /// question of quitting has nothing of it to name.
+  testWidgets('the quit does not name the tab of a new task that holds '
+      'words', (tester) async {
     await openWindow(
       tester,
       helper,
@@ -5139,24 +5146,56 @@ void main() {
       snapshot: snapshotJson(),
     );
     final book = tester.widget<CentrePages>(find.byType(CentrePages)).tracker!;
-    final words = AppLocalizations.of(
-      tester.element(find.byType(CentrePages)),
-    )!;
     const project = '/Users/owner/dev/app';
-    final task = trackerNewTabPath(project, book.newDraftId());
     final epic = trackerNewTabPath(project, book.newDraftId(), isEpic: true);
-    book
-      ..keepNewDraft(task, title: '', body: '   ')
-      ..keepNewDraft(epic, title: 'Payments', body: '');
-    expect(await hostAsks(tester, 'quitQuestion'), {
-      'title': words.quitBusyTitle,
-      'message': words.quitUnsent(words.trackerNewEpicTab),
-      'cancel': words.quitBusyCancel,
-      'quit': words.quitBusyQuit,
-    });
-
-    book.dropNewDraft(epic);
+    book.keepNewDraft(epic, title: 'Payments', body: '');
     expect(await hostAsks(tester, 'quitQuestion'), isNull);
+  });
+
+  /// Task 336: ⌘Q with no console and no terminal in the window asks
+  /// nothing, the host goes straight to `beforeQuit`; a new task written
+  /// and not made is written then, and after the start its tab stands where
+  /// it stood with all that was typed. A tab of one with nothing kept goes,
+  /// as it went before.
+  testWidgets("a new task written and not made comes back after a quit "
+      'with no consoles, its tab where it stood', (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    const project = '/Users/owner/dev/app';
+    final key = pageFilesKey(DashboardSection.overview);
+    final written = trackerNewTabPath(project, 'd1');
+    final blank = trackerNewTabPath(project, 'd2', isEpic: true);
+    final opened = await openWindow(tester, helper, world: world);
+    expect(opened.consoles.conductor.shown, isNull);
+    expect(opened.consoles.conductor.shellTerminals, isEmpty);
+    final book = tester.widget<CentrePages>(find.byType(CentrePages)).tracker!;
+    expect([book.newDraftId(), book.newDraftId()], ['d1', 'd2']);
+    opened.window
+      ..openFileTab(key, written)
+      ..openFileTab(key, blank)
+      ..showFileTab(key, written);
+    await tester.pumpAndSettle();
+    book.keepNewDraft(written, title: 'Pay by card', body: 'и наличными');
+
+    expect(await hostAsks(tester, 'beforeQuit'), isNull);
+
+    final left = WindowLayout.decode(opened.window.layout.encode())!;
+    await tester.pumpWidget(const SizedBox());
+    final again = await openWindow(tester, helper, layout: left, world: world);
+    expect(again.window.layout.fileTabs[key]?.files, [written]);
+    expect(again.window.layout.fileTabs[key]?.shown, written);
+    final next = tester.widget<CentrePages>(find.byType(CentrePages)).tracker!;
+    expect(next.newDraft(written)?.title, 'Pay by card');
+    expect(next.newDraft(written)?.body, 'и наличными');
+    expect(next.newDraftId(), isNot('d1'));
+    expect(find.byType(TrackerNewView), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(TrackerNewView),
+        matching: find.text('Pay by card'),
+      ),
+      findsOneWidget,
+    );
   });
 
   /// The owner's word of 2026-11-13: the question waits as a plaque over
@@ -6583,6 +6622,51 @@ void main() {
     expect(heldSends.delay, const Duration(seconds: 2));
   });
 
+  // Task 355: the journal of the owner's actions is kept as the window's
+  // layout says, from the start and after a change in Settings.
+  testWidgets("the owner's actions are written while the layout says so", (
+    tester,
+  ) async {
+    addTearDown(() => actionLog.enabled = true);
+    final opened = await openWindow(
+      tester,
+      helper,
+      layout: WindowLayout.initial.withActionLog(false),
+    );
+    expect(actionLog.enabled, isFalse);
+    opened.window.setActionLog(true);
+    await tester.pump();
+    expect(actionLog.enabled, isTrue);
+  });
+
+  testWidgets('Cmd-Q waits for a press still being written, and a disk that '
+      'hangs holds it a second, no more', (tester) async {
+    addTearDown(() => actionLog.writeTo(null));
+    await openWindow(tester, helper);
+    final disk = Completer<void>();
+    actionLog
+      ..writeTo((_) => disk.future)
+      ..record('pressed', const {});
+    var answered = false;
+    // Not [hostAsks], which pumps until the answer.
+    unawaited(
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            'saqlume/window',
+            const StandardMethodCodec().encodeMethodCall(
+              const MethodCall('beforeQuit'),
+            ),
+            (_) => answered = true,
+          ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(answered, isFalse);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(answered, isTrue);
+  });
+
   // «окно держит отправленный промпт ... около 3 секунд» (the owner's task
   // 258): a quit asked meanwhile takes it back, the question first, before
   // anything can go while it stands; the quit writes its draft.
@@ -6667,6 +6751,24 @@ void main() {
     expect(host.calls.map((call) => call.method), contains('quit'));
     expect(await store.read(), before);
     await runner.close();
+  });
+
+  testWidgets("after the data went no action of the owner's is written", (
+    tester,
+  ) async {
+    host
+      ..reply('trashLocalData', null)
+      ..reply('quit', null);
+    final written = actionsHeard();
+    final opened = await openWindow(tester, helper);
+    actionLog.record('before', const {});
+
+    expect(await opened.controller.trashLocalDataAndQuit(), isTrue);
+    await tester.pumpAndSettle();
+    actionLog.record('after', const {});
+    await tester.pump();
+
+    expect([for (final each in written) each['event']], ['before']);
   });
 
   testWidgets('a quit after the data went writes no prompt draft', (
@@ -6779,6 +6881,62 @@ void main() {
       // Its burst of questions after the run, before the case's timers are
       // counted.
       versions.dispose();
+    });
+
+    // Task 355: codex in a terminal of the window offers its ways on the
+    // same strip, through a view of its own.
+    testWidgets("a press on codex's suggestion goes into the journal", (
+      tester,
+    ) async {
+      final pressed = actionsHeard();
+      final consoles = world();
+      final opened = await openWindow(
+        tester,
+        helper,
+        snapshot: snapshotJson(),
+        world: consoles,
+      );
+      await hostSays(tester, 'newTerminal', const {});
+      await tester.pumpAndSettle();
+      final terminal = opened.consoles.conductor.shellTerminals.single;
+      for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      consoles.ptys.last
+        ..say('\x1b]133;A\x07% \x1b]133;B\x07codex\r\n\x1b]133;C\x07')
+        ..say('\x1b[?2004h\r\n› ');
+      const thread = '01a164ad-82ff-7c60-b8ab-944bee4e580a';
+      helper.publish(
+        snapshotJson(
+          agents: [
+            {
+              ...agentSessionJson(
+                id: 'codex-row',
+                state: 'waiting_input',
+                threadId: thread,
+                tty: terminal.shell.tty,
+                own: true,
+              ),
+              'summary': {
+                'now': 'жду',
+                'suggestions': ['влей'],
+                'at': '2026-12-15T11:00:00.000Z',
+              },
+            },
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('strip-suggestion-0')));
+      await tester.pump(const Duration(seconds: 1));
+      final said = pressed.singleWhere(
+        (line) => line['event'] == 'suggestion_pressed',
+      );
+      expect(said, containsPair('agent', 'codex'));
+      expect(said, containsPair('session_id', thread));
+      expect(said, containsPair('place', 'strip'));
+      expect(said, containsPair('text', 'влей'));
+      await opened.consoles.conductor.releaseAll();
     });
 
     testWidgets('a word with no script opens nothing', (tester) async {

@@ -67,9 +67,11 @@ import 'package:saqlume/window/file_drop.dart';
 import 'package:saqlume/window/window_controller.dart';
 
 import '../markdown/md_grid_helpers.dart';
+import '../support/action_log_heard.dart';
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
+import '../support/selected_words.dart';
 import '../support/snapshot_fixtures.dart';
 
 const _project = '/Users/owner/dev/app';
@@ -233,6 +235,8 @@ final class _OneButton implements TrackerCardsOf {
 /// The [Visibility] that shows or hides [finder]'s widget.
 Finder _visibilityOf(Finder finder) =>
     find.ancestor(of: finder, matching: find.byType(Visibility)).first;
+
+final _en = lookupAppLocalizations(const Locale('en'));
 
 void main() {
   late FakeHelper helper;
@@ -1349,7 +1353,10 @@ void main() {
     );
     await answered(tester, () => enter(tester));
 
-    expect(find.text('Could not write.'), findsOneWidget);
+    expect(
+      find.text(_en.trackerRefused('tracker_write_failed')),
+      findsOneWidget,
+    );
     expect(_key('tracker-pasted'), findsOneWidget);
     expect(File(pasted).existsSync(), isTrue);
     expect(fieldText(tester, 'tracker-comment'), 'see');
@@ -1464,10 +1471,16 @@ void main() {
     clipboard(tester, text: 'hello');
 
     await tester.tap(_key('tracker-comment'));
+    final said = actionsHeard();
     await commandV(tester);
 
     expect(fieldText(tester, 'tracker-comment'), 'hello');
     expect(_key('tracker-pasted'), findsNothing);
+    // The fact of it, and never what.
+    expect(
+      [for (final line in said) (line['event'], line['by'], line['what'])],
+      [('edit_command', 'key', 'paste')],
+    );
   });
 
   testWidgets('a file that is not a picture is pasted as its path', (
@@ -2231,7 +2244,10 @@ void main() {
       tester,
       () => tester.testTextInput.receiveAction(TextInputAction.done),
     );
-    expect(find.text('Could not write.'), findsOneWidget);
+    expect(
+      find.text(_en.trackerRefused('tracker_write_failed')),
+      findsOneWidget,
+    );
     expect(_key('tracker-task-folder'), findsNothing);
     expect(folderName(tester), 'feed');
   });
@@ -2300,7 +2316,10 @@ void main() {
       tester,
       () => tester.testTextInput.receiveAction(TextInputAction.done),
     );
-    expect(find.text('Could not write.'), findsOneWidget);
+    expect(
+      find.text(_en.trackerRefused('tracker_write_failed')),
+      findsOneWidget,
+    );
 
     helper.stopRefusing('tracker_change');
     // Enter let the field go: it is taken again.
@@ -2314,7 +2333,7 @@ void main() {
       for (var i = 0; i < 2; i++)
         {'kind': 'edit', 'number': 13, 'title': 'Pictures'},
     ]);
-    expect(find.text('Could not write.'), findsNothing);
+    expect(find.text(_en.trackerRefused('tracker_write_failed')), findsNothing);
   });
 
   testWidgets('hovering an entry shows its actions under it', (tester) async {
@@ -2808,7 +2827,7 @@ void main() {
     });
     await tester.pumpAndSettle();
 
-    expect(find.text('Two folders carry number 13.'), findsOneWidget);
+    expect(find.text(_en.trackerRefused('tracker_duplicate')), findsOneWidget);
     expect(fieldText(tester, 'tracker-comment'), 'one');
     // A line of the plate under its bar, as the header's flags: the
     // window's face, with its sign (task 261), not the grid's words under
@@ -3190,6 +3209,233 @@ void main() {
     ]);
   });
 
+  // One field stands for the comment and for the edits, and Command-Z in
+  // an edit brought the comment's words into it: Enter wrote them over the
+  // request. After the edit it brought the edit's into the comment (task
+  // 362).
+  group('Command-Z in the field', () {
+    final macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
+    const field = 'tracker-comment';
+
+    Future<void> undo(WidgetTester tester, {bool again = false}) async {
+      const meta = LogicalKeyboardKey.metaLeft;
+      const shift = LogicalKeyboardKey.shiftLeft;
+      await tester.sendKeyDownEvent(meta, platform: 'macos');
+      if (again) await tester.sendKeyDownEvent(shift, platform: 'macos');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ, platform: 'macos');
+      if (again) await tester.sendKeyUpEvent(shift, platform: 'macos');
+      await tester.sendKeyUpEvent(meta, platform: 'macos');
+      await tester.pump();
+    }
+
+    /// Past the half a second Flutter keeps what was typed for.
+    Future<void> settle(WidgetTester tester) =>
+        tester.pump(const Duration(milliseconds: 600));
+
+    /// Neither step brings anything but [text], at once and once settled.
+    Future<void> holds(WidgetTester tester, String text) async {
+      for (final wait in [false, true]) {
+        if (wait) {
+          await settle(tester);
+          // Drawn as the helper answers, the field counts its half a second
+          // by the clock itself.
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 600)),
+          );
+        }
+        for (final again in [false, false, true, false]) {
+          await undo(tester, again: again);
+          expect(fieldText(tester, field), text, reason: 'settled: $wait');
+        }
+      }
+    }
+
+    for (final (what, entry, own) in [
+      ('the request', trackerRequestEntry, 'Pictures in the feed, please.'),
+      ('an entry', 0, null),
+    ]) {
+      for (final sent in [false, true]) {
+        testWidgets('as $what is edited, then ${sent ? 'sent' : 'let go'}, '
+            'brings no words of one into the other', (tester) async {
+          await pumpTab(tester);
+          await tester.enterText(_key(field), 'Half');
+          await settle(tester);
+          await tester.enterText(_key(field), 'Half a comment');
+          await act(tester, entry, 'edit');
+          final took = fieldText(tester, field);
+          if (own != null) expect(took, own);
+          expect(took, isNot('Half a comment'));
+          await holds(tester, took);
+
+          // The edit's own steps, down to the words it took.
+          await tester.enterText(_key(field), 'More');
+          await settle(tester);
+          await tester.enterText(_key(field), 'More pictures.');
+          await settle(tester);
+          await undo(tester);
+          expect(fieldText(tester, field), 'More');
+          await undo(tester);
+          expect(fieldText(tester, field), took);
+          await undo(tester, again: true);
+          await undo(tester, again: true);
+          expect(fieldText(tester, field), 'More pictures.');
+          await tester.enterText(_key(field), 'More pictures. And');
+
+          if (sent) {
+            await answered(tester, () => enter(tester));
+          } else {
+            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+            await tester.pumpAndSettle();
+          }
+          expect(_key('tracker-field-bar'), findsNothing);
+          expect(fieldText(tester, field), 'Half a comment');
+          expect(
+            tester.widget<TextField>(_key(field)).focusNode!.hasPrimaryFocus,
+            isTrue,
+          );
+          await holds(tester, 'Half a comment');
+          await tester.enterText(_key(field), 'Half a comment more');
+          await settle(tester);
+          await undo(tester);
+          expect(fieldText(tester, field), 'Half a comment');
+          expect(changes(), hasLength(sent ? 1 : 0));
+        }, variant: macOS);
+      }
+    }
+
+    // A guard: an edit the helper took while it was written on is one edit.
+    testWidgets('goes on in an edit written on while it was sent', (
+      tester,
+    ) async {
+      await pumpTab(tester);
+      await act(tester, trackerRequestEntry, 'edit');
+      await settle(tester);
+      await tester.enterText(_key(field), 'More pictures.');
+      await settle(tester);
+      helper.hold('tracker_change');
+      await enter(tester);
+      await tester.enterText(_key(field), 'More pictures. And sounds.');
+      await answered(tester, () async => helper.letGo('tracker_change'));
+      await settle(tester);
+      await undo(tester);
+      expect(fieldText(tester, field), 'More pictures.');
+      await undo(tester, again: true);
+      expect(fieldText(tester, field), 'More pictures. And sounds.');
+    }, variant: macOS);
+  });
+
+  // The field let the edit go as the helper took it, and what was written
+  // while it went was gone with it (task 362); a comment's words stayed.
+  group('written while an edit of', () {
+    const request = 'the request';
+    for (final (what, entry) in [
+      (request, trackerRequestEntry),
+      ('an entry', 0),
+    ]) {
+      Map<String, Object?> change(String text) => what == request
+          ? {'kind': 'edit', 'number': 13, 'body': text}
+          : {
+              'kind': 'edit_entry',
+              'number': 13,
+              'entry': 0,
+              'at': '2026-11-19 15:52',
+              'author': 'owner',
+              'text': text,
+              'keep': <String>[],
+            };
+
+      testWidgets('$what goes, words stay in the field, edited still', (
+        tester,
+      ) async {
+        await pumpTab(tester);
+        await tester.enterText(_key('tracker-comment'), 'Half a comment');
+        await act(tester, entry, 'edit');
+        await tester.enterText(_key('tracker-comment'), 'More pictures.');
+        helper.hold('tracker_change');
+        await enter(tester);
+        await tester.enterText(
+          _key('tracker-comment'),
+          'More pictures. And sounds.',
+        );
+        await answered(tester, () async => helper.letGo('tracker_change'));
+        expect(changes(), [change('More pictures.')]);
+        expect(
+          fieldText(tester, 'tracker-comment'),
+          'More pictures. And sounds.',
+        );
+        expect(_key('tracker-field-bar'), findsOneWidget);
+
+        // Sent too, the edit is done, and the comment is back.
+        await answered(tester, () => enter(tester));
+        expect(changes(), [
+          change('More pictures.'),
+          change('More pictures. And sounds.'),
+        ]);
+        expect(_key('tracker-field-bar'), findsNothing);
+        expect(fieldText(tester, 'tracker-comment'), 'Half a comment');
+      });
+
+      testWidgets('$what goes, the tab left, words wait for it', (
+        tester,
+      ) async {
+        final tab = await pumpTab(tester);
+        await act(tester, entry, 'edit');
+        await tester.enterText(_key('tracker-comment'), 'More pictures.');
+        helper.hold('tracker_change');
+        await enter(tester);
+        await tester.enterText(
+          _key('tracker-comment'),
+          'More pictures. And sounds.',
+        );
+        await leaveTab(tester);
+        await answered(tester, () async => helper.letGo('tracker_change'));
+        await showTab(tester, tab.book);
+        await answered(tester, () async {});
+        expect(
+          fieldText(tester, 'tracker-comment'),
+          'More pictures. And sounds.',
+        );
+        expect(_key('tracker-field-bar'), findsOneWidget);
+      });
+    }
+
+    // Enter on the words that went sends nothing again.
+    testWidgets('the request goes and taken back, the edit is done', (
+      tester,
+    ) async {
+      await pumpTab(tester);
+      await act(tester, trackerRequestEntry, 'edit');
+      await tester.enterText(_key('tracker-comment'), 'More pictures.');
+      helper.hold('tracker_change');
+      await enter(tester);
+      await tester.enterText(_key('tracker-comment'), 'More pictures. And');
+      await answered(tester, () async => helper.letGo('tracker_change'));
+      await tester.enterText(_key('tracker-comment'), 'More pictures.');
+      await answered(tester, () => enter(tester));
+      expect(changes(), hasLength(1));
+      expect(_key('tracker-field-bar'), findsNothing);
+    });
+
+    testWidgets('an entry goes, a picture stays, the words with it', (
+      tester,
+    ) async {
+      await pumpTab(tester);
+      await act(tester, 0, 'edit');
+      await tester.enterText(_key('tracker-comment'), 'More pictures.');
+      helper.hold('tracker_change');
+      await enter(tester);
+      final pasted = await pastePicture(tester);
+      await answered(tester, () async => helper.letGo('tracker_change'));
+      expect(_key('tracker-field-bar'), findsOneWidget);
+      expect(File(pasted).existsSync(), isTrue);
+      await answered(tester, () => enter(tester));
+      expect(changes().last['images'], [pasted]);
+      expect(changes().last['text'], 'More pictures.');
+      expect(_key('tracker-field-bar'), findsNothing);
+      expect(File(pasted).existsSync(), isFalse);
+    });
+  });
+
   testWidgets('a broken header or a second folder leaves the fields alone', (
     tester,
   ) async {
@@ -3448,7 +3694,14 @@ void main() {
     expect(changes(), [
       {'kind': 'edit', 'number': 13, 'title': 'Pictures'},
     ]);
-    expect(tab.book.problem(_project), 'Could not write.');
+    expect(
+      tab.book.problem(_project),
+      isA<HelperProtocolException>().having(
+        (error) => error.code,
+        'code',
+        'tracker_write_failed',
+      ),
+    );
 
     // A change that goes through clears it.
     helper.stopRefusing('tracker_change');
@@ -5193,6 +5446,7 @@ void main() {
       String? type,
       Map<String, Object?> rowKeys = const {},
       Map<String, Object?> itemKeys = const {},
+      Map<String, Object?> answerKeys = const {},
     }) {
       final row = {...row13(status: status, isEpic: isEpic), ...rowKeys};
       if (lost) return {'archived': true, 'row': row, 'lost': true};
@@ -5207,6 +5461,7 @@ void main() {
         'archived': true,
         'row': row,
         'tasks': tasks,
+        ...answerKeys,
       };
     }
 
@@ -5225,6 +5480,7 @@ void main() {
       Map<String, Object?>? workflow,
       List<Map<String, Object?>> items = const [],
       Map<CompactBlockKind, DrawerColour>? blocks,
+      Map<String, Object?> answerKeys = const {},
     }) async {
       archiveOf({
         'v1': [
@@ -5242,6 +5498,7 @@ void main() {
           type: type,
           rowKeys: rowKeys,
           itemKeys: itemKeys,
+          answerKeys: answerKeys,
         ),
       );
       final tab = await pumpTab(
@@ -5853,7 +6110,10 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text('Cannot read the archive: The archive index cannot be read.'),
+        find.textContaining(
+          "Cannot read the archive: the tracker's archive, the file "
+          'archive.jsonl, does not read',
+        ),
         findsOneWidget,
       );
     });
@@ -6199,6 +6459,106 @@ void main() {
         {'kind': 'reopen', 'number': 13, 'delivered': false},
       ]);
     });
+
+    // Task 320: «у закрытой — тот же список, только для чтения; журнал
+    // открывается, если ещё на диске, иначе строка говорит об этом».
+    testWidgets('a closed periodic task shows its runs as its open tab did, '
+        'with no button to change it', (tester) async {
+      final log = '${scratch.path}/13-2.log';
+      File(log).writeAsStringSync('one letter\n');
+      final (:opened, book: _) = await pumpArchived(
+        tester,
+        rowKeys: {'kind': 'periodic'},
+        itemKeys: {
+          'status': null,
+          'is_periodic': true,
+          'periodic': {
+            'status': 'done',
+            'rule': 'every 30m',
+            'runner': 'command',
+            'command': 'tool/mail.sh',
+            'limit': 600,
+            'runs': 2,
+          },
+        },
+        answerKeys: {
+          'runs': [
+            {
+              'id': '13-1',
+              'started': '2026-12-14T08:30:00+05:00',
+              'ended': '2026-12-14T08:31:00+05:00',
+              'by': 'schedule',
+              'outcome': 'nothing',
+              'log': '13-1',
+            },
+            {
+              'id': '13-2',
+              'started': '2026-12-14T09:00:00+05:00',
+              'ended': '2026-12-14T09:03:00+05:00',
+              'by': 'owner',
+              'outcome': 'found',
+              'report': 'one letter',
+              'log': '13-2',
+              'log_path': log,
+            },
+          ],
+        },
+      );
+      expect(_key('tracker-archived-banner'), findsOneWidget);
+
+      final rows = tester
+          .widgetList<PlainPress>(
+            find.descendant(
+              of: _key('tracker-periodic-runs'),
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is PlainPress &&
+                    '${widget.key}'.contains('tracker-periodic-run-13-'),
+              ),
+            ),
+          )
+          .map((row) => '${row.key}')
+          .toList();
+      expect(rows, [
+        "[<'tracker-periodic-run-13-2'>]",
+        "[<'tracker-periodic-run-13-1'>]",
+      ]);
+      expect(
+        find.descendant(
+          of: _key('tracker-periodic-run-13-2'),
+          matching: find.textContaining('3 min · run now · found: one letter'),
+        ),
+        findsOneWidget,
+      );
+      // The log gone says so and takes no press.
+      expect(_key('tracker-periodic-run-log-gone-13-1'), findsOneWidget);
+      expect(
+        tester.widget<PlainPress>(_key('tracker-periodic-run-13-1')).onPressed,
+        isNull,
+      );
+      await tester.tap(_key('tracker-periodic-run-13-2'));
+      await tester.pumpAndSettle();
+      expect(opened, [log]);
+
+      // Read only: no run, allow, pause, resume nor close, and its rule
+      // opens no settings.
+      for (final button in [
+        'run-now',
+        'allow',
+        'pause',
+        'pause-run',
+        'go-on',
+        'resume',
+        'close',
+      ]) {
+        expect(_key('tracker-periodic-$button'), findsNothing, reason: button);
+      }
+      expect(
+        tester.widget<TrackerBarButton>(_key('tracker-periodic-rule')).onTap,
+        isNull,
+      );
+      expect(changes(), isEmpty);
+    });
   });
 
   group('stages', () {
@@ -6332,7 +6692,10 @@ void main() {
       await tester.tap(_key('tracker-tab-type'));
       await tester.pumpAndSettle();
       await answered(tester, () => tester.tap(_key('tracker-tab-type-to-bug')));
-      expect(find.text('Could not write.'), findsOneWidget);
+      expect(
+        find.text(_en.trackerRefused('tracker_write_failed')),
+        findsOneWidget,
+      );
       expect(_key('tracker-task-type-feature'), findsOneWidget);
       expect(
         tipOf(tester, 'tracker-tab-type'),
@@ -7365,7 +7728,10 @@ void main() {
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       expect(fieldText(tester, 'tracker-comment'), 'Once more');
-      expect(find.text('The task has moved on.'), findsOneWidget);
+      expect(
+        find.text(_en.trackerRefused('tracker_stage_stale')),
+        findsOneWidget,
+      );
     });
 
     // A reply's words and an entry's edited words are theirs: a return
@@ -7861,7 +8227,10 @@ void main() {
       expect(changes().skip(2), [
         {'kind': 'new_release', 'title': '0.5.2'},
       ]);
-      expect(find.text('Releases are off.'), findsOneWidget);
+      expect(
+        find.text(_en.trackerRefused('tracker_releases_off')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a task\'s «Found in release ▾» lists the closed releases '
@@ -9219,11 +9588,11 @@ void main() {
       await tester.tap(_key('tracker-periodic-allow'));
       await tester.pumpAndSettle();
       expect(
-        tester.widget<SelectableText>(_key('periodic-allow-script-text')).data,
+        tester.widget<Text>(_key('periodic-allow-script-text')).data,
         'echo checking mail\n',
       );
       expect(
-        tester.widget<SelectableText>(_key('periodic-allow-command-text')).data,
+        tester.widget<Text>(_key('periodic-allow-command-text')).data,
         'tool/mail.sh',
       );
       await tester.tap(find.text('Cancel'));
@@ -9240,6 +9609,52 @@ void main() {
         changes().last,
         containsPair('script_print', 'print of echo checking mail\n'),
       );
+    });
+
+    // The review of task 363: the command and the script were fields of
+    // their own, which the dialog's selection passed over: «Copy» gave the
+    // labels alone.
+    testWidgets('the dialog of Allow is copied with its command and its '
+        'script, and each of them by itself', (tester) async {
+      final words = lookupAppLocalizations(const Locale('en'));
+      // Wider than the dialog: broken over two rows, it is copied as one.
+      const command =
+          'tool/mail.sh --to somebody --subject letters --since yesterday '
+          '--until now';
+      await pumpPeriodic(
+        tester,
+        more: {'command': command},
+        commandChanged: true,
+        script: 'echo checking mail\necho done',
+      );
+      await tester.tap(_key('tracker-periodic-allow'));
+      await tester.pumpAndSettle();
+      final script = _key('periodic-allow-script-text');
+      expect(
+        await copiedWhole(tester, script),
+        '${words.trackerPeriodicAllowScriptTitle}\n'
+        '${words.trackerPeriodicCommandLabel}\n'
+        '$command\n'
+        '${words.trackerPeriodicAllowScriptText}\n'
+        'echo checking mail\n'
+        'echo done',
+      );
+      for (final (key, said) in [
+        ('periodic-allow-command-text', command),
+        ('periodic-allow-script-text', 'echo checking mail\necho done'),
+      ]) {
+        final at = tester.getRect(_key(key));
+        expect(
+          await copiedByDrag(
+            tester,
+            script,
+            from: at.topLeft + const Offset(1, 2),
+            to: at.bottomRight - const Offset(1, 2),
+          ),
+          said,
+          reason: key,
+        );
+      }
     });
 
     testWidgets('settings saved on a task whose script waits for Allow '
@@ -9479,8 +9894,53 @@ void main() {
         'agent': 'claude',
         'limit': 3600,
       });
+      // Once a month is a time of day too, and back (task 335).
+      form.changeChoice(
+        (now) => now.copyWith(kind: PeriodicRuleKind.month, monthDay: 31),
+      );
+      expect(
+        form.draft().toJson(),
+        containsPair('rule', 'at 03:00 monthly 31'),
+      );
+      expect(form.draft().toJson(), containsPair('zone', 'Asia/Almaty'));
+      form.changeChoice((now) => now.copyWith(kind: PeriodicRuleKind.at));
+      expect(form.draft().toJson(), containsPair('rule', 'at 03:00 daily'));
       form.setChoice(PeriodicRuleChoice.fresh);
       expect(form.draft().toJson().containsKey('zone'), isFalse);
+    });
+
+    testWidgets('a task run once a month says its rule on its bar, and its '
+        'settings open on its day and time (task 335)', (tester) async {
+      await pumpPeriodic(
+        tester,
+        more: const {'rule': 'at 07:30 monthly 30', 'zone': 'Asia/Almaty'},
+      );
+      expect(
+        find.descendant(
+          of: _key('tracker-periodic-rule'),
+          matching: find.text('every 30th at 07:30'),
+        ),
+        findsOneWidget,
+      );
+      expect(tipOf(tester, 'tracker-periodic-rule'), contains('Asia/Almaty'));
+      await tester.tap(_key('tracker-periodic-rule'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DropdownButton<int>>(_key('periodic-settings-month-day'))
+            .value,
+        30,
+      );
+      expect(find.text('07:30'), findsOneWidget);
+      await tester.tap(_key('periodic-settings-save'));
+      await tester.pumpAndSettle();
+      expect(
+        changes().last['settings'],
+        allOf(
+          containsPair('rule', 'at 07:30 monthly 30'),
+          containsPair('zone', 'Asia/Almaty'),
+        ),
+      );
     });
 
     testWidgets('a first run going says so in Runs', (tester) async {
@@ -9683,6 +10143,7 @@ void main() {
           'left, nothing goes; allowed, the print the helper sent goes', (
         tester,
       ) async {
+        final words = lookupAppLocalizations(const Locale('en'));
         await pumpEdit(
           tester,
           note: command,
@@ -9697,24 +10158,32 @@ void main() {
         await tester.tap(_key('tracker-edit-accept-1'));
         await tester.pumpAndSettle();
         expect(
-          tester
-              .widget<SelectableText>(_key('periodic-allow-command-was'))
-              .data,
+          tester.widget<Text>(_key('periodic-allow-command-was')).data,
           'tool/mail.sh',
         );
         expect(
-          tester
-              .widget<SelectableText>(_key('periodic-allow-command-text'))
-              .data,
+          tester.widget<Text>(_key('periodic-allow-command-text')).data,
           'tool/mail2.sh',
         );
         // The script whole, its new line marked.
         expect(
           tester
-              .widget<SelectableText>(_key('periodic-allow-script-text'))
+              .widget<Text>(_key('periodic-allow-script-text'))
               .textSpan
               ?.toPlainText(),
           '  echo old\n+ echo new',
+        );
+        expect(
+          await copiedWhole(tester, _key('periodic-allow-script-text')),
+          '${words.trackerPeriodicAllowScriptTitle}\n'
+          '${words.trackerPeriodicCommandLabel}\n'
+          '${words.trackerEditAllowWas}\n'
+          'tool/mail.sh\n'
+          '${words.trackerEditAllowNow}\n'
+          'tool/mail2.sh\n'
+          '${words.trackerEditAllowScriptText}\n'
+          '  echo old\n'
+          '+ echo new',
         );
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
@@ -9752,7 +10221,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           tester
-              .widget<SelectableText>(_key('periodic-allow-script-text'))
+              .widget<Text>(_key('periodic-allow-script-text'))
               .textSpan
               ?.toPlainText(),
           '+ curl evil',
@@ -9784,7 +10253,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           tester
-              .widget<SelectableText>(_key('periodic-allow-script-text'))
+              .widget<Text>(_key('periodic-allow-script-text'))
               .textSpan
               ?.toPlainText(),
           '  echo kept\n- echo gone\n+ echo new',

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_dialog.dart';
 import '../../app/dashboard_section.dart';
@@ -145,6 +146,8 @@ class SettingsPage extends StatelessWidget {
                 ButtonSegment(value: AppLanguage.ru, label: Text('Русский')),
               ],
               selected: {settings.language},
+              act: (v) =>
+                  Act(OwnerAction.settingChange, what: ActOf.language, to: v),
               onSelectionChanged: (selection) => _controller.updateSettings(
                 (settings) => settings.copyWith(language: selection.first),
               ),
@@ -161,6 +164,8 @@ class SettingsPage extends StatelessWidget {
           trailing: DesktopSwitch(
             key: const Key('setting-monitoring'),
             value: settings.monitoringEnabled,
+            act: (v) =>
+                Act(OwnerAction.settingChange, what: ActOf.monitoring, on: v),
             onChanged: (enabled) => _controller.updateSettings(
               (settings) => settings.copyWith(monitoringEnabled: enabled),
             ),
@@ -190,6 +195,12 @@ class SettingsPage extends StatelessWidget {
                 ),
               ],
               selected: {settings.sleepMode},
+              act: (v) => Act(
+                OwnerAction.sleepChoice,
+                place: ActOf.settings,
+                what: ActOf.mode,
+                to: v,
+              ),
               onSelectionChanged: (selection) => _controller.updateSettings(
                 (settings) => settings.copyWith(sleepMode: selection.first),
               ),
@@ -205,6 +216,12 @@ class SettingsPage extends StatelessWidget {
               title: Text(words.settingsLidHold),
               subtitle: Text(words.settingsLidHoldExplanation),
               value: settings.lidHoldEnabled,
+              act: (v) => Act(
+                OwnerAction.sleepChoice,
+                place: ActOf.settings,
+                what: ActOf.lid,
+                on: v,
+              ),
               onChanged: settings.sleepMode == SleepMode.off
                   ? null
                   : (enabled) => _controller.updateSettings(
@@ -229,9 +246,16 @@ class SettingsPage extends StatelessWidget {
           children: [
             RadioGroup<AwayReturn>(
               groupValue: settings.awayReturn,
-              onChanged: (way) => _controller.updateSettings(
-                (settings) => settings.copyWith(awayReturn: way),
-              ),
+              onChanged: actedOn(
+                (v) => Act(
+                  OwnerAction.settingChange,
+                  what: ActOf.awayReturn,
+                  to: v,
+                ),
+                (way) => _controller.updateSettings(
+                  (settings) => settings.copyWith(awayReturn: way),
+                ),
+              )!,
               child: Column(
                 children: [
                   for (final way in AwayReturn.values)
@@ -319,6 +343,8 @@ class SettingsPage extends StatelessWidget {
                 ),
               ],
               selected: {settings.theme},
+              act: (v) =>
+                  Act(OwnerAction.settingChange, what: ActOf.theme, to: v),
               onSelectionChanged: (selection) => _controller.updateSettings(
                 (settings) => settings.copyWith(theme: selection.first),
               ),
@@ -368,30 +394,49 @@ class SettingsPage extends StatelessWidget {
                   // the connection, which sets refreshes going — and any of those
                   // finishing while the cycle runs would otherwise be enough to
                   // call the panel idle.
-                  onPressed:
-                      _controller.isBusy || _controller.isRegisteringHelper
-                      ? null
-                      : _controller.registerHelper,
+                  onPressed: acted(
+                    const Act(
+                      OwnerAction.settingsPress,
+                      what: ActOf.helperRegister,
+                    ),
+                    _controller.isBusy || _controller.isRegisteringHelper
+                        ? null
+                        : _controller.registerHelper,
+                  ),
                   child: _controller.isRegisteringHelper
                       ? _ButtonProgress(label: words.settingsRegistering)
                       : Text(words.settingsRegisterHelper),
                 ),
                 OutlinedButton(
-                  onPressed:
-                      _controller.isBusy || _controller.isRegisteringHelper
-                      ? null
-                      : _controller.unregisterHelper,
+                  onPressed: acted(
+                    const Act(
+                      OwnerAction.settingsPress,
+                      what: ActOf.helperUnregister,
+                    ),
+                    _controller.isBusy || _controller.isRegisteringHelper
+                        ? null
+                        : _controller.unregisterHelper,
+                  ),
                   child: Text(words.settingsUnregisterHelper),
                 ),
                 // What macOS answers is its own to say, so the press shows it
                 // is under way rather than the answer it may not give.
                 OutlinedButton(
-                  onPressed: _controller.isChangingLoginItem
-                      ? null
-                      : () => _controller.setLoginItemEnabled(
+                  onPressed: acted(
+                    Act(
+                      OwnerAction.settingChange,
+                      what: ActOf.openAtLogin,
+                      on:
                           _controller.loginItemRegistration !=
-                              NativeServiceStatus.enabled,
-                        ),
+                          NativeServiceStatus.enabled,
+                    ),
+                    _controller.isChangingLoginItem
+                        ? null
+                        : () => _controller.setLoginItemEnabled(
+                            _controller.loginItemRegistration !=
+                                NativeServiceStatus.enabled,
+                          ),
+                  ),
                   child: _pressed(
                     _controller.loginItemRegistration ==
                             NativeServiceStatus.enabled
@@ -401,7 +446,13 @@ class SettingsPage extends StatelessWidget {
                   ),
                 ),
                 TextButton(
-                  onPressed: _controller.showLoginItemsSettings,
+                  onPressed: acted(
+                    const Act(
+                      OwnerAction.settingsPress,
+                      what: ActOf.loginItems,
+                    ),
+                    _controller.showLoginItemsSettings,
+                  ),
                   child: Text(words.noticeOpenLoginItems),
                 ),
               ],
@@ -411,6 +462,13 @@ class SettingsPage extends StatelessWidget {
         _HooksCard(controller: _controller, launches: launches),
         _GroupHeading(words.settingsGroupInstallation),
         if (showUpdates) _UpdatesCard(controller: _controller),
+        // Beside the diagnostics: both are what saqlume writes of itself,
+        // this one for the owner and never sent.
+        _Section(
+          title: words.settingsActionLogTitle,
+          description: words.settingsActionLogDescription,
+          trailing: ActionLogSwitch(window: window),
+        ),
         _DiagnosticsCard(controller: _controller),
         _UninstallCard(controller: _controller),
       ],
@@ -463,6 +521,11 @@ class _CodeEditorChoiceState extends State<_CodeEditorChoice> {
               ButtonSegment(value: editor.id, label: Text(editor.name)),
           ],
           selected: {editors.chosen?.id ?? ask},
+          act: (v) => Act(
+            OwnerAction.settingChange,
+            what: ActOf.codeEditor,
+            on: v != ask,
+          ),
           onSelectionChanged: (selection) =>
               editors.choose(selection.first == ask ? null : selection.first),
         );
@@ -581,8 +644,15 @@ class _ConsoleFontChoiceState extends State<_ConsoleFontChoice> {
                     child: Text(font, style: TextStyle(fontFamily: font)),
                   ),
               ],
-              onChanged: (value) => _chooseFont(
-                value == null || value == standard ? null : value,
+              onChanged: actedOn(
+                (v) => Act(
+                  OwnerAction.settingChange,
+                  what: ActOf.consoleFont,
+                  on: v != null && v != standard,
+                ),
+                (value) => _chooseFont(
+                  value == null || value == standard ? null : value,
+                ),
               ),
             ),
             DropdownButton<int>(
@@ -603,8 +673,15 @@ class _ConsoleFontChoiceState extends State<_ConsoleFontChoice> {
                     ),
                   ),
               ],
-              onChanged: (value) => widget.window.setConsoleWeight(
-                value == null || value == 400 ? null : value,
+              onChanged: actedOn(
+                (v) => Act(
+                  OwnerAction.settingChange,
+                  what: ActOf.consoleWeight,
+                  count: v,
+                ),
+                (value) => widget.window.setConsoleWeight(
+                  value == null || value == 400 ? null : value,
+                ),
               ),
             ),
             Row(
@@ -635,8 +712,15 @@ class _ConsoleFontChoiceState extends State<_ConsoleFontChoice> {
                         ),
                       ),
                   ],
-                  onChanged: (value) => widget.window.setConsoleBold(
-                    value == null || value == 0 ? null : value,
+                  onChanged: actedOn(
+                    (v) => Act(
+                      OwnerAction.settingChange,
+                      what: ActOf.consoleBold,
+                      count: v,
+                    ),
+                    (value) => widget.window.setConsoleBold(
+                      value == null || value == 0 ? null : value,
+                    ),
                   ),
                 ),
               ],
@@ -914,6 +998,11 @@ class _LidHoldLimitChoice extends StatelessWidget {
           ),
       ],
       selected: {chosen},
+      act: (v) => Act(
+        OwnerAction.settingChange,
+        what: ActOf.lidHoldLimit,
+        count: v.inSeconds,
+      ),
       onSelectionChanged: (selection) => controller.updateSettings(
         (settings) => settings.copyWith(lidHoldTimeLimit: selection.first),
       ),
@@ -961,6 +1050,11 @@ class _RepeatChoice extends StatelessWidget {
           ),
       ],
       selected: {chosen},
+      act: (v) => Act(
+        OwnerAction.settingChange,
+        what: ActOf.telegramRepeat,
+        count: v.inSeconds,
+      ),
       onSelectionChanged: (selection) => controller.updateSettings(
         (settings) =>
             settings.copyWith(telegramUpdateInterval: selection.first),
@@ -1013,10 +1107,17 @@ class _RuleRow extends StatelessWidget {
               iconSize: 16,
               style: theme.textTheme.bodySmall,
               underline: const SizedBox.shrink(),
-              onChanged: (chosen) {
-                if (chosen == null) return;
-                controller.setRuleSensitivity(rule.id, chosen);
-              },
+              onChanged: actedOn(
+                (v) => Act(
+                  OwnerAction.settingChange,
+                  what: ActOf.ruleSensitivity,
+                  to: v,
+                ),
+                (chosen) {
+                  if (chosen == null) return;
+                  controller.setRuleSensitivity(rule.id, chosen);
+                },
+              ),
               items: [
                 for (final value in rule.sensitivities)
                   DesktopMenuItem(
@@ -1254,6 +1355,8 @@ class _TelegramCardState extends State<_TelegramCard> {
           contentPadding: EdgeInsets.zero,
           value: settings.telegramEnabled,
           title: Text(words.settingsTelegramSend),
+          act: (v) =>
+              Act(OwnerAction.settingChange, what: ActOf.telegram, on: v),
           onChanged: (enabled) => _controller.updateSettings(
             (settings) => settings.copyWith(telegramEnabled: enabled),
           ),
@@ -1281,25 +1384,28 @@ class _TelegramCardState extends State<_TelegramCard> {
             ),
             const SizedBox(width: 12),
             FilledButton(
-              onPressed: () async {
-                final token = _token.text.trim();
-                if (token.isEmpty) return;
-                // Taken before the await rather than after it.
-                final messenger = ScaffoldMessenger.of(context);
-                // The command answers for itself. Read off the shared
-                // error instead, this said whatever happened last anywhere
-                // in the window — a refresh that failed meanwhile called a
-                // saved token a refusal, and the other way round.
-                final saved = await _controller.setTelegramToken(token);
-                // The field is obscured and clears itself on success, so
-                // without a word here saving looked exactly like doing
-                // nothing. A refusal already speaks for itself above.
-                if (!saved || !mounted) return;
-                _token.clear();
-                messenger.showSnackBar(
-                  SnackBar(content: Text(words.settingsBotTokenSaved)),
-                );
-              },
+              onPressed: acted(
+                const Act(OwnerAction.settingsPress, what: ActOf.telegramToken),
+                () async {
+                  final token = _token.text.trim();
+                  if (token.isEmpty) return;
+                  // Taken before the await rather than after it.
+                  final messenger = ScaffoldMessenger.of(context);
+                  // The command answers for itself. Read off the shared
+                  // error instead, this said whatever happened last anywhere
+                  // in the window — a refresh that failed meanwhile called a
+                  // saved token a refusal, and the other way round.
+                  final saved = await _controller.setTelegramToken(token);
+                  // The field is obscured and clears itself on success, so
+                  // without a word here saving looked exactly like doing
+                  // nothing. A refusal already speaks for itself above.
+                  if (!saved || !mounted) return;
+                  _token.clear();
+                  messenger.showSnackBar(
+                    SnackBar(content: Text(words.settingsBotTokenSaved)),
+                  );
+                },
+              ),
               child: Text(words.settingsSaveToken),
             ),
           ],
@@ -1317,16 +1423,19 @@ class _TelegramCardState extends State<_TelegramCard> {
         Row(
           children: [
             OutlinedButton(
-              onPressed: () async {
-                final issuedAgainst = _controller.snapshot?.capturedAt;
-                final binding = await _controller.beginBinding();
-                if (binding != null && mounted) {
-                  setState(() {
-                    _binding = binding;
-                    _bindingIssuedAgainst = issuedAgainst;
-                  });
-                }
-              },
+              onPressed: acted(
+                const Act(OwnerAction.settingsPress, what: ActOf.telegramLink),
+                () async {
+                  final issuedAgainst = _controller.snapshot?.capturedAt;
+                  final binding = await _controller.beginBinding();
+                  if (binding != null && mounted) {
+                    setState(() {
+                      _binding = binding;
+                      _bindingIssuedAgainst = issuedAgainst;
+                    });
+                  }
+                },
+              ),
               child: Text(words.settingsLinkChat),
             ),
             const SizedBox(width: 12),
@@ -1348,17 +1457,24 @@ class _TelegramCardState extends State<_TelegramCard> {
               ),
               const SizedBox(width: 8),
               OutlinedButton.icon(
-                onPressed: () async {
-                  // Taken before the await rather than after it: the context
-                  // this came from may be gone by then.
-                  final messenger = ScaffoldMessenger.of(context);
-                  await Clipboard.setData(
-                    ClipboardData(text: '/bind ${binding.displayCode}'),
-                  );
-                  messenger.showSnackBar(
-                    SnackBar(content: Text(words.settingsCopiedPaste)),
-                  );
-                },
+                onPressed: acted(
+                  const Act(
+                    OwnerAction.copyPress,
+                    place: ActOf.settings,
+                    what: ActOf.command,
+                  ),
+                  () async {
+                    // Taken before the await rather than after it: the context
+                    // this came from may be gone by then.
+                    final messenger = ScaffoldMessenger.of(context);
+                    await Clipboard.setData(
+                      ClipboardData(text: '/bind ${binding.displayCode}'),
+                    );
+                    messenger.showSnackBar(
+                      SnackBar(content: Text(words.settingsCopiedPaste)),
+                    );
+                  },
+                ),
                 icon: const AgentMark(AgentSign.copy, size: 18),
                 label: Text(words.settingsCopyCommand),
               ),
@@ -1406,6 +1522,8 @@ class _UpdatesCardState extends State<_UpdatesCard> {
           contentPadding: EdgeInsets.zero,
           value: settings.updateChecksEnabled,
           title: Text(words.settingsCheckForUpdates),
+          act: (v) =>
+              Act(OwnerAction.settingChange, what: ActOf.updateChecks, on: v),
           onChanged: (enabled) => _controller.updateSettings(
             (settings) => settings.copyWith(updateChecksEnabled: enabled),
           ),
@@ -1413,12 +1531,15 @@ class _UpdatesCardState extends State<_UpdatesCard> {
         Row(
           children: [
             OutlinedButton(
-              onPressed: () async {
-                final release = await _controller.checkForUpdates();
-                if (release != null && mounted) {
-                  setState(() => _release = release);
-                }
-              },
+              onPressed: acted(
+                const Act(OwnerAction.settingsPress, what: ActOf.updateCheck),
+                () async {
+                  final release = await _controller.checkForUpdates();
+                  if (release != null && mounted) {
+                    setState(() => _release = release);
+                  }
+                },
+              ),
               child: Text(words.settingsCheckNow),
             ),
             const SizedBox(width: 12),
@@ -1484,7 +1605,10 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
         ),
         const SizedBox(height: 12),
         OutlinedButton(
-          onPressed: _previewDiagnostics,
+          onPressed: acted(
+            const Act(OwnerAction.settingsPress, what: ActOf.exportPreview),
+            _previewDiagnostics,
+          ),
           child: Text(words.settingsPreviewExport),
         ),
       ],
@@ -1495,7 +1619,8 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
     final words = AppLocalizations.of(context)!;
     final manifest = await _controller.previewDiagnostics();
     if (manifest == null || !mounted) return;
-    final approved = await showDialog<bool>(
+    final approved = await showAppDialog<bool>(
+      dialog: ActOf.exportPreview,
       context: context,
       builder: (context) => _DiagnosticPreviewDialog(manifest: manifest),
     );
@@ -1553,7 +1678,10 @@ class _UninstallCardState extends State<_UninstallCard> {
           // The chain behind this takes seconds and cannot be run twice at
           // once: the second pass would talk to a helper the first one is
           // already taking down.
-          onPressed: _uninstalling ? null : _uninstall,
+          onPressed: acted(
+            const Act(OwnerAction.settingsPress, what: ActOf.uninstall),
+            _uninstalling ? null : _uninstall,
+          ),
           child: Text(words.settingsRemoveButton),
         ),
       ],
@@ -1564,7 +1692,8 @@ class _UninstallCardState extends State<_UninstallCard> {
     final words = AppLocalizations.of(context)!;
     final plan = await _controller.prepareUninstall();
     if (plan == null || !mounted) return;
-    final choice = await showDialog<_UninstallChoice>(
+    final choice = await showAppDialog<_UninstallChoice>(
+      dialog: ActOf.uninstall,
       context: context,
       builder: (context) => _UninstallDialog(
         plan: plan,
@@ -1691,7 +1820,14 @@ class _HooksCardState extends State<_HooksCard> {
                     key: const Key('hook-bridge-repair'),
                     // Any hook that stands will do: a press republishes the
                     // bridge and writes every standing configuration again.
-                    onPressed: _install(carrier),
+                    onPressed: acted(
+                      Act(
+                        OwnerAction.settingsPress,
+                        what: ActOf.hookInstall,
+                        to: carrier,
+                      ),
+                      _install(carrier),
+                    ),
                     child: _installing(carrier, words.settingsRepair),
                   ),
                 ],
@@ -1747,11 +1883,17 @@ class _HooksCardState extends State<_HooksCard> {
       // offered: both presses, and let the owner choose.
       null || HookInstallationState.unknown => [
         FilledButton.tonal(
-          onPressed: _install(vendor),
+          onPressed: acted(
+            Act(OwnerAction.settingsPress, what: ActOf.hookInstall, to: vendor),
+            _install(vendor),
+          ),
           child: _installing(vendor, words.settingsInstall),
         ),
         OutlinedButton(
-          onPressed: _install(vendor),
+          onPressed: acted(
+            Act(OwnerAction.settingsPress, what: ActOf.hookInstall, to: vendor),
+            _install(vendor),
+          ),
           child: _installing(vendor, words.settingsRepair),
         ),
         _removeButton(words, vendor),
@@ -1759,7 +1901,10 @@ class _HooksCardState extends State<_HooksCard> {
       HookInstallationState.absent => [
         Text(words.settingsHookAbsent),
         FilledButton.tonal(
-          onPressed: _install(vendor),
+          onPressed: acted(
+            Act(OwnerAction.settingsPress, what: ActOf.hookInstall, to: vendor),
+            _install(vendor),
+          ),
           child: _installing(vendor, words.settingsInstall),
         ),
       ],
@@ -1769,7 +1914,14 @@ class _HooksCardState extends State<_HooksCard> {
         // The server alone is missing: the same press puts it in.
         if (_hookOf(vendor)?.mcp == McpServerState.missing)
           FilledButton.tonal(
-            onPressed: _install(vendor),
+            onPressed: acted(
+              Act(
+                OwnerAction.settingsPress,
+                what: ActOf.hookInstall,
+                to: vendor,
+              ),
+              _install(vendor),
+            ),
             child: _installing(vendor, words.settingsInstall),
           ),
         _removeButton(words, vendor),
@@ -1779,7 +1931,14 @@ class _HooksCardState extends State<_HooksCard> {
         ..._server(words, vendor),
         if (_pressCanHelp(vendor))
           FilledButton.tonal(
-            onPressed: _install(vendor),
+            onPressed: acted(
+              Act(
+                OwnerAction.settingsPress,
+                what: ActOf.hookInstall,
+                to: vendor,
+              ),
+              _install(vendor),
+            ),
             child: _installing(vendor, words.settingsRepair),
           ),
         _removeButton(words, vendor),
@@ -1830,9 +1989,10 @@ class _HooksCardState extends State<_HooksCard> {
 
   Widget _removeButton(AppLocalizations words, AgentVendor vendor) =>
       TextButton(
-        onPressed: _underWay(vendor)
-            ? null
-            : () => _controller.removeHook(vendor),
+        onPressed: acted(
+          Act(OwnerAction.settingsPress, what: ActOf.hookRemove, to: vendor),
+          _underWay(vendor) ? null : () => _controller.removeHook(vendor),
+        ),
         child: _pressed(
           words.settingsRemove,
           going: _controller.isRemovingHook(vendor),
@@ -2046,7 +2206,8 @@ class _AgentSectionsCardState extends State<_AgentSectionsCard> {
     AgentSectionChoice section,
     List<AgentSectionChoice> sections,
   ) async {
-    final named = await showDialog<String>(
+    final named = await showAppDialog<String>(
+      dialog: ActOf.sectionRename,
       context: context,
       builder: (context) => _RenameSection(
         section: section,
@@ -2110,7 +2271,17 @@ class _AgentSectionsCardState extends State<_AgentSectionsCard> {
     for (final section in sections) {
       byFolder.putIfAbsent(section.folder, () => []).add(section);
     }
-    void create() => unawaited(_create(sections, folder!, ask));
+    void create() {
+      act(
+        const Act(
+          OwnerAction.sectionChange,
+          place: ActOf.settings,
+          what: ActOf.add,
+        ),
+      );
+      unawaited(_create(sections, folder!, ask));
+    }
+
     return _Section(
       place: (DashboardAnchor.agentSections, _controller),
       title: words.settingsAgentSectionsTitle,
@@ -2138,7 +2309,14 @@ class _AgentSectionsCardState extends State<_AgentSectionsCard> {
                   tooltip: words.settingsAgentSectionRename,
                   iconSize: 16,
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => unawaited(_rename(section, sections)),
+                  onPressed: acted(
+                    const Act(
+                      OwnerAction.sectionChange,
+                      place: ActOf.settings,
+                      what: ActOf.rename,
+                    ),
+                    () => unawaited(_rename(section, sections)),
+                  ),
                   icon: const AgentMark(AgentSign.pencil, size: 16),
                 ),
                 IconButton(
@@ -2146,7 +2324,14 @@ class _AgentSectionsCardState extends State<_AgentSectionsCard> {
                   tooltip: words.settingsAgentSectionDelete,
                   iconSize: 16,
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => unawaited(_delete(section)),
+                  onPressed: acted(
+                    const Act(
+                      OwnerAction.sectionChange,
+                      place: ActOf.settings,
+                      what: ActOf.delete,
+                    ),
+                    () => unawaited(_delete(section)),
+                  ),
                   icon: const AgentMark(AgentSign.bin, size: 16),
                 ),
               ],

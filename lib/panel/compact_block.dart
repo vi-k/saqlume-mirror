@@ -2007,6 +2007,7 @@ class CompactBlock extends StatelessWidget {
     final foldMark = switch (fold) {
       final fold? => PlainPress(
         key: const ValueKey('block-fold'),
+        act: null,
         onPressed: fold.turn,
         child: SizedBox(
           width: _markWidth + _markGap,
@@ -2323,6 +2324,7 @@ class CompactBlock extends StatelessWidget {
             // section.
             PlainPress(
               key: const ValueKey('block-fold'),
+              act: null,
               onPressed: fold.turn,
               child: BlockFoldMark(
                 folded: folded,

@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../app/action_log.dart';
 import 'block_arrangement.dart' show CompactBlockKind;
 import 'blocks/agent_marks.dart';
 
@@ -71,7 +72,10 @@ class BlockFold extends InheritedWidget {
   }
 
   /// The press that turns the fold over.
-  void turn() => onFold?.call(folded: !folded);
+  void turn() {
+    act(Act(OwnerAction.blockFold, what: kind, on: !folded));
+    onFold?.call(folded: !folded);
+  }
 
   @override
   bool updateShouldNotify(BlockFold oldWidget) =>

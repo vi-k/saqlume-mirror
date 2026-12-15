@@ -1640,7 +1640,7 @@ void main() {
       expect(notSent, findsOneWidget);
       expect(
         find.text(
-          'Не дошло: helper не ответил. Esc ещё раз или ответьте '
+          'Не дошло: helper не ответил. Esc ещё раз или ответь '
           'в консоли',
         ),
         findsOneWidget,

@@ -397,7 +397,7 @@ class TrackerOffersPill extends StatelessWidget {
     if (pressed == null) return pill;
     return Tooltip(
       message: AppLocalizations.of(context)!.trackerOffersPillTip,
-      child: PlainPress(onPressed: pressed, child: pill),
+      child: PlainPress(act: null, onPressed: pressed, child: pill),
     );
   }
 }

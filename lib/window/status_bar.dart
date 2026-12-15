@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart' show kPrimaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../app/dashboard_section.dart';
 import '../app/formatting.dart';
@@ -380,6 +381,7 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
   /// происшествия в статусе открывать блок происшествий» (the owner,
   /// 2026-11-11).
   void _openBlock(CompactBlockKind kind) {
+    act(Act(OwnerAction.pageOpen, place: ActOf.statusBar, what: kind));
     if (widget.window.layout.tabOf(kind) case final tab?) {
       widget.window.openTab(tab);
     }
@@ -534,6 +536,7 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
       String key,
       String label, {
       required bool on,
+      required Enum part,
       required SessionHeading Function() then,
       bool isSwitch = false,
     }) => MenuItemButton(
@@ -549,7 +552,15 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
           colour: statusBarQuiet(theme),
         ),
       },
-      onPressed: () => widget.window.setSessionHeading(then()),
+      onPressed: acted(
+        Act(
+          OwnerAction.settingChange,
+          place: ActOf.statusBar,
+          what: part,
+          on: !on,
+        ),
+        () => widget.window.setSessionHeading(then()),
+      ),
       child: Text(label),
     );
     // A group's name over its items, in the quiet words of a closed eye:
@@ -574,6 +585,7 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
             'status-bar-item-${bar.name}',
             statusBarItemLabel(words, bar),
             on: heading.shows(bar),
+            part: bar,
             then: () => heading.withItem(bar, !heading.shows(bar)),
           ),
     ];
@@ -584,12 +596,14 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
           'status-bar-part-${choice.part.name}',
           sessionPartLabel(words, choice.part),
           on: choice.shown,
+          part: choice.part,
           then: () => heading.withShown(choice.part, !choice.shown),
         ),
       item(
         'status-bar-exact-times',
         words.sessionHeadingExactTimes,
         on: heading.exactTimes,
+        part: ActOf.exactTimes,
         then: () => heading.withExactTimes(!heading.exactTimes),
         isSwitch: true,
       ),
@@ -691,7 +705,14 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
       'status-bar-agents',
       tip: capitalized(tip),
       sign: sign,
-      onPress: id == null ? null : (_) => widget.onSession(id),
+      onPress: id == null
+          ? null
+          : (_) {
+              act(
+                Act(OwnerAction.sessionOpen, place: ActOf.statusBar, row: id),
+              );
+              widget.onSession(id);
+            },
     );
   }
 
@@ -784,9 +805,19 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
         size: WindowStatusBar._tallSignSize,
         color: held ? theme.colorScheme.error : statusBarQuiet(theme),
       ),
-      onPress: (_) => unawaited(
-        controller.setSleepChoices(lidHoldEnabled: !settings.lidHoldEnabled),
-      ),
+      onPress: (_) {
+        act(
+          Act(
+            OwnerAction.sleepChoice,
+            place: ActOf.statusBar,
+            what: ActOf.lid,
+            on: !settings.lidHoldEnabled,
+          ),
+        );
+        unawaited(
+          controller.setSleepChoices(lidHoldEnabled: !settings.lidHoldEnabled),
+        );
+      },
     );
   }
 
@@ -819,10 +850,20 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
       ),
       // «при нажатии на helper открыть настройки с Helper» (the owner,
       // 2026-11-11).
-      onPress: (_) => widget.controller.openSection(
-        DashboardSection.settings,
-        anchor: DashboardAnchor.helper,
-      ),
+      onPress: (_) {
+        act(
+          const Act(
+            OwnerAction.pageOpen,
+            place: ActOf.statusBar,
+            what: DashboardSection.settings,
+            to: DashboardAnchor.helper,
+          ),
+        );
+        widget.controller.openSection(
+          DashboardSection.settings,
+          anchor: DashboardAnchor.helper,
+        );
+      },
     );
   }
 

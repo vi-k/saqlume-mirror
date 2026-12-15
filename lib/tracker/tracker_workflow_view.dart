@@ -8,10 +8,12 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../core/ipc/helper_client.dart';
 import '../l10n/app_localizations.dart';
 import 'tracker_model.dart';
+import 'tracker_offers.dart' show trackerRefusalReason;
 
 /// One `tracker_workflow` request: [action], with [scope] for
 /// `replace_with_standard`; answers the files after it.
@@ -161,7 +163,7 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
       final words = AppLocalizations.of(context)!;
       setState(() {
         _line = read
-            ? words.trackerWorkflowUnread(_said(error))
+            ? words.trackerWorkflowUnread(trackerRefusalReason(words, error))
             : trackerWorkflowRefusal(words, error, widget.scope);
         _lineFromRead = read;
       });
@@ -190,7 +192,9 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
       if (!mounted) return;
       final words = AppLocalizations.of(context)!;
       setState(() {
-        _line = words.trackerWorkflowOpenFailed(_said(error));
+        _line = words.trackerWorkflowOpenFailed(
+          trackerRefusalReason(words, error),
+        );
         _lineFromRead = false;
       });
     }
@@ -227,40 +231,55 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
         case TrackerWorkflowScope.user:
           buttons.addAll([
             OutlinedButton(
-              onPressed: _busy || edit == null
-                  ? null
-                  : () => _ask('edit_user', then: _Then.edit),
+              onPressed: acted(
+                const Act(OwnerAction.workflowPress, what: ActOf.editUser),
+                _busy || edit == null
+                    ? null
+                    : () => _ask('edit_user', then: _Then.edit),
+              ),
               child: Text(words.trackerWorkflowEdit),
             ),
             TextButton(
-              onPressed: _busy || view == null
-                  ? null
-                  : () => _ask('show_standard', then: _Then.view),
+              onPressed: acted(
+                const Act(OwnerAction.workflowPress, what: ActOf.viewStandard),
+                _busy || view == null
+                    ? null
+                    : () => _ask('show_standard', then: _Then.view),
+              ),
               child: Text(words.trackerWorkflowViewStandard),
             ),
             if (!state.has('user'))
               OutlinedButton(
-                onPressed: _busy || edit == null
-                    ? null
-                    : () => _ask('copy_user', then: _Then.edit),
+                onPressed: acted(
+                  const Act(OwnerAction.workflowPress, what: ActOf.copyUser),
+                  _busy || edit == null
+                      ? null
+                      : () => _ask('copy_user', then: _Then.edit),
+                ),
                 child: Text(words.trackerWorkflowCopyFull),
               ),
             TextButton(
-              onPressed: _busy || view == null
-                  ? null
-                  : () => _ask('show_effective', then: _Then.view),
+              onPressed: acted(
+                const Act(OwnerAction.workflowPress, what: ActOf.viewEffective),
+                _busy || view == null
+                    ? null
+                    : () => _ask('show_effective', then: _Then.view),
+              ),
               child: Text(words.trackerWorkflowViewEffective),
             ),
             if (state.has('user'))
               TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => _askFirst(
-                        words.trackerWorkflowRestoreTitle,
-                        words.trackerWorkflowRestoreBody,
-                        words.trackerWorkflowRestoreConfirm,
-                        'reset_user',
-                      ),
+                onPressed: acted(
+                  const Act(OwnerAction.workflowPress, what: ActOf.resetUser),
+                  _busy
+                      ? null
+                      : () => _askFirst(
+                          words.trackerWorkflowRestoreTitle,
+                          words.trackerWorkflowRestoreBody,
+                          words.trackerWorkflowRestoreConfirm,
+                          'reset_user',
+                        ),
+                ),
                 child: Text(words.trackerWorkflowRestore),
               ),
           ]);
@@ -269,44 +288,68 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
           if (own == null || !own.exists) {
             buttons.addAll([
               OutlinedButton(
-                onPressed: _busy || edit == null
-                    ? null
-                    : () => _ask('extend_project', then: _Then.edit),
+                onPressed: acted(
+                  const Act(
+                    OwnerAction.workflowPress,
+                    what: ActOf.extendProject,
+                  ),
+                  _busy || edit == null
+                      ? null
+                      : () => _ask('extend_project', then: _Then.edit),
+                ),
                 child: Text(words.trackerWorkflowExtend),
               ),
               OutlinedButton(
-                onPressed: _busy
-                    ? null
-                    : () => _ask('copy_to_project', then: _Then.edit),
+                onPressed: acted(
+                  const Act(
+                    OwnerAction.workflowPress,
+                    what: ActOf.copyToProject,
+                  ),
+                  _busy
+                      ? null
+                      : () => _ask('copy_to_project', then: _Then.edit),
+                ),
                 child: Text(words.trackerWorkflowCopyFull),
               ),
             ]);
           } else {
             buttons.addAll([
               OutlinedButton(
-                onPressed: _busy || view == null
-                    ? null
-                    : () => unawaited(_open(own.path, _Then.view)),
+                onPressed: acted(
+                  const Act(OwnerAction.workflowPress, what: ActOf.open),
+                  _busy || view == null
+                      ? null
+                      : () => unawaited(_open(own.path, _Then.view)),
+                ),
                 child: Text(words.trackerWorkflowOpen),
               ),
               TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => _askFirst(
-                        words.trackerWorkflowForgetTitle,
-                        words.trackerWorkflowForgetBody,
-                        words.trackerWorkflowForgetConfirm,
-                        'forget_project',
-                      ),
+                onPressed: acted(
+                  const Act(
+                    OwnerAction.workflowPress,
+                    what: ActOf.forgetProject,
+                  ),
+                  _busy
+                      ? null
+                      : () => _askFirst(
+                          words.trackerWorkflowForgetTitle,
+                          words.trackerWorkflowForgetBody,
+                          words.trackerWorkflowForgetConfirm,
+                          'forget_project',
+                        ),
+                ),
                 child: Text(words.trackerWorkflowForget),
               ),
             ]);
           }
           buttons.add(
             TextButton(
-              onPressed: _busy || view == null
-                  ? null
-                  : () => _ask('show_effective', then: _Then.view),
+              onPressed: acted(
+                const Act(OwnerAction.workflowPress, what: ActOf.viewEffective),
+                _busy || view == null
+                    ? null
+                    : () => _ask('show_effective', then: _Then.view),
+              ),
               child: Text(words.trackerWorkflowViewEffective),
             ),
           );
@@ -358,21 +401,30 @@ class _TrackerWorkflowPanelState extends State<TrackerWorkflowPanel> {
             spacing: 8,
             children: [
               TextButton(
-                onPressed: _busy || view == null
-                    ? null
-                    : () => _ask('show_standard', then: _Then.view),
+                onPressed: acted(
+                  const Act(
+                    OwnerAction.workflowPress,
+                    what: ActOf.viewStandard,
+                  ),
+                  _busy || view == null
+                      ? null
+                      : () => _ask('show_standard', then: _Then.view),
+                ),
                 child: Text(words.trackerWorkflowView),
               ),
               TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => _askFirst(
-                        words.trackerWorkflowReplaceTitle,
-                        words.trackerWorkflowReplaceBody(replaced),
-                        words.trackerWorkflowReplaceConfirm,
-                        'replace_with_standard',
-                        scope: replaced,
-                      ),
+                onPressed: acted(
+                  const Act(OwnerAction.workflowPress, what: ActOf.replaceUser),
+                  _busy
+                      ? null
+                      : () => _askFirst(
+                          words.trackerWorkflowReplaceTitle,
+                          words.trackerWorkflowReplaceBody(replaced),
+                          words.trackerWorkflowReplaceConfirm,
+                          'replace_with_standard',
+                          scope: replaced,
+                        ),
+                ),
                 child: Text(words.trackerWorkflowReplace),
               ),
             ],
@@ -431,8 +483,7 @@ List<Widget> _warningLines(
 }
 
 /// Why a change of a workflow file did not go through, in the owner's
-/// words: the refusals the window knows by their code, any other by the
-/// helper's own sentence.
+/// words ([trackerRefusalSaid]), a few of them as they are of this file.
 String trackerWorkflowRefusal(
   AppLocalizations words,
   Object error,
@@ -446,13 +497,8 @@ String trackerWorkflowRefusal(
     words.trackerWorkflowWhyNoTracker,
   HelperProtocolException(code: 'tracker_not_a_file') =>
     words.trackerWorkflowWhyALink,
-  _ => _said(error),
+  _ => trackerRefusalReason(words, error),
 });
-
-String _said(Object error) => switch (error) {
-  HelperProtocolException(:final message) => message,
-  _ => error.toString(),
-};
 
 /// The question before a workflow file is deleted or written over: true
 /// only on [confirm] (`tracker-workflow-confirm`).
@@ -463,7 +509,8 @@ Future<bool> confirmTrackerWorkflow(
   required String confirm,
 }) async {
   final words = AppLocalizations.of(context)!;
-  final yes = await showDialog<bool>(
+  final yes = await showAppDialog<bool>(
+    dialog: ActOf.workflowConfirm,
     context: context,
     builder: (context) => AppDialog(
       title: title,
@@ -497,7 +544,8 @@ Future<void> showTrackerWorkflowDialog(
   Object? Function()? mark,
 }) {
   final words = AppLocalizations.of(context)!;
-  return showDialog<void>(
+  return showAppDialog<void>(
+    dialog: ActOf.workflowProject,
     context: context,
     builder: (dialog) => AppDialog(
       title: words.trackerWorkflowProjectTitle,

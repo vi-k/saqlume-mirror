@@ -31,7 +31,7 @@ final class PeriodicFormatTests: XCTestCase {
             """)
         XCTAssertEqual(doc.periodicStatus, .paused)
         XCTAssertEqual(doc.periodicRule, .at(hour: 3, minute: 0,
-            days: Set(PeriodicWeekday.allCases), zone: "Asia/Almaty"))
+            days: .week(Set(PeriodicWeekday.allCases)), zone: "Asia/Almaty"))
         XCTAssertEqual(doc.periodicNext, date("2026-12-13T22:00:00Z"))
         XCTAssertEqual(doc.periodicNextReason, "ждём релиз")
         XCTAssertEqual(doc.periodicRunner, .commandThenAgent)

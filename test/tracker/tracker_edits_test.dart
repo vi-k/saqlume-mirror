@@ -304,6 +304,10 @@ void main() {
       trackerEditValue(words, 'rule', 'at 10:00 mon,thu'),
       'пн, чт в 10:00',
     );
+    expect(
+      trackerEditValue(words, 'rule', 'at 10:00 monthly 15'),
+      'каждое 15-е в 10:00',
+    );
     expect(trackerEditValue(words, 'limit', '3600'), '1 ч');
     expect(trackerEditValue(words, 'limit', '5400'), '1 ч 30 мин');
     expect(trackerEditValue(words, 'limit', 'soon'), 'soon');

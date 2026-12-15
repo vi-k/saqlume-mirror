@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show clampDouble, listEquals;
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_scope.dart';
 import '../../app/dashboard_section.dart';
@@ -869,12 +870,26 @@ mixin _SessionCardMaking<T extends StatefulWidget> on State<T> {
             child: switch (menu.logins) {
               final logins? => _LoginMenu(
                 logins: logins,
-                onPick: (login) => _wakeUnder(menu.session, login),
+                onPick: actedOn(
+                  (login) => Act(
+                    OwnerAction.sessionLogin,
+                    row: menu.session,
+                    on: true,
+                  ),
+                  (login) => _wakeUnder(menu.session, login),
+                )!,
               ),
               null => _SectionMenu(
                 sections: sections,
                 current: current,
-                onPick: (section) => _move(menu.session, section),
+                onPick: actedOn(
+                  (section) => Act(
+                    OwnerAction.sessionSection,
+                    row: menu.session,
+                    on: section != null,
+                  ),
+                  (section) => _move(menu.session, section),
+                )!,
                 onNew: _block.onNewSection == null
                     ? null
                     : () => _newSection(
@@ -993,6 +1008,7 @@ class _AgentsBlockState extends State<AgentsBlock>
             key: const Key('agents-new-session'),
             sign: const AgentMark(AgentSign.plus, size: 12),
             tooltip: words.agentsNewSession,
+            act: Act(OwnerAction.sessionNew, place: CompactBlockKind.agents),
             onPressed: () => onNewSession(const NewSessionAtHome()),
           );
     final onNewTerminal = widget.onNewTerminal;
@@ -1002,6 +1018,7 @@ class _AgentsBlockState extends State<AgentsBlock>
             key: const Key('agents-new-terminal'),
             sign: const AgentMark(AgentSign.shell, size: 12),
             tooltip: words.agentsNewTerminal,
+            act: Act(OwnerAction.terminalNew, place: CompactBlockKind.agents),
             onPressed: onNewTerminal,
           );
     final actions = [?viewControl, ?terminal, ?plus];
@@ -1084,7 +1101,10 @@ class _AgentsBlockState extends State<AgentsBlock>
           }
         });
       },
-      onTap: onShow == null ? null : () => onShow(terminal.id),
+      onTap: acted(
+        Act(OwnerAction.terminalOpen, row: terminal.id),
+        onShow == null ? null : () => onShow(terminal.id),
+      ),
     );
   }
 
@@ -1112,6 +1132,7 @@ class _AgentsBlockState extends State<AgentsBlock>
               color: theme.colorScheme.onSurfaceVariant,
             ),
             tooltip: words.rowActionNewTerminalHere,
+            act: Act(OwnerAction.terminalNew, what: ActOf.beside, row: id),
             onPressed: () => beside(id),
           ),
         if (reveal != null)
@@ -1122,6 +1143,7 @@ class _AgentsBlockState extends State<AgentsBlock>
               color: theme.colorScheme.onSurfaceVariant,
             ),
             tooltip: words.rowActionRevealInFinder,
+            act: Act(OwnerAction.folderReveal, row: id),
             onPressed: () => reveal(id),
           ),
         if (close != null)
@@ -1129,6 +1151,7 @@ class _AgentsBlockState extends State<AgentsBlock>
             key: Key('terminal-close-$id'),
             sign: AgentMark(AgentSign.bin, color: theme.colorScheme.error),
             tooltip: words.rowActionCloseTerminal,
+            act: Act(OwnerAction.terminalClose, row: id),
             onPressed: () => close(id),
           ),
       ];
@@ -1324,10 +1347,13 @@ class _AgentsBlockState extends State<AgentsBlock>
             : _ViewControl(
                 view: view,
                 notWatched: away,
-                onPressed: () => widget.onView!(switch (view) {
-                  AgentsView.all => AgentsView.watched,
-                  AgentsView.watched => AgentsView.all,
-                }),
+                onPressed: acted(
+                  Act(OwnerAction.sessionsView, on: view == AgentsView.watched),
+                  () => widget.onView!(switch (view) {
+                    AgentsView.all => AgentsView.watched,
+                    AgentsView.watched => AgentsView.all,
+                  }),
+                )!,
               ),
       ),
       rows: _drawn(
@@ -1587,6 +1613,7 @@ class _AgentsBlockState extends State<AgentsBlock>
           tooltip: isHidden
               ? words.compactSectionUnhide
               : words.compactSectionHide,
+          act: Act(OwnerAction.sectionChange, what: ActOf.hide, on: !isHidden),
           onPressed: () =>
               widget.onFold!(hiddenPlaceFold(fold), folded: !isHidden),
         );
@@ -1614,6 +1641,7 @@ class _AgentsBlockState extends State<AgentsBlock>
         tooltip: isApart
             ? words.compactSectionInside
             : words.compactSectionApart,
+        act: Act(OwnerAction.sectionChange, what: ActOf.apart, on: !isApart),
         onPressed: () {
           widget.onFold!(name, folded: !isApart);
           if (isApart || widget.onOrder == null) return;
@@ -1646,6 +1674,7 @@ class _AgentsBlockState extends State<AgentsBlock>
           color: inCard,
         ),
         tooltip: pinned ? words.compactSectionUnpin : words.compactSectionPin,
+        act: Act(OwnerAction.sectionChange, what: ActOf.pin, on: !pinned),
         onPressed: () => onPin(
           // The folder as he pinned it, so that the helper lets that one go.
           pinned
@@ -1664,6 +1693,7 @@ class _AgentsBlockState extends State<AgentsBlock>
       key: Key('section-new-session-${place.id}'),
       sign: const AgentMark(AgentSign.plus, size: 12),
       tooltip: words.agentsNewSessionHere,
+      act: const Act(OwnerAction.sessionNew, place: ActOf.section),
       onPressed: () => starts!(
         NewSessionInFolder(
           place.folder,
@@ -1680,6 +1710,7 @@ class _AgentsBlockState extends State<AgentsBlock>
       key: Key('section-new-terminal-${place.id}'),
       sign: const AgentMark(AgentSign.shell, size: 12),
       tooltip: words.rowActionNewTerminalHere,
+      act: const Act(OwnerAction.terminalNew, place: ActOf.section),
       onPressed: () => widget.onNewTerminalIn!(place.folder),
     );
 
@@ -1689,6 +1720,7 @@ class _AgentsBlockState extends State<AgentsBlock>
       key: Key('section-reveal-${place.id}'),
       sign: AgentMark(finderSign(theme.brightness), color: inCard),
       tooltip: words.rowActionRevealInFinder,
+      act: const Act(OwnerAction.folderReveal, what: ActOf.section),
       onPressed: () => widget.onRevealFolder!(place.folder),
     );
 
@@ -1749,7 +1781,10 @@ class _AgentsBlockState extends State<AgentsBlock>
           mark: const AgentMark(AgentSign.plus, size: 12),
           faded: faded,
           tint: tintOf(place.fold),
-          onTap: () => starts!(NewSessionInFolder(place.folder)),
+          onTap: acted(
+            const Act(OwnerAction.sessionNew, place: ActOf.section),
+            () => starts!(NewSessionInFolder(place.folder)),
+          ),
         );
 
     Color? wordsOf(String fold) => paintOf(fold)?.words(theme.brightness);
@@ -1804,7 +1839,10 @@ class _AgentsBlockState extends State<AgentsBlock>
         },
         faded: faded,
         tint: tintOf(place.fold),
-        onTap: () => show(place.folder),
+        onTap: acted(
+          const Act(OwnerAction.pageOpen, what: ActOf.project),
+          () => show(place.folder),
+        ),
       );
     }
 
@@ -1832,6 +1870,7 @@ class _AgentsBlockState extends State<AgentsBlock>
             tintOf(fold) ?? sectionHueColour(SectionHue.grey, theme.brightness),
       ),
       tooltip: words.compactSectionColour,
+      act: null,
       onPressed: () {
         setState(() => _pickerFor = _pickerFor == id ? null : id);
         widget.onCardChanged?.call();
@@ -1866,6 +1905,7 @@ class _AgentsBlockState extends State<AgentsBlock>
       return Padding(
         padding: const EdgeInsets.only(top: 2),
         child: PaletteStrip(
+          place: ActOf.section,
           hueKey: (hue) => Key('section-colour-$id-${hue.name}'),
           ringed: paint?.hue,
           onHue: pick,
@@ -1873,7 +1913,14 @@ class _AgentsBlockState extends State<AgentsBlock>
               ? (
                   key: Key('section-colour-reset-$id'),
                   tooltip: words.compactSectionColourReset,
-                  onPressed: () => pick(null),
+                  onPressed: acted(
+                    const Act(
+                      OwnerAction.colourChoice,
+                      place: ActOf.section,
+                      on: false,
+                    ),
+                    () => pick(null),
+                  )!,
                 )
               : null,
         ),
@@ -2024,9 +2071,12 @@ class _AgentsBlockState extends State<AgentsBlock>
         tint: tintOf(place.fold),
         mark: mark,
         folded: folded,
-        onTap: widget.onFold == null
-            ? null
-            : () => widget.onFold!(place.fold, folded: !folded),
+        onTap: acted(
+          Act(OwnerAction.blockFold, what: ActOf.section, on: !folded),
+          widget.onFold == null
+              ? null
+              : () => widget.onFold!(place.fold, folded: !folded),
+        ),
         onHover: pointedAt(place.id),
         carry: carry(place),
         actions: [
@@ -2035,6 +2085,7 @@ class _AgentsBlockState extends State<AgentsBlock>
               key: const Key('section-new-terminal'),
               sign: const AgentMark(AgentSign.plus, size: 12),
               tooltip: words.agentsNewTerminal,
+              act: const Act(OwnerAction.terminalNew, place: ActOf.section),
               onPressed: onNew,
             ),
         ],
@@ -2101,9 +2152,12 @@ class _AgentsBlockState extends State<AgentsBlock>
         folded: folded,
         folds: !called,
         faded: faded || isHidden,
-        onTap: widget.onFold == null
-            ? null
-            : () => widget.onFold!(place.fold, folded: !folded),
+        onTap: acted(
+          Act(OwnerAction.blockFold, what: ActOf.section, on: !folded),
+          widget.onFold == null
+              ? null
+              : () => widget.onFold!(place.fold, folded: !folded),
+        ),
         onHover: pointedAt(place.id),
         carry: called ? null : carry(place),
         actions: [
@@ -2191,9 +2245,16 @@ class _AgentsBlockState extends State<AgentsBlock>
           mark: programMark,
           folded: programFolded,
           faded: programHidden,
-          onTap: widget.onFold == null
-              ? null
-              : () => widget.onFold!(byProgram.id, folded: !programFolded),
+          onTap: acted(
+            Act(
+              OwnerAction.blockFold,
+              what: ActOf.programs,
+              on: !programFolded,
+            ),
+            widget.onFold == null
+                ? null
+                : () => widget.onFold!(byProgram.id, folded: !programFolded),
+          ),
           onHover: pointedAt('program'),
           entries: programFolded
               ? const []
@@ -2248,6 +2309,13 @@ class _AgentsBlockState extends State<AgentsBlock>
       fits: (moved, {required before}) => moving(moved, before: before) != null,
       onDrop: (moved, {required before}) {
         if (moving(moved, before: before) case final names?) {
+          act(
+            const Act(
+              OwnerAction.sectionChange,
+              by: ActBy.drag,
+              what: ActOf.move,
+            ),
+          );
           _order(place.parent, names);
         }
       },
@@ -2517,16 +2585,19 @@ class _AgentsBlockState extends State<AgentsBlock>
           }
         });
       },
-      onTap: widget.onActivate == null
-          ? null
-          : () {
-              if (here &&
-                  widget.cardFor != session.id &&
-                  (widget.onShowCard?.call(session) ?? false)) {
-                return;
-              }
-              widget.onActivate!(session);
-            },
+      onTap: acted(
+        Act(OwnerAction.sessionOpen, session: session),
+        widget.onActivate == null
+            ? null
+            : () {
+                if (here &&
+                    widget.cardFor != session.id &&
+                    (widget.onShowCard?.call(session) ?? false)) {
+                  return;
+                }
+                widget.onActivate!(session);
+              },
+      ),
     );
   }
 }
@@ -2898,6 +2969,7 @@ class _ViewControl extends StatelessWidget {
             AgentsView.all => words.compactHideNotWatched,
             AgentsView.watched => words.compactShowAll,
           },
+          act: null,
           onPressed: onPressed,
         ),
       ],
@@ -2959,6 +3031,7 @@ List<Widget> _sessionButtons(
           color: theme.colorScheme.onSurfaceVariant,
         ),
         tooltip: words.agentsNewSessionLike,
+        act: Act(OwnerAction.sessionNew, session: session),
         onPressed: onNewSession,
       ),
     // Next to it: a section rather than a row, made of its project.
@@ -2970,6 +3043,7 @@ List<Widget> _sessionButtons(
           color: theme.colorScheme.onSurfaceVariant,
         ),
         tooltip: words.agentsMakeSection,
+        act: Act(OwnerAction.sectionChange, what: ActOf.make, session: session),
         onPressed: onMakeSection,
       ),
     // A person: the login picked in the menu it opens is the
@@ -2988,6 +3062,7 @@ List<Widget> _sessionButtons(
               : wakesUnderNow
               ? words.rowActionRestartUnder
               : words.rowActionRestartUnderBusy,
+          act: Act(OwnerAction.sessionLogin, session: session),
           onPressed: wakesUnderNow
               ? () {
                   final box = context.findRenderObject();
@@ -3006,6 +3081,7 @@ List<Widget> _sessionButtons(
             color: theme.colorScheme.onSurfaceVariant,
           ),
           tooltip: words.rowActionTag,
+          act: Act(OwnerAction.sessionSection, session: session),
           onPressed: () {
             final box = context.findRenderObject();
             if (box is! RenderBox || !box.hasSize) return;
@@ -3021,6 +3097,7 @@ List<Widget> _sessionButtons(
           color: theme.colorScheme.onSurfaceVariant,
         ),
         tooltip: words.rowActionRevealSessionFolder,
+        act: Act(OwnerAction.folderReveal, session: session),
         onPressed: onReveal,
       ),
     if (onOpenInEditor != null)
@@ -3034,6 +3111,7 @@ List<Widget> _sessionButtons(
           final name? => words.rowActionOpenInEditor(name),
           null => words.rowActionOpenInCodeEditor,
         },
+        act: Act(OwnerAction.folderEdit, session: session),
         onPressed: onOpenInEditor,
       ),
     if (unseen && onAcknowledge != null)
@@ -3044,6 +3122,7 @@ List<Widget> _sessionButtons(
           color: theme.colorScheme.onSurfaceVariant,
         ),
         tooltip: words.rowActionSeen,
+        act: Act(OwnerAction.sessionSeen, session: session),
         onPressed: () => onAcknowledge(session.id),
       ),
     // The sign the row will wear once it is pressed: the crossed cup it
@@ -3056,6 +3135,7 @@ List<Widget> _sessionButtons(
           color: theme.colorScheme.onSurfaceVariant,
         ),
         tooltip: isMuted ? words.compactWatch : words.compactStopWatching,
+        act: Act(OwnerAction.sessionWatch, session: session, on: isMuted),
         onPressed: () => onSetTracking(session.id, muted: !isMuted),
       ),
     // The plug of a phone on its cable: the session plugged into Saqlume.
@@ -3077,6 +3157,7 @@ List<Widget> _sessionButtons(
           OwnRefusal.codexElsewhere => words.rowActionOwnCodexElsewhere,
           OwnRefusal.notClaude => words.rowActionOwnNotClaude,
         },
+        act: Act(OwnerAction.sessionOwn, session: session),
         onPressed: ownRefusal == null ? () => onMakeOwn(session) : null,
       ),
     // The power sign in the hand of the cup, in red, as Material's was.
@@ -3085,6 +3166,7 @@ List<Widget> _sessionButtons(
         key: Key('row-stop-${session.id}'),
         sign: AgentMark(AgentSign.power, color: theme.colorScheme.error),
         tooltip: words.rowActionStopSession,
+        act: Act(OwnerAction.sessionStop, session: session),
         onPressed: () => onStop(session),
       ),
     // The stop of a player, in the red of the power sign: it takes the
@@ -3097,6 +3179,7 @@ List<Widget> _sessionButtons(
         key: Key('row-unload-${session.id}'),
         sign: AgentMark(AgentSign.stop, color: theme.colorScheme.error),
         tooltip: words.rowActionUnload,
+        act: Act(OwnerAction.sessionUnload, session: session),
         onPressed: () => onUnload(session),
       ),
     // The bin the owner chose for deleting a section, in the stop's red:
@@ -3106,6 +3189,7 @@ List<Widget> _sessionButtons(
         key: Key('row-remove-${session.id}'),
         sign: AgentMark(AgentSign.bin, color: theme.colorScheme.error),
         tooltip: words.rowActionRemove,
+        act: Act(OwnerAction.sessionRemove, session: session),
         onPressed: () => onRemove(session),
       ),
   ];
@@ -3169,7 +3253,10 @@ class _SectionMenu extends StatelessWidget {
                     key: const Key('section-menu-new'),
                     mark: AgentSign.plus,
                     label: words.compactSectionNew,
-                    onTap: onNew!,
+                    onTap: acted(
+                      const Act(OwnerAction.sectionChange, what: ActOf.make),
+                      onNew!,
+                    )!,
                   ),
               ],
             ),

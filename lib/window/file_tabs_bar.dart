@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../console/console_link.dart'
     show consoleLinkIsImage, consoleLinkIsPlain, homeAsTilde;
 import '../console/console_palette.dart';
@@ -30,6 +31,7 @@ import '../tracker/tracker_book.dart';
 import '../tracker/tracker_item_block.dart';
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_task_view.dart';
+import 'tab_act.dart';
 import 'tabs_fit.dart';
 import 'window_layout.dart';
 
@@ -278,6 +280,10 @@ class FileTabsBar extends StatelessWidget {
       drawerPaint(context, DrawerKind.historyTab, byDefault: historyPaint),
     );
     final item = this.item;
+    VoidCallback look(MdLook to) => () {
+      act(Act(OwnerAction.tabLook, to: to, file: shown));
+      onLook(to);
+    };
     // A page's tab, over no console, wears none and has no colour to
     // choose; an item's page's wears the item's block's.
     final pageColours = page == null
@@ -297,9 +303,21 @@ class FileTabsBar extends StatelessWidget {
               byDefault: consolePaint,
             )
           : null,
-      onPressed: () => onShow(null),
+      onPressed: () {
+        act(
+          Act(
+            OwnerAction.tabOpen,
+            what: page == null ? ActOf.console : ActOf.page,
+          ),
+        );
+        onShow(null);
+      },
       close: switch (onClosePage) {
-        final close? => _close(words, close),
+        final close? => _close(
+          words,
+          const Act(OwnerAction.tabClose, what: ActOf.page),
+          close,
+        ),
         null => null,
       },
     );
@@ -324,7 +342,10 @@ class FileTabsBar extends StatelessWidget {
               colours: history,
               conversation: true,
               menu: conversationMenu,
-              onPressed: () => onConversation?.call(),
+              onPressed: () {
+                act(const Act(OwnerAction.tabOpen, what: ActOf.conversation));
+                onConversation?.call();
+              },
             ),
           Expanded(
             child: LayoutBuilder(
@@ -355,7 +376,7 @@ class FileTabsBar extends StatelessWidget {
                     ? words.codeLookSymbols
                     : words.markdownLookText,
                 shown: changes != true && !tabs.sources.contains(shown),
-                onPressed: () => onLook(MdLook.text),
+                onPressed: look(MdLook.text),
               ),
             _Tab(
               key: const ValueKey('file-look-source'),
@@ -363,14 +384,14 @@ class FileTabsBar extends StatelessWidget {
               shown:
                   changes != true &&
                   (tabs.sources.contains(shown) || _oneLook(shown)),
-              onPressed: () => onLook(MdLook.source),
+              onPressed: look(MdLook.source),
             ),
             if (changes != null)
               _Tab(
                 key: const ValueKey('file-look-changes'),
                 label: words.fileLookChanges,
                 shown: changes == true,
-                onPressed: () => onLook(MdLook.changes),
+                onPressed: look(MdLook.changes),
               ),
           ],
         ],
@@ -567,6 +588,7 @@ class FileTabsBar extends StatelessWidget {
       for (final other in loose)
         if (other != path) other,
     ];
+    act(tabAct(OwnerAction.tabMove, path, by: ActBy.drag));
     onMove(
       path,
       to < others.length
@@ -960,12 +982,12 @@ class _FileTabState extends State<_FileTab> {
       longest: widget.longest,
       shown: widget.shown,
       slanted: widget.fleeting,
-      onPressed: widget.onShow,
+      onPressed: acted(tabAct(OwnerAction.tabOpen, path), widget.onShow)!,
       // Lit under the pointer, as the buttons of the To Do are: the
       // owner's word of 2026-11-11, «у кнопки закрытия сделай
       // выделение при наведении». The ink of its own InkWell goes
       // under the ground of the tab shown.
-      close: _close(words, widget.onClose),
+      close: _close(words, tabAct(OwnerAction.tabClose, path), widget.onClose),
     );
     return MenuAnchor(
       controller: _menu,
@@ -974,12 +996,18 @@ class _FileTabState extends State<_FileTab> {
         if (onDisk) ...[
           MenuItemButton(
             style: item,
-            onPressed: widget.onEdit,
+            onPressed: acted(
+              tabAct(OwnerAction.fileEdit, path, place: ActOf.tab),
+              widget.onEdit,
+            ),
             child: Text(words.menuOpenInEditor),
           ),
           MenuItemButton(
             style: item,
-            onPressed: widget.onReveal,
+            onPressed: acted(
+              tabAct(OwnerAction.fileReveal, path, place: ActOf.tab),
+              widget.onReveal,
+            ),
             child: Text(words.menuRevealInFinder),
           ),
         ],
@@ -987,16 +1015,21 @@ class _FileTabState extends State<_FileTab> {
         if (!task)
           MenuItemButton(
             style: item,
-            onPressed: () =>
-                unawaited(Clipboard.setData(ClipboardData(text: path))),
+            onPressed: acted(
+              Act(OwnerAction.copyPress, what: ActOf.path, file: path),
+              () => unawaited(Clipboard.setData(ClipboardData(text: path))),
+            ),
             child: Text(words.menuCopyPath),
           ),
         if (!task)
           if (widget.relativeOf?.call(path) case final relative?)
             MenuItemButton(
               style: item,
-              onPressed: () =>
-                  unawaited(Clipboard.setData(ClipboardData(text: relative))),
+              onPressed: acted(
+                Act(OwnerAction.copyPress, what: ActOf.path, file: path),
+                () =>
+                    unawaited(Clipboard.setData(ClipboardData(text: relative))),
+              ),
               child: Text(words.menuCopyRelativePath),
             ),
       ],
@@ -1024,13 +1057,15 @@ class _FileTabState extends State<_FileTab> {
 }
 
 /// A tab's close, lit under the pointer.
-Widget _close(AppLocalizations words, VoidCallback onPressed) => HoverGround(
-  child: BlockAction.sign(
-    sign: const AgentMark(AgentSign.cross, size: 10),
-    tooltip: words.fileTabClose,
-    onPressed: onPressed,
-  ),
-);
+Widget _close(AppLocalizations words, Act action, VoidCallback onPressed) =>
+    HoverGround(
+      child: BlockAction.sign(
+        sign: const AgentMark(AgentSign.cross, size: 10),
+        tooltip: words.fileTabClose,
+        act: action,
+        onPressed: onPressed,
+      ),
+    );
 
 /// A file's tab in the files' group's list.
 final class _GroupRow {
@@ -1229,7 +1264,10 @@ class _GroupList extends StatelessWidget {
                 for (final row in rows)
                   InkWell(
                     key: ValueKey('file-tabs-list-${row.path}'),
-                    onTap: () => onShow(row),
+                    onTap: acted(
+                      tabAct(OwnerAction.tabOpen, row.path, place: ActOf.files),
+                      () => onShow(row),
+                    ),
                     child: Container(
                       height: FileTabsBar.height,
                       color: row.shown ? ground : null,
@@ -1256,7 +1294,15 @@ class _GroupList extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          _close(words, row.onClose),
+                          _close(
+                            words,
+                            tabAct(
+                              OwnerAction.tabClose,
+                              row.path,
+                              place: ActOf.files,
+                            ),
+                            row.onClose,
+                          ),
                         ],
                       ),
                     ),

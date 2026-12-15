@@ -260,6 +260,74 @@ final class LiveHelperDaemonFailureTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// A turn Claude Code cut itself stays in History where it was cut,
+    /// the next prompt after it: the book keeps who cut it as its code,
+    /// and the window says it in its language (task 344). The owner's own
+    /// cut and another session's stop leave no entry, as before.
+    func testATurnClaudeCodeCutStaysInHistoryWithItsReason() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[]]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        func hook(
+            _ name: String, _ second: TimeInterval, prompt: String? = nil, answer: String? = nil,
+            source: String? = nil, reason: String? = nil, subagent: String? = nil
+        ) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: name, sessionID: Self.session, cwdBasename: "project",
+                timestamp: Self.now.addingTimeInterval(second), stopReason: reason, subagentID: subagent,
+                prompt: prompt, answer: answer, interruptSource: source
+            )), context: .unknown)
+        }
+        try await hook("UserPromptSubmit", 0, prompt: "почини")
+        try await hook("Interrupt", 1, source: "system", reason: "permission_denied")
+        try await hook("UserPromptSubmit", 2, prompt: "дальше")
+        try await hook("Interrupt", 3, source: "system", reason: "other")
+        try await hook("UserPromptSubmit", 4, prompt: "ещё")
+        try await hook("Interrupt", 5, source: "user", reason: "stop")
+        try await hook("UserPromptSubmit", 6, prompt: "и ещё")
+        try await hook("Interrupt", 7, source: "session", reason: "stop")
+        try await hook("Interrupt", 8)
+
+        let entries = running.daemon.sessionConversations.entries(key: "claude:\(Self.session)")
+        XCTAssertEqual(
+            entries.map(\.kind.rawValue), ["prompt", "cut", "prompt", "cut", "prompt", "prompt"]
+        )
+        XCTAssertEqual(
+            entries.map(\.text),
+            ["почини", "interrupt.permission_denied", "дальше", "interrupt.other", "ещё", "и ещё"]
+        )
+        await running.runtime.shutdown()
+    }
+
+    /// The helper started again keeps the cut it wrote, once: the book is
+    /// on disk, and nothing reads the cut again (task 344).
+    func testATurnClaudeCodeCutStandsOnceAfterARestart() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[]]
+        )
+        defer { fixture.remove() }
+        let key = "claude:\(Self.session)"
+        let first = try await fixture.start()
+        _ = try await first.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "Interrupt", sessionID: Self.session, cwdBasename: "project",
+            timestamp: Self.now, stopReason: "permission_denied", interruptSource: "system"
+        )), context: .unknown)
+        XCTAssertEqual(first.daemon.sessionConversations.entries(key: key).map(\.kind.rawValue), ["cut"])
+        await first.runtime.shutdown()
+
+        let again = try await fixture.start()
+        _ = try await again.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.session, cwdBasename: "project",
+            timestamp: Self.now.addingTimeInterval(5), prompt: "дальше"
+        )), context: .unknown)
+        XCTAssertEqual(again.daemon.sessionConversations.entries(key: key).map(\.kind.rawValue), ["cut", "prompt"])
+        await again.runtime.shutdown()
+    }
+
     private static let thread = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5c"
 
     private static let codex = ProcessSnapshot(

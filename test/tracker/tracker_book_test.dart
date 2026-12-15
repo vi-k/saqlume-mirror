@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
@@ -441,6 +442,103 @@ void main() {
       book.keepDraft(tab, text: '');
       book.saveDraft(tab);
       expect(TrackerBook(controller, drafts: store).draft(tab), isNull);
+      expect(Directory('${dir.path}/tracker-drafts').listSync(), isEmpty);
+    });
+
+    // A new task, epic or periodic task written in its tab and not made
+    // waits on the disk over the quit too, whole, consoles or none (the
+    // owner's task 336, requirement 1, after task 209); made or thrown
+    // away, it leaves the disk (requirement 3).
+    test("a new item's draft saved as the window quits comes back whole in "
+        'the next; made or thrown away, it leaves the disk', () async {
+      final store = TrackerDrafts('${dir.path}/tracker-drafts');
+      final (controller, _) = await connected();
+      final kept = TrackerBook(controller, drafts: store);
+      final task = trackerNewTabPath(project, kept.newDraftId(), epic: 7);
+      final epic = trackerNewTabPath(project, kept.newDraftId(), isEpic: true);
+      final periodic = trackerNewTabPath(
+        project,
+        kept.newDraftId(),
+        periodic: true,
+      );
+      final empty = trackerNewTabPath(project, kept.newDraftId());
+      const settings = (
+        runner: PeriodicRunner.commandThenAgent,
+        agent: 'codex',
+        rule: 'every day at 9:00',
+        command: 'make check',
+        login: 'work',
+        model: 'gpt-5',
+        limit: '30',
+        away: true,
+        onReturn: AwayReturn.lower,
+      );
+      kept
+        ..keepNewDraft(
+          task,
+          title: 'Payments',
+          body: 'Пусть платят\nкартой',
+          folder: 'pay',
+          tags: 'money, ui',
+          type: TrackerTaskType.bug,
+          deferred: true,
+          epic: null,
+          release: 3,
+          foundIn: 2,
+        )
+        ..keepNewDraft(epic, title: 'Billing', body: '')
+        ..keepNewDraft(periodic, title: 'Nightly', body: '', periodic: settings)
+        ..keepNewDraft(empty, title: '', body: '');
+
+      kept.saveDrafts();
+      kept.dispose();
+
+      final again = TrackerBook(controller, drafts: store);
+      addTearDown(again.dispose);
+      expect(again.newDraft(task), (
+        title: 'Payments',
+        body: 'Пусть платят\nкартой',
+        folder: 'pay',
+        tags: 'money, ui',
+        type: TrackerTaskType.bug,
+        deferred: true,
+        epic: null,
+        release: 3,
+        foundIn: 2,
+        periodic: null,
+      ));
+      expect(again.newDraft(epic)?.title, 'Billing');
+      expect(again.newDraft(periodic)?.periodic, settings);
+      expect(again.newDraft(empty), isNull);
+      // The ids of this run go past those waiting: a new tab is not one
+      // of theirs.
+      expect(
+        [for (var i = 0; i < 3; i++) again.newDraftId()],
+        everyElement(
+          isNot(
+            anyOf(
+              [task, epic, periodic].map(trackerNewTabOf).map((tab) => tab!.id),
+            ),
+          ),
+        ),
+      );
+
+      // Made, and thrown away: gone from the disk at once, not at the
+      // next quit.
+      again
+        ..dropNewDraft(task)
+        ..dropNewDraft(epic);
+      final third = TrackerBook(controller, drafts: store);
+      addTearDown(third.dispose);
+      expect(third.newDraft(task), isNull);
+      expect(third.newDraft(epic), isNull);
+      expect(third.newDraft(periodic)?.title, 'Nightly');
+
+      // Emptied, it leaves the disk at the quit.
+      third
+        ..keepNewDraft(periodic, title: '', body: '')
+        ..saveDrafts();
+      expect(TrackerBook(controller, drafts: store).newDraft(periodic), isNull);
       expect(Directory('${dir.path}/tracker-drafts').listSync(), isEmpty);
     });
 
@@ -3248,7 +3346,10 @@ void main() {
     await book.watch(project);
 
     expect(book.list(project), isNull);
-    expect(book.problem(project), 'The path is not inside a git project.');
+    expect(
+      book.problem(project),
+      _saying('The path is not inside a git project.'),
+    );
   });
 
   test('a task is read with its feed and files', () async {
@@ -3714,7 +3815,10 @@ void main() {
       expect(kept.version, 'v2');
       expect(kept.complete, isFalse);
       expect(numbers(kept), [13, 11]);
-      expect(book.archiveProblem(project), 'The archive index cannot be read.');
+      expect(
+        book.archiveProblem(project),
+        _saying('The archive index cannot be read.'),
+      );
 
       helper
         ..stopRefusing('tracker_archive')
@@ -4552,7 +4656,7 @@ void main() {
           '$folder release_holder codex t1',
           '$folder release_holder codex k1',
         ]);
-        expect(book.problem(folder), 'the folder is locked');
+        expect(book.problem(folder), _saying('the folder is locked'));
       },
     );
   });
@@ -4614,3 +4718,10 @@ void main() {
     });
   });
 }
+
+/// A refusal of the helper's as the book keeps it, its words [message].
+Matcher _saying(String message) => isA<HelperProtocolException>().having(
+  (error) => error.message,
+  'message',
+  message,
+);

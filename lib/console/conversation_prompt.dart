@@ -4,11 +4,13 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../core/model/agent_session.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import '../shared/picture_intake.dart';
+import '../shared/undo_apart.dart';
 import '../shared/waiting_pictures.dart';
 import '../tracker/tracker_feed.dart' show TrackerPictureSizes;
 import '../tracker/tracker_grid.dart';
@@ -21,6 +23,7 @@ import 'console_palette.dart';
 import 'dragged_files.dart';
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
+import 'field_choice.dart';
 import 'held_sends.dart';
 import 'pasted_paths.dart';
 import 'prompt_drafts.dart';
@@ -55,14 +58,6 @@ String promptDraftKey(AgentSession session) =>
 /// The pictures a prompt of History's takes at most: as many as a comment
 /// of a task (task 282).
 const promptMostPictures = 64;
-
-/// Told up the tree as the owner chooses words in History's own prompt:
-/// what the console under it, the summary or the page has chosen lets go,
-/// and Command-C is the field's, as a choice in each lets the others' go
-/// ([ConsoleView]).
-final class ConversationPromptChose extends Notification {
-  const ConversationPromptChose();
-}
 
 /// History's own prompt at the foot of its tab over the whole console:
 /// «беседе нужно собственное поле для ввода промпта прям из Беседы.
@@ -259,8 +254,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     _text.addListener(_keep);
     conversationPromptDrafts.listen(_draftKey, _heard);
     if (!widget.holds) chosenWays.offer(widget.session.id, _take);
-    widget.chosen?.addListener(_pageChose);
+    widget.chosen?.addListener(_letChoiceGo);
     _refused = _refusalAway();
+    _tellRestored();
   }
 
   /// A refusal of the conversation shown that came while no field showed
@@ -280,7 +276,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     if (identical(by, this) || !mounted) return;
     final draft = conversationPromptDrafts[_draftKey];
     setState(() => _images = draft?.images ?? const []);
-    _put(_valueOf(draft));
+    _restore(_valueOf(draft));
     if (_refusalAway() case final refusal?) {
       setState(() => _refused = refusal);
     }
@@ -289,10 +285,26 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// Whether the field has words chosen, as it last told.
   var _chose = false;
 
-  /// The page chose: the field's choice lets go.
-  void _pageChose() {
+  /// [value], a draft's, into the field. The owner chose nothing in it now,
+  /// and the tree may be being built: what it has chosen is told after the
+  /// frame, and takes no choice from the page or the summary.
+  void _restore(TextEditingValue value) {
+    _chose = FieldChose.isChoice(value.selection);
+    _put(value);
+    _tellRestored();
+  }
+
+  void _tellRestored() {
+    if (FieldChose.isChoice(_text.selection)) {
+      FieldChose.tellAfterFrame(this, _text, _letChoiceGo);
+    }
+  }
+
+  /// The page or the summary chose: the field's choice lets go.
+  void _letChoiceGo() {
+    if (!mounted) return;
     final selection = _text.selection;
-    if (!selection.isValid || selection.isCollapsed) return;
+    if (!FieldChose.isChoice(selection)) return;
     _text.selection = TextSelection.collapsed(offset: selection.extentOffset);
   }
 
@@ -300,8 +312,8 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   void didUpdateWidget(ConversationPrompt old) {
     super.didUpdateWidget(old);
     if (!identical(old.chosen, widget.chosen)) {
-      old.chosen?.removeListener(_pageChose);
-      widget.chosen?.addListener(_pageChose);
+      old.chosen?.removeListener(_letChoiceGo);
+      widget.chosen?.addListener(_letChoiceGo);
     }
     final id = widget.session.id;
     if (old.session.id != id || old.holds != widget.holds) {
@@ -318,13 +330,15 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
       // The same session, its conversation named now or anew: what is
       // written goes with it, after the conversation's own.
       if (was != _draftKey) {
-        _put(_took(_draftFor(widget.session, from: was)));
+        _restore(_took(_draftFor(widget.session, from: was)));
       }
       return;
     }
     _refused = null;
     _forgetRefusals();
-    _put(_took(_draftFor(widget.session)));
+    // The same conversation in another process is written on as it was.
+    if (was != _draftKey) _history++;
+    _restore(_took(_draftFor(widget.session)));
     _refused = _refusalAway();
   }
 
@@ -340,7 +354,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   @override
   void dispose() {
     conversationPromptDrafts.unlisten(_draftKey, _heard);
-    widget.chosen?.removeListener(_pageChose);
+    widget.chosen?.removeListener(_letChoiceGo);
     chosenWays.withdraw(widget.session.id, _take);
     _text.dispose();
     super.dispose();
@@ -357,9 +371,8 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
       setState(() => _refused = null);
     }
     if (_tooLarge && text != _tooLargeAt) setState(() => _tooLarge = false);
-    final selection = _text.selection;
-    final chose = selection.isValid && !selection.isCollapsed;
-    if (chose && !_chose) const ConversationPromptChose().dispatch(context);
+    final chose = FieldChose.isChoice(_text.selection);
+    if (chose && !_chose) FieldChose(_letChoiceGo).dispatch(context);
     _chose = chose;
   }
 
@@ -370,10 +383,12 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final session = widget.session;
     final way = text.trim();
     if (way.isEmpty) return;
-    chosenWays.choose(
-      session.id,
+    wayPressed(
+      session,
       way,
-      list: list ?? session.summary?.suggestionsAt,
+      send: send,
+      place: WayPlace.conversation,
+      list: list,
     );
     final written = _text.text.trimRight();
     final joined = written.trim().isEmpty ? way : '$written\n$way';
@@ -398,7 +413,17 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
         !keys.isShiftPressed &&
         !keys.isAltPressed &&
         !keys.isControlPressed) {
-      if (event is KeyDownEvent) unawaited(_paste());
+      if (event is KeyDownEvent) {
+        act(
+          Act(
+            OwnerAction.consolePaste,
+            by: ActBy.key,
+            place: ActOf.prompt,
+            session: widget.session,
+          ),
+        );
+        unawaited(_paste());
+      }
       return KeyEventResult.handled;
     }
     if (key != LogicalKeyboardKey.enter &&
@@ -445,14 +470,24 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     _text.value = value;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final field = widget.focusNode.context;
       final selection = _text.selection;
-      if (field == null || !field.mounted || !selection.isValid) return;
-      field.findAncestorStateOfType<EditableTextState>()?.bringIntoView(
-        selection.extent,
-      );
+      if (selection.isValid) _editable?.bringIntoView(selection.extent);
     }, debugLabel: 'ConversationPrompt.reveal');
   }
+
+  /// The field's own state, while it stands.
+  EditableTextState? get _editable {
+    final field = widget.focusNode.context;
+    return field == null || !field.mounted
+        ? null
+        : field.findAncestorStateOfType<EditableTextState>();
+  }
+
+  /// Which steps Command-Z has to take back ([UndoApart]): others with each
+  /// other conversation shown, whose words the one field holds in turn. The
+  /// session's conversation named anew keeps them, as the same conversation
+  /// in another process does.
+  var _history = 0;
 
   /// Where the pictures pasted are copied; none without a disk for the
   /// drafts, in tests.
@@ -595,6 +630,14 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final text = _text.text.trim();
     final images = _images;
     if (text.isEmpty && images.isEmpty) return;
+    // That it was sent, and never a word of it.
+    act(
+      Act(
+        OwnerAction.promptSend,
+        session: widget.session,
+        count: images.length,
+      ),
+    );
     final id = widget.session.id;
     final deliver = chosenWays.bindPrompt(id);
     if (deliver == null) {
@@ -807,26 +850,31 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
                 onInvoke: (_) => unawaited(_paste()),
               ),
             },
-            child: TextField(
-              key: const ValueKey('conversation-prompt-field'),
+            child: UndoApart(
+              of: _history,
               controller: _text,
               focusNode: widget.focusNode,
-              style: type,
-              strutStyle: grid.strut,
-              minLines: 1,
-              maxLines: 8,
-              keyboardType: TextInputType.multiline,
-              selectAllOnFocus: false,
-              showCursor: false,
-              // Not drawn: the room past the last letter for the block.
-              cursorWidth: grid.cell.width,
-              decoration: InputDecoration.collapsed(
-                hintText: words.conversationPrompt,
-                hintStyle: quiet,
-                // An empty field as high as its hint, one with words as
-                // high as they: a hint wrapped on a narrow page left a
-                // blank line under a line of words.
-                maintainHintSize: false,
+              child: TextField(
+                key: const ValueKey('conversation-prompt-field'),
+                controller: _text,
+                focusNode: widget.focusNode,
+                style: type,
+                strutStyle: grid.strut,
+                minLines: 1,
+                maxLines: 8,
+                keyboardType: TextInputType.multiline,
+                selectAllOnFocus: false,
+                showCursor: false,
+                // Not drawn: the room past the last letter for the block.
+                cursorWidth: grid.cell.width,
+                decoration: InputDecoration.collapsed(
+                  hintText: words.conversationPrompt,
+                  hintStyle: quiet,
+                  // An empty field as high as its hint, one with words as
+                  // high as they: a hint wrapped on a narrow page left a
+                  // blank line under a line of words.
+                  maintainHintSize: false,
+                ),
               ),
             ),
           ),
@@ -839,8 +887,19 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     return FileDrop(
       onDrop: (paths) => unawaited(_dropped(paths)),
       child: DragTarget<DraggedFiles>(
-        onAcceptWithDetails: (details) =>
-            unawaited(_dropped(details.data.paths)),
+        onAcceptWithDetails: (details) {
+          final paths = details.data.paths;
+          act(
+            Act(
+              OwnerAction.consolePaste,
+              by: ActBy.drag,
+              place: ActOf.prompt,
+              what: ActOf.files,
+              count: paths.length,
+            ),
+          );
+          unawaited(_dropped(paths));
+        },
         builder: (context, carried, _) => DecoratedBox(
           key: const ValueKey('conversation-prompt-drop'),
           position: DecorationPosition.foreground,

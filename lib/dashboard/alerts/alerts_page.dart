@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
 import '../../app/formatting.dart';
 import '../../app/phrases.dart';
@@ -266,10 +267,13 @@ class _IncidentRow extends StatelessWidget {
           // the application, and two signs for one meaning is one sign too
           // many.
           IconButton(
-            onPressed: () => showAlertExplanation(
-              context,
-              controller: controller,
-              incident: incident,
+            onPressed: acted(
+              const Act(OwnerAction.alertPress, what: ActOf.explain),
+              () => showAlertExplanation(
+                context,
+                controller: controller,
+                incident: incident,
+              ),
             ),
             icon: const AgentMark(AgentSign.info, size: 18),
             color: theme.colorScheme.onSurfaceVariant,
@@ -280,15 +284,20 @@ class _IncidentRow extends StatelessWidget {
           // half of it, and the rule name that explains the threshold sits on
           // the second line. Selecting both by hand is the thing worth sparing.
           IconButton(
-            onPressed: () async {
-              // Taken before the await rather than after it: the context this
-              // came from may be gone by then.
-              final messenger = ScaffoldMessenger.of(context);
-              await Clipboard.setData(ClipboardData(text: '$headline\n$meta'));
-              messenger.showSnackBar(
-                SnackBar(content: Text(words.alertsCopied)),
-              );
-            },
+            onPressed: acted(
+              const Act(OwnerAction.copyPress, what: ActOf.alert),
+              () async {
+                // Taken before the await rather than after it: the context this
+                // came from may be gone by then.
+                final messenger = ScaffoldMessenger.of(context);
+                await Clipboard.setData(
+                  ClipboardData(text: '$headline\n$meta'),
+                );
+                messenger.showSnackBar(
+                  SnackBar(content: Text(words.alertsCopied)),
+                );
+              },
+            ),
             icon: const AgentMark(AgentSign.copy, size: 18),
             color: theme.colorScheme.onSurfaceVariant,
             tooltip: words.alertsCopy,

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_dialog.dart';
 import '../../l10n/app_localizations.dart';
 import '../sim/world.dart';
@@ -107,7 +108,8 @@ class _WorldPageState extends State<WorldPage> {
     _benchOpen = true;
     _tellShown();
     try {
-      await showDialog<void>(
+      await showAppDialog<void>(
+        dialog: ActOf.worldBench,
         context: context,
         useSafeArea: false,
         builder: (context) => Dialog.fullscreen(
@@ -179,7 +181,8 @@ class _WorldPageState extends State<WorldPage> {
 
   Future<void> _askDiscard() async {
     final words = AppLocalizations.of(context)!;
-    final approved = await showDialog<bool>(
+    final approved = await showAppDialog<bool>(
+      dialog: ActOf.worldDelete,
       context: context,
       builder: (context) => AppDialog(
         title: words.worldDelete,

@@ -10,6 +10,20 @@ and this project uses
 
 ### Added
 
+- **Runs of a closed periodic task.** A periodic task closed into the archive
+  shows the same **Runs** list over its conversation as it did while open,
+  read only: when each run ended, how long it took, its end and report. A
+  press opens the run's log while saqlume still keeps it; a run whose log is
+  gone says **log deleted**. Tasks closed before this update show their runs
+  too.
+
+- **A turn Claude Code cut, in the Conversation.** When Claude Code cuts a
+  turn itself, on a refused permission or for a reason of its own, the
+  Conversation keeps a red entry where it broke off, saying why, as it does
+  for an API error, with **continue** and **try again** under it. It stays
+  after your next prompt and across restarts, and it speaks the window's
+  language, the earlier ones too when you change it. Your own Esc and another
+  session's stop leave no entry, as before.
 - **Saving the tracker.** A tracker with a remote is saved from the status
   bar: an item left of your Claude limits shows when it was last saved, turns
   amber when something new has waited more than a day, and a press sends the
@@ -22,6 +36,16 @@ and this project uses
   longer hides behind a short closing line. The answers counted in the
   Conversation's header count turns, and a turn the stop guard sent back is
   one answer.
+- **A log of what you do in the window.** Buttons, menu items, keys, switches
+  of tab and session, drags and sent prompts go into a file on this Mac,
+  `~/Library/Application Support/Saqlume/actions/actions.jsonl`: when, what,
+  where and over which session, task or kind of file. You or a session can look
+  up there what came before a bug, and whether a message was typed or pressed.
+  What you type, the contents of files, conversations and the clipboard, and
+  names never go there; only a press on a session's suggestion keeps its text
+  and the session's name. The log takes 5 MB at most. **Help → Save Log…**
+  takes it without those texts and names, and **Settings → Action log** turns
+  it off.
 - **How long a send from a Conversation waits.** A prompt, a picker's answer
   or a decision on an offer sent from a Conversation waits before it goes, and
   Esc takes it back meanwhile, the first Esc in the open offers too, before it
@@ -32,20 +56,21 @@ and this project uses
 - **Periodic tasks.** A tracker task can run on a schedule and never close by
   itself: a look at the mail for new issues every half hour, the models run at
   night. The **+** of the new **Periodic** block makes one: it runs every so
-  many minutes, hours or days, or at a time of day on the days you mark, and
-  runs a command, an agent's session, or a command and then a session with what
-  the command found, stopped past its limit, 2 hours unless you pick another; a
-  Codex turn is interrupted with its subagents, the window open or not, and its
-  conversation stays. The block lists each task with its rule, its next and
-  last run and a pill such as **RUNNING**, **WAITING FOR YOU** or **OVERDUE**;
-  a task's tab holds **Run now**, **Pause**, **Resume** and **Close**, and
-  **Runs** with each run's report and log. saqlume's helper keeps the schedule,
-  so commands run while the window is closed, and runs missed while the Mac
-  slept make one **missed** line and one run that catches up. A command a
-  session set waits for your **Allow**, and a run that found something, met its
-  condition or failed says so in a banner. A session ends a run with
-  `finish_run` and asks for one with `run_periodic`. A periodic task wears a
-  violet alarm clock wherever a task wears its kind.
+  many minutes, hours or days, at a time of day on the days of the week you
+  mark, or once a month on the day you pick, the last day of a month that lacks
+  it, and runs a command, an agent's session, or a command and then a session
+  with what the command found, stopped past its limit, 2 hours unless you pick
+  another; a Codex turn is interrupted with its subagents, the window open or
+  not, and its conversation stays. The block lists each task with its rule, its
+  next and last run and a pill such as **RUNNING**, **WAITING FOR YOU** or
+  **OVERDUE**; a task's tab holds **Run now**, **Pause**, **Resume** and
+  **Close**, and **Runs** with each run's report and log. saqlume's helper keeps the schedule, so commands
+  run while the window is closed, and runs missed while the Mac slept make one
+  **missed** line and one run that catches up. A command a session set waits
+  for your **Allow**, and a run that found something, met its condition or
+  failed says so in a banner. A session ends a run with `finish_run` and asks
+  for one with `run_periodic`. A periodic task wears a violet alarm clock
+  wherever a task wears its kind.
 - **The session's model as the session names it.** A session's card shows the
   model its hooks last named, marked reported: Claude Code 2.1.345 and later
   names it on its tool calls and the end of a turn, codex on nearly every
@@ -511,6 +536,24 @@ and this project uses
   question with no verdict is refused, and a session proposes to skip a stage
   by such a question. Only whether to show the change is asked unjudged, in
   the tracker's own words.
+- **The fix of a grave defect is checked by a round of review.** A task could
+  leave Review with a critical or important defect of its last round fixed and
+  nobody having looked at the fix. Now a stage marked `findings` lets it on, in
+  either mode, only once a round after the fix comes out clean of such defects;
+  a minor one is still closed by a test. With no round left the session calls
+  you with a table of the rounds, and **Continue**, or "continue" in your
+  words, gives one past the limit; if the stage's time ran out too, the first
+  gives half an hour, the second the round. Only you let the task go with the
+  fix unchecked, in the words that accept the stage ("#12 accept review"), said
+  after the defect was found; leave to skip the stage counts only if given
+  after it as well. The standard workflow (version 33) says the same.
+- **An epic is cleaned up after once it is closed, as a task is.** The Summary
+  of the standard workflow (version 31) told the lead to remove the worktrees,
+  the branches and the temporary files before it closed the epic. Now, once you
+  accept, the lead posts what came of it and closes the epic, and the answer
+  says what to clean up; an epic you close yourself gets the same words. The
+  lead still keeps its session until the epic is closed, and the window ends it
+  only after the clean-up.
 - **A design is reviewed before you see it, and you get a sheet.** In the
   standard workflow (version 17) a session gives its design to a fresh
   reviewer and the findings to a fresh judge by the project's bar, as at
@@ -812,6 +855,13 @@ and this project uses
 
 ### Fixed
 
+- **A new task you have not created survives a quit.** A new task, epic or
+  periodic task written in its tab and not created yet was lost at Command-Q,
+  and with no console or terminal in the window nothing even asked about it.
+  Now it waits on the disk: after the start its tab stands where it was, with
+  all you typed, and the question of quitting no longer names it. Created or
+  thrown away, it is gone for good.
+
 - **A Codex in a terminal of the window stops calling while you are in it.**
   With that terminal in the centre, a Codex that finished its turn called you
   from its row and with a banner all the same, and went on until something else
@@ -824,6 +874,48 @@ and this project uses
   other place, and a Codex in a terminal of the window does the same. A press
   on its banner shows the session itself, not the file over it.
 
+- **⌘Z in the Conversation's prompt stays in its session.** After another
+  session was shown, ⌘Z brought the words written for the session before into
+  its prompt, where Enter would have sent them. Each conversation now has its
+  own steps to take back.
+
+- **⌘C copies what you select in your own answer.** With words selected on the
+  Conversation's page first, ⌘C in the field of your own answer, to the
+  agent's question or to one offered under the prompt, copied the page's
+  words. A selection in the field now takes the page's away, and the other
+  way round, as in the prompt. The summary under the console is heard the same
+  way: select there, then again what the field had selected, and ⌘C copies the
+  field's words.
+
+- **⌘Z in a task's field keeps to what you are writing.** A task's comment and
+  an edit of its request or of a comment share one field, and ⌘Z in an edit
+  brought the unsent comment into it, where Enter saved it over the request;
+  after the edit, ⌘Z brought the edit's words into the comment. Each now has
+  its own steps to take back.
+
+- **Words added while an edit is being saved stay.** What you typed in a
+  task's request or in your own comment between Enter and the save was lost
+  as the field closed. The field now stays open on them, the edit not yet
+  sent.
+
+- **The tracker speaks your language throughout.** Every entry saqlume itself
+  writes into a feed is said in Russian in a Russian window and in plain
+  English in an English one, the entries of old files too: a task closed,
+  dropped or reopened, a move between epics, releases and an acceptance taken
+  back, the limits of a stage, the end of a periodic task's run and its next
+  run set once. Some of them showed as the files keep them, such as `stage
+  design time limit 4h reached`. When a press in the tracker does not go
+  through, the window now says what did not come out and what to do about it,
+  where it used to show the helper's English sentence; a task that cannot be
+  waited on is named, with the reason.
+
+- **A colon in a session's name no longer changes what the feed says of it.**
+  A session named `QA: chat` that handed a task over read as `QA` calling you
+  for `chat`, and the stage it skipped on your words lost the quote.
+
+- **The Russian window is on first-name terms everywhere** and no longer
+  guesses whether its owner is a man.
+
 - **A prompt sent from the window no longer answers Claude Code's own
   question.** When Claude Code shows a question or a menu where its input line
   was — a limit reached, another account, a tool's permission, the agent's
@@ -832,6 +924,14 @@ and this project uses
   be «exit». Now nothing is typed there: the prompt comes back into the
   Conversation's field with its pictures and says the session is waiting for
   an answer in the terminal.
+
+- **Words copied from a card keep their lines.** Several words chosen in a
+  card of the panel, a session's card, the limits' card or a dialog were
+  copied run together, «Stages on the card#24 · 24-taskREVIEW»; they are
+  copied as they stand on the screen, the words of a row a space apart and
+  each row on a line of its own. A command wrapped by the card's width is
+  still copied as one line. The command and the script in the dialog that
+  allows a periodic task are copied with the rest of it: they were left out.
 
 - **«Not sent» goes once a picture without words is sent again.** It stayed
   over the empty field after the second, successful send, and after the

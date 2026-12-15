@@ -79,34 +79,10 @@ final class BundleWiringTests: XCTestCase {
 
         XCTAssertTrue(project.contains("$(SRCROOT)/Flutter/NativeInputs.xcfilelist"))
         XCTAssertTrue(project.contains("$(SRCROOT)/Flutter/NativeOutputs.xcfilelist"))
-        let inputs = try String(
-            contentsOf: repositoryRoot.appendingPathComponent("macos/Flutter/NativeInputs.xcfilelist"),
-            encoding: .utf8
-        )
         let outputs = try String(
             contentsOf: repositoryRoot.appendingPathComponent("macos/Flutter/NativeOutputs.xcfilelist"),
             encoding: .utf8
         )
-        for input in [
-            "$(SRCROOT)/../native/Package.swift",
-            "$(SRCROOT)/Runner/LaunchAgents/com.saqlume.Saqlume.helper.plist",
-            "$(SRCROOT)/../scripts/build_native.sh",
-            "$(SRCROOT)/../scripts/install-lid-grant.sh",
-            // Without it Xcode skips the phase, and the bundle keeps the
-            // script of the build before.
-            "$(SRCROOT)/../scripts/agent-versions.sh",
-        ] {
-            XCTAssertTrue(inputs.contains(input), "missing input: \(input)")
-        }
-        let sourceRoot = repositoryRoot.appendingPathComponent("native/Sources")
-        let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: sourceRoot, includingPropertiesForKeys: nil))
-        for case let file as URL in enumerator where !file.hasDirectoryPath {
-            let relative = file.path.replacingOccurrences(of: repositoryRoot.path + "/", with: "")
-            XCTAssertTrue(
-                inputs.contains("$(SRCROOT)/../\(relative)"),
-                "native input list is stale: \(relative)"
-            )
-        }
         for output in [
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/MacOS/SaqlumeHelper",
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/bin/saqlume-hook",
@@ -118,6 +94,22 @@ final class BundleWiringTests: XCTestCase {
         ] {
             XCTAssertTrue(outputs.contains(output), "missing output: \(output)")
         }
+    }
+
+    /// The check is the script's, so that the show, which asks it before it
+    /// merges a branch, and this suite cannot judge the list differently.
+    func testTheNativeInputListNamesEveryFileTheHelperIsBuiltFrom() throws {
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: "/bin/bash")
+        check.arguments = [repositoryRoot.appendingPathComponent("scripts/native_inputs.sh").path]
+        let said = Pipe()
+        check.standardOutput = said
+        check.standardError = said
+        try check.run()
+        let words = String(decoding: said.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        check.waitUntilExit()
+
+        XCTAssertEqual(check.terminationStatus, 0, words)
     }
 
     /// A bundle without the MCP server would install configurations that name

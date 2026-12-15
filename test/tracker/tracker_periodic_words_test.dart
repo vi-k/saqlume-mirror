@@ -4,6 +4,8 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/model/periodic_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/tracker/tracker_offers.dart'
+    show trackerPeriodicRefusals;
 import 'package:saqlume/tracker/tracker_periodic_words.dart';
 
 void main() {
@@ -185,6 +187,40 @@ void main() {
     expect(periodicRuleWords(ru, 'every 21h'), 'каждый 21 час');
     expect(periodicRuleWords(ru, 'every 2h'), 'каждые 2 часа');
     expect(periodicRuleWords(words, 'every 1h'), 'every hour');
+  });
+
+  test('a day of the month is said with its time, and a rule with no such day '
+      'as it is written (task 335)', () {
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    const said = [
+      '1st 2nd 3rd 4th 5th 6th 7th 8th 9th 10th',
+      '11th 12th 13th 14th 15th 16th 17th 18th 19th 20th',
+      '21st 22nd 23rd 24th 25th 26th 27th 28th 29th 30th 31st',
+    ];
+    for (final (index, en) in said.join(' ').split(' ').indexed) {
+      final day = index + 1;
+      final rule = 'at 09:00 monthly $day';
+      expect(periodicRuleWords(words, rule), 'every $en at 09:00');
+      expect(periodicRuleWords(ru, rule), 'каждое $day-е в 09:00');
+    }
+    for (final rule in [
+      'at 09:00 monthly 32',
+      'at 09:00 monthly 0',
+      'at 09:00 monthly last',
+      'at 09:00 monthly 1 15',
+    ]) {
+      expect(periodicRuleWords(words, rule), rule);
+    }
+    const code = 'periodic_rule_bad_month_day';
+    expect(trackerPeriodicRefusals, contains(code));
+    expect(
+      words.trackerPeriodicRefused(code),
+      'The day of the month is one number from 1 to 31.',
+    );
+    expect(ru.trackerPeriodicRefused(code), 'Число месяца — одно, от 1 до 31.');
+    const far = 'periodic_shift_out_of_range';
+    expect(words.trackerPeriodicRefused(far), contains('at most 90 days'));
+    expect(ru.trackerPeriodicRefused(far), contains('чем на 90 дней'));
   });
 
   test('a time passed is said as due, and a run going hides it '

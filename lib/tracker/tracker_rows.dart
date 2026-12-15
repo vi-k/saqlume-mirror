@@ -6,8 +6,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_dialog.dart';
-import '../core/ipc/helper_client.dart';
 import '../core/model/agent_session.dart' show AgentVendor;
 import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart';
@@ -922,6 +922,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           color: theme.colorScheme.onSurfaceVariant,
         ),
         tooltip: words.todoTrackerMore,
+        act: null,
         onPressed: () => menu.isOpen ? menu.close() : menu.open(),
       ),
     );
@@ -964,9 +965,13 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
         sessions,
         epic.session,
         process: epic.sessionProcess,
+        item: epic.number,
         otherwise: () {
           // The session launched before has not taken it yet.
           if (_book.starting(list.project, epic.number)) return;
+          act(
+            Act(OwnerAction.itemSession, item: epic.number, what: ActOf.toNew),
+          );
           _closeCard?.call();
           sessions.start(
             _startFor(
@@ -1027,9 +1032,17 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           sessions,
           item.session,
           process: item.sessionProcess,
+          item: item.number,
           otherwise: () {
             // The session launched before has not taken it yet.
             if (_book.starting(list.project, item.number)) return;
+            act(
+              Act(
+                OwnerAction.itemSession,
+                item: item.number,
+                what: ActOf.toNew,
+              ),
+            );
             _closeCard?.call();
             sessions.start(_startFor(list, item, words.trackerDoTaskPrompt));
           },
@@ -1048,15 +1061,25 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           child: MenuItemButton(
             key: ValueKey('tracker-play-current-${item.number}'),
             style: style,
-            onPressed: () async {
-              // ⌘ puts it into the prompt to finish, as To Do's ▶.
-              final now = !HardwareKeyboard.instance.isMetaPressed;
-              final typed = words.trackerDoTaskPrompt(item.number, item.title);
-              if (deferred && !await _backInPlan(item)) return;
-              if (!send(now ? typed : '$typed\n', send: now)) {
-                unawaited(SystemSound.play(SystemSoundType.alert));
-              }
-            },
+            onPressed: acted(
+              Act(
+                OwnerAction.itemSession,
+                item: item.number,
+                what: ActOf.toCurrent,
+              ),
+              () async {
+                // ⌘ puts it into the prompt to finish, as To Do's ▶.
+                final now = !HardwareKeyboard.instance.isMetaPressed;
+                final typed = words.trackerDoTaskPrompt(
+                  item.number,
+                  item.title,
+                );
+                if (deferred && !await _backInPlan(item)) return;
+                if (!send(now ? typed : '$typed\n', send: now)) {
+                  unawaited(SystemSound.play(SystemSoundType.alert));
+                }
+              },
+            ),
             child: Text(words.trackerToCurrentSession),
           ),
         ),
@@ -1066,16 +1089,23 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
             key: ValueKey('tracker-play-new-${item.number}'),
             style: style,
             // The session launched before has not taken it yet.
-            onPressed: starting
-                ? null
-                : () {
-                    // The new session's dialog asks first: the card goes
-                    // before it.
-                    _closeCard?.call();
-                    sessions.start(
-                      _startFor(list, item, words.trackerDoTaskPrompt),
-                    );
-                  },
+            onPressed: acted(
+              Act(
+                OwnerAction.itemSession,
+                item: item.number,
+                what: ActOf.toNew,
+              ),
+              starting
+                  ? null
+                  : () {
+                      // The new session's dialog asks first: the card goes
+                      // before it.
+                      _closeCard?.call();
+                      sessions.start(
+                        _startFor(list, item, words.trackerDoTaskPrompt),
+                      );
+                    },
+            ),
             child: Text(words.trackerToNewSession),
           ),
         ),
@@ -1093,6 +1123,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           sessions,
           item.session,
           process: item.sessionProcess,
+          item: item.number,
           otherwise: () => menu.isOpen ? menu.close() : menu.open(),
         ),
       ),
@@ -1146,6 +1177,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
         color: grey ? theme.disabledColor : theme.colorScheme.onSurfaceVariant,
       ),
       tooltip: tooltip,
+      act: null,
       onPressed: onPressed,
     );
   }
@@ -1171,9 +1203,11 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     TrackerSessions sessions,
     String? holder, {
     required TrackerProcess? process,
+    required int item,
     required VoidCallback otherwise,
   }) {
     if (holder != null && sessions.liveOf(holder, process)) {
+      act(Act(OwnerAction.itemSession, item: item, what: ActOf.open));
       if (sessions.asleep(holder, process)) {
         if (sessions.rowIdOf(holder, process) case final row?) {
           sessions.open(row);
@@ -1245,7 +1279,8 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     final kept = list.git == TrackerGitState.ok ? 'yes' : 'no';
     final at = _of;
     // Null is no delete; else whether the epic's tasks go with it.
-    final withTasks = await showDialog<bool>(
+    final withTasks = await showAppDialog<bool>(
+      dialog: ActOf.itemDelete,
       context: context,
       builder: (context) => AppDialog(
         title: words.todoTrackerDeleteTitle(
@@ -1317,7 +1352,10 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
       rowId: rowId,
       open:
           sessions != null && rowId != null && sessions.liveOf(holder, process)
-          ? () => sessions.open(rowId)
+          ? acted(
+              Act(OwnerAction.sessionOpen, row: rowId),
+              () => sessions.open(rowId),
+            )
           : null,
     );
   }
@@ -1429,6 +1467,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
             color: inCard,
           ),
           tooltip: words.todoTrackerAddToEpic,
+          act: Act(OwnerAction.itemNew, what: ActOf.task, item: epic.number),
           onPressed: () {
             _closeCard?.call();
             add(epic.number);
@@ -1449,6 +1488,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
               : words.todoTrackerCloseEpic,
           // Closed, it goes into the archive, and its card with it
           // ([_closeCardOfHidden]).
+          act: null,
           onPressed: isOpen && going + waiting + deferred > 0
               ? null
               : () => unawaited(
@@ -1485,6 +1525,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     }
     return PlainPress(
       key: ValueKey('tracker-pill-open-${item.number}'),
+      act: null,
       onPressed: () => _openTask?.call(item.waits.first),
       child: pill,
     );
@@ -1562,10 +1603,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
       await _book.moveToNewRelease(_project, item.number, title, words: _words);
     } on Object catch (error) {
       if (mounted) {
-        _sayRefused(switch (error) {
-          HelperProtocolException(:final message) => message,
-          _ => '$error',
-        });
+        _sayRefused(trackerRefusalSaid(_words, error));
       }
       return;
     }
@@ -1653,6 +1691,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           color: theme.colorScheme.onSurfaceVariant,
         ),
         tooltip: words.todoTrackerMore,
+        act: null,
         onPressed: () => menu.isOpen ? menu.close() : menu.open(),
       ),
     );
@@ -1679,6 +1718,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
       color: Theme.of(context).colorScheme.onSurfaceVariant,
     ),
     tooltip: tip,
+    act: null,
     onPressed: () {
       _closeCard?.call();
       unawaited(_delete(list, item));
@@ -1705,10 +1745,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
             words: words,
           );
         } on Object catch (error) {
-          return switch (error) {
-            HelperProtocolException(:final message) => message,
-            _ => '$error',
-          };
+          return trackerRefusalSaid(words, error);
         }
         return null;
       });
@@ -2307,7 +2344,12 @@ class _TrackerRowsState extends State<TrackerRows>
     _drawnEpics = {};
     _drawnReleases = {};
     if (_ownCard(widget.cardFor)) _closeCardOfHidden();
-    final problem = _refused ?? widget.book.problem(widget.project);
+    final problem =
+        _refused ??
+        switch (widget.book.problem(widget.project)) {
+          final error? => trackerRefusalSaid(words, error),
+          null => null,
+        };
     final problemLine = problem == null
         ? null
         : Padding(
@@ -2827,15 +2869,18 @@ class _TrackerRowsState extends State<TrackerRows>
       behavior: HitTestBehavior.opaque,
       // Shown or hidden, the rows change the block's height: the side lets
       // go, as for the paused group (task 339).
-      onTap: () {
-        SideLetGo.of(context);
-        widget.window.setTrackerGroupFolded(
-          _groupBlock(list.project),
-          group,
-          epic.number,
-          folded: open,
-        );
-      },
+      onTap: acted(
+        Act(OwnerAction.blockFold, what: group, item: epic.number, on: open),
+        () {
+          SideLetGo.of(context);
+          widget.window.setTrackerGroupFolded(
+            _groupBlock(list.project),
+            group,
+            epic.number,
+            folded: open,
+          );
+        },
+      ),
       child: Builder(
         builder: (hover) => MouseRegion(
           cursor: SystemMouseCursors.click,
@@ -3119,6 +3164,12 @@ class _TrackerRowsState extends State<TrackerRows>
                         ? null
                         : PlainPress(
                             key: ValueKey('tracker-fold-${epic.folder}'),
+                            act: Act(
+                              OwnerAction.blockFold,
+                              what: ActOf.epic,
+                              item: epic.number,
+                              on: !folded,
+                            ),
                             onPressed: () {
                               SideLetGo.of(context);
                               widget.window.setTrackerFolded(

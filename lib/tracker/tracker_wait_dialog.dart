@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../l10n/app_localizations.dart';
 import 'tracker_model.dart';
@@ -29,7 +30,8 @@ Future<void> trackerAskWaits(
   BuildContext context,
   TrackerItem item,
   Future<String?> Function(List<int> waits) send,
-) => showDialog<void>(
+) => showAppDialog<void>(
+  dialog: ActOf.itemWait,
   context: context,
   builder: (context) => _WaitDialog(item: item, send: send),
 );

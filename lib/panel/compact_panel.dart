@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../app/app_scope.dart';
 import '../app/dashboard_section.dart';
@@ -967,7 +968,10 @@ class _CompactPanelState extends State<CompactPanel>
             now: facts.now,
             commonRoot: facts.commonRoot,
             onTypeRename: rename != null && facts.types
-                ? () => unawaited(activateSession(session, typing: rename))
+                ? acted(
+                    Act(OwnerAction.sessionRename, session: session),
+                    () => unawaited(activateSession(session, typing: rename)),
+                  )
                 : null,
             link: _sessionLink,
           );
@@ -2608,7 +2612,10 @@ class _Opens extends StatelessWidget {
   Widget build(BuildContext context) {
     final target = section;
     if (target == null) return child;
-    void open() => host.openSection(target, anchor: anchor);
+    final open = acted(
+      Act(OwnerAction.pageOpen, what: target),
+      () => host.openSection(target, anchor: anchor),
+    )!;
     return SectionOpener(
       open: open,
       child: GestureDetector(

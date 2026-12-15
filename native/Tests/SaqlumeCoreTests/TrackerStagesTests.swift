@@ -784,6 +784,42 @@ final class TrackerStagesTests: XCTestCase {
         ])
     }
 
+    // A session's name may have a «: » or end with a colon, and a note reads
+    // a reason after the first «: » past the name: the desk writes none in
+    // it (the review of task 361, findings 2 and 6).
+    func testANameWithAColonIsNotReadAsAReason() async throws {
+        let start: KeyValuePairs = [
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "requirements", "entered": "requirements",
+        ]
+        let desk = try await taskDesk(start)
+        for (title, name) in [
+            ("QA: чат", "QA - чат"), ("QA:", "QA -"), ("QA:: чат", "QA - чат"), ("QA : чат", "QA - чат"),
+            (":", "-"), ("12:30", "12:30"),
+        ] {
+            let by = TrackerAgent(holder: a.holder, author: "session " + title)
+            write("1-zadacha/task.md", item(start))
+            await desk.rescan()
+            _ = try await desk.apply(status(1, .review, by: by))
+            XCTAssertEqual(notes(doc("1-zadacha/task.md")).last, "ready for review by \(name)", title)
+            let words = "Accept requirements, skip design."
+            _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: words))
+            _ = try await desk.apply(stage(1, "build", by: by, skip: "no plan"))
+            let entries = doc("1-zadacha/task.md").entries
+            let skip = try XCTUnwrap(entries.first { $0.text.hasPrefix("stage design skipped") })
+            XCTAssertEqual(
+                skip.text.trimmingCharacters(in: .newlines),
+                "stage design skipped by \(name) on the owner's word: \(words)", title)
+            XCTAssertEqual(LiveHelperDaemon.skipper(skip), name, title)
+            XCTAssertEqual(LiveHelperDaemon.skipReason(skip)?.reason, words, title)
+            // The entries the session signs and what holds the task keep the
+            // name and the id as they are.
+            _ = try await desk.apply(.post(number: 1, by: by, text: "Done."))
+            XCTAssertEqual(doc("1-zadacha/task.md").entries.last?.author, "session " + title)
+            XCTAssertEqual(doc("1-zadacha/task.md").session, a.holder)
+        }
+    }
+
     // The codex review of task 127, findings 2, 4 and 6, as task 170 reads
     // them: a skip names whole stages, «redesign» none, and the note of a
     // long entry keeps it whole, the word and the skip at its end.
@@ -2833,10 +2869,10 @@ extension TrackerStagesTests {
     /// I2: "Accept" on an epic's last stage (its summary, a gate in auto
     /// too) is the owner's verdict, as on a task's last stage (task 233,
     /// the owner's word 2026-12-14 «давай как советуешь»): the live lead
-    /// hears to clean up after itself and close the epic with set_task
-    /// done, and the epic stays open until it does; there is no next stage
-    /// to go on to.
-    func testAcceptOnAnEpicsLastStageTellsTheLeadToCleanUpAndCloseIt() async throws {
+    /// hears to close the epic with set_task done, whose answer says what to
+    /// clean up, as a task's holder does (task 358), and the epic stays open
+    /// until it does; there is no next stage to go on to.
+    func testAcceptOnAnEpicsLastStageTellsTheLeadToCloseIt() async throws {
         let desk = try await epicDesk(
             [
                 "title": "Эпик", "session": a.holder, "workflow": "1", "stage": "summary",
@@ -2859,8 +2895,8 @@ extension TrackerStagesTests {
         XCTAssertFalse(text.contains("next stage"), text)
         XCTAssertFalse(text.contains("the owner closes the epic"), text)
         XCTAssertTrue(text.contains("epic 1 \"Эпик\""), text)
-        XCTAssertTrue(text.contains("Clean up after yourself"), text)
-        XCTAssertTrue(text.contains("close it with set_task done"), text)
+        XCTAssertFalse(text.contains("Clean up after yourself"), text)
+        XCTAssertTrue(text.contains("close it with set_task done; its answer says what to clean up"), text)
         XCTAssertTrue(text.contains("do not end, clear or leave it"), text)
     }
 
@@ -2951,8 +2987,8 @@ extension TrackerStagesTests {
         XCTAssertNotNil(write.index.item(1), "the epic is still open")
     }
 
-    // Task 233: the owner accepts the summary with Accept, the lead cleans
-    // up and closes the epic itself with set_task done: the epic and its
+    // Task 233: the owner accepts the summary with Accept, and the lead
+    // closes the epic itself with set_task done: the epic and its
     // tasks waiting on review close and go into the archive, and the lead
     // hears the text of the epic's close, its work over.
     func testTheLeadClosesTheEpicAfterTheOwnersAcceptOnItsSummary() async throws {
@@ -3049,6 +3085,13 @@ extension TrackerStagesTests {
         refused = await refusal { try await desk.apply(self.status(1, .done)) }
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate", "the owner has said nothing")
         XCTAssertTrue(refused?.routeFailureMessage.contains("«#1 эпик принимаю»") ?? false, "\(String(describing: refused))")
+        // The close comes first, the cleaning up after it (task 358).
+        XCTAssertTrue(
+            refused?.routeFailureMessage.contains(
+                "set_task done on the epic, whose answer says what to clean up") ?? false,
+            "\(String(describing: refused))")
+        XCTAssertFalse(
+            refused?.routeFailureMessage.contains("clean up after yourself") ?? true, "\(String(describing: refused))")
 
         _ = try await desk.apply(.ownerSaid(number: 1, holder: a.holder, text: "#1 подожди", addressee: 0))
         before = snapshot()

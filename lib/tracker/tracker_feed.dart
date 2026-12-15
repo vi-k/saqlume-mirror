@@ -14,6 +14,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../console/console_font.dart';
 import '../console/console_link.dart' show ConsoleLinks;
 import '../console/console_palette.dart';
@@ -745,7 +746,13 @@ class TrackerFeedState extends State<TrackerFeed> {
                       child: ConversationToEnd(
                         key: const ValueKey('tracker-to-top'),
                         label: words.trackerToTop,
-                        onPressed: () => _grid.currentState?.scrollTo(0),
+                        onPressed: acted(
+                          const Act(
+                            OwnerAction.trackerView,
+                            what: ActOf.feedStart,
+                          ),
+                          () => _grid.currentState?.scrollTo(0),
+                        )!,
                       ),
                     ),
                   );
@@ -763,7 +770,13 @@ class TrackerFeedState extends State<TrackerFeed> {
                           child: ConversationToEnd(
                             key: const ValueKey('tracker-to-end'),
                             label: words.conversationToEnd,
-                            onPressed: () => _grid.currentState?.toEnd(),
+                            onPressed: acted(
+                              const Act(
+                                OwnerAction.trackerView,
+                                what: ActOf.feedEnd,
+                              ),
+                              () => _grid.currentState?.toEnd(),
+                            )!,
                           ),
                         ),
                       ),
@@ -1191,6 +1204,7 @@ class TrackerFeedState extends State<TrackerFeed> {
               : words.todoTrackerRemoveImage,
           child: PlainPress(
             key: ValueKey('tracker-image-remove-${entry.index}-$name'),
+            act: null,
             onPressed: () =>
                 widget.onRemovePicture(_nameOf(entry), name, entry.pictures),
             child: DecoratedBox(
@@ -1244,6 +1258,7 @@ class TrackerFeedState extends State<TrackerFeed> {
                   : words.todoTrackerRemoveImage,
               child: PlainPress(
                 key: ValueKey('tracker-image-remove-${entry.index}-$name'),
+                act: null,
                 onPressed: () => widget.onRemovePicture(
                   _nameOf(entry),
                   name,

@@ -296,8 +296,8 @@ final class TrackerPeriodic {
   final PeriodicStatus status;
   final PeriodicRunner runner;
 
-  /// `every 30m`, `daily 09:00`, `weekdays 10:00`; none for a task that
-  /// runs only when asked.
+  /// `every 30m`, `at 09:00 daily`, `at 10:00 mon,wed`,
+  /// `at 10:00 monthly 15`; none for a task that runs only when asked.
   final String? rule;
   final String? zone;
 

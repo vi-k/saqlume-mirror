@@ -1693,6 +1693,119 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The step back onto a stage whose rounds are spent says what comes
+    /// next: the next stage after a minor fix, the owner while no round has
+    /// checked the fix of a grave defect (task 332).
+    func testTheReviewWordNamesAnUncheckedFix() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try """
+            # Task
+            ## Build {id: build}
+            Build.
+            ## Review {id: review, rounds: 1, findings}
+            Review.
+            ## Done {id: done, gate}
+            Hand over.
+            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+        let router = RequestRouter(runtimeHandler: running.daemon)
+        func session(_ type: String, _ payload: [String: JSONValue]) async -> ResponseEnvelope {
+            await router.handle(
+                RequestEnvelope(requestID: "req-3", type: type, payload: payload), context: Self.sessionCaller)
+        }
+        func review(_ severity: String, corrected: Bool) async -> ResponseEnvelope {
+            await session(
+                "post_review",
+                [
+                    "task": .number(1), "round": .number(1), "reviewer": .string("codex"),
+                    "model": .string("gpt-6.2-sol"), "corrected": .bool(corrected), "tracker_fields_known": .bool(true),
+                    "findings": .array([
+                        .object([
+                            "title": .string("Счёт врёт"), "verdict": .string("defect"), "fate": .string("fix"),
+                            "severity": .string(severity),
+                        ])
+                    ]),
+                ])
+        }
+        func word() async -> String {
+            _ = await session("set_stage", ["task": .number(1), "stage": .string("build")])
+            let entered = await session("set_stage", ["task": .number(1), "stage": .string("review")])
+            guard case let .string(word)? = entered.payload?["review"] else { return "no review word" }
+            return word
+        }
+        _ = await session("take_task", ["task": .number(1)])
+        _ = await session("set_stage", ["task": .number(1), "stage": .string("build")])
+        _ = await session("set_stage", ["task": .number(1), "stage": .string("review")])
+        let handed = await review("minor", corrected: false)
+        XCTAssertNil(handed.error)
+        let small = await word()
+        XCTAssertTrue(small.contains("goes on to the next stage"), small)
+        let corrected = await review("important", corrected: true)
+        XCTAssertNil(corrected.error)
+        let grave = await word()
+        XCTAssertFalse(grave.contains("goes on to the next stage"), grave)
+        XCTAssertTrue(grave.contains("no round has checked"), grave)
+        XCTAssertTrue(grave.contains("set_task review with reason"), grave)
+        let refused = await session("set_stage", ["task": .number(1), "stage": .string("done")])
+        XCTAssertEqual(refused.error?.code, "tracker_fix_unreviewed")
+        await running.runtime.shutdown()
+    }
+
+    /// The step that takes the owner's «continue» at the session's call
+    /// begins no round: with one left the word says the work goes on and how
+    /// to begin it, not that the rounds are spent (task 332, the review's
+    /// finding 7).
+    func testTheReviewWordNamesTheRoundLeft() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.writeWorkflow(
+            """
+            # Task
+            ## Review {id: review, rounds: 2, findings}
+            Review.
+            ## Done {id: done, gate}
+            Hand over.
+            """, into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        for severity in ["important", "minor"] {
+            let review: [String: JSONValue] = ["task": .number(1), "stage": .string("review")]
+            if severity == "important" { _ = try await Self.ask(running, .setStage, review) }
+            _ = try await Self.ask(
+                running, .postReview,
+                [
+                    "task": .number(1), "round": .number(1), "reviewer": .string("codex"),
+                    "model": .string("gpt-6.2-sol"), "corrected": .bool(severity == "minor"),
+                    "tracker_fields_known": .bool(true),
+                    "findings": .array([
+                        .object([
+                            "title": .string("Счёт врёт"), "verdict": .string("defect"), "fate": .string("fix"),
+                            "severity": .string(severity),
+                        ])
+                    ]),
+                ])
+            _ = try await Self.ask(
+                running, .setTask,
+                ["task": .number(1), "status": .string("review"), "reason": .string("Wait for the machine?")])
+            try await Self.owner(
+                project, running, ["kind": .string("comment"), "number": .number(1), "text": .string("#1 continue")],
+                delivered: true)
+            let goesOn = try await Self.ask(running, .setStage, review)
+            let word = try XCTUnwrap(goesOn.payload["review"]?.text)
+            XCTAssertFalse(word.contains("spent"), word)
+            XCTAssertTrue(word.contains("set_stage onto this stage again"), word)
+            XCTAssertEqual(word.contains("next stage"), severity == "minor", word)
+        }
+        await running.runtime.shutdown()
+    }
+
     /// The recommendation of offer_task (task 185): a decision of the three
     /// and a reason of one line, its breaks made spaces; a reason alone, or
     /// one too long, is no recommendation, which the route refuses in words
@@ -8078,6 +8191,54 @@ final class TrackerRouteTests: XCTestCase {
             try Self.agent(.setTask, ["epic": .number(1), "status": .string("open")]), context: Self.sessionCaller)
         XCTAssertNil(review.payload["archived"])
         XCTAssertNotNil(review.payload["folder"])
+        await running.runtime.shutdown()
+    }
+
+    /// A lead that holds its epic's task on review too closes the epic: its
+    /// answer is the text of the epic's close, not of the task that closed
+    /// with it, which comes as a note (task 358, the review's finding 9).
+    func testALeadClosingTheEpicHearsTheEpicsTextNotItsTasks() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.epicWithATask(project, running)
+        try Self.writeWorkflow(
+            """
+            # Task
+            ## Hand over {id: hand, gate}
+            Hand it over.
+            ## Done {on: done}
+            TASK-DONE
+            # Epic
+            ## Work {id: work}
+            Work.
+            ## Summary {id: summary, gate}
+            Sum it up.
+            ## Done {on: done}
+            EPIC-DONE
+            """, into: project)
+        await running.daemon.runSamplingCycle()
+        let epic: [String: JSONValue] = ["epic": .number(1)], task: [String: JSONValue] = ["task": .number(2)]
+        for target in [epic, task] { _ = try await Self.ask(running, .takeTask, target) }
+        for (target, stage) in [(epic, "work"), (task, "hand")] {
+            _ = try await Self.ask(running, .setStage, target.merging(["stage": .string(stage)]) { $1 })
+        }
+        let review: [String: JSONValue] = ["status": .string("review")]
+        _ = try await Self.ask(running, .setTask, task.merging(review) { $1 })
+        _ = try await Self.ask(running, .setStage, epic.merging(["stage": .string("summary")]) { $1 })
+        _ = try await Self.ask(running, .setTask, epic.merging(review) { $1 })
+        let wait = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/1-payments/epic.md", encoding: .utf8)).wait
+        _ = try await running.daemon.trackerChange(
+            project: project, change: .acceptStage(number: 1, stage: "summary", since: wait, workflow: nil),
+            context: Self.windowCaller)
+
+        let closed = try await Self.ask(running, .setTask, epic.merging(["status": .string("done")]) { $1 })
+
+        let text = try XCTUnwrap(closed.payload["event_text"]?.text)
+        XCTAssertTrue(text.contains("EPIC-DONE"), text)
+        XCTAssertFalse(text.contains("TASK-DONE"), text)
         await running.runtime.shutdown()
     }
 
@@ -14764,6 +14925,10 @@ extension TrackerRouteTests {
             "Mail", .object(["rule": .string("every 1m"), "runner": .string("command"), "command": .string("x")]))
         XCTAssertEqual(often, "periodic_rule_too_often")
 
+        let (noDay, _) = await add(
+            "Bill", .object(["rule": .string("at 09:00 monthly 32"), "runner": .string("command"), "command": .string("x")]))
+        XCTAssertEqual(noDay, "periodic_rule_bad_month_day")
+
         let (_, added) = await add("Mail", command)
         XCTAssertEqual(added?.payload["number"], .number(2))
         XCTAssertEqual(added?.payload["awaits_allow"], .bool(true))
@@ -14781,6 +14946,16 @@ extension TrackerRouteTests {
         let (_, agent) = await add(
             "Digest", .object(["rule": .string("at 09:00 daily"), "runner": .string("agent"), "agent": .string("codex")]))
         XCTAssertEqual(agent?.payload["awaits_allow"], .bool(false))
+        // Once a month (task 335), on the last day of a short one.
+        _ = await add(
+            "Bill", .object([
+                "rule": .string("at 09:00 monthly 31"), "zone": .string("Asia/Almaty"), "runner": .string("agent"),
+                "agent": .string("claude"),
+            ]))
+        let bill = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/4-bill/periodic.md", encoding: .utf8))
+        XCTAssertEqual(bill.value("rule"), "at 09:00 monthly 31")
+        XCTAssertEqual(bill.value("zone"), "Asia/Almaty")
         await running.runtime.shutdown()
     }
 
@@ -15003,6 +15178,64 @@ extension TrackerRouteTests {
             context: Self.windowCaller)
         let lines = PeriodicFormat.runs(in: try String(contentsOfFile: runs, encoding: .utf8))
         XCTAssertEqual(lines.map(\.announced), [true, false])
+    }
+
+    /// A closed periodic task's tab reads its runs from its snapshot (task
+    /// 320): each with where its log is while the helper keeps it, none for
+    /// a log gone.
+    func testAnArchivedPeriodicTasksTabReadsItsRunsFromTheSnapshot() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.withoutReleases(project)
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("add_periodic"), "title": .string("Mail"),
+            "settings": Self.periodicSettings("tool/mail.sh"),
+        ]), context: Self.windowCaller)
+        let runs = project + "/.tracker/2-mail/runs.jsonl"
+        var history = ""
+        for id in ["2-1", "2-2"] {
+            history = PeriodicFormat.appending(
+                PeriodicRunLine(
+                    id: id, started: "2026-12-14T08:30:00+05:00", ended: "2026-12-14T08:31:00+05:00",
+                    by: .schedule, outcome: .found, report: "report \(id)", log: id),
+                to: history)
+        }
+        try history.write(toFile: runs, atomically: false, encoding: .utf8)
+        let desks = await running.daemon.trackerState.desks
+        await desks[project]?.rescan()
+        // The announcement commits the history as the desk keeps it.
+        _ = try await running.daemon.handle(try HelperRouteRequest.decode(
+            kind: .periodicAnnounced,
+            payload: ["project": .string(project), "number": .number(2), "ids": .array([.string("2-1")])]),
+            context: Self.windowCaller)
+        // The log of 2-1 is kept; that of 2-2 is gone.
+        let base = await running.daemon.baseDirectory
+        let logs = PeriodicCommandRunner(root: LiveHelperDaemon.periodicLogs(baseDirectory: base), path: TerminalPath())
+        try FileManager.default.createDirectory(
+            atPath: logs.folder(project: project, number: 2), withIntermediateDirectories: true)
+        try "one letter\n".write(toFile: logs.log(project: project, number: 2, id: "2-1"), atomically: false, encoding: .utf8)
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("periodic"), "number": .number(2), "action": .string("close"), "status": .string("done"),
+        ]), context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+
+        let tab = try await running.daemon.handle(try Self.archivedTask(project, 2), context: Self.windowCaller)
+
+        XCTAssertEqual(tab.payload["archived"], .bool(true))
+        guard case let .array(lines)? = tab.payload["runs"] else { return XCTFail("no runs: \(tab.payload.keys)") }
+        let fields = lines.compactMap { line -> [String: JSONValue]? in
+            guard case let .object(fields) = line else { return nil }
+            return fields
+        }
+        XCTAssertEqual(fields.map { $0["id"] }, [.string("2-1"), .string("2-2")])
+        XCTAssertEqual(fields.map { $0["report"] }, [.string("report 2-1"), .string("report 2-2")])
+        XCTAssertEqual(fields.first?["log_path"], .string(logs.log(project: project, number: 2, id: "2-1")))
+        XCTAssertEqual(fields.last?["log"], .string("2-2"))
+        XCTAssertNil(fields.last?["log_path"], "a log gone has no path")
+        await running.runtime.shutdown()
     }
 }
 

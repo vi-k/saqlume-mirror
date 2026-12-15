@@ -1009,6 +1009,28 @@ void main() {
       expect(changed.sendDelay, const Duration(seconds: 1));
     });
 
+    /// Task 355: kept from the start, a layout of before it too; turned
+    /// off, off through a launch and every other change.
+    test("the journal of the owner's actions is on until turned off, and "
+        'stays off', () {
+      expect(layout().actionLog, isTrue);
+      expect(WindowLayout.decode(jsonEncode({'left': []}))!.actionLog, isTrue);
+      final off = layout().withActionLog(false);
+      expect(WindowLayout.decode(off.encode())!.actionLog, isFalse);
+      final changed = off
+          .foldedRight()
+          .showing(DashboardSection.alerts)
+          .withTerminals(const [(id: 'a1b2c3d4', folder: '/tmp')])
+          .withSignStyle(SignStyle.cups)
+          .withCodeEditor('vscode')
+          .withConsoleFont('Menlo')
+          .withConsoleWeight(500)
+          .withConsoleBold(800)
+          .seeded(null);
+      expect(changed.actionLog, isFalse);
+      expect(changed.withActionLog(true).actionLog, isTrue);
+    });
+
     /// The heading over a session's words as the owner set it in the
     /// settings, on 2026-11-07: «нужны настройки этой линии со всеми
     /// возможными параметрами». It stays whatever else changes.
@@ -3749,9 +3771,11 @@ void main() {
       expect(read([archive, deferred], archive).fileTabs, isEmpty);
     });
 
-    // Its draft lives in the run that wrote it (`TrackerBook.newDraftId`):
-    // the tab is not kept over a restart, the files beside it are.
-    test("a new tracker item's tab is not kept over a restart", () {
+    // Its draft waits on the disk over the quit (task 336): the tab is kept
+    // over a restart, where it stood, and the window lets go of one whose
+    // draft is gone.
+    test("a new tracker item's tab is kept over a restart, and goes when "
+        'its draft is gone', () {
       const made = 'tracker-new:/p#d1';
       const epic = 'tracker-new:/p#d2@epic';
       final opened = WindowLayout.initial
@@ -3759,7 +3783,17 @@ void main() {
           .withFileOpened(job, a)
           .withFileOpened(job, epic);
       final read = WindowLayout.decode(jsonEncode(opened.toJson()))!;
-      expect(read.fileTabs[job], const FileTabs(files: [a]));
+      expect(
+        read.fileTabs[job],
+        const FileTabs(files: [made, a, epic], shown: epic),
+      );
+
+      expect(identical(read.withNewItemTabsKept((_) => true), read), isTrue);
+      expect(
+        read.withNewItemTabsKept((path) => path == made).fileTabs[job],
+        const FileTabs(files: [made, a], shown: a),
+      );
+      expect(read.withNewItemTabsKept((_) => false).fileTabs[job]?.files, [a]);
     });
 
     test('no tabs, no key written', () {

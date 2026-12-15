@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/button_shape.dart' show smallButtonCorners;
 import 'blocks/agent_marks.dart';
@@ -40,7 +41,11 @@ class PaletteStrip extends StatelessWidget {
     this.machine,
     this.reset,
     this.holdsResetPlace = false,
+    required this.place,
   });
+
+  /// Whose colour it is, as the journal of the owner's actions says it.
+  final Enum place;
 
   /// The key of [hue]'s cell.
   final Key Function(SectionHue hue) hueKey;
@@ -85,6 +90,7 @@ class PaletteStrip extends StatelessWidget {
         size: 12,
       ),
       tooltip: words.sectionHueName(hue.name),
+      act: Act(OwnerAction.colourChoice, place: place, to: hue),
       onPressed: () => onHue(hue),
     );
     Widget source(PaletteSource source, AgentSign sign) => BlockAction.sign(
@@ -100,6 +106,7 @@ class PaletteStrip extends StatelessWidget {
         ),
       ),
       tooltip: source.sign.tooltip,
+      act: null,
       onPressed: source.sign.onPressed,
     );
     final empty = SizedBox.fromSize(size: BlockAction.size);
@@ -121,6 +128,7 @@ class PaletteStrip extends StatelessWidget {
                 key: reset.key,
                 sign: const AgentMark(AgentSign.undo, size: 12),
                 tooltip: reset.tooltip,
+                act: null,
                 onPressed: reset.onPressed,
               )
             else if (holdsResetPlace)

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../console/session_words.dart' show recommendedSign;
 import '../core/ipc/helper_client.dart';
@@ -400,9 +401,11 @@ List<TrackerItem> trackerOffersHolding(TrackerList list, TrackerChange change) {
   ];
 }
 
-/// The words a refusal of the tracker is said by: the helper's own, but for
-/// a close refused for its open offers, which the window says in [words]
-/// (task 167); [answering], the refusal is of an answer to a question.
+/// The words a refusal of the tracker is said by: in [words], what did not
+/// come out and what to do (task 361), for every code a press of the owner's
+/// gets ([trackerRefusals], [trackerPeriodicRefusals]); the helper's own
+/// English for a code only a session gets, or with no [words]. [answering],
+/// the refusal is of an answer to a question.
 String trackerRefusalSaid(
   AppLocalizations? words,
   Object error, {
@@ -421,8 +424,204 @@ String trackerRefusalSaid(
   HelperProtocolException(:final code)
       when words != null && trackerPeriodicRefusals.contains(code) =>
     words.trackerPeriodicRefused(code),
+  HelperProtocolException(code: 'tracker_write_failed', :final message)
+      when words != null =>
+    _writeRefused(words, message),
+  HelperProtocolException(code: 'tracker_bad_wait', :final message)
+      when words != null =>
+    _waitRefused(words, message),
+  HelperProtocolException(code: 'tracker_wait_cycle', :final message)
+      when words != null =>
+    switch (_refusedCircle.firstMatch(message)) {
+      final m? => words.trackerWaitRefusedCircle(m[2]!, '#${m[1]}'),
+      null => words.trackerRefused('tracker_wait_cycle'),
+    },
+  HelperProtocolException(:final code, :final message)
+      when words != null && trackerRefusals.contains(code) =>
+    switch (_refusalDetail(code, message)) {
+      final detail? => words.trackerRefusedWith(
+        words.trackerRefused(code),
+        detail,
+      ),
+      null => words.trackerRefused(code),
+    },
+  // The home folder or the root of the disk shown as a project: the helper
+  // gives it the code of a request it cannot read, and says so.
+  HelperProtocolException(code: 'invalid_request', :final message)
+      when words != null && message.startsWith(trackerNotAProject) =>
+    words.trackerRefused('tracker_not_a_project'),
+  // What any request of the window may get.
+  HelperProtocolException(code: 'request_failed') when words != null =>
+    words.failureRequestFailed,
+  HelperProtocolException(code: 'incompatible_protocol') when words != null =>
+    words.failureIncompatibleProtocol,
+  HelperProtocolException(code: 'invalid_request') when words != null =>
+    words.failureInvalidRequest,
+  HelperProtocolException(
+    code: 'runtime_unavailable' || 'runtime_stage_unavailable',
+  )
+      when words != null =>
+    words.failureRuntimeUnavailable,
   HelperProtocolException(:final message) => message,
+  HelperDisconnectedException() when words != null =>
+    words.failureHelperDisconnected,
+  // An answer this build cannot read.
+  FormatException() ||
+  TypeError() when words != null => words.trackerRefused('invalid_response'),
+  TrackerSeveralRefusals(:final errors) =>
+    errors.map((error) => trackerRefusalSaid(words, error)).join('\n'),
   _ => '$error',
+};
+
+/// [trackerRefusalSaid] as it stands after «…: » in a sentence of the
+/// window's; a text that is not the window's stays as it came.
+String trackerRefusalReason(AppLocalizations words, Object error) {
+  final said = trackerRefusalSaid(words, error);
+  return said.isEmpty || said == trackerRefusalSaid(null, error)
+      ? said
+      : said[0].toLowerCase() + said.substring(1);
+}
+
+/// Several changes of one press refused, each for its own reason.
+final class TrackerSeveralRefusals implements Exception {
+  const TrackerSeveralRefusals(this.errors);
+
+  final List<Object> errors;
+}
+
+/// What the helper's sentence [message] names that the owner needs to act:
+/// the tasks a release still has, the place in .tracker something is in the
+/// way at, git's own words. None when it names nothing so.
+String? _refusalDetail(String code, String message) {
+  switch (code) {
+    case 'tracker_release_unfinished' || 'tracker_release_has_tasks':
+      final tasks = _refusedTasks.allMatches(message).map((m) => m[0]!);
+      return tasks.isEmpty ? null : tasks.join(', ');
+    case 'tracker_place_taken':
+      return _refusedPlace.firstMatch(message)?[1];
+    case 'tracker_git_failed':
+      return _refusedByGit.firstMatch(message)?[1]!.trim();
+    default:
+      return null;
+  }
+}
+
+final _refusedTasks = RegExp(r'#\d+');
+final _refusedPlace = RegExp(r'^Something is already at (\.tracker/.+), so ');
+final _refusedByGit = RegExp(
+  r"^git refused to change the tracker's history: (.+)$",
+  dotAll: true,
+);
+
+/// Which of the tasks named cannot be waited on, and why, by the helper's
+/// [message] (`TrackerRefusal.badWait`).
+String _waitRefused(AppLocalizations words, String message) {
+  final m = _refusedWait.firstMatch(message);
+  return switch (m?[2]) {
+    null => words.trackerRefused('tracker_bad_wait'),
+    'a task does not wait on itself' => words.trackerWaitRefused(
+      'itself',
+      '#${m![1]}',
+    ),
+    final reason => words.trackerWaitRefused(
+      reason.endsWith(' is closed')
+          ? 'closed'
+          : reason.startsWith('the tracker has no task ')
+          ? 'missing'
+          : 'other',
+      _refusedTasks.firstMatch(reason)![0]!,
+    ),
+  };
+}
+
+final _refusedWait = RegExp(
+  r'^Task (\d+) cannot wait on that: (a task does not wait on itself|'
+  r'#\d+ is closed|the tracker has no task #\d+|'
+  r'#\d+ is an epic, a release or a periodic task, not a task)\. ',
+);
+final _refusedCircle = RegExp(r'^Task (\d+) cannot wait on (#\d+): ');
+
+/// What the helper could not write (`TrackerRefusal.writeFailed` and
+/// `workflowWriteFailed`), by its [message]: a name that is taken and an
+/// editor's save of the workflow file are no trouble of the disk's.
+String _writeRefused(AppLocalizations words, String message) {
+  if (_refusedExists.firstMatch(message) case final m?) {
+    return words.trackerRefusedExists(m[1]!);
+  }
+  if (_refusedKept.firstMatch(message) case final m?) {
+    return words.trackerRefusedKept(m[1]!);
+  }
+  if (_refusedByHand.firstMatch(message) case final m?) {
+    return words.trackerRefusedByHand(m[1]!);
+  }
+  final said = words.trackerRefused('tracker_write_failed');
+  final path = _refusedPath.firstMatch(message)?[1];
+  return path == null ? said : words.trackerRefusedWith(said, path);
+}
+
+final _refusedExists = RegExp(r': (\S+) already exists\.$');
+final _refusedKept = RegExp(r': the file saved \w+ is at (\S+): ');
+final _refusedByHand = RegExp(r'; edit (\S+) by hand\.$');
+final _refusedPath = RegExp(
+  r': could not (?:create|read|write|delete|remove|move|copy a file to) '
+  r'(?!the )(\S+?)[:.]?(?: to \S+| aside| .*)?$',
+);
+
+/// How the helper's refusal of a folder that is no project begins
+/// (`TrackerRouteRefusal.notAProject`).
+const trackerNotAProject = "A tracker is kept in a project's folder";
+
+/// The codes of the helper's refusals a press of the owner's may get, which
+/// the window says in its words (`trackerRefused`). With
+/// [trackerPeriodicRefusals] and the few [trackerRefusalSaid] says by
+/// themselves these are `window` of `protocol/fixtures/tracker-refusals.json`,
+/// which the helper's tests hold to its code; its `session` are the rest.
+const trackerRefusals = {
+  'tracker_missing',
+  'tracker_exists',
+  'tracker_no_such_item',
+  'tracker_header_broken',
+  'tracker_not_an_epic',
+  'tracker_bad_status',
+  'tracker_bad_type',
+  'tracker_busy',
+  'tracker_duplicate',
+  'tracker_not_an_image',
+  'tracker_image_too_large',
+  'tracker_write_failed',
+  'tracker_no_git',
+  'tracker_entry_changed',
+  'tracker_file_shown',
+  'tracker_not_a_file',
+  'tracker_file_too_large',
+  'tracker_bad_file_name',
+  'tracker_closed',
+  'tracker_bad_wait',
+  'tracker_wait_cycle',
+  'tracker_archived',
+  'tracker_epic_not_finished',
+  'tracker_in_project_git',
+  'tracker_archive_broken',
+  'tracker_number_unknown',
+  'tracker_place_taken',
+  'tracker_git_failed',
+  'tracker_snapshot_lost',
+  'tracker_answer_too_large',
+  'tracker_stage_stale',
+  'tracker_no_such_stage',
+  'tracker_not_a_project',
+  'tracker_workflow_broken',
+  'tracker_workflow_changed',
+  'tracker_stage_notes_full',
+  'tracker_bad_note',
+  'tracker_releases_off',
+  'tracker_release_unfinished',
+  'tracker_release_has_tasks',
+  'tracker_offer_decided',
+  'tracker_not_periodic',
+  'tracker_is_periodic',
+  'owner_only',
+  'invalid_response',
 };
 
 /// The codes of the helper's refusals of a periodic task's changes that
@@ -431,6 +630,7 @@ const trackerPeriodicRefusals = {
   'periodic_rule_too_often',
   'periodic_rule_unreadable',
   'periodic_rule_unknown_day',
+  'periodic_rule_bad_month_day',
   'periodic_rule_no_zone',
   'periodic_rule_unknown_zone',
   'periodic_limit_out_of_range',
@@ -441,6 +641,10 @@ const trackerPeriodicRefusals = {
   'tracker_periodic_running',
   'tracker_periodic_not_open',
   'tracker_periodic_closed',
+  'tracker_periodic_not_running',
+  'periodic_bad_status',
+  'periodic_script_needs_command',
+  'periodic_script_too_long',
   // A pause of its run (task 152).
   'cannot_pause',
   // A session's edit the owner pressed (task 334).
@@ -567,7 +771,8 @@ Future<TrackerOffersFirst> _decideOffersOf(
   // rest or leaves.
   var fixing = false;
   final made = <({int task, String? project})>[];
-  final decided = await showDialog<bool>(
+  final decided = await showAppDialog<bool>(
+    dialog: ActOf.openOffers,
     context: context,
     builder: (context) => _OffersDialog(
       offers: open,

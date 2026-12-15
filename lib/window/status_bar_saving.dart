@@ -1,6 +1,7 @@
 import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/blocks/agent_marks.dart';
@@ -163,7 +164,16 @@ final class StatusBarSaving extends StatelessWidget {
           key: const ValueKey('status-bar-tracker-saving-press'),
           borderRadius: BorderRadius.circular(4),
           // A press while a save goes does nothing: the ring says so.
-          onTap: view.pushing ? null : onPress,
+          onTap: view.pushing
+              ? null
+              : acted(
+                  const Act(
+                    OwnerAction.trackerPress,
+                    place: ActOf.statusBar,
+                    what: ActOf.saveTracker,
+                  ),
+                  onPress,
+                ),
           child: row,
         ),
       ),

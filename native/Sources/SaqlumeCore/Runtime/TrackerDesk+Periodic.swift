@@ -134,7 +134,7 @@ enum PeriodicChange: Equatable, Sendable {
     /// [begun] is a run that fails as it begins (`command changed`): its
     /// counter and missed line come in the same commit, and no `run` is
     /// looked for.
-    case finish(run: String, PeriodicFinish, state: Data?, note: String?, begun: PeriodicBegin? = nil)
+    case finish(run: String, PeriodicFinish, state: Data?, note: PeriodicRunNote?, begun: PeriodicBegin? = nil)
     /// The window showed the banners of these lines, and of every line up
     /// to [through] (`<number>-<count>`): one banner says them all.
     case announced([String], through: String? = nil)
@@ -176,7 +176,7 @@ extension TrackerDesk {
     /// session's. No stage mark: it goes by no stages.
     func addPeriodic(
         title: String, body: String?, settings: PeriodicSettings, after: Int?, slug: String?,
-        firstNote: String? = nil, script: String? = nil
+        firstNote: TrackerNote? = nil, script: String? = nil
     ) throws {
         if let refusal = settings.refusal { throw TrackerRefusal.badPeriodic(refusal) }
         if let script, let refusal = settings.scriptRefusal(script) { throw TrackerRefusal.badPeriodic(refusal) }
@@ -186,10 +186,15 @@ extension TrackerDesk {
         var fields: [(String, String?)] = [("status", PeriodicStatus.open.rawValue)]
         // A new file names only what its runner uses.
         fields += Self.settingFields(settings).filter { $0.1 != nil }
+        // Counted here and not by the first tick: a time of day that came
+        // in between would be passed over until the next day or month.
+        if let rule = try? PeriodicRule.parse(settings.rule, zone: settings.zone).get() {
+            fields.append(("next", PeriodicFormat.stamp(rule.next(after: now), zone: writingZone)))
+        }
         fields.append(("runs", "0"))
         let folder = try makeItem(
             number: number, title: title, body: body, parent: "", order: place.order, kind: .periodic,
-            firstNote: firstNote ?? "created", slug: slug, fields: fields)
+            firstNote: firstNote ?? .created, slug: slug, fields: fields)
         try commit("", file: folder + "/" + PeriodicFormat.runsFile, folder: folder)
         if let script { try commit(script, file: folder + "/" + PeriodicFormat.scriptFile, folder: folder) }
     }
@@ -209,16 +214,21 @@ extension TrackerDesk {
     }
 
     /// Writes [settings] into the header [doc] of a periodic task in
-    /// [status]: the owner's from the window, or an edit they accepted.
-    static func apply(_ settings: PeriodicSettings, to doc: inout TrackerDocument, status: PeriodicStatus) {
+    /// [status]: the owner's from the window, or an edit they accepted, at
+    /// [now]; the next run is written in [zone].
+    static func apply(
+        _ settings: PeriodicSettings, to doc: inout TrackerDocument, status: PeriodicStatus, now: Date,
+        zone: TimeZone
+    ) {
         let before = (doc.nonEmpty("rule"), doc.nonEmpty("zone"))
         for (key, value) in settingFields(settings) { doc.set(key, value) }
-        // A new rule counts the next run from now, unless the owner set
-        // one once; the same rule keeps the next run, one set once with
-        // no reason too (review round 1).
+        // A new rule counts the next run from now, unless the owner set one
+        // once with a reason; the same rule keeps the next run, one set once
+        // with no reason too (review round 1). Counted here and not by the
+        // next tick, as a new task's is.
         let ruleChanged = before != (doc.nonEmpty("rule"), doc.nonEmpty("zone"))
         if ruleChanged, status == .open, doc.periodicRun == nil, doc.periodicNextReason == nil {
-            doc.set("next", nil)
+            doc.set("next", doc.periodicRule.map { PeriodicFormat.stamp($0.next(after: now), zone: zone) })
         }
     }
 
@@ -235,19 +245,19 @@ extension TrackerDesk {
         case let .settings(settings, _):
             guard !status.isClosed else { throw TrackerRefusal.periodicClosed(number) }
             if let refusal = settings.refusal { throw TrackerRefusal.badPeriodic(refusal) }
-            Self.apply(settings, to: &doc, status: status)
+            Self.apply(settings, to: &doc, status: status, now: now, zone: zone)
         case let .nextOnce(next, reason):
             guard status == .open else { throw TrackerRefusal.periodicNotOpen(number) }
             // A run going on sets the next run as it ends: one set once now
             // would be lost.
             guard doc.periodicRun == nil else { throw TrackerRefusal.periodicRunning(number) }
             guard PeriodicRule.shiftAllowed(next, now: now) else { throw TrackerRefusal.badPeriodic("periodic_shift_out_of_range") }
-            let said = reason.map { PeriodicFormat.line($0, limit: PeriodicFormat.reasonLimit) }
-            doc.set("next", PeriodicFormat.stamp(next, zone: zone))
-            doc.set("next_reason", said?.isEmpty == false ? said : nil)
-            entries.append(entry(
-                author: "owner",
-                text: "Next run \(PeriodicFormat.stamp(next, zone: zone))" + (said.map { ": \($0)" } ?? ".")))
+            let line = reason.map { PeriodicFormat.line($0, limit: PeriodicFormat.reasonLimit) }
+            let said = line?.isEmpty == false ? line : nil
+            let stamp = PeriodicFormat.stamp(next, zone: zone)
+            doc.set("next", stamp)
+            doc.set("next_reason", said)
+            entries.append(entry(note: .nextRunOnce(at: stamp, reason: said)))
         case .pause:
             guard status == .open else { throw TrackerRefusal.periodicNotOpen(number) }
             doc.set("status", PeriodicStatus.paused.rawValue)
@@ -272,8 +282,7 @@ extension TrackerDesk {
                 var states = doc.offers
                 states[open] = .lapsed
                 doc.setOffers(states)
-                entries.append(entry(
-                    author: "note", text: PeriodicEdits.endNote(PeriodicEditOutcome(edit: open, end: .lapsed))))
+                entries.append(entry(note: .editEnded(PeriodicEditOutcome(edit: open, end: .lapsed))))
             }
             doc.set("status", closed.rawValue)
             doc.set("closed", TrackerDesk.stamp(now, zone: zone))
@@ -349,7 +358,7 @@ extension TrackerDesk {
             if let state, PeriodicFormat.isState(state) {
                 try commit(String(decoding: state, as: UTF8.self), file: item.folder + "/" + PeriodicFormat.stateFile, folder: item.folder)
             }
-            if let note { entries.append(entry(author: "note", text: note)) }
+            if let note { entries.append(entry(note: .run(note))) }
             archive = closedMeanwhile
         case let .announced(ids, through):
             let wanted = Set(ids)

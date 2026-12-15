@@ -1,6 +1,7 @@
 import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../core/model/adb_facts.dart';
 import '../../core/model/device_lease.dart';
@@ -614,6 +615,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
           key: Key('adb-problem-dismiss-$key'),
           sign: _button(context, AgentSign.cross),
           tooltip: AppLocalizations.of(context)!.rowActionDismiss,
+          act: const Act(OwnerAction.devicePress, what: ActOf.dismiss),
           onPressed: () => dismiss(key),
         ),
         null => null,
@@ -686,6 +688,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
             key: const Key('adb-start-server'),
             sign: _button(context, AgentSign.play),
             tooltip: words.rowActionStartAdbServer,
+            act: const Act(OwnerAction.devicePress, what: ActOf.startServer),
             onPressed: widget.onStartServer!,
           ),
   );
@@ -732,7 +735,10 @@ class _DevicesBlockState extends State<DevicesBlock> {
         secondMark: second,
         trailing: trailing,
         lit: lit,
-        onTap: _showOnPress(device),
+        onTap: acted(
+          const Act(OwnerAction.devicePress, what: ActOf.show),
+          _showOnPress(device),
+        ),
         onHover: _hover(phone),
       ),
       // The name, dimmed. Where it was reached is the card's business: an
@@ -800,11 +806,13 @@ class _DevicesBlockState extends State<DevicesBlock> {
         dimmed: !simulator.booted,
         trailing: trailing,
         lit: lit,
-        onTap:
-            simulator.booted ||
-                widget.underWay?.call(phone.key) == AdbPress.startSimulator
-            ? _showSimulatorOnPress(phone)
-            : null,
+        onTap: acted(
+          const Act(OwnerAction.devicePress, what: ActOf.show),
+          simulator.booted ||
+                  widget.underWay?.call(phone.key) == AdbPress.startSimulator
+              ? _showSimulatorOnPress(phone)
+              : null,
+        ),
         onHover: _hover(phone),
       ),
       // The phone's name, or its identity, dimmed, with its link crossed
@@ -1148,6 +1156,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
           key: Key('lease-drop-$device'),
           sign: _button(context, AgentSign.padlockCrossed),
           tooltip: words.rowActionReleaseLease,
+          act: const Act(OwnerAction.devicePress, what: ActOf.leaseDrop),
           onPressed: _press(pressKey, () => drop(device, pressKey)),
         ),
       ];
@@ -1163,6 +1172,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
         key: Key('lease-take-$device'),
         sign: _button(context, AgentSign.padlockSolid),
         tooltip: words.rowActionTakeLease,
+        act: const Act(OwnerAction.devicePress, what: ActOf.leaseTake),
         onPressed: _press(pressKey, () => take(device, pressKey)),
       ),
     ];
@@ -1188,15 +1198,22 @@ class _DevicesBlockState extends State<DevicesBlock> {
     }
     final words = AppLocalizations.of(context)!;
     final device = lease.device;
-    Widget button(String key, AgentSign sign, String tip, VoidCallback act) =>
-        RowAction.sign(
-          key: Key('$key-$device'),
-          sign: _button(context, sign),
-          tooltip: tip,
-          onPressed: _press(pressKey, act),
-        );
+    Widget button(
+      String key,
+      ActOf what,
+      AgentSign sign,
+      String tip,
+      VoidCallback press,
+    ) => RowAction.sign(
+      key: Key('$key-$device'),
+      sign: _button(context, sign),
+      tooltip: tip,
+      act: Act(OwnerAction.devicePress, what: what),
+      onPressed: _press(pressKey, press),
+    );
     final now = button(
       'lease-seize',
+      ActOf.leaseSeize,
       AgentSign.padlockSolid,
       words.rowActionSeizeLease,
       () => seize(device, pressKey),
@@ -1206,12 +1223,14 @@ class _DevicesBlockState extends State<DevicesBlock> {
       now,
       button(
         'lease-hand-over',
+        ActOf.leaseHandOver,
         AgentSign.hourglass,
         words.rowActionHandOverLease,
         () => handOver(device, pressKey, HandoverTarget.owner),
       ),
       button(
         'lease-release-after',
+        ActOf.leaseToQueue,
         AgentSign.padlockCrossed,
         words.rowActionHandOverToQueue,
         () => handOver(device, pressKey, HandoverTarget.queue),
@@ -1279,6 +1298,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
           key: Key('adb-to-wifi-${device.serial}'),
           sign: _button(context, AgentSign.wifi),
           tooltip: words.rowActionToWifi,
+          act: const Act(OwnerAction.devicePress, what: ActOf.toWifi),
           onPressed: _press(pressKey, () => toWifi(device.serial)),
         )
       else if (!onCable && address != null && disconnect != null)
@@ -1286,6 +1306,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
           key: Key('adb-off-$address'),
           sign: _button(context, AgentSign.wifiCrossed),
           tooltip: words.rowActionOffWifi,
+          act: const Act(OwnerAction.devicePress, what: ActOf.disconnect),
           onPressed: _press(pressKey, () => disconnect(address)),
         ),
     ];
@@ -1300,6 +1321,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
       key: Key('emulator-start-$avd'),
       sign: _button(context, AgentSign.play),
       tooltip: AppLocalizations.of(context)!.rowActionStartEmulator,
+      act: const Act(OwnerAction.devicePress, what: ActOf.startEmulator),
       onPressed: _press(pressKey, () => show(avd, pressKey)),
     );
   }
@@ -1336,6 +1358,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
       key: Key('simulator-start-$udid'),
       sign: _button(context, AgentSign.play),
       tooltip: AppLocalizations.of(context)!.rowActionStartSimulator,
+      act: const Act(OwnerAction.devicePress, what: ActOf.startSimulator),
       onPressed: _press(pressKey, () => show(udid, pressKey)),
     );
   }
@@ -1372,6 +1395,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
       key: Key(pinned ? 'device-unpin-$device' : 'device-pin-$device'),
       sign: _button(context, pinned ? AgentSign.pinned : AgentSign.pin),
       tooltip: pinned ? words.rowActionUnpin : words.rowActionPinEmulator,
+      act: Act(OwnerAction.devicePress, what: ActOf.pin, on: !pinned),
       onPressed: () {
         setPin(device, pinned: !pinned);
         _cardChanged();
@@ -1408,6 +1432,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
           key: Key('adb-again-${remembered.address}'),
           sign: _button(context, AgentSign.magnifier),
           tooltip: words.rowActionLookAgain,
+          act: const Act(OwnerAction.devicePress, what: ActOf.connect),
           onPressed: _press(pressKey, () => again(remembered.address)),
         ),
       ...lease,
@@ -1419,6 +1444,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
             color: Theme.of(context).colorScheme.error,
           ),
           tooltip: words.rowActionForgetPhone,
+          act: const Act(OwnerAction.devicePress, what: ActOf.forget),
           onPressed: _press(pressKey, () => forget(remembered.address)),
         ),
     ];
@@ -1436,12 +1462,14 @@ class _DevicesBlockState extends State<DevicesBlock> {
         key: Key('ios-pair-${device.udid}'),
         sign: _button(context, AgentSign.link),
         tooltip: words.rowActionPairIphone,
+        act: const Act(OwnerAction.devicePress, what: ActOf.pair),
         onPressed: _press(key, () => pair(device.udid)),
       ),
       XcodeView(canPrepare: true) when prepare != null => RowAction.sign(
         key: Key('ios-prepare-${device.udid}'),
         sign: _button(context, AgentSign.wrench),
         tooltip: words.rowActionPrepareIphone,
+        act: const Act(OwnerAction.devicePress, what: ActOf.prepare),
         onPressed: _press(key, () => prepare(device.udid)),
       ),
       _ => null,
@@ -1468,6 +1496,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
             color: Theme.of(context).colorScheme.error,
           ),
           tooltip: AppLocalizations.of(context)!.rowActionForgetPhone,
+          act: const Act(OwnerAction.devicePress, what: ActOf.forget),
           onPressed: _press(key, () => forget(remembered.udid)),
         ),
     ];

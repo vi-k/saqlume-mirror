@@ -52,6 +52,24 @@ struct TrackerFinding: Equatable, Sendable {
     var fate: TrackerFindingFate
     var severity: TrackerFindingSeverity? = nil
     var fromFix = false
+
+    /// Whether the fix of it needs a round of review after it (task 332): a
+    /// critical or important defect fixed in the task. A minor one is closed
+    /// by a test, and a defect with no severity, handed by a session that
+    /// has no field for it, says nothing of it.
+    var needsARound: Bool {
+        verdict == .defect && fate == .fix && (severity == .critical || severity == .important)
+    }
+}
+
+/// The last result of a stage whose critical or important defect is fixed
+/// in the task with no round after it (task 332): its round, and the place
+/// among the feed's entries of the note since which the fix is unchecked.
+/// Whatever answers the fix, the owner's word or their acceptance, comes
+/// after that note: what was said before it was said of another result.
+struct TrackerUncheckedFix: Equatable, Sendable {
+    var round: Int
+    var since: Int
 }
 
 /// The models of a round: the reviewer's with its effort, the judge's and
@@ -218,6 +236,39 @@ extension TrackerFormat {
             }
         }
         return results
+    }
+
+    /// The fix of the last round of review at stage [stage] in [doc]'s feed
+    /// that no round has checked (task 332), nil when that round has no
+    /// critical or important defect fixed in the task, or the owner let the
+    /// task go as it is since: accepted the stage, or closed the task, on
+    /// their word or themselves. The feed alone keeps it: a round that was
+    /// none, a step through other stages or a count begun anew hands no
+    /// result, and a close with the epic says nothing of the task.
+    ///
+    /// It is unchecked since the first result of that round from which each
+    /// correction after it has such a defect: one the owner let go stays let
+    /// go when corrected, and one that was minor when they spoke does not.
+    static func uncheckedFix(in doc: TrackerDocument, at stage: String) -> TrackerUncheckedFix? {
+        var round: Int?
+        var since: Int?
+        for (place, entry) in doc.entries.enumerated() {
+            guard let result = reviewResult(in: entry), result.stage == stage else { continue }
+            round = result.round
+            if !result.findings.contains(where: \.needsARound) {
+                since = nil
+            } else if since == nil || !result.corrected {
+                since = place
+            }
+        }
+        guard let round, let since else { return nil }
+        let letGo = ["stage \(stage) accepted by ", "done by ", "closed by the owner"]
+        let goes = doc.entries[since...].contains { entry in
+            guard entry.author == "note" else { return false }
+            let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return letGo.contains(where: text.hasPrefix)
+        }
+        return goes ? nil : TrackerUncheckedFix(round: round, since: since)
     }
 
     private static func models(in line: Substring) -> TrackerReviewModels? {

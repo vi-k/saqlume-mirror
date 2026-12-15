@@ -421,7 +421,7 @@ macOS 26 ставит свои значки у стандартных пункт
 | `Icons.rocket_launch_outlined` | `TrackerBarButton` выпуска в `lib/tracker/tracker_bar.dart`, полоса свойств шапки вкладки задачи (задача 261); тихим цветом полосы | выпуск задачи; рядом его имя, нажатие открывает меню выпусков |
 | `Icons.check` | `TrackerTypeMenu` в `lib/tracker/tracker_row_parts.dart`, конец пункта меню типа, открытого с полосы свойств (задача 261) | текущий тип задачи |
 | `Icons.add` | `ProjectPage` в `lib/dashboard/project/project_page.dart`, кнопка справа от имени проекта на странице проекта в центре (задача 41) | «Новая сессия»: сессия в папке проекта |
-| `Icons.schedule` | `PeriodicSettingsFields` в `lib/tracker/tracker_periodic_tab.dart`, кнопка времени в форме настроек периодической задачи, «В заданное время» (задача 84) | время запуска; нажатие открывает выбор часа и минут |
+| `Icons.schedule` | `PeriodicSettingsFields` в `lib/tracker/tracker_periodic_tab.dart`, кнопка времени в форме настроек периодической задачи, «По дням недели» и «Раз в месяц» (задачи 84 и 335) | время запуска; нажатие открывает выбор часа и минут |
 
 Первая строка блока файлов — ветка копии со знаком `branch`, 11 точек,
 тот же, что у блока «Git» (`_branchRow` в

@@ -1881,7 +1881,7 @@ void main() {
         find.text('#267 Task 267 · приёмка, сдал saqlume'),
         findsOneWidget,
       );
-      expect(find.textContaining('или напишите «'), findsOneWidget);
+      expect(find.textContaining('или напиши «'), findsOneWidget);
       await tester.tap(_key('conversation-accept-accept'));
       await tester.pump();
       await tester.tap(_key('conversation-accept-acceptSkip'));

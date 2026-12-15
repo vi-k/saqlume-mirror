@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../console/console_font.dart';
 import '../l10n/app_localizations.dart';
@@ -360,7 +361,8 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
 /// «hotfix 0.5.1». Null when cancelled or left empty; else the name,
 /// trimmed.
 Future<String?> trackerAskReleaseName(BuildContext context) async {
-  final named = await showDialog<String>(
+  final named = await showAppDialog<String>(
+    dialog: ActOf.releaseName,
     context: context,
     builder: (context) => const _ReleaseNameDialog(),
   );

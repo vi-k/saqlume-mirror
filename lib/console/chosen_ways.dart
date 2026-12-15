@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../app/action_log.dart';
 import '../core/model/agent_session.dart';
 
 /// Whether [session]'s agent is at work: the ways to go on it gave are all
@@ -69,6 +70,53 @@ SpentWaysList spentWaysList(Object? list) => (spentWays: list);
 
 /// See [spentWaysList].
 typedef SpentWaysList = ({Object? spentWays});
+
+/// The key of a list of the window's own ways under an error
+/// (`windowWaysList`).
+typedef WindowWaysList = ({DateTime windowWaysAfter});
+
+/// Where the owner pressed a way to go on: on the strip over the bottom
+/// terminal, under the console, or in the Conversation.
+enum WayPlace { strip, conversation }
+
+/// What a press on a way was for, as the journal says it.
+enum WayHow { sent, inserted }
+
+/// Whose the way was: the session's, or the window's own after an error.
+enum WayOffer { session, error }
+
+/// The owner pressed [way] of [session]'s at [place]: sent at once, or with
+/// [send] false put into the prompt. Every place a way is pressed in calls
+/// this: the way is chosen of its [list], the session's latest with none
+/// ([ChosenWays.choose]), and the press goes into the journal
+/// ([actionLog]), where a session and the owner look whether a message was
+/// typed or pressed (task 355).
+void wayPressed(
+  AgentSession session,
+  String way, {
+  required bool send,
+  required WayPlace place,
+  Object? list,
+}) {
+  chosenWays.choose(
+    session.id,
+    way,
+    list: list ?? session.summary?.suggestionsAt,
+  );
+  final own = list is SpentWaysList ? list.spentWays : list;
+  actionLog.suggestionPressed(
+    session,
+    // A way put into the prompt comes with the new line after it.
+    way.trim(),
+    place: place,
+    // What the press was for. Codex with a list over its prompt takes
+    // neither: what came of it the session's transcript says.
+    how: send ? WayHow.sent : WayHow.inserted,
+    // The window's own «continue» and «try again» under an error, or the
+    // session's.
+    offeredBy: own is WindowWaysList ? WayOffer.error : WayOffer.session,
+  );
+}
 
 /// See [chosenWays].
 final class ChosenWays extends ChangeNotifier {

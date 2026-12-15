@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../console/drawer_colour.dart';
 import '../core/native/native_control.dart' show StatusAppearance;
 import '../l10n/app_localizations.dart';
@@ -141,6 +142,7 @@ List<Widget> blockColourItems(BuildContext context, CompactBlockKind kind) {
       key: Key('block-colours-${kind.name}'),
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
       child: PaletteStrip(
+        place: kind,
         hueKey: (hue) => Key('block-colour-${kind.name}-${hue.name}'),
         ringed: switch (chosen) {
           null => defaultSectionPaint.hue,
@@ -152,7 +154,10 @@ List<Widget> blockColourItems(BuildContext context, CompactBlockKind kind) {
           sign: (
             key: Key('block-colour-${kind.name}-session'),
             tooltip: words.drawerColourSession,
-            onPressed: () => scope.onChoose(kind, const DrawerColour.session()),
+            onPressed: acted(
+              Act(OwnerAction.colourChoice, place: kind, what: ActOf.session),
+              () => scope.onChoose(kind, const DrawerColour.session()),
+            )!,
           ),
           colour: sessionPaint(context, scope.session).colour(brightness),
           chosen: chosen?.session ?? false,
@@ -162,8 +167,14 @@ List<Widget> blockColourItems(BuildContext context, CompactBlockKind kind) {
                 sign: (
                   key: Key('block-colour-${kind.name}-machine'),
                   tooltip: words.blockColourMachine,
-                  onPressed: () =>
-                      scope.onChoose(kind, const DrawerColour.machine()),
+                  onPressed: acted(
+                    Act(
+                      OwnerAction.colourChoice,
+                      place: kind,
+                      what: ActOf.machine,
+                    ),
+                    () => scope.onChoose(kind, const DrawerColour.machine()),
+                  )!,
                 ),
                 colour: sectionHueColour(scope.machine, brightness),
                 chosen: chosen?.machine ?? false,
@@ -174,7 +185,10 @@ List<Widget> blockColourItems(BuildContext context, CompactBlockKind kind) {
             : (
                 key: Key('block-colour-${kind.name}-default'),
                 tooltip: words.drawerColourDefault,
-                onPressed: () => scope.onChoose(kind, null),
+                onPressed: acted(
+                  Act(OwnerAction.colourChoice, place: kind, on: false),
+                  () => scope.onChoose(kind, null),
+                )!,
               ),
         // The card stays open over a press, and the strip is its widest line.
         holdsResetPlace: true,

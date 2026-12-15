@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/model/load_pause.dart';
 import 'tracker_model.dart';
 
 /// What a task's tab held in its field and did not send, whole: «для
@@ -216,6 +217,21 @@ final class TrackerDraftEdit {
   final int? selectionBase;
   final int? selectionExtent;
 
+  /// This edit, written on since [sent] went to the helper: it is a change
+  /// from those words now.
+  TrackerDraftEdit since(String sent) => TrackerDraftEdit(
+    entry: entry,
+    base: sent,
+    kept: kept,
+    title: title,
+    line: line,
+    text: text,
+    pictures: pictures,
+    files: files,
+    selectionBase: selectionBase,
+    selectionExtent: selectionExtent,
+  );
+
   Map<String, Object?> toJson() => {
     'entry': entry.toJson(),
     'base': base,
@@ -284,6 +300,91 @@ final class TrackerDraftEdit {
   );
 }
 
+/// A new task or epic written in its tab and not yet made: its title, what
+/// needs doing, the name of its folder after the number as the owner wrote
+/// it, null while it follows the title, its tags as typed, comma between
+/// them, and for a task its kind, a feature until another is chosen
+/// (task 82), whether it is put off (task 76), the epic it goes into,
+/// none outside epics, its release, none for the next, and the release
+/// it was found in (task 160); for a periodic task, its settings as typed
+/// (task 84).
+typedef TrackerNewDraft = ({
+  String title,
+  String body,
+  String? folder,
+  String tags,
+  TrackerTaskType type,
+  bool deferred,
+  int? epic,
+  int? release,
+  int? foundIn,
+  PeriodicFormText? periodic,
+});
+
+/// [draft] as [TrackerDrafts.keepNew] writes it.
+Map<String, Object?> _newDraftJson(TrackerNewDraft draft) => {
+  'title': draft.title,
+  'body': draft.body,
+  'folder': ?draft.folder,
+  'tags': draft.tags,
+  'type': draft.type.name,
+  'deferred': draft.deferred,
+  'epic': draft.epic,
+  'release': ?draft.release,
+  'found_in': ?draft.foundIn,
+  if (draft.periodic case final periodic?)
+    'periodic': {
+      'runner': periodic.runner.wire,
+      'agent': periodic.agent,
+      'rule': periodic.rule,
+      'command': periodic.command,
+      'login': periodic.login,
+      'model': periodic.model,
+      'limit': periodic.limit,
+      'away': periodic.away,
+      if (periodic.onReturn case final way?) 'on_return': way.wire,
+    },
+};
+
+/// The draft [json] holds ([_newDraftJson]), or null for one of another
+/// form. A field this build does not know reads as a new tab has it.
+TrackerNewDraft? _newDraftOf(Map<String, Object?> json) {
+  String text(Object? value) => value is String ? value : '';
+  int? number(Object? value) => value is int ? value : null;
+  final title = json['title'], body = json['body'];
+  if (title is! String || body is! String) return null;
+  final periodic = switch (json['periodic']) {
+    final Map<String, Object?> settings => (
+      runner:
+          PeriodicRunner.fromWire(settings['runner']) ?? PeriodicRunner.agent,
+      agent: text(settings['agent']),
+      rule: text(settings['rule']),
+      command: text(settings['command']),
+      login: text(settings['login']),
+      model: text(settings['model']),
+      limit: text(settings['limit']),
+      away: settings['away'] == true,
+      onReturn: AwayReturn.fromWire(settings['on_return']),
+    ),
+    _ => null,
+  };
+  return (
+    title: title,
+    body: body,
+    folder: switch (json['folder']) {
+      final String folder => folder,
+      _ => null,
+    },
+    tags: text(json['tags']),
+    type: TrackerTaskType.fromWire(json['type']) ?? TrackerTaskType.feature,
+    deferred: json['deferred'] == true,
+    epic: number(json['epic']),
+    release: number(json['release']),
+    foundIn: number(json['found_in']),
+    periodic: periodic,
+  );
+}
+
 bool _sameEntry(TrackerEntryName a, TrackerEntryName b) =>
     a.entry == b.entry && a.at == b.at && a.author == b.author;
 
@@ -329,7 +430,9 @@ List<String> _paths(Object? json) => json is List
 /// 209). `<name>-<number>.json` in [directory], `<root>/tracker-drafts/`:
 /// the name is the project's main checkout made safe for a file's name,
 /// its last folder and a hash of the whole path; the file holds the path
-/// too, for a hash two paths share.
+/// too, for a hash two paths share. A new item written in its tab and not
+/// made waits as `<name>-new-<id>.json`, holding its tab's path (the owner's
+/// task 336: «черновик новой задачи переживает выход»).
 ///
 /// A draft neither written to nor read for more than [kept] is swept as
 /// the first draft of a run is kept, and with it the pictures of
@@ -425,6 +528,84 @@ final class TrackerDrafts {
     } on FileSystemException {
       // None was kept.
     }
+  }
+
+  /// The file of the new item whose tab is [path] (`trackerNewTabPath`),
+  /// or null for a path of another kind.
+  File? _newFile(String path) {
+    final tab = trackerNewTabOf(path);
+    if (tab == null) return null;
+    final id = tab.id.replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_');
+    return File('$directory/${_nameOf(tab.project)}-new-$id.json');
+  }
+
+  /// Keeps [draft] as the new item's of the tab [path]: written whole
+  /// beside its place, then put there, as [keep] writes.
+  void keepNew(String path, TrackerNewDraft draft, {DateTime? now}) {
+    final file = _newFile(path);
+    if (file == null) return;
+    try {
+      Directory(directory).createSync(recursive: true);
+      final next = File('${file.path}.next');
+      next.writeAsStringSync(
+        jsonEncode({'path': path, ..._newDraftJson(draft)}),
+        flush: true,
+      );
+      next.renameSync(file.path);
+      if (_swept.add(directory)) _sweep(now ?? DateTime.now());
+    } on FileSystemException {
+      // Not kept: the draft is lost with the window, as it was before.
+    }
+  }
+
+  /// The new item's draft kept for the tab [path], or null. Read, it is
+  /// marked as of [now]: not swept for [kept] more.
+  TrackerNewDraft? newOf(String path, {DateTime? now}) {
+    final file = _newFile(path);
+    if (file == null) return null;
+    try {
+      final json = jsonDecode(file.readAsStringSync());
+      if (json is! Map<String, Object?> || json['path'] != path) return null;
+      final draft = _newDraftOf(json);
+      if (draft == null) return null;
+      try {
+        file.setLastModifiedSync(now ?? DateTime.now());
+      } on FileSystemException {
+        // Read all the same; swept a little sooner.
+      }
+      return draft;
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Forgets the new item's draft of the tab [path]: made, thrown away, or
+  /// emptied.
+  void dropNew(String path) {
+    try {
+      _newFile(path)?.deleteSync();
+    } on FileSystemException {
+      // None was kept.
+    }
+  }
+
+  /// The largest number of the draft ids `d<N>` (`TrackerBook.newDraftId`)
+  /// that wait here, 0 for none: a new tab of the next run takes none of
+  /// theirs.
+  int lastNewId() {
+    final id = RegExp(r'-new-d([0-9]+)\.json$');
+    var last = 0;
+    try {
+      for (final file in Directory(directory).listSync().whereType<File>()) {
+        final number = int.tryParse(id.firstMatch(file.path)?.group(1) ?? '');
+        if (number != null && number > last) last = number;
+      }
+    } on FileSystemException {
+      // Nothing kept yet.
+    }
+    return last;
   }
 
   /// Drops the drafts untouched for more than [kept], and the pictures

@@ -622,3 +622,34 @@ final class WindowSight {
     }
   }
 }
+
+/// What the owner does to the window with AppKit's own buttons, keys and
+/// menus, told to Dart under `windowState` for the journal of their actions
+/// (task 356): the words are `WindowChange`'s in `lib/window/host_words.dart`.
+/// Only what the window went through, so a cover of another app's window or
+/// a switch of desktops is none of it: `WindowSight` follows those.
+final class WindowStates {
+  private var watching: [NSObjectProtocol] = []
+
+  deinit {
+    for token in watching { NotificationCenter.default.removeObserver(token) }
+  }
+
+  func watch(_ window: NSWindow, _ changed: @escaping (_ state: String) -> Void) {
+    let changes: [(NSNotification.Name, Any?, String)] = [
+      (NSWindow.willCloseNotification, window, "closed"),
+      (NSWindow.didMiniaturizeNotification, window, "minimized"),
+      (NSWindow.didDeminiaturizeNotification, window, "restored"),
+      (NSWindow.didEnterFullScreenNotification, window, "fullScreen"),
+      (NSWindow.didExitFullScreenNotification, window, "fullScreenLeft"),
+      (NSApplication.didHideNotification, NSApp, "hidden"),
+      (NSApplication.didUnhideNotification, NSApp, "unhidden"),
+    ]
+    for (name, object, state) in changes {
+      watching.append(
+        NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { _ in
+          changed(state)
+        })
+    }
+  }
+}

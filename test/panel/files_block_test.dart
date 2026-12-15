@@ -18,6 +18,7 @@ import 'package:saqlume/project/tree_files.dart';
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/window/window_controller.dart';
 
+import '../support/action_log_heard.dart';
 import '../support/list_memory.dart';
 import '../support/todo_io.dart';
 import '../support/window_consoles.dart';
@@ -670,6 +671,45 @@ void main() {
     await drag('b.dart', 'lib');
     expect(files.done, isEmpty);
     expect(beeps, 0);
+  }, variant: _macOS);
+
+  testWidgets('in the journal a folder named as a file has no kind, and a '
+      'row carried in the tree is a line', (tester) async {
+    disk[near]!.add('company.rs/');
+    disk['$near/company.rs'] = [];
+    Directory('$near/company.rs').createSync(recursive: true);
+    book.showProject(project, folder: near);
+    await pumpBlock(tester);
+    final said = actionsHeard();
+    await tester.tap(row('company.rs'), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(files.done, ['trash $near/company.rs']);
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(row('README.md')),
+    );
+    await gesture.moveBy(const Offset(0, 20));
+    await tester.pump();
+    await gesture.moveTo(tester.getCenter(row('docs')));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(files.done.last, 'move $near/README.md $near/docs/README.md');
+    expect(
+      [
+        for (final line in said)
+          {
+            for (final MapEntry(:key, :value) in line.entries)
+              if (key != 'timestamp' && !key.startsWith('centre')) key: value,
+          },
+      ],
+      [
+        {'event': 'file_change', 'what': 'delete', 'count': 1},
+        {'event': 'file_change', 'by': 'drag', 'what': 'move', 'count': 1},
+      ],
+    );
   }, variant: _macOS);
 
   Finder filterField() => find.byKey(const ValueKey('files-filter-field'));

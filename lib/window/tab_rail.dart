@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart';
 import '../panel/block_carry.dart';
@@ -130,7 +131,10 @@ class TabRail extends StatelessWidget {
       tab: tab,
       takes: (kind) =>
           onDropBlock != null && (takesBlock?.call(kind, tab) ?? true),
-      onDrop: (kind) => onDropBlock?.call(kind, tab),
+      onDrop: (kind) {
+        act(Act(OwnerAction.blockMove, by: ActBy.drag, what: kind, to: tab));
+        onDropBlock?.call(kind, tab);
+      },
       onSpring: onSpring == null ? null : () => onSpring!(tab),
       child: button,
     );
@@ -304,6 +308,7 @@ class _TabButton extends StatelessWidget {
       child: Tooltip(
         message: '$name ${tab.menuKey}',
         child: PlainPress(
+          act: Act(OwnerAction.panelTabPress, what: tab, on: !open),
           onPressed: onPress,
           child: SizedBox(
             height: TabRail._height,

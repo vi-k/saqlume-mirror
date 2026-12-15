@@ -274,7 +274,7 @@ extension LiveHelperDaemon {
         }
         for entry in turn.reversed() {
             switch entry.kind {
-            case .question, .failure: return []
+            case .question, .failure, .cut: return []
             case .aside, .interim:
                 let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 return text != said && text.count > said.count ? [entry.text] : []

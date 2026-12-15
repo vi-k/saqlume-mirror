@@ -366,11 +366,32 @@ final class PeriodicBookTests: XCTestCase {
 
     func testATimeOfDayRuleCountsFromTheEndOfACatchUp() {
         var nightly = task(run: run(.command, by: .catchUp, started: 252))
-        nightly.rule = .at(hour: 3, minute: 0, days: Set(PeriodicWeekday.allCases), zone: "UTC")
+        nightly.rule = .at(hour: 3, minute: 0, days: .week(Set(PeriodicWeekday.allCases)), zone: "UTC")
         let finish = PeriodicBook.finish(
             nightly, PeriodicEnd(outcome: .nothing, report: "", at: at(290)), zone: zone)
         XCTAssertEqual(finish?.next, at(24 * 60))
         XCTAssertEqual(finish?.line.by, .catchUp)
+    }
+
+    /// Once a month (task 335): a Mac off over several of its days makes one
+    /// missed line and one catch-up, and the rule goes on from its end.
+    func testSeveralMonthsMissedAreOneLineAndOneCatchUp() throws {
+        func date(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
+        var monthly = task(next: date("2026-11-30T09:00:00Z"))
+        monthly.rule = try PeriodicRule.parse("at 09:00 monthly 31", zone: "UTC").get()
+        var back = world(0)
+        back.now = date("2027-02-10T18:00:00Z")
+        let begin = begun(PeriodicBook.tick(monthly, back))
+        XCTAssertEqual(begin?.missed?.started, "2026-11-30T09:00:00+00:00")
+        XCTAssertEqual(begin?.run.by, .catchUp)
+        XCTAssertEqual(begin?.runs, 6, "the line and the run")
+        monthly.run = begin?.run
+        let end = PeriodicEnd(outcome: .nothing, report: "", at: date("2027-02-10T18:05:00Z"))
+        XCTAssertEqual(
+            PeriodicBook.finish(monthly, end, zone: zone)?.next, date("2027-02-28T09:00:00Z"))
+        // Let go on after a pause, it waits for its day.
+        XCTAssertEqual(
+            PeriodicBook.resume(monthly, now: date("2027-03-31T09:00:01Z")), date("2027-04-30T09:00:00Z"))
     }
 
     func testAHeaderReadsAsATask() {

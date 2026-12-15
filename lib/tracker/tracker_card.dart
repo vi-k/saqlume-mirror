@@ -432,6 +432,8 @@ class TrackerTaskCard extends StatelessWidget {
                     padding: const EdgeInsets.only(right: 4, bottom: 4),
                     child: PlainPress(
                       key: ValueKey('tracker-card-status-${offered.name}'),
+                      // The tracker's book writes it down.
+                      act: null,
                       onPressed: () => onStatus(offered),
                       child:
                           offered == TrackerStatus.waiting ||

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_dialog.dart';
 import '../../console/job_login.dart';
 import '../../l10n/app_localizations.dart';
@@ -24,7 +25,8 @@ Future<void> runWakeUnderFlow(
   // card the press came from.
   final navigator = Navigator.of(context, rootNavigator: true);
   if (cutsTurn) {
-    final approved = await showDialog<bool>(
+    final approved = await showAppDialog<bool>(
+      dialog: ActOf.sessionLogin,
       context: navigator.context,
       builder: (context) => const _CutsTurnDialog(),
     );
@@ -32,7 +34,8 @@ Future<void> runWakeUnderFlow(
   }
   final change = await wake(job, login);
   if (change is! JobLoginNotChanged || !navigator.mounted) return;
-  await showDialog<void>(
+  await showAppDialog<void>(
+    dialog: ActOf.sessionLoginFailed,
     context: navigator.context,
     builder: (context) => _NotChangedDialog(trouble: change.trouble),
   );

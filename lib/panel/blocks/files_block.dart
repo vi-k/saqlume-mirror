@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../console/console_file_menu.dart';
 import '../../console/console_link.dart';
 import '../../console/dragged_files.dart';
@@ -21,6 +22,7 @@ import '../../shared/button_shape.dart';
 import '../../shared/search_field.dart';
 import '../../todo/todo_book.dart';
 import '../../window/window_controller.dart';
+import '../block_arrangement.dart' show CompactBlockKind;
 import '../block_menu.dart';
 import '../compact_block.dart';
 import '../lazy_tail.dart';
@@ -501,29 +503,48 @@ class _FilesBlockState extends State<FilesBlock> {
     final item = panelMenuItemStyle(Theme.of(context));
     final folder = _tree.rows.any((row) => row.path == path && row.folder);
     final into = folder ? path : folderOf(path)!;
+    // A folder's name says nothing of a kind: «client.md» is a name.
+    final kind = folder ? null : path;
     return [
       MenuItemButton(
         key: const ValueKey('files-new-file'),
         style: item,
-        onPressed: () => _name(into),
+        onPressed: acted(
+          const Act(OwnerAction.fileChange, what: ActOf.newFile),
+          () => _name(into),
+        ),
         child: Text(words.filesNewFile),
       ),
       MenuItemButton(
         key: const ValueKey('files-new-folder'),
         style: item,
-        onPressed: () => _name(into, makesFolder: true),
+        onPressed: acted(
+          const Act(OwnerAction.fileChange, what: ActOf.newFolder),
+          () => _name(into, makesFolder: true),
+        ),
         child: Text(words.filesNewFolder),
       ),
       MenuItemButton(
         key: const ValueKey('files-rename'),
         style: item,
-        onPressed: () => _name(folderOf(path)!, renaming: path),
+        onPressed: acted(
+          Act(OwnerAction.fileChange, what: ActOf.rename, file: kind),
+          () => _name(folderOf(path)!, renaming: path),
+        ),
         child: Text(words.filesRename),
       ),
       MenuItemButton(
         key: const ValueKey('files-delete'),
         style: item,
-        onPressed: () => unawaited(_deleteAll(_carried(path))),
+        onPressed: acted(
+          Act(
+            OwnerAction.fileChange,
+            what: ActOf.delete,
+            file: kind,
+            count: _carried(path).length,
+          ),
+          () => unawaited(_deleteAll(_carried(path))),
+        ),
         child: Text(words.filesDelete),
       ),
     ];
@@ -603,8 +624,18 @@ class _FilesBlockState extends State<FilesBlock> {
         carried is DraggedFiles &&
         carried.paths.isNotEmpty &&
         carried.paths.every((path) => _movable(path, folder, root)),
-    take: (carried) =>
-        unawaited(_move((carried as DraggedFiles).paths, folder)),
+    take: (carried) {
+      final paths = (carried as DraggedFiles).paths;
+      act(
+        Act(
+          OwnerAction.fileChange,
+          by: ActBy.drag,
+          what: ActOf.move,
+          count: paths.length,
+        ),
+      );
+      unawaited(_move(paths, folder));
+    },
   );
 
   /// Whether [path] may move into [folder]: under [root], not there
@@ -676,7 +707,14 @@ class _FilesBlockState extends State<FilesBlock> {
     color: _query != null
         ? theme.colorScheme.primary
         : quieted(theme, theme.textTheme.labelSmall)?.color,
-    onPressed: () => _query == null ? _openFilter() : _closeFilter(),
+    onPressed: acted(
+      Act(
+        OwnerAction.searchToggle,
+        what: CompactBlockKind.files,
+        on: _query == null,
+      ),
+      () => _query == null ? _openFilter() : _closeFilter(),
+    ),
     icon: const Icon(Icons.search),
   );
 
@@ -756,7 +794,9 @@ class _FilesBlockState extends State<FilesBlock> {
       },
       onEnter: () {
         final picked = _pickedIn(rows);
-        if (picked != null) _openFile(picked, keep: false);
+        if (picked == null) return;
+        _tell(picked, by: ActBy.key);
+        _openFile(picked, keep: false);
       },
       onMove: (step) => _pick(rows, step),
       onClose: _closeFilter,
@@ -780,11 +820,14 @@ class _FilesBlockState extends State<FilesBlock> {
     padding: EdgeInsets.zero,
     constraints: const BoxConstraints.tightFor(width: 20, height: 20),
     color: quieted(theme, theme.textTheme.labelSmall)?.color,
-    onPressed: () {
-      for (final root in _tree.roots) {
-        _tree.collapseAll(root);
-      }
-    },
+    onPressed: acted(
+      const Act(OwnerAction.blockFold, what: ActOf.allFolders, on: true),
+      () {
+        for (final root in _tree.roots) {
+          _tree.collapseAll(root);
+        }
+      },
+    ),
     icon: const Icon(Icons.unfold_less),
   );
 
@@ -976,6 +1019,7 @@ class _FilesBlockState extends State<FilesBlock> {
     if (row.folder && (_query?.isNotEmpty ?? false)) return;
     if (row.folder) {
       _lastPress = null;
+      act(Act(OwnerAction.blockFold, what: ActOf.folder, on: row.open));
       if (HardwareKeyboard.instance.isAltPressed) {
         _tree.setOpenDeep(row.path, open: !row.open);
       } else {
@@ -992,8 +1036,19 @@ class _FilesBlockState extends State<FilesBlock> {
         last.path == row.path &&
         now.difference(last.at) <= _doubleClick;
     _lastPress = double ? null : (path: row.path, at: now);
+    // The second press of a double click keeps the tab the first one opened.
+    if (!double) _tell(row.path);
     _openFile(row.path, keep: double);
   }
+
+  static void _tell(String path, {ActBy? by}) => act(
+    Act(
+      OwnerAction.fileOpen,
+      by: by,
+      place: CompactBlockKind.files,
+      file: path,
+    ),
+  );
 
   void _openFile(String path, {required bool keep}) {
     final links = widget.links;

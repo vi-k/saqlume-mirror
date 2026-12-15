@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_dialog.dart';
 import '../../console/busy_question.dart';
 import '../../l10n/app_localizations.dart';
@@ -42,7 +43,8 @@ Future<bool> _confirmClosingBusy(
   required List<({String agent, String program})> pairs,
   String Function(AppLocalizations words)? lost,
 }) async =>
-    await showDialog<bool>(
+    await showAppDialog<bool>(
+      dialog: ActOf.closeBusy,
       context: context,
       builder: (context) => _ClosingBusyDialog(
         title: title,

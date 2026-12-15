@@ -2,13 +2,14 @@ import '../app/formatting.dart';
 import '../core/model/load_pause.dart';
 import '../core/model/periodic_task.dart';
 import '../l10n/app_localizations.dart';
+import 'periodic_rule_choice.dart' show periodicMonthDay, periodicWeekdays;
 
 // How the window says a periodic task's parts (task 84): its rule, its
 // next time and its last run, as its row and its tab show them.
 
 /// [rule] as its header writes it (`every 30m`, `at 09:00 daily`,
-/// `at 10:00 mon,wed`) in the owner's words; a rule this build cannot read
-/// as it is written, and none as «on request».
+/// `at 10:00 mon,wed`, `at 10:00 monthly 15`) in the owner's words; a rule
+/// this build cannot read as it is written, and none as «on request».
 String periodicRuleWords(AppLocalizations words, String? rule) {
   if (rule == null || rule.isEmpty) return words.trackerPeriodicOnRequest;
   final parts = rule.trim().split(RegExp(r'\s+'));
@@ -24,16 +25,25 @@ String periodicRuleWords(AppLocalizations words, String? rule) {
         'h' => words.trackerPeriodicEveryHours(count),
         _ => words.trackerPeriodicEveryDays(count),
       };
-    case ['at', final time, final days]:
+    case ['at', final time, ...final on]:
       if (!RegExp(r'^\d{1,2}:\d{2}$').hasMatch(time)) return rule;
-      if (days == 'daily') return words.trackerPeriodicAtDaily(time);
-      const known = {'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'};
-      final named = days.split(',');
-      if (!named.every(known.contains)) return rule;
-      return words.trackerPeriodicAtDays(
-        named.map(words.trackerPeriodicWeekday).join(', '),
-        time,
-      );
+      switch (on) {
+        case ['monthly', final day]:
+          final monthDay = periodicMonthDay(day);
+          if (monthDay == null) return rule;
+          return words.trackerPeriodicAtMonthDay('$monthDay', time);
+        case ['daily']:
+          return words.trackerPeriodicAtDaily(time);
+        case [final days]:
+          final named = days.split(',');
+          if (!named.every(periodicWeekdays.contains)) return rule;
+          return words.trackerPeriodicAtDays(
+            named.map(words.trackerPeriodicWeekday).join(', '),
+            time,
+          );
+        default:
+          return rule;
+      }
     default:
       return rule;
   }

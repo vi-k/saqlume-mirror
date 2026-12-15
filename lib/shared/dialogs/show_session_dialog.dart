@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_dialog.dart';
 import '../../core/model/agent_session.dart';
@@ -71,7 +72,8 @@ Future<bool> _adopt(
   // Asked of the navigator, as the remove flow is: it outlives every section
   // the window shows.
   final navigator = Navigator.of(context, rootNavigator: true);
-  final approved = await showDialog<bool>(
+  final approved = await showAppDialog<bool>(
+    dialog: ActOf.sessionShow,
     context: navigator.context,
     // By the name its row goes by, `panelLabel` of the panel: the one the
     // owner gave it comes first where Claude Code lost that.

@@ -236,6 +236,10 @@ class AgentSession {
   /// that does not know it, or is too old to say.
   final String? conversationId;
 
+  /// The id of the conversation the row stands for, a process runs it or
+  /// not: [conversationId], or the unloaded conversation's own.
+  String? get knownConversationId => conversationId ?? unloaded?.conversationId;
+
   /// What the owner called this session, when the agent publishes a name.
   final String? name;
 

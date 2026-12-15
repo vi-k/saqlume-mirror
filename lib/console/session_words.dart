@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart' show prefersTextPresentation;
 
+import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
 import '../core/model/agent_session.dart';
@@ -958,6 +959,9 @@ final class WordsSelection {
       return null;
     }
     if (event is KeyDownEvent) {
+      act(
+        const Act(OwnerAction.copyPress, by: ActBy.key, what: ActOf.selection),
+      );
       unawaited(Clipboard.setData(ClipboardData(text: _text)));
     }
     return KeyEventResult.handled;
@@ -1106,7 +1110,6 @@ final class _Chosen extends StatefulWidget {
 
 final class _ChosenState extends State<_Chosen> {
   final _area = GlobalKey<SelectionAreaState>();
-  final _lines = _LinesApart();
   final _keys = FocusNode(
     debugLabel: 'session words',
     canRequestFocus: false,
@@ -1131,7 +1134,6 @@ final class _ChosenState extends State<_Chosen> {
   @override
   void dispose() {
     widget.selection?._forget(this);
-    _lines.dispose();
     _keys.dispose();
     super.dispose();
   }
@@ -1153,25 +1155,10 @@ final class _ChosenState extends State<_Chosen> {
       key: _area,
       focusNode: _keys,
       onSelectionChanged: _changed,
-      child: SelectionContainer(delegate: _lines, child: widget.child),
+      // Each line of the field on a line of its own, as it stands.
+      child: CopiedAsWritten(child: widget.child),
     ),
   );
-}
-
-/// The field's lines copied a line apart, where a page's run on into one
-/// another: each line is a text of its own. Without the word joiners that
-/// keep a command whole as drawn ([_wholeCommands]).
-final class _LinesApart extends StaticSelectionContainerDelegate {
-  @override
-  SelectedContent? getSelectedContent() {
-    final said = [
-      for (final selectable in selectables)
-        if (selectable.getSelectedContent()?.plainText case final text?
-            when text.isNotEmpty)
-          withoutJoiners(text),
-    ];
-    return said.isEmpty ? null : SelectedContent(plainText: said.join('\n'));
-  }
 }
 
 /// The session's line of state, in the window's status bar
@@ -2725,7 +2712,7 @@ _Marked _markdown(String source, int columns) {
 /// in the slash's ink and link: the paragraph wraps a command cut short
 /// ([_oneLine]) before its slash, never after it (the owner's task 257).
 /// What is put in is units of the text, so that the paragraph's offsets
-/// stay its units; a copy goes out without them ([_LinesApart]), and so
+/// stay its units; a copy goes out without them ([CopiedAsWritten]), and so
 /// does what a Command-click looks for ([_LinkedState._open]).
 _Marked _wholeCommands(_Marked text) {
   final marks = commandMarks(text.text);

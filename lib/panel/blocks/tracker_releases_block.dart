@@ -1,13 +1,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../console/console_link.dart';
-import '../../core/ipc/helper_client.dart';
 import '../../l10n/app_localizations.dart';
 import '../../todo/todo_book.dart';
 import '../../todo/todo_rows.dart' show TodoNote;
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_model.dart';
+import '../../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import '../../tracker/tracker_release_parts.dart' show trackerAskReleaseName;
 import '../../tracker/tracker_rows.dart';
 import '../../window/window_controller.dart';
@@ -115,12 +116,7 @@ class _TrackerReleasesBlockState extends State<TrackerReleasesBlock> {
       await tracker.add(project, TrackerNewRelease(title: title), words: words);
     } on Object catch (error) {
       if (mounted) {
-        setState(
-          () => _refused = switch (error) {
-            HelperProtocolException(:final message) => message,
-            _ => '$error',
-          },
-        );
+        setState(() => _refused = trackerRefusalSaid(words, error));
       }
       return;
     }
@@ -164,6 +160,11 @@ class _TrackerReleasesBlockState extends State<TrackerReleasesBlock> {
                   tooltip: all
                       ? words.trackerReleasesShowOpen
                       : words.trackerReleasesShowAll,
+                  act: Act(
+                    OwnerAction.trackerView,
+                    what: ActOf.allReleases,
+                    on: !all,
+                  ),
                   onPressed: () =>
                       widget.window.setTrackerAllReleases(main, !all),
                 ),
@@ -172,6 +173,7 @@ class _TrackerReleasesBlockState extends State<TrackerReleasesBlock> {
                     key: const Key('tracker-releases-add'),
                     sign: const AgentMark(AgentSign.plus, size: 12),
                     tooltip: words.trackerReleaseNewTitle,
+                    act: const Act(OwnerAction.itemNew, what: ActOf.release),
                     onPressed: () => _newRelease(tracker, main),
                   ),
               ],

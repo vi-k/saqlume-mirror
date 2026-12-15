@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../app/formatting.dart';
 import '../console/console_launch.dart';
@@ -76,7 +77,10 @@ final class NewSessionChoice {
 Future<NewSessionChoice?> showNewSessionDialog(
   BuildContext context,
   NewSessionAsk ask,
-) => showDialog<NewSessionChoice>(
+) => showAppDialog<NewSessionChoice>(
+  dialog: ActOf.newSession,
+  answered: (choice) =>
+      Act(OwnerAction.sessionStart, what: choice.agent, to: choice.mode),
   context: context,
   builder: (context) => _NewSessionDialog(ask: ask),
 );
@@ -237,9 +241,16 @@ class _NewSessionDialogState extends State<_NewSessionDialog> {
                     const SizedBox(height: 4),
                     OutlinedButton(
                       key: const Key('new-session-trust'),
-                      onPressed: _trust == _Trust.writing
-                          ? null
-                          : () => _trustFolder(trust),
+                      onPressed: acted(
+                        const Act(
+                          OwnerAction.settingsPress,
+                          place: ActOf.newSession,
+                          what: ActOf.trust,
+                        ),
+                        _trust == _Trust.writing
+                            ? null
+                            : () => _trustFolder(trust),
+                      ),
                       child: Text(words.newSessionTrust),
                     ),
                     if (_trust == _Trust.failed) ...[
@@ -271,6 +282,7 @@ class _NewSessionDialogState extends State<_NewSessionDialog> {
                         ),
                     ],
                     selected: {_agent},
+                    act: null,
                     onSelectionChanged: (selection) {
                       setState(() => _agent = selection.single);
                       _nameFocus.requestFocus();
@@ -299,6 +311,7 @@ class _NewSessionDialogState extends State<_NewSessionDialog> {
                         ),
                     ],
                     selected: {?_login?.key},
+                    act: null,
                     onSelectionChanged: (selection) {
                       setState(
                         () => _login = logins.firstWhere(
@@ -337,6 +350,7 @@ class _NewSessionDialogState extends State<_NewSessionDialog> {
                       ),
                     ],
                     selected: {mode},
+                    act: null,
                     onSelectionChanged: (selection) {
                       setState(() => _mode = selection.single);
                       _nameFocus.requestFocus();

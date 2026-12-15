@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../agents/desk/run_book.dart';
+import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../app/dashboard_section.dart';
 import '../app/formatting.dart';
@@ -67,6 +68,7 @@ import 'file_tabs_bar.dart';
 import 'history_drawer.dart';
 import 'image_file_view.dart';
 import 'quit_plaque.dart';
+import 'tab_act.dart';
 import 'tracker_held_tabs.dart'
     show
         TrackerClosedTask,
@@ -511,6 +513,7 @@ class _CentrePagesState extends State<CentrePages> {
       ..tab = _openInTab
       ..trackerItem = _openItem
       ..pressItem = _pressItem
+      ..followItem = _openItemNow
       ..preview = _preview
       ..shownFile = _shownFile
       ..openFiles = _openFiles
@@ -522,6 +525,7 @@ class _CentrePagesState extends State<CentrePages> {
     if (links.tab == _openInTab) links.tab = null;
     if (links.trackerItem == _openItem) links.trackerItem = null;
     if (links.pressItem == _pressItem) links.pressItem = null;
+    if (links.followItem == _openItemNow) links.followItem = null;
     if (links.preview == _preview) links.preview = null;
     if (links.shownFile == _shownFile) links.shownFile = null;
     if (links.openFiles == _openFiles) links.openFiles = null;
@@ -699,7 +703,8 @@ class _CentrePagesState extends State<CentrePages> {
   /// tab there already. Otherwise, and on that Conversation, it goes as a
   /// link does ([_openItem]): the item's tab beside the Conversation, a
   /// task of an epic no one holds beside its lead's console, or a page.
-  void _pressItem(String project, int number) {
+  void _pressItem(String project, int number, {ActBy? by}) {
+    act(Act(OwnerAction.itemOpen, by: by, item: number));
     final path = trackerTabPath(project, number);
     final layout = widget.window.layout;
     final key = trackerPlaceOf(
@@ -715,7 +720,7 @@ class _CentrePagesState extends State<CentrePages> {
       _showConversation(key);
       return;
     }
-    _openItem(project, number);
+    _openItemNow(project, number);
   }
 
   /// Whether the centre shows the row [key] on its Conversation or on the
@@ -727,6 +732,13 @@ class _CentrePagesState extends State<CentrePages> {
     return shown == null && widget.window.layout.historyDrawerOf(key).full;
   }
 
+  /// A press on a link of the item [number] of [project], which shows it at
+  /// once ([_openItemNow]).
+  void _openItem(String project, int number) {
+    act(Act(OwnerAction.itemOpen, item: number));
+    _openItemNow(project, number);
+  }
+
   /// A tracker item shown at once on its tab, at its one place (task 125,
   /// «Страница задачи» of
   /// `docs/records/2026-12-05-tracker-tab-rework-design.md`): by its link
@@ -735,7 +747,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// console of the session in the window that holds or leads it, on its
   /// tab, a tab closed there opened again; a task of an epic at its epic's
   /// place, its tab beside the epic's; otherwise on a page of its own.
-  void _openItem(String project, int number) {
+  void _openItemNow(String project, int number) {
     final path = trackerTabPath(project, number);
     final layout = widget.window.layout;
     var key = trackerPlaceOf(
@@ -823,6 +835,7 @@ class _CentrePagesState extends State<CentrePages> {
   void _closeFleeting(String key, String path) {
     final back = _cameFrom.remove((key, path));
     if (back == null) return;
+    act(tabAct(OwnerAction.tabClose, path, by: ActBy.key));
     widget.window.closeFileTab(key, path);
     final open = widget.window.layout.fileTabs[key]?.files ?? const [];
     final shown = back.shown;
@@ -841,6 +854,8 @@ class _CentrePagesState extends State<CentrePages> {
   /// the folder, still fleeting if it was; a tab already showing [to] is
   /// shown instead, and [from] stays as a tab like any.
   void _stepPicture(String key, String from, String to) {
+    // An arrow key's, the one way here.
+    act(tabAct(OwnerAction.tabOpen, to, by: ActBy.key));
     final open = widget.window.layout.fileTabs[key]?.files ?? const [];
     final back = _cameFrom.remove((key, from));
     if (open.contains(to)) {
@@ -855,6 +870,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// [key]: in a tab of its own when one shows it, in its application
   /// otherwise.
   void _openBeside(String key, String path) {
+    act(Act(OwnerAction.fileOpen, place: ActOf.item, file: path));
     if (consoleLinkInTab(path)) {
       _open(key, path);
     } else {
@@ -1360,7 +1376,16 @@ class _CentrePagesState extends State<CentrePages> {
                                           widget.window.setOffersOf(key, place),
                                 onConsole: key == null
                                     ? null
-                                    : () => _showConsole(key),
+                                    : () {
+                                        act(
+                                          const Act(
+                                            OwnerAction.tabOpen,
+                                            place: ActOf.conversation,
+                                            what: ActOf.console,
+                                          ),
+                                        );
+                                        _showConsole(key);
+                                      },
                                 child: _shown(
                                   key,
                                   row,
@@ -2246,7 +2271,14 @@ class _Notices extends StatelessWidget {
           // a protocol code, and that goes into a note or a search.
           copyable: true,
           actionLabel: words.noticeDismiss,
-          onPressed: controller.dismissError,
+          onPressed: acted(
+            const Act(
+              OwnerAction.alertPress,
+              place: ActOf.notice,
+              what: ActOf.dismiss,
+            ),
+            controller.dismissError,
+          ),
         ),
       if (controller.connectionState == HelperConnectionState.incompatible)
         _Notice(
@@ -2272,7 +2304,14 @@ class _Notices extends StatelessWidget {
           tone: _NoticeTone.warning,
           message: words.noticeLoginItems,
           actionLabel: words.noticeOpenLoginItems,
-          onPressed: controller.showLoginItemsSettings,
+          onPressed: acted(
+            const Act(
+              OwnerAction.settingsPress,
+              place: ActOf.notice,
+              what: ActOf.loginItems,
+            ),
+            controller.showLoginItemsSettings,
+          ),
         ),
     ];
     if (notices.isEmpty) return const SizedBox.shrink();
@@ -2333,15 +2372,18 @@ class _Notice extends StatelessWidget {
           ),
           if (copyable)
             IconButton(
-              onPressed: () async {
-                // Taken before the await rather than after it: the context this
-                // came from may be gone by then.
-                final messenger = ScaffoldMessenger.of(context);
-                await Clipboard.setData(ClipboardData(text: message));
-                messenger.showSnackBar(
-                  SnackBar(content: Text(words.errorCopied)),
-                );
-              },
+              onPressed: acted(
+                const Act(OwnerAction.copyPress, what: ActOf.notice),
+                () async {
+                  // Taken before the await rather than after it: the context this
+                  // came from may be gone by then.
+                  final messenger = ScaffoldMessenger.of(context);
+                  await Clipboard.setData(ClipboardData(text: message));
+                  messenger.showSnackBar(
+                    SnackBar(content: Text(words.errorCopied)),
+                  );
+                },
+              ),
               icon: const AgentMark(AgentSign.copy, size: 18),
               color: foreground,
               tooltip: words.errorCopy,
@@ -2668,6 +2710,7 @@ final class _SessionOffers implements SessionOffers {
           decision: decision,
         ),
         words: words,
+        pressed: false,
       );
     } on Object catch (error) {
       return trackerRefusalSaid(words, error);
@@ -2694,6 +2737,7 @@ final class _SessionOffers implements SessionOffers {
           base: edit.base,
         ),
         words: words,
+        pressed: false,
       );
     } on Object catch (error) {
       return trackerRefusalSaid(words, error);
@@ -2713,6 +2757,7 @@ final class _SessionOffers implements SessionOffers {
           said: said,
         ),
         words: words,
+        pressed: false,
       );
     } on Object catch (error) {
       return trackerRefusalSaid(words, error, answering: true);
@@ -2723,7 +2768,7 @@ final class _SessionOffers implements SessionOffers {
   @override
   Future<String?> accept(SessionOffer offer, TrackerChange change) async {
     try {
-      await book.change(offer.project, change, words: words);
+      await book.change(offer.project, change, words: words, pressed: false);
     } on Object catch (error) {
       return trackerRefusalSaid(words, error);
     }

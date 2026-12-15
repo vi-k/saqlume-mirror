@@ -22,7 +22,7 @@ import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/console_session.dart';
 import 'package:saqlume/console/console_view.dart';
 import 'package:saqlume/console/conversation_prompt.dart'
-    show ConversationPromptChose;
+    show ConversationPrompt, conversationPromptDrafts, promptDraftKey;
 import 'package:saqlume/console/conversation_view.dart'
     show
         ConversationShow,
@@ -32,9 +32,13 @@ import 'package:saqlume/console/conversation_view.dart'
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/drawer_menu.dart';
+import 'package:saqlume/console/field_choice.dart';
 import 'package:saqlume/console/history_list.dart';
 import 'package:saqlume/console/history_slot.dart';
+import 'package:saqlume/console/picker_card.dart';
+import 'package:saqlume/console/picker_drafts.dart';
 import 'package:saqlume/console/project_history.dart';
+import 'package:saqlume/console/prompt_drafts.dart' show PromptDraft;
 import 'package:saqlume/console/sent_prompts.dart';
 import 'package:saqlume/console/session_words.dart'
     show ClosedTask, HeldTask, HeldTasks;
@@ -44,6 +48,7 @@ import 'package:saqlume/console/shell_view.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/conversation.dart'
     show conversationEntriesFromJson;
+import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart' show MdLook;
@@ -60,11 +65,13 @@ import 'package:saqlume/panel/compact_block.dart' show headingBand;
 import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/todo/todo_pane.dart';
 import 'package:saqlume/todo/todo_rows.dart';
+import 'package:saqlume/tracker/tracker_answer.dart';
 import 'package:saqlume/window/edit_menu.dart';
 import 'package:saqlume/window/window_controller.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../markdown/md_grid_helpers.dart';
+import '../support/action_log_heard.dart';
 import '../support/claude_screens.dart';
 import '../support/fake_bottom_store.dart';
 import '../support/fake_console_pty.dart';
@@ -187,6 +194,9 @@ final class _Rig {
   var historyPrompt = false;
   late final promptKeys = FocusNode(debugLabel: 'fake-history-prompt');
 
+  /// The fields that stand at History's foot, in place of the stand-in.
+  Widget? historyFields;
+
   /// The bottoms of the window's other sessions, by their ids, as the
   /// centre gives them ([ConsoleView.beside]).
   var beside = const <String>[];
@@ -280,7 +290,7 @@ final class _Rig {
                     height: 30,
                   ),
                 )
-              : null,
+              : historyFields,
           ground: historyGround,
           page: historyFull
               ? SizedBox.expand(
@@ -291,6 +301,7 @@ final class _Rig {
                       look: MdLook.text,
                       links: links,
                       chosen: historyChosen,
+                      findable: true,
                     ),
                     null => null,
                   },
@@ -440,6 +451,231 @@ final class _TaskFolders extends ChangeNotifier implements HeldTasks {
 
   @override
   List<ClosedTask> get closed => const [];
+}
+
+/// A picker that asks one question, with the owner's own answer under it.
+final _ownPicker = PendingPicker(
+  id: 'p1',
+  sessionId: 's1',
+  since: DateTime.utc(2026, 12, 4),
+  questions: const [
+    PickerQuestion(
+      question: 'Какой цвет?',
+      options: [PickerOption(label: 'Красный')],
+    ),
+  ],
+);
+
+/// The Conversation over a console, its page's words, its summary and the
+/// fields at its foot: what is chosen in one, and what Command-C takes.
+final class _CopyStand {
+  _CopyStand(this.tester, {required this.codex}) {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        _copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    addTearDown(chosen.dispose);
+  }
+
+  final WidgetTester tester;
+  final bool codex;
+  final chosen = MdGridChosen();
+  final _copied = <String>[];
+  late final _Rig rig;
+
+  FakeConsolePty get pty => rig.world.ptys.last;
+  Finder get _grid => find.byType(MdGridView);
+
+  Future<void> show(Widget fields) async {
+    rig = _Rig()
+      ..session = AgentSession.fromJson({
+        ...agentSessionJson(
+          vendor: codex ? 'codex' : 'claude',
+          name: 'panel',
+          jobId: codex ? null : 'aaaaaaaa',
+        ),
+        'summary': {
+          'overall': 'writing the field test',
+          'at': '2026-11-06T13:40:00.000Z',
+        },
+      })
+      ..history = true
+      ..historyFull = true
+      ..historyText = 'слова беседы'
+      ..historyChosen = chosen
+      ..historyFields = fields;
+    if (codex) rig.codex = rig.conductor.openTerminal('/tmp');
+    await rig.pump(tester, size: const Size(800, 600));
+    if (codex) {
+      await tester.pump(const Duration(seconds: 1));
+    } else {
+      await rig.open(tester, 'aaaaaaaa');
+    }
+    await tester.pump();
+    tester.state<MdGridViewState>(_grid).openFind();
+    await tester.pump();
+  }
+
+  /// Another session's console in place of the one shown.
+  Future<void> another() async {
+    if (codex) {
+      rig.codex = rig.conductor.openTerminal('/tmp');
+      await rig.pump(tester, size: const Size(800, 600));
+      await tester.pump(const Duration(seconds: 1));
+    } else {
+      await rig.open(tester, 'bbbbbbbb');
+    }
+    await tester.pump();
+    tester.state<MdGridViewState>(_grid).openFind();
+    await tester.pump();
+  }
+
+  /// A field whose draft is «мой ответ», chosen [whole] or with the cursor
+  /// after it: the picker's own answer, shown as [show] says, or the
+  /// [prompt], which till then is another conversation's.
+  ({Widget fields, Finder input, ValueNotifier<bool> show}) comeBack({
+    required bool whole,
+    required bool prompt,
+  }) {
+    final show = ValueNotifier(false);
+    addTearDown(show.dispose);
+    const text = 'мой ответ';
+    final base = whole ? 0 : text.length;
+    if (prompt) {
+      final keys = FocusNode();
+      addTearDown(keys.dispose);
+      addTearDown(conversationPromptDrafts.clear);
+      AgentSession of(String key) => AgentSession.fromJson({
+        ...agentSessionJson(id: key),
+        'conversation': {'key': 'claude:$key', 'length': 1},
+      });
+      final back = of('back');
+      conversationPromptDrafts.put(
+        promptDraftKey(back),
+        PromptDraft(text, base: base, extent: text.length),
+      );
+      return (
+        fields: ValueListenableBuilder(
+          valueListenable: show,
+          builder: (_, shown, _) => ConversationPrompt(
+            session: shown ? back : of('other'),
+            focusNode: keys,
+            chosen: chosen,
+          ),
+        ),
+        input: input(const ValueKey('conversation-prompt-field')),
+        show: show,
+      );
+    }
+    final folder = Directory.systemTemp.createTempSync('picker-back');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final drafts = PickerDrafts(folder.path)
+      ..keep(
+        _ownPicker.sessionId,
+        PickerDraft(
+          questions: [_ownPicker.questions.single.question],
+          picked: const [{}],
+          own: const [text],
+          focus: 0,
+          selection: (base: base, extent: text.length),
+          since: _ownPicker.since,
+        ),
+      );
+    return (
+      fields: ValueListenableBuilder(
+        valueListenable: show,
+        builder: (_, shown, _) => shown
+            ? PickerCard(
+                picker: _ownPicker,
+                drafts: drafts,
+                onAnswer: (_) async => true,
+              )
+            : const SizedBox.shrink(),
+      ),
+      input: input(const ValueKey('picker-own-0')),
+      show: show,
+    );
+  }
+
+  Finder input(Key field) => find.descendant(
+    of: find.byKey(field),
+    matching: find.byType(EditableText),
+    matchRoot: true,
+  );
+
+  Future<void> _command(LogicalKeyboardKey key) async {
+    await tester.sendKeyDownEvent(_meta, platform: 'macos');
+    await tester.sendKeyEvent(key, platform: 'macos');
+    await tester.sendKeyUpEvent(_meta, platform: 'macos');
+    await tester.pump();
+  }
+
+  /// What Command-C in [input] copies, after Command-A with [all].
+  Future<List<String>> copied(Finder input, {bool all = true}) async {
+    _copied.clear();
+    tester.widget<EditableText>(input).focusNode.requestFocus();
+    await tester.pump();
+    if (all) await _command(LogicalKeyboardKey.keyA);
+    await _command(LogicalKeyboardKey.keyC);
+    return [..._copied];
+  }
+
+  Future<void> _drag(Offset from, Offset to) async {
+    // No double click with the press before.
+    await tester.pump(const Duration(seconds: 1));
+    final mouse = await tester.startGesture(
+      from,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await mouse.moveTo(to);
+    await tester.pump();
+    await mouse.up();
+    await mouse.removePointer();
+    await tester.pump();
+  }
+
+  Future<void> chooseSummary() async {
+    final line = tester.getRect(
+      find.byKey(const ValueKey('session-words-overall')),
+    );
+    await _drag(
+      line.centerLeft + const Offset(1, 0),
+      line.centerRight - const Offset(1, 0),
+    );
+    expect(chosen.isChosen, isFalse);
+  }
+
+  /// The page's first word, under its find bar.
+  Future<void> choosePage() async {
+    final cell = mdGridUnder(tester, _grid).cellSize;
+    final start =
+        tester.getTopLeft(
+          find.descendant(
+            of: _grid,
+            matching: find.byKey(const ValueKey('markdown-grid')),
+          ),
+        ) +
+        Offset(RenderMdGrid.inset, cell.height / 2);
+    await _drag(start, start + Offset(5 * cell.width, 0));
+    expect(chosen.isChosen, isTrue);
+  }
+
+  /// The case's end: no key went to the program.
+  Future<void> leave() async {
+    expect(pty.written.join(), '', reason: 'the keys went to no program');
+    if (!codex) return;
+    for (final pty in rig.world.ptys) {
+      pty.leave();
+    }
+    await tester.pump();
+  }
 }
 
 void main() {
@@ -1805,14 +2041,139 @@ void main() {
     // Words chosen in the prompt itself let the page's go.
     await choosePage();
     expect(chosen.isChosen, isTrue);
-    const ConversationPromptChose().dispatch(
-      tester.element(find.byKey(const Key('fake-history-prompt'))),
-    );
+    FieldChose(() {})
+        .dispatch(tester.element(find.byKey(const Key('fake-history-prompt'))));
     await tester.pump();
     expect(chosen.isChosen, isFalse, reason: "the prompt's lets it go");
     shell.leave();
     await tester.pump();
   }, variant: _macOS);
+
+  // Words chosen on the page went to the clipboard in place of those the
+  // owner chose later in a field at History's foot: only its prompt said
+  // that it chose (task 362).
+  for (final codex in [false, true]) {
+    final round = codex ? "codex's terminal" : 'the console';
+    for (final (name, field) in const [
+      ("the picker's own answer", ValueKey('picker-own-0')),
+      ('the answer to an offered question', Key('stand-answer')),
+      ("the page's find bar", ValueKey('markdown-find-field')),
+      ("the Conversation's prompt", ValueKey('conversation-prompt-field')),
+    ]) {
+      testWidgets('over $round Command-C copies the words chosen in $name, '
+          'not those chosen on the page or in the summary before', (
+        tester,
+      ) async {
+        final typed = ValueNotifier('');
+        addTearDown(typed.dispose);
+        final promptKeys = FocusNode();
+        addTearDown(promptKeys.dispose);
+        addTearDown(conversationPromptDrafts.clear);
+        final stand = _CopyStand(tester, codex: codex);
+        await stand.show(
+          Column(
+            children: [
+              PickerCard(picker: _ownPicker, onAnswer: (_) async => true),
+              TrackerAnswerField(
+                key: const Key('stand-answer'),
+                typed: TrackerAnswerTyped(
+                  changes: typed,
+                  read: () => typed.value,
+                  keep: (text) => typed.value = text,
+                ),
+                onSend: (_) {},
+              ),
+              ConversationPrompt(
+                session: AgentSession.fromJson(agentSessionJson()),
+                focusNode: promptKeys,
+                chosen: stand.chosen,
+              ),
+            ],
+          ),
+        );
+        final input = stand.input(field);
+        await tester.enterText(input, 'мой ответ');
+        await tester.pump();
+        stand.pty.written.clear();
+        // After the first time what it had chosen before is chosen again.
+        for (final (turn, choose) in [
+          stand.choosePage,
+          stand.choosePage,
+          stand.chooseSummary,
+          stand.choosePage,
+        ].indexed) {
+          await choose();
+          expect(await stand.copied(input), ['мой ответ'], reason: '$turn');
+        }
+
+        // Chosen later, the page's are the ones again.
+        if (field != const ValueKey('markdown-find-field')) {
+          await stand.choosePage();
+          expect(await stand.copied(input, all: false), ['слова']);
+        }
+        await stand.leave();
+      }, variant: _macOS);
+    }
+
+    // The field did not say what it came with: chosen again, it changed
+    // nothing, and nothing was told (the review of task 362).
+    for (final (name, whole, prompt, moved) in const [
+      ("the picker's own answer, its cursor last", false, false, false),
+      ("the picker's own answer, chosen whole", true, false, false),
+      ("the Conversation's prompt, chosen whole", true, true, false),
+      ('the prompt of the session shown next', true, true, true),
+    ]) {
+      for (final summary in [false, true]) {
+        final where = summary ? 'in the summary' : 'on the page';
+        testWidgets('over $round Command-C copies what came back in $name, '
+            'not the words chosen $where before', (tester) async {
+          final stand = _CopyStand(tester, codex: codex);
+          final (:fields, :input, :show) = stand.comeBack(
+            whole: whole,
+            prompt: prompt,
+          );
+          await stand.show(fields);
+          show.value = true;
+          if (moved) await stand.another();
+          await tester.pump();
+          stand.pty.written.clear();
+          await (summary ? stand.chooseSummary() : stand.choosePage());
+          expect(await stand.copied(input), ['мой ответ']);
+          await stand.leave();
+        }, variant: _macOS);
+
+        if (!whole || moved) continue;
+        testWidgets('over $round $name come back leaves the words chosen '
+            '$where before', (tester) async {
+          final stand = _CopyStand(tester, codex: codex);
+          final (:fields, :input, :show) = stand.comeBack(
+            whole: whole,
+            prompt: prompt,
+          );
+          await stand.show(fields);
+          await (summary ? stand.chooseSummary() : stand.choosePage());
+          show.value = true;
+          await tester.pump();
+          await tester.pump();
+          stand.pty.written.clear();
+          final own = summary ? 'writing the field test' : 'слова';
+          expect(await stand.copied(input, all: false), [own]);
+          expect(await stand.copied(input), ['мой ответ']);
+          // Gone as it came, it tells nothing after.
+          show.value = false;
+          await tester.pump();
+          show.value = true;
+          await tester.pump();
+          show.value = false;
+          await tester.pump();
+          await (summary ? stand.chooseSummary() : stand.choosePage());
+          await tester.pump(const Duration(seconds: 1));
+          expect(stand.chosen.isChosen, !summary);
+          await stand.leave();
+        }, variant: _macOS);
+      }
+    }
+  }
 
   // The review of task 282, finding 2: History's prompt pasted into codex's
   // composer and dropped before its Return came back to nowhere, its
@@ -3103,6 +3464,7 @@ void main() {
     testWidgets('a click sends a suggestion, a Command-click puts it in', (
       tester,
     ) async {
+      final pressed = actionsHeard();
       const ways = ['собери и покажи', 'прогони проверку'];
       final rig = _Rig()
         ..history = true
@@ -3146,6 +3508,18 @@ void main() {
       expect(pty.written, [
         '\x1b[200~собери и покажи\n\x1b[201~',
       ], reason: 'no Enter: the owner finishes it, on a line of its own');
+      // «заведи лог на нажатия на подсказки» (the owner, task 355).
+      expect(
+        [
+          for (final each in pressed)
+            (each['place'], each['how'], each['text']),
+        ],
+        [
+          ('strip', 'sent', 'прогони проверку'),
+          ('strip', 'inserted', 'собери и покажи'),
+        ],
+      );
+      expect(pressed.first['session_name'], 'panel');
     }, variant: _macOS);
 
     /// «беседе нужно собственное поле для ввода промпта прям из Беседы»

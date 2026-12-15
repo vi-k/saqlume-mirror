@@ -25,7 +25,11 @@ class AppDelegate: FlutterAppDelegate {
   }
   /// The app menu's About panel, with a debug build's moments under the
   /// version. See `AboutPanel`.
-  private let about = AboutPanel()
+  private lazy var about = AboutPanel(
+    present: { [weak self] options in
+      self?.tellMenuPress("about")
+      NSApp.orderFrontStandardAboutPanel(options: options)
+    })
   /// Read by the native cases, which check the nib against it.
   let menuBarWords = MenuBarWords()
   /// The folder panel of the new session picker and of the launch settings.
@@ -122,6 +126,9 @@ class AppDelegate: FlutterAppDelegate {
   /// it, and the app's own lifecycle says nothing of one window covered by
   /// another app while the panel is still in sight.
   private let windowSight = WindowSight()
+  /// What the owner does to the window itself, for the journal of their
+  /// actions.
+  private let windowStates = WindowStates()
   /// What Dart was last told of it; nil before the first word.
   private var toldWindowInSight: Bool?
 
@@ -197,6 +204,7 @@ class AppDelegate: FlutterAppDelegate {
       // The corner's panel stands in for the plaque while the window is away.
       consentCorner.watch(window)
       windowSight.watch(window) { [weak self] in self?.tellWindowSight() }
+      windowStates.watch(window) { [weak self] in self?.toWindow("windowState", ["state": $0]) }
     }
     let viewMenu = ViewMenu(
       // The window tells the menu's pages from a banner's: ⌘1 to ⌘3 over
@@ -230,8 +238,14 @@ class AppDelegate: FlutterAppDelegate {
         self?.showWindow()
         self?.toWindow("removeTracker", [:])
       },
-      onSaveLog: { [weak self] in self?.saveLog() },
-      onRevealLog: { Self.revealLog() })
+      onSaveLog: { [weak self] in
+        self?.tellMenuPress("saveLog")
+        self?.saveLog()
+      },
+      onRevealLog: { [weak self] in
+        self?.tellMenuPress("revealLog")
+        Self.revealLog()
+      })
     // Before the Edit menu and the About panel give the nib's items actions
     // of their own: it finds them by the nib's.
     menuBarWords.install(in: NSApp.mainMenu)
@@ -341,7 +355,10 @@ class AppDelegate: FlutterAppDelegate {
 
   /// A click on the Dock icon with the window closed brings it back.
   override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    if Self.reopenShows(mainFlutterWindow) { showWindow() }
+    if Self.reopenShows(mainFlutterWindow) {
+      toWindow("windowState", ["state": "shown"])
+      showWindow()
+    }
     return true
   }
 
@@ -441,6 +458,12 @@ class AppDelegate: FlutterAppDelegate {
     guard shown != toldWindowInSight else { return }
     toldWindowInSight = shown
     toWindow("windowInSight", ["shown": shown])
+  }
+
+  /// An item of the menu bar the host answers by itself, for the journal of
+  /// the owner's actions: `HostMenuItem` in `lib/window/host_words.dart`.
+  private func tellMenuPress(_ item: String) {
+    toWindow("menuPress", ["item": item])
   }
 
   private func ownerTerminalChanged(_ tty: String?) {

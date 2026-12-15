@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../core/model/settings.dart';
 import '../l10n/app_localizations.dart';
@@ -79,7 +80,10 @@ abstract final class SleepMenu {
           trailingIcon: settings.sleepMode == mode
               ? AgentMark(AgentSign.tick, size: 12, color: colours.primary)
               : const SizedBox(width: 12),
-          onPressed: () => onChoose(mode: mode),
+          onPressed: acted(
+            Act(OwnerAction.sleepChoice, what: ActOf.mode, to: mode),
+            () => onChoose(mode: mode),
+          ),
           child: Text(modeLabel(words, mode)),
         ),
       panelMenuDivider(theme),
@@ -97,9 +101,16 @@ abstract final class SleepMenu {
         trailingIcon: lidHeld
             ? AgentMark(AgentSign.tick, size: 12, color: colours.error)
             : const SizedBox(width: 12),
-        onPressed: lidReachable
-            ? () => onChoose(lidHoldEnabled: !settings.lidHoldEnabled)
-            : null,
+        onPressed: acted(
+          Act(
+            OwnerAction.sleepChoice,
+            what: ActOf.lid,
+            on: !settings.lidHoldEnabled,
+          ),
+          lidReachable
+              ? () => onChoose(lidHoldEnabled: !settings.lidHoldEnabled)
+              : null,
+        ),
         child: Text(_lidLabel(words, settings)),
       ),
     ];

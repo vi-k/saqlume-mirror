@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../console/project_history.dart';
 import '../core/ipc/helper_client.dart';
@@ -10,6 +11,7 @@ import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launch_login.dart';
 import 'periodic_rule_choice.dart';
+import 'tracker_acts.dart';
 import 'tracker_analytics.dart';
 import 'tracker_drafts.dart';
 import 'tracker_filter.dart' show TrackerShelf;
@@ -17,7 +19,12 @@ import 'tracker_model.dart';
 import 'tracker_sessions.dart';
 
 export 'tracker_drafts.dart'
-    show TrackerDraft, TrackerDraftEdit, TrackerDraftReply, TrackerDrafts;
+    show
+        TrackerDraft,
+        TrackerDraftEdit,
+        TrackerDraftReply,
+        TrackerDrafts,
+        TrackerNewDraft;
 
 /// Where a tracker tab is read: the feed entry at its top, by its index in
 /// the file, and how far the tab is scrolled past that entry's top; with no
@@ -33,27 +40,6 @@ typedef TrackerSpot = ({int? entry, double offset, int lines});
 /// `LiveHelperDaemon+TrackerPrompt.swift`), and the session's instructions
 /// name it as the owner's word told by Saqlume.
 const trackerToldMark = 'Saqlume: ';
-
-/// A new task or epic written in its tab and not yet made: its title, what
-/// needs doing, the name of its folder after the number as the owner wrote
-/// it, null while it follows the title, its tags as typed, comma between
-/// them, and for a task its kind, a feature until another is chosen
-/// (task 82), whether it is put off (task 76), the epic it goes into,
-/// none outside epics, its release, none for the next, and the release
-/// it was found in (task 160); for a periodic task, its settings as typed
-/// (task 84).
-typedef TrackerNewDraft = ({
-  String title,
-  String body,
-  String? folder,
-  String tags,
-  TrackerTaskType type,
-  bool deferred,
-  int? epic,
-  int? release,
-  int? foundIn,
-  PeriodicFormText? periodic,
-});
 
 /// The window's access to the task trackers of the projects it watches: what
 /// the helper last listed for each, kept current, and the questions and
@@ -92,7 +78,7 @@ final class TrackerBook extends ChangeNotifier {
   final TrackerDrafts? _store;
 
   final Map<String, TrackerList> _lists = {};
-  final Map<String, String> _problems = {};
+  final Map<String, Object> _problems = {};
 
   /// The projects [watch] was called for.
   final Set<String> _watched = {};
@@ -119,7 +105,7 @@ final class TrackerBook extends ChangeNotifier {
   final Map<String, bool> _folders = {};
 
   /// The refusals [noteRefusal] keeps, by project.
-  final Map<String, String> _refusals = {};
+  final Map<String, Object> _refusals = {};
 
   /// The comments left unsent, by tab: see [draft].
   final Map<String, TrackerDraft> _drafts = {};
@@ -135,8 +121,16 @@ final class TrackerBook extends ChangeNotifier {
   /// [newDraft].
   final Map<String, TrackerNewDraft> _newDrafts = {};
 
-  /// How many draft ids [newDraftId] gave in this run.
-  var _newIds = 0;
+  /// The tabs whose new item's draft is known this run, from the disk or
+  /// put here, as [_draftsKnown].
+  final Set<String> _newKnown = {};
+
+  /// The tabs whose new item's draft changed since it was last written.
+  final Set<String> _newChanged = {};
+
+  /// The last draft id [newDraftId] gave, past those waiting on the disk
+  /// once it is asked first; null before then.
+  int? _newIds;
 
   /// The tabs whose comment their view is sending: see [sendingDraft].
   final Set<String> _sending = {};
@@ -169,7 +163,7 @@ final class TrackerBook extends ChangeNotifier {
 
   /// Why the last page of each project's archive failed: see
   /// [archiveProblem].
-  final Map<String, String> _archiveProblems = {};
+  final Map<String, Object> _archiveProblems = {};
 
   /// The items a session was launched for and has not taken yet, by
   /// project and number: the holder each had then, and the timer that
@@ -224,7 +218,7 @@ final class TrackerBook extends ChangeNotifier {
   /// helper gone or refusing it; null once a page is read again, which the
   /// next list asks for. Meanwhile [archive] keeps what was read, not
   /// complete.
-  String? archiveProblem(String project) => _archiveProblems[_keyOf(project)];
+  Object? archiveProblem(String project) => _archiveProblems[_keyOf(project)];
 
   /// Whether [project]'s archive is being read: a list named a version not
   /// read whole yet, and no page of it has failed since ([archiveProblem]).
@@ -341,7 +335,9 @@ final class TrackerBook extends ChangeNotifier {
 
   /// Why the last reading of [project] failed, or else why a change no
   /// view was there to hear was refused ([noteRefusal]); null when neither.
-  String? problem(String project) {
+  /// The error itself: what shows it says it in the owner's language
+  /// (`trackerRefusalSaid`).
+  Object? problem(String project) {
     final key = _keyOf(project);
     return _problems[key] ?? _refusals[key];
   }
@@ -504,8 +500,22 @@ final class TrackerBook extends ChangeNotifier {
 
   /// Writes every draft changed since it was last written: the window
   /// quits, and nothing goes by itself: «недописанное само не уходит: ни
-  /// при уходе с вкладки, ни по ⌘Q» (the owner's task 209).
-  void saveDrafts() => [..._draftsChanged].forEach(saveDraft);
+  /// при уходе с вкладки, ни по ⌘Q» (the owner's task 209). A new item
+  /// written and not made waits too, its tab with it (the owner's task 336).
+  void saveDrafts() {
+    [..._draftsChanged].forEach(saveDraft);
+    final store = _store;
+    if (_disposed || store == null) return;
+    for (final path in [..._newChanged]) {
+      _newChanged.remove(path);
+      switch (_newDrafts[path]) {
+        case final draft?:
+          store.keepNew(path, draft);
+        case null:
+          store.dropNew(path);
+      }
+    }
+  }
 
   /// Whether [tab]'s view is sending its comment, or making its new task
   /// or epic: a new item's view shown again meanwhile does not make it
@@ -522,15 +532,26 @@ final class TrackerBook extends ChangeNotifier {
   bool sendingDraftOf(String tab) => _sending.contains(tab);
 
   /// A draft id new in this run, `d1`, `d2`, …, for the tab of a new task
-  /// or epic (`trackerNewTabPath`). Drafts live as long as the run: such a
-  /// tab is not kept over a restart.
-  String newDraftId() => 'd${++_newIds}';
+  /// or epic (`trackerNewTabPath`), past the ids of the drafts that wait on
+  /// the disk ([saveDrafts]): their tabs come back after a restart.
+  String newDraftId() {
+    final last = _newIds ?? (_disposed ? null : _store?.lastNewId()) ?? 0;
+    final next = last + 1;
+    _newIds = next;
+    return 'd$next';
+  }
 
   /// What the new task or epic written in the tab [path]
   /// (`trackerNewTabPath`) holds, or null when it holds nothing. The view is
   /// let go whenever another tab is shown; the draft stays here, and comes
-  /// back with the tab.
-  TrackerNewDraft? newDraft(String path) => _newDrafts[path];
+  /// back with the tab. Written at the quit, it waits on the disk and
+  /// comes back from there after the start (the owner's task 336).
+  TrackerNewDraft? newDraft(String path) {
+    if (_newKnown.add(path) && !_disposed) {
+      if (_store?.newOf(path) case final kept?) _newDrafts[path] = kept;
+    }
+    return _newDrafts[path];
+  }
 
   /// Keeps [title], [body], the [folder] the owner named, null while it
   /// follows the title, the [tags] as typed, the kind, whether it is put
@@ -552,6 +573,7 @@ final class TrackerBook extends ChangeNotifier {
     PeriodicFormText? periodic,
   }) {
     if (_disposed) return;
+    final was = newDraft(path);
     final ofTab = trackerNewTabOf(path)?.epic;
     final into = identical(epic, _epicOfTab) ? ofTab : epic as int?;
     if (title.isEmpty &&
@@ -579,17 +601,24 @@ final class TrackerBook extends ChangeNotifier {
         periodic: periodic,
       );
     }
+    if (_newDrafts[path] != was) _newChanged.add(path);
   }
 
   /// [keepNewDraft]'s epic when none is given: its tab's.
   static const _epicOfTab = Object();
 
-  /// Forgets the draft of the tab [path]: made, or thrown away.
-  void dropNewDraft(String path) => _newDrafts.remove(path);
+  /// Forgets the draft of the tab [path]: made, or thrown away. It leaves
+  /// the disk at once (the owner's task 336, requirement 3).
+  void dropNewDraft(String path) {
+    _newDrafts.remove(path);
+    _newKnown.add(path);
+    _newChanged.remove(path);
+    if (!_disposed) _store?.dropNew(path);
+  }
 
   /// Whether the tab [path] holds words of a new task or epic, more than
   /// spaces: the window asks before it closes such a tab.
-  bool hasNewDraftText(String path) => switch (_newDrafts[path]) {
+  bool hasNewDraftText(String path) => switch (newDraft(path)) {
     final draft? =>
       draft.title.trim().isNotEmpty ||
           draft.body.trim().isNotEmpty ||
@@ -598,13 +627,6 @@ final class TrackerBook extends ChangeNotifier {
           (draft.periodic?.command ?? '').trim().isNotEmpty,
     null => false,
   };
-
-  /// The tabs of new tasks and epics that hold words ([hasNewDraftText]),
-  /// in the order they were first written: the quit names them.
-  List<String> get newDraftsWithText => [
-    for (final path in _newDrafts.keys)
-      if (hasNewDraftText(path)) path,
-  ];
 
   /// The tags ticked in the filter of [shelf]'s block of [project]'s
   /// tracker (tasks 82 and 125): it shows the tasks that carry any of them,
@@ -754,15 +776,17 @@ final class TrackerBook extends ChangeNotifier {
   String? takeRefocus(String tab) => _refocus.remove(tab);
 
   /// Forgets where every tab [open] does not name was read, unless [read]
-  /// names it, and the draft of a new task or epic there. A task's draft is
-  /// not thrown away: it goes to the disk and waits for its tab (the
-  /// owner's task 209).
+  /// names it, and the draft of a new task or epic there, on the disk too.
+  /// A task's draft is not thrown away: it goes to the disk and waits for
+  /// its tab (the owner's task 209).
   void keepDraftsOf(
     bool Function(String tab) open, {
     bool Function(String tab)? read,
   }) {
     _spots.removeWhere((tab, _) => !open(tab) && !(read?.call(tab) ?? false));
-    _newDrafts.removeWhere((tab, _) => !open(tab));
+    for (final tab in {..._newDrafts.keys, ..._newChanged}) {
+      if (!open(tab)) dropNewDraft(tab);
+    }
     for (final tab in [..._draftsChanged]) {
       if (!open(tab)) saveDraft(tab);
     }
@@ -781,14 +805,9 @@ final class TrackerBook extends ChangeNotifier {
   /// [problem] until a change of the project goes through.
   void noteRefusal(String project, Object error) {
     if (_disposed) return;
-    _refusals[_keyOf(project)] = _said(error);
+    _refusals[_keyOf(project)] = error;
     _notify();
   }
-
-  static String _said(Object error) => switch (error) {
-    HelperProtocolException(:final message) => message,
-    _ => error.toString(),
-  };
 
   /// The main checkout of [project], found on the disk once per path.
   String _keyOf(String project) => _keys[project] ??= projectOf(project);
@@ -865,18 +884,31 @@ final class TrackerBook extends ChangeNotifier {
     required String at,
     int nth = 1,
     String? text,
-  }) => _controller.trackerWorkflow(
-    action,
-    project: _keyOf(project),
-    // The first of a minute goes without its number, as before task 163.
-    note: {
-      'stage': stage,
-      'task': task,
-      'at': at,
-      'nth': ?(nth > 1 ? nth : null),
-      'text': ?text,
-    },
-  );
+  }) {
+    act(
+      Act(
+        OwnerAction.workflowPress,
+        what: switch (action) {
+          'add_stage_note' => ActOf.stageRule,
+          'drop_stage_note' => ActOf.stageRuleDrop,
+          _ => ActOf.dismiss,
+        },
+        item: task,
+      ),
+    );
+    return _controller.trackerWorkflow(
+      action,
+      project: _keyOf(project),
+      // The first of a minute goes without its number, as before task 163.
+      note: {
+        'stage': stage,
+        'task': task,
+        'at': at,
+        'nth': ?(nth > 1 ? nth : null),
+        'text': ?text,
+      },
+    );
+  }
 
   /// The analytics of [project]'s tracker over the period [ask] names
   /// (task 269). Refusals are thrown as [HelperProtocolException].
@@ -907,11 +939,15 @@ final class TrackerBook extends ChangeNotifier {
   /// [TrackerNewRelease], as [TrackerBook.change] does, and answers the
   /// number the new task, epic or release got. A new task is the one
   /// [justAdded] names then.
+  ///
+  /// [pressed] as of [TrackerBook.change], here and of the changes below.
   Future<int> add(
     String project,
     TrackerChange change, {
     AppLocalizations? words,
+    bool pressed = true,
   }) async {
+    if (pressed) _tell(change);
     assert(
       change is TrackerAddTask ||
           change is TrackerAddEpic ||
@@ -948,7 +984,9 @@ final class TrackerBook extends ChangeNotifier {
     String project,
     TrackerDecideOffer change, {
     AppLocalizations? words,
+    bool pressed = true,
   }) async {
+    if (pressed) _tell(change);
     final key = _keyOf(project);
     final own = {project, key, ?_lists[key]?.project};
     final answer = await _change(project, change, words: words);
@@ -966,7 +1004,9 @@ final class TrackerBook extends ChangeNotifier {
     String project,
     TrackerAnswerQuestion change, {
     AppLocalizations? words,
+    bool pressed = true,
   }) async {
+    if (pressed) _tell(change);
     await _change(project, change, words: words);
     keepAnswer(trackerTabPath(project, change.number), change.offer, '');
   }
@@ -980,15 +1020,20 @@ final class TrackerBook extends ChangeNotifier {
     String title, {
     AppLocalizations? words,
   }) async {
+    act(
+      Act(OwnerAction.itemMove, item: number, what: ActOf.newRelease, on: true),
+    );
     final made = await add(
       project,
       TrackerNewRelease(title: title),
       words: words,
+      pressed: false,
     );
     await change(
       project,
       TrackerMoveToRelease(number: number, release: made),
       words: words,
+      pressed: false,
     );
   }
 
@@ -1032,22 +1077,44 @@ final class TrackerBook extends ChangeNotifier {
     int number,
     String run, {
     required bool paused,
-  }) => _controller.periodicPauseRun(
-    _keyOf(project),
-    number,
-    run,
-    paused: paused,
-  );
+  }) {
+    act(
+      Act(
+        OwnerAction.periodicPress,
+        item: number,
+        what: ActOf.pauseRun,
+        on: paused,
+      ),
+    );
+    return _controller.periodicPauseRun(
+      _keyOf(project),
+      number,
+      run,
+      paused: paused,
+    );
+  }
 
-  Future<void> runPeriodic(String project, int number) =>
-      _controller.periodicRun(_keyOf(project), number);
+  Future<void> runPeriodic(String project, int number) {
+    act(Act(OwnerAction.periodicPress, item: number, what: ActOf.run));
+    return _controller.periodicRun(_keyOf(project), number);
+  }
 
+  ///
+  /// The change is the owner's press, and goes into the journal of their
+  /// actions ([trackerAct]); one that is not, or is told already, says so
+  /// with [pressed] false.
   Future<void> change(
     String project,
     TrackerChange change, {
     AppLocalizations? words,
+    bool pressed = true,
   }) async {
+    if (pressed) _tell(change);
     await _change(project, change, words: words);
+  }
+
+  static void _tell(TrackerChange change) {
+    if (trackerAct(change) case final action?) act(action);
   }
 
   /// [change], answering what the helper answered.
@@ -1518,6 +1585,7 @@ final class TrackerBook extends ChangeNotifier {
   /// conversation kept: a session that never says it has wrapped up is not
   /// left going. The epic keeps it as its lead.
   void endSession(String project, int number, {AppLocalizations? words}) {
+    act(Act(OwnerAction.itemSession, item: number, what: ActOf.end));
     final key = _keyOf(project);
     final list = _lists[key];
     final epic = list == null ? null : _numbered(list, number);
@@ -2120,7 +2188,7 @@ final class TrackerBook extends ChangeNotifier {
           _accept(key, TrackerList.fromJson(answer));
           _printWords(key, answer);
         } on Object catch (error) {
-          _problems[key] = _said(error);
+          _problems[key] = error;
           _notify();
         }
         // The snapshot named a revision while this read was out: if the
@@ -2211,14 +2279,16 @@ final class TrackerBook extends ChangeNotifier {
     }
   }
 
-  static const _unreadablePage =
-      'The helper sent a page of the archive this window cannot read.';
+  static const _unreadablePage = HelperProtocolException(
+    'invalid_response',
+    'The helper sent a page of the archive this window cannot read.',
+  );
 
   /// The helper gone or refusing a page: what was read stays, not
   /// complete, [archiveProblem] says why, and the next list asks again.
   void _archiveFailed(String key, Object error) {
     if (_disposed) return;
-    _archiveProblems[key] = _said(error);
+    _archiveProblems[key] = error;
     _notify();
   }
 

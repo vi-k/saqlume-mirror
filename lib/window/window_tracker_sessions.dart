@@ -171,8 +171,7 @@ Iterable<AgentSession> trackerHolderRows(
   return rows.where(
     (row) => switch (named.vendor) {
       'claude' =>
-        row.vendor == AgentVendor.claude &&
-            same(row.conversationId ?? row.unloaded?.conversationId),
+        row.vendor == AgentVendor.claude && same(row.knownConversationId),
       'codex' =>
         row.vendor == AgentVendor.codex &&
             (same(row.threadId) ||
@@ -648,8 +647,7 @@ int _leadsFirst(TrackerHeldKind kind) => switch (kind) {
 /// (task 308), as [trackerHolderRows] finds them.
 Set<String> trackerHoldersOf(AgentSession row) => switch (row.vendor) {
   AgentVendor.claude => {
-    if (row.conversationId ?? row.unloaded?.conversationId case final id?)
-      'claude $id',
+    if (row.knownConversationId case final id?) 'claude $id',
   },
   AgentVendor.codex => {
     if (row.threadId case final id?) 'codex $id',
@@ -728,6 +726,7 @@ final class BookTrackerHolding implements TrackerHolding {
         await book.change(
           project,
           TrackerReleaseHolder(holder: holder, process: process),
+          pressed: false,
         );
       } on Object catch (error) {
         refused.add((project, error));

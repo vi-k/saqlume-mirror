@@ -2,7 +2,7 @@ import Foundation
 
 /// What changed the composition of an accepted release, as the note of
 /// `withdrawAcceptance` says it.
-enum TrackerReleaseLeaving: String, Sendable {
+enum TrackerReleaseLeaving: String, CaseIterable, Sendable {
     /// The owner moved a task into the release or out of it.
     case moved
     /// A task of the release was dropped.
@@ -71,7 +71,7 @@ extension TrackerDesk {
                 var changed = doc
                 changed.header.removeAll { $0.key == "next" }
                 let out = TrackerFormat.appending(
-                    entry(author: "note", text: "next taken off: #\(kept.number) is next"),
+                    entry(note: .nextTakenOff(for: kept.number)),
                     to: TrackerFormat.replacingHeader(in: text, with: changed))
                 try commit(out, file: file, folder: other.folder)
             }
@@ -82,7 +82,7 @@ extension TrackerDesk {
         let number = try freshNumber()
         _ = try makeItem(
             number: number, title: "", body: nil, parent: "", order: 0, kind: .release,
-            firstNote: "next by saqlume", slug: "release", next: true)
+            firstNote: .nextRelease, slug: "release", next: true)
         current = scanned()
         return number
     }
@@ -108,7 +108,7 @@ extension TrackerDesk {
             var changed = doc
             changed.set("release", String(release))
             let out = TrackerFormat.appending(
-                entry(author: "note", text: "release \(release) by saqlume"),
+                entry(note: .releaseGathered(release)),
                 to: TrackerFormat.replacingHeader(in: text, with: changed))
             try commit(out, file: file, folder: task.folder)
         }
@@ -138,7 +138,7 @@ extension TrackerDesk {
             // tasks back.
             guard let gate = doc.atGate, gate == doc.stage else { return }
             let out = TrackerFormat.appending(
-                entry(author: "note", text: "\(Self.staleHanding) #\(moved) \(cause.rawValue)"), to: text)
+                entry(note: .handingStale(moved, cause)), to: text)
             try commit(out, file: file, folder: item.folder)
             current = scanned()
             return
@@ -146,7 +146,7 @@ extension TrackerDesk {
         var changed = doc
         changed.dropAcceptance()
         let out = TrackerFormat.appending(
-            entry(author: "note", text: "\(Self.withdrawnAcceptance) #\(moved) \(cause.rawValue)"),
+            entry(note: .acceptanceWithdrawn(moved, cause)),
             to: TrackerFormat.replacingHeader(in: text, with: changed))
         try commit(out, file: file, folder: item.folder)
         current = scanned()
@@ -218,8 +218,8 @@ extension TrackerDesk {
             members.map { TrackerComposition.Line(number: $0.number, commit: nil, title: $0.title) }, in: out,
             number: item.number)
         out = TrackerFormat.appending(
-            entry(author: "note", text: Self.acceptedNote(gate, by: by, words: words)), to: out)
-        for note in lapsed { out = TrackerFormat.appending(entry(author: "note", text: note), to: out) }
+            entry(note: .stageAcceptedOnWord(gate, by: by.name, said: words)), to: out)
+        for note in lapsed { out = TrackerFormat.appending(entry(note: note), to: out) }
         try commit(out, file: file, folder: item.folder)
         current = scanned()
     }
@@ -270,16 +270,16 @@ extension TrackerDesk {
         let moving = try item(number)
         let fresh = try readHeader(of: moving)
         var changed = fresh.doc
-        let note: String
+        let note: TrackerNote
         if let to {
             changed.set("release", String(to))
-            note = "release \(to) by owner"
+            note = .releaseChosen(to)
         } else {
             changed.header.removeAll { $0.key == "release" }
-            note = "out of release \(from ?? 0) by owner"
+            note = .releaseLeft(from ?? 0)
         }
         let out = TrackerFormat.appending(
-            entry(author: "note", text: note), to: TrackerFormat.replacingHeader(in: fresh.text, with: changed))
+            entry(note: note), to: TrackerFormat.replacingHeader(in: fresh.text, with: changed))
         try commit(out, file: fresh.file, folder: moving.folder)
         current = scanned()
         try withdrawAcceptances(of: [from, to], moved: number)

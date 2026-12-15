@@ -337,7 +337,7 @@ void main() {
           }
           // A row pressed: as a press on an item, the holding session's
           // Conversation first (task 238); its link `#N` shows its tab at once.
-          ..pressItem = ((project, number) =>
+          ..pressItem = ((project, number, {by}) =>
               tabs.add(trackerTabPath(project, number)))
           ..trackerItem = (project, number) =>
               tabs.add('link ${trackerTabPath(project, number)}');

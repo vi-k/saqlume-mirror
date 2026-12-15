@@ -19,6 +19,8 @@ import 'package:saqlume/tracker/tracker_pill.dart'
     show TrackerPill, trackerPillWords, trackerStatusClosed;
 import 'package:saqlume/tracker/tracker_release_parts.dart';
 
+import '../support/selected_words.dart';
+
 TrackerItem _task({
   TrackerStatus? status = TrackerStatus.review,
   String created = '2026-11-29 12:08',
@@ -222,6 +224,44 @@ void main() {
     expect(ru.trackerCardCreated('task', 'вчера'), 'Заведена вчера');
     expect(ru.trackerCardCreated('epic', 'вчера'), 'Заведён вчера');
     expect(find.text(words.trackerCardSetStatus), findsOneWidget);
+  });
+
+  // Task 363: under the panel's own selection (`compact_panel.dart`) the
+  // words ran on, «…in the feed of a task#24 · 24-taskREVIEWsaqlume-tracker».
+  testWidgets('a task card is copied as it stands, row by row', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 520,
+            child: SelectionArea(
+              child: CopiedAsWritten(
+                child: TrackerTaskCard(
+                  item: _task(waits: const [7, 12]),
+                  holderName: 'saqlume-tracker',
+                  holderVendor: AgentVendor.codex,
+                  onStatus: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      await copiedWhole(tester, find.byType(TrackerTaskCard)),
+      'A badge of the unread in the feed of a task\n'
+      '#24 · 24-task\n'
+      'REVIEW saqlume-tracker\n'
+      'Mode: with me\n'
+      '${words.trackerCardCreated('task', trackerWhen(words, '2026-11-29 12:08'))}\n'
+      '8 entries in the feed, 2 files\n'
+      '${words.trackerCardSetStatus}',
+    );
   });
 
   // «Панель» of `docs/records/2026-11-30-tracker-archive-design.md`.
@@ -736,7 +776,7 @@ void main() {
       expect(
         find.descendant(
           of: _key('tracker-card-stage-accept-by-word'),
-          matching: find.text('или напишите «план принимаю»'),
+          matching: find.text('или напиши «план принимаю»'),
         ),
         findsOneWidget,
       );

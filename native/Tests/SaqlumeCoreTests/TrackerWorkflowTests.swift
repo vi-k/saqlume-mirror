@@ -793,8 +793,8 @@ final class TrackerWorkflowTests: XCTestCase {
     // The epic's summary waits for the owner's verdict with the session
     // alive, and nothing ends, clears or leaves it before the epic closes;
     // the verdict is their Accept or the phrase set_task review answers,
-    // and the lead closes the epic itself once it cleaned up; the close
-    // ends the lead's work (task 233: epic #105's lead offered the end of
+    // and the lead closes the epic itself; the close ends the lead's work,
+    // the cleaning up after it (task 358) the last of it (task 233: epic #105's lead offered the end of
     // its session while its summary waited for the owner); a copy hears of
     // it by version 28. The texts name no command of the user's own, such
     // as a skill, by version 29 (task 343).
@@ -805,12 +805,12 @@ final class TrackerWorkflowTests: XCTestCase {
                    "accept_word", "ends with the epic's close, not before", "do not end, clear or leave the session",
                    "a command or skill that does",
                    "close the epic with set_task done"],
-                  ["your work as its lead is over", "Then end the session"]),
+                  ["your work as its lead is over", "end the session as the project's rules say"]),
             .ru: (["жди вердикта владельца живой сессией", "его «Принять» на эпике или фразу", "accept_word",
                    "кончается закрытием эпика, не раньше", "не очищай сессию и не выходи из неё",
                    "команд и скиллов, которые это делают",
                    "закрой эпик через set_task done"],
-                  ["работа ведущей окончена", "затем заверши сессию"]),
+                  ["работа ведущей окончена", "заверши сессию по правилам проекта"]),
         ]
         for language in AppLanguage.Resolved.allCases {
             let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
@@ -827,6 +827,84 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
+    // An epic is cleaned up after once it is closed, as a task is (task
+    // 358, the owner's word 2026-12-15 «уборка эпика — после закрытия, как
+    // у задачи»): the lead of epic #316 removed its copies and branches on
+    // the summary's text, the epic still open. The last stage of a task and
+    // of an epic says nothing of it, and the text of the close says it all;
+    // a copy hears of it by version 31.
+    func testTheCleanUpComesWithTheCloseAlone() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 31)
+        let words: [AppLanguage.Resolved: (summary: [String], cleaning: [String], done: [String], epic: [String])] = [
+            .en: (["Once they accept, post what came of it into the epic's feed and close the epic with set_task done"],
+                  ["clean up", "clean-up", "worktree", "branch", "temporary files"],
+                  ["Clean up after yourself", "worktree", "branch", "temporary files"],
+                  ["and after its tasks", "your work's notes"]),
+            .ru: (["Принял — напиши в ленту эпика, чем кончилось, и закрой эпик через set_task done"],
+                  ["убери", "убор", "worktree", "ветк", "временные файлы"],
+                  ["Убери за собой", "worktree", "ветк", "временные файлы"],
+                  ["и за его задачами", "записи своей работы"]),
+        ]
+        let flat = { (text: String) in text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let expected = try XCTUnwrap(words[language])
+            for kind in [TrackerCycleKind.task, .epic] {
+                let cycle = try XCTUnwrap(workflow.cycles[kind])
+                let last = flat(cycle.last.text)
+                for said in expected.cleaning {
+                    XCTAssertFalse(last.lowercased().contains(said), "\(language) \(kind): \(said) in \(last)")
+                }
+                let done = flat(try XCTUnwrap(cycle.events[.done]))
+                for said in expected.done + (kind == .epic ? expected.epic : []) {
+                    XCTAssertTrue(done.contains(said), "\(language) \(kind): \(said) in \(done)")
+                }
+            }
+            let summary = flat(try XCTUnwrap(workflow.cycles[.epic]?.stage("summary")).text)
+            for said in expected.summary { XCTAssertTrue(summary.contains(said), "\(language): \(said) in \(summary)") }
+        }
+    }
+
+    // A critical or important defect's fix is checked by a round, however
+    // few its lines, and the tracker holds the stage till it is (task 332:
+    // task 280 passed review with such a fix of its last round unchecked);
+    // the rounds spent, the owner gives one past the limit or changes the
+    // approach, and lets it go unchecked only of their own accord. A copy
+    // hears of it by version 32.
+    func testAGraveFixIsCheckedByARound() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 33)
+        let words: [AppLanguage.Resolved: (said: [String], gone: [String])] = [
+            .en: ([
+                "The fix of a critical or important defect is checked by a new round, even a fix of a few lines",
+                "the tracker holds the task on this stage until a round comes out clean of such defects, and no_round does not stand in for it",
+                "A fix of a minor defect is closed by a test that fails on the old code, with no new round",
+                "post the table of the rounds into the feed and call the owner with set_task review with reason",
+                "a round past the limit or a change of approach",
+                "Their \"continue\" gives one round past the limit",
+                "If the stage's time ran out too, the first \"continue\" gives half an hour, the second the round",
+                "Only the owner lets the task go with the fix unchecked",
+            ], ["or the fix with no review", "a fix of a few lines is checked by a test"]),
+            .ru: ([
+                "Правку критичного или важного дефекта проверяет новый круг, даже правку в несколько строк",
+                "трекер держит задачу на этапе, пока круг не окажется чистым по таким дефектам, и no_round его не заменяет",
+                "Правку мелкого дефекта закрывает тест, падающий на старом коде, без нового круга",
+                "напиши в ленту таблицу кругов и позови владельца через set_task review с reason",
+                "круг сверх предела или смена подхода",
+                "Его «продолжай» даёт один круг сверх предела",
+                "Если время этапа тоже вышло, первое «продолжай» даёт полчаса, второе — круг",
+                "Отпустить задачу с непроверенной правкой может только сам владелец",
+            ], ["правка без ревью", "в несколько строк проверяет тест"]),
+        ]
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let review = try XCTUnwrap(workflow.cycles[.task]?.stage("review")).text
+            let flat = review.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let expected = try XCTUnwrap(words[language])
+            for said in expected.said { XCTAssertTrue(flat.contains(said), "\(language): \(said)") }
+            for gone in expected.gone { XCTAssertFalse(flat.contains(gone), "\(language): \(gone)") }
+        }
+    }
+
     // A large fix on the last round the limit allows goes to the owner
     // before it, and the table of rounds carries the judge's severity and
     // what the fixes of earlier rounds brought in (the owner's word
@@ -839,22 +917,18 @@ final class TrackerWorkflowTests: XCTestCase {
         let words: [AppLanguage.Resolved: [String]] = [
             .en: [
                 "and a defect its severity: critical, important or minor, its own, not the reviewer's marks.",
-                "A finding of the last round the limit allows, when its fix does not change the design, you fix and cover with such a test, with no new round;",
-                "A large fix on the last round the limit allows goes to the owner before it too.",
+                "A large fix on that round goes to the owner before it too.",
                 "(a record's format, a data schema, the order of parsing)",
-                "brings findings of its own, and no round is left to find them. Do not make such a fix without the owner's word: ask them with ask_owner, with the table of rounds and the options:",
-                "a round past the limit after the fix, a change of approach, or the fix with no review.",
+                "brings findings of its own, and no round is left to find them.",
                 "a row a round, with columns critical, important, minor, below the bar, and how many of the round's findings the fixes of earlier rounds brought in; the severity is the judge's.",
                 "are a sign of the approach, not of loose ends: say so beside the table and offer the owner a change of approach as an option of yours.",
                 "Write that the findings grow finer only if their severity falls.",
             ],
             .ru: [
                 "а дефекту — тяжесть: critical (критичный), important (важный) или minor (мелкий), свою, а не метки ревьюера.",
-                "Находку последнего разрешённого круга, если её правка не меняет устройство, исправь и закрой таким тестом, без нового круга;",
-                "Крупная правка на последнем разрешённом круге — тоже до правки к владельцу.",
+                "Крупная правка на этом круге — тоже до правки к владельцу.",
                 "(формат записи, схему данных, порядок разбора)",
-                "вносит свои находки, а круга, который их найдёт, уже не будет. Такую правку не делай без слова владельца: спроси его через ask_owner с таблицей кругов и вариантами:",
-                "круг сверх предела после правки, смена подхода или правка без ревью.",
+                "вносит свои находки, а круга, который их найдёт, уже не будет.",
                 "строка на круг, колонки критичные, важные, мелкие, ниже планки и сколько находок круга внесли правки прошлых кругов; тяжесть — от судьи.",
                 "признак подхода, а не недочистки: скажи это рядом с таблицей и предложи владельцу смену подхода своим вариантом.",
                 "«Находки становятся тоньше» пиши, только если тяжесть падает.",

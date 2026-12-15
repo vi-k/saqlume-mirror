@@ -465,7 +465,7 @@ void main() {
       // The plain ones stay as they were.
       expect(
         trackerNoted(ru, 'added by claude app', epic: false),
-        ru.todoTrackerNoteAdded('claude app'),
+        ru.todoTrackerNoteAdded('task', 'claude app'),
       );
       expect(
         trackerNoted(
@@ -1783,7 +1783,7 @@ void main() {
       await settle(tester);
       expect(_key('tracker-offers-dialog'), findsOneWidget);
       expect(
-        find.text('Offer 1 of task 13 is decided already.'),
+        find.text(en.trackerRefused('tracker_offer_decided')),
         findsOneWidget,
       );
       expect(_key('tracker-offer-dialog-13-1-fix'), findsOneWidget);

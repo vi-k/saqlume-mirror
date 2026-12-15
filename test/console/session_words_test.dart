@@ -50,6 +50,8 @@ import 'package:saqlume/tracker/tracker_row_parts.dart'
 import 'package:saqlume/tracker/tracker_stage_pills.dart'
     show TrackerStageCells, TrackerStagePills, trackerStageGap;
 
+import '../support/selected_words.dart';
+
 /// The field under a session's console, with what the agent said, and the
 /// session's line of state at the bottom of the centre: its name, then what
 /// the owner wants at hand — its state and how long, its folder, its branch
@@ -1094,6 +1096,49 @@ void main() {
     expect(find.byKey(const ValueKey('session-status')), findsOneWidget);
   });
 
+  // Task 363: the card's words ran on, «panelaaaaaaaa~/saqlumeClaude».
+  testWidgets("the card of the session's name is copied as it stands, row by "
+      'row', (tester) async {
+    await pump(
+      tester,
+      session(
+        '~/saqlume',
+        summary: SessionSummary(
+          overall: 'чиню панель',
+          now: 'зову /handoff',
+          at: now,
+        ),
+        startedAt: now.subtract(const Duration(hours: 2)),
+        conversationStartedAt: now.subtract(const Duration(hours: 5)),
+      ),
+      low: true,
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await withClock(Clock.fixed(now), () async {
+      await mouse.moveTo(
+        tester.getCenter(find.byKey(const ValueKey('session-status-name'))),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        await copiedWhole(tester, find.byType(AgentHoverCard)),
+        'panel aaaaaaaa\n'
+        '~/saqlume\n'
+        'Claude\n'
+        'Goal\n'
+        'чиню панель\n'
+        'Step\n'
+        'зову /handoff\n'
+        'working since 14:27 3 min\n'
+        'conversation since 09:30 5 h\n'
+        'process since 12:30 2 h',
+      );
+    });
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
   /// «в сводке нужно сделать выделение с автоматическим копированием в
   /// буфер», and then «давай автоматическое копирование уберём, но при Cmd+C
   /// будет копировать из сводки, если там есть выделенное. а при выделении
@@ -1227,6 +1272,30 @@ void main() {
         await tester.pump();
       }
       expect(seen, greaterThan(0), reason: 'cut after «запусти»');
+    });
+
+    testWidgets('copies each line on a line of its own', (tester) async {
+      await pump(
+        tester,
+        session(
+          project,
+          summary: SessionSummary(
+            overall: 'чиню панель',
+            overallAt: now.subtract(const Duration(hours: 1)),
+            ask: 'напиши тест',
+            at: now,
+          ),
+        ),
+        selection: selection,
+      );
+      Rect line(String name) =>
+          tester.getRect(find.byKey(ValueKey('session-words-$name')));
+      final from = line('overall').topLeft + const Offset(1, 2);
+      final to = line('ask').bottomRight - const Offset(1, 2);
+      await drag(tester, from, to);
+      expect(selection.text, 'чиню панель\nнапиши тест');
+      await drag(tester, to, from);
+      expect(selection.text, 'чиню панель\nнапиши тест');
     });
 
     testWidgets('copies a command without its joiner', (tester) async {

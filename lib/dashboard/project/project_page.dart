@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/section_page.dart';
 
@@ -42,7 +43,10 @@ class ProjectPage extends StatelessWidget {
           ? null
           : FilledButton.tonalIcon(
               key: const Key('project-page-new-session'),
-              onPressed: onNewSession,
+              onPressed: acted(
+                const Act(OwnerAction.sessionNew, place: ActOf.project),
+                onNewSession,
+              ),
               icon: const Icon(Icons.add, size: 18),
               label: Text(words.projectPageNewSession),
             ),

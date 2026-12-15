@@ -323,7 +323,7 @@ void main() {
       expect(
         find.text(
           'На паузе 12 мин, с 00:00: '
-          'так решил ты',
+          'по твоему решению',
         ),
         findsOneWidget,
       );

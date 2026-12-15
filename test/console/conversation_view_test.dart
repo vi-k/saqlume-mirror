@@ -4415,6 +4415,56 @@ void main() {
         expect(wordsOf(tester, 2), ways);
       });
 
+      // Task 344: a turn Claude Code cut stays where it was cut, red as an
+      // API error, in the window's words of who cut it, with the window's
+      // ways under it, after the next prompt too.
+      testWidgets('a turn Claude Code cut stands red in its place, said in '
+          'the window\'s words, the window\'s ways under it', (tester) async {
+        await show(
+          tester,
+          said: [
+            entry(ConversationEntryKind.prompt, 'собери', 0),
+            entry(ConversationEntryKind.cut, 'interrupt.permission_denied', 1),
+            entry(ConversationEntryKind.prompt, 'продолжи', 2),
+            entry(ConversationEntryKind.cut, 'interrupt.other', 3),
+          ],
+        );
+        expect(frames(tester).map((frame) => frame.mark), [
+          '❯',
+          '∷',
+          '›',
+          '❯',
+          '∷',
+          '›',
+        ]);
+        expect(wordsOf(tester, 1), 'ход оборвался: отказ в разрешении');
+        expect(wordsOf(tester, 4), 'ход оборвал Claude Code');
+        for (final frame in [1, 4]) {
+          expect(frames(tester)[frame].ink, MdInk.failure);
+          expect(frames(tester)[frame].markInk, MdInk.failure);
+        }
+        expect(wordsOf(tester, 2), ways);
+        expect(frames(tester)[2].ink & MdInk.quiet, isNot(0), reason: 'spent');
+        expect(wordsOf(tester, 5), ways);
+        expect(frames(tester)[5].ink & MdInk.quiet, 0, reason: 'not spent');
+      });
+
+      testWidgets('in another language the cuts read before say it in its '
+          'words', (tester) async {
+        final said = [
+          entry(ConversationEntryKind.prompt, 'build it', 0),
+          entry(ConversationEntryKind.cut, 'interrupt.permission_denied', 1),
+          entry(ConversationEntryKind.cut, 'interrupt.other', 2),
+        ];
+        await show(tester, said: said);
+        expect(wordsOf(tester, 1), 'ход оборвался: отказ в разрешении');
+        // The same page, its language changed: nothing read again.
+        await show(tester, said: said, locale: const Locale('en'));
+        expect(wordsOf(tester, 1), 'turn broke off: permission denied');
+        expect(wordsOf(tester, 2), 'Claude Code cut the turn');
+        expect(wordsOf(tester, 3), '★ continue  \n  try again');
+      });
+
       testWidgets('a click on a way sends it, with Command into the prompt, '
           'as the agent\'s ways are pressed', (tester) async {
         final taken = <(String, bool)>[];
@@ -4978,6 +5028,10 @@ void main() {
         );
         final again = entry(ConversationEntryKind.failure, 'API Error', 2);
         expect(last([...failed, again])?.at, again.at, reason: 'the last');
+        // A turn Claude Code cut gives them as an error does (task 344).
+        final cut = entry(ConversationEntryKind.cut, 'interrupt.other', 2);
+        expect(last([...failed, cut])?.ways, ['продолжи', 'повтори']);
+        expect(last([...failed, cut])?.at, cut.at);
 
         for (final (kind, text) in [
           (ConversationEntryKind.prompt, 'продолжи'),
@@ -5971,7 +6025,15 @@ void main() {
                 .first,
           )
           .position;
-      final extent = position().maxScrollExtent;
+      // The page's lines are counted by portions of real time: under load
+      // three pumps left a part of them, and the scroll grew in the loop.
+      var extent = position().maxScrollExtent;
+      for (var same = 0; same < 3; same++) {
+        await tester.pump(Duration.zero);
+        if (position().maxScrollExtent == extent) continue;
+        extent = position().maxScrollExtent;
+        same = -1;
+      }
       final page = text(tester);
       final digits = <String?>[];
       for (var i = 0; i < 40; i++) {

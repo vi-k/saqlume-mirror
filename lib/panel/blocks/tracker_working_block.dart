@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../console/console_link.dart';
 import '../../l10n/app_localizations.dart';
 import '../../todo/todo_book.dart';
@@ -158,6 +159,7 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
         tooltip: only
             ? words.trackerWorkingShowAll
             : words.trackerWorkingShowWaiting,
+        act: Act(OwnerAction.trackerView, what: ActOf.waitingOnly, on: !only),
         onPressed: () => widget.window.setTrackerWaitingOnly(!only),
       ),
       body: none
@@ -213,28 +215,31 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
             key: const Key('todo-tracker-workflow'),
             style: panelMenuItemStyle(theme),
             overflowAxis: inCardOverflow,
-            onPressed: tracker.connected
-                ? () {
-                    widget.onCloseCard?.call();
-                    unawaited(
-                      showTrackerWorkflowDialog(
-                        context,
-                        call: (action, {scope}) =>
-                            tracker.workflow(project, action, scope: scope),
-                        viewFile: links.viewFile,
-                        editFile: links.editFile,
-                        // The owner's file or the language, and the
-                        // project's own file, which its tracker's revision
-                        // moves with.
-                        changes: tracker,
-                        mark: () => (
-                          tracker.workflowMark,
-                          tracker.list(project)?.revision,
+            onPressed: acted(
+              const Act(OwnerAction.workflowPress, what: ActOf.open),
+              tracker.connected
+                  ? () {
+                      widget.onCloseCard?.call();
+                      unawaited(
+                        showTrackerWorkflowDialog(
+                          context,
+                          call: (action, {scope}) =>
+                              tracker.workflow(project, action, scope: scope),
+                          viewFile: links.viewFile,
+                          editFile: links.editFile,
+                          // The owner's file or the language, and the
+                          // project's own file, which its tracker's revision
+                          // moves with.
+                          changes: tracker,
+                          mark: () => (
+                            tracker.workflowMark,
+                            tracker.list(project)?.revision,
+                          ),
                         ),
-                      ),
-                    );
-                  }
-                : null,
+                      );
+                    }
+                  : null,
+            ),
             child: Text(words.todoTrackerWorkflow),
           ),
         ],

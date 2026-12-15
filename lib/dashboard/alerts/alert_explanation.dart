@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_dialog.dart';
 import '../../app/formatting.dart';
@@ -30,7 +31,8 @@ Future<void> showAlertExplanation(
   final rule = controller.rules
       .where((candidate) => candidate.id == incident.ruleId)
       .firstOrNull;
-  await showDialog<void>(
+  await showAppDialog<void>(
+    dialog: ActOf.alertExplanation,
     context: context,
     builder: (context) => _AlertExplanationDialog(
       incident: incident,
@@ -61,24 +63,27 @@ class _AlertExplanationDialog extends StatelessWidget {
       title: copy?.title ?? incident.ruleId,
       actions: [
         TextButton(
-          onPressed: () async {
-            final messenger = ScaffoldMessenger.of(context);
-            final navigator = Navigator.of(context);
-            await Clipboard.setData(
-              ClipboardData(
-                text: '${copy?.title ?? incident.ruleId}\n\n$lines',
-              ),
-            );
-            // The dialog may be gone by now — Escape, the barrier, a second
-            // press — and this navigator is the root one, with a single route
-            // under the dialog: popping into that gap takes the window itself
-            // away and nothing brings it back short of a restart.
-            if (!context.mounted) return;
-            navigator.pop();
-            messenger.showSnackBar(
-              SnackBar(content: Text(words.explanationCopied)),
-            );
-          },
+          onPressed: acted(
+            const Act(OwnerAction.copyPress, what: ActOf.alert),
+            () async {
+              final messenger = ScaffoldMessenger.of(context);
+              final navigator = Navigator.of(context);
+              await Clipboard.setData(
+                ClipboardData(
+                  text: '${copy?.title ?? incident.ruleId}\n\n$lines',
+                ),
+              );
+              // The dialog may be gone by now — Escape, the barrier, a second
+              // press — and this navigator is the root one, with a single route
+              // under the dialog: popping into that gap takes the window itself
+              // away and nothing brings it back short of a restart.
+              if (!context.mounted) return;
+              navigator.pop();
+              messenger.showSnackBar(
+                SnackBar(content: Text(words.explanationCopied)),
+              );
+            },
+          ),
           child: Text(words.explanationCopy),
         ),
         TextButton(

@@ -35,6 +35,15 @@ enum ConversationEntryKind: String, Codable, Equatable, Sendable {
     /// Code's words, not the session's (`HookEvent.failureText`). A window
     /// built before it passes it over.
     case failure
+    /// A turn Claude Code cut itself, where it was cut: its text is who cut
+    /// it, the kind the row says it with (`HookEvent.cutKind`,
+    /// `interrupt.permission_denied` or `interrupt.other`), and the window
+    /// says it in its own language, red as an API error. «в истории Беседы
+    /// на месте обрыва остаётся запись с причиной» (task 344). Another
+    /// session's stop and the owner's own cut have none. A window built
+    /// before it passes it over, as a helper built before it drops it from
+    /// the book's file.
+    case cut
 }
 
 /// One message of a session's conversation, as its hook gave it.

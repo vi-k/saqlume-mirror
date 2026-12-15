@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_dialog.dart';
 import '../../console/job_removal.dart';
 import '../../l10n/app_localizations.dart';
@@ -36,7 +37,8 @@ Future<bool> runRemoveFlow(
   // Asked of the navigator, as the stop flow is: it outlives every section
   // the window shows.
   final navigator = Navigator.of(context, rootNavigator: true);
-  final approved = await showDialog<bool>(
+  final approved = await showAppDialog<bool>(
+    dialog: ActOf.sessionRemove,
     context: navigator.context,
     builder: (context) => _RemoveConfirmDialog(
       job: job,
@@ -54,7 +56,8 @@ Future<bool> runRemoveFlow(
     return true;
   }
   if (!navigator.mounted) return false;
-  await showDialog<void>(
+  await showAppDialog<void>(
+    dialog: ActOf.sessionRemoveFailed,
     context: navigator.context,
     builder: (context) => _NotDoneDialog(
       title: AppLocalizations.of(context)!.removeFailedTitle,
@@ -102,7 +105,8 @@ Future<bool> runUnloadFlow(
   void Function()? takenBack,
 }) async {
   final navigator = Navigator.of(context, rootNavigator: true);
-  final approved = await showDialog<bool>(
+  final approved = await showAppDialog<bool>(
+    dialog: ActOf.sessionUnload,
     context: navigator.context,
     builder: (context) =>
         _UnloadConfirmDialog(job: job, attach: attach, turn: turn, held: held),
@@ -119,7 +123,8 @@ Future<bool> runUnloadFlow(
   if (result is JobUnloaded) return true;
   await silence?.call(false);
   if (!navigator.mounted) return false;
-  await showDialog<void>(
+  await showAppDialog<void>(
+    dialog: ActOf.sessionUnloadFailed,
     context: navigator.context,
     builder: (context) => _NotDoneDialog(
       title: AppLocalizations.of(context)!.unloadFailedTitle,

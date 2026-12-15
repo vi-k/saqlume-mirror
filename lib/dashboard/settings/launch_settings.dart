@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../l10n/app_localizations.dart';
 import '../../launch/launch_controller.dart';
@@ -60,7 +61,10 @@ class _LaunchLoginsState extends State<LaunchLogins> {
               alignment: AlignmentDirectional.centerStart,
               child: TextButton(
                 key: const Key('launch-login-add'),
-                onPressed: _add,
+                onPressed: acted(
+                  const Act(OwnerAction.settingsPress, what: ActOf.loginAdd),
+                  _add,
+                ),
                 child: Text(words.settingsLaunchAdd),
               ),
             ),
@@ -133,7 +137,10 @@ class _LoginRow extends StatelessWidget {
           if (!login.isShared)
             TextButton(
               key: Key('launch-login-remove-${login.key}'),
-              onPressed: () => launches.removeLogin(login),
+              onPressed: acted(
+                const Act(OwnerAction.settingsPress, what: ActOf.loginRemove),
+                () => launches.removeLogin(login),
+              ),
               child: Text(words.settingsLaunchRemove),
             ),
           const SizedBox(width: 8),
@@ -142,6 +149,8 @@ class _LoginRow extends StatelessWidget {
             child: DesktopSwitch(
               key: Key('launch-login-shown-${login.key}'),
               value: !login.hidden,
+              act: (v) =>
+                  Act(OwnerAction.settingChange, what: ActOf.loginShown, on: v),
               onChanged: last
                   ? null
                   : (shown) => launches.setHidden(login, !shown),

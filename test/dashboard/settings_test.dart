@@ -93,6 +93,10 @@ void main() {
           )
           .first,
     );
+    // Away from the edges: a step may leave it half under the top, and the
+    // text typed into it then scrolls the page to show it whole; a press
+    // during that scroll is lost.
+    await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
     await tester.pumpAndSettle();
   }
 
@@ -2652,8 +2656,9 @@ void main() {
 
       expect(
         find.text(
-          'The workflow did not change: saqlume could not change the '
-          'workflow file: no room.',
+          'The workflow did not change: nothing could be written to the '
+          'disk. Check that the folder can be written to and that the disk '
+          'has room, and try again.',
         ),
         findsOneWidget,
       );
@@ -2751,8 +2756,9 @@ void main() {
       expect(actions(), ['describe', 'reset_user', 'describe']);
       expect(
         find.text(
-          'The workflow did not change: saqlume could not change the '
-          'workflow file: no room.',
+          'The workflow did not change: nothing could be written to the '
+          'disk. Check that the folder can be written to and that the disk '
+          'has room, and try again.',
         ),
         findsOneWidget,
       );

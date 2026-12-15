@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../window/file_drop.dart';
 import 'dragged_files.dart';
 
@@ -34,7 +35,18 @@ class ConsoleFileDrop extends StatelessWidget {
   Widget build(BuildContext context) => FileDrop(
     onDrop: _take,
     child: DragTarget<DraggedFiles>(
-      onAcceptWithDetails: (details) => _take(details.data.paths),
+      onAcceptWithDetails: (details) {
+        final paths = details.data.paths;
+        act(
+          Act(
+            OwnerAction.consolePaste,
+            by: ActBy.drag,
+            what: ActOf.files,
+            count: paths.length,
+          ),
+        );
+        _take(paths);
+      },
       builder: (context, carried, _) => DecoratedBox(
         key: const ValueKey('console-file-drop'),
         position: DecorationPosition.foreground,

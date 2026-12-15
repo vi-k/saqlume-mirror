@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../core/model/agent_session.dart';
 import '../../core/model/incident.dart';
@@ -118,10 +119,13 @@ class _IncidentsBlockState extends State<IncidentsBlock> {
           // Newest first, so an incident opening moves every row below it.
           key: ValueKey('incident-row-${incident.id}'),
           label: ruleCopy(words)[incident.ruleId]?.title ?? incident.ruleId,
-          onTap: switch (widget.onOpenIncident) {
-            final open? => () => open(incident),
-            null => null,
-          },
+          onTap: acted(
+            const Act(OwnerAction.alertPress, what: ActOf.open),
+            switch (widget.onOpenIncident) {
+              final open? => () => open(incident),
+              null => null,
+            },
+          ),
           onHover: onHover == null
               ? null
               : (inside, row) => onHover(inside ? incident : null, row),
@@ -140,7 +144,10 @@ class _IncidentsBlockState extends State<IncidentsBlock> {
           key: const ValueKey('hook-repair-row'),
           label: words.panelHooksNeedRepair,
           onHover: widget.onHoverRepair,
-          onTap: widget.onOpenHooks,
+          onTap: acted(
+            const Act(OwnerAction.alertPress, what: ActOf.hooks),
+            widget.onOpenHooks,
+          ),
           mark: severityMarkWidget(
             IncidentSeverity.warning,
             key: const Key('hook-repair'),
@@ -155,6 +162,7 @@ class _IncidentsBlockState extends State<IncidentsBlock> {
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
               tooltip: words.rowActionRepairHooks,
+              act: const Act(OwnerAction.alertPress, what: ActOf.hooksRepair),
               onPressed: repair,
             ),
             null => null,
@@ -164,7 +172,10 @@ class _IncidentsBlockState extends State<IncidentsBlock> {
         CompactRow(
           key: ValueKey('hook-row-${vendor.name}'),
           label: words.panelHookAwaitsTrust(vendorLabel(words, vendor)),
-          onTap: widget.onOpenHooks,
+          onTap: acted(
+            const Act(OwnerAction.alertPress, what: ActOf.hooks),
+            widget.onOpenHooks,
+          ),
           onHover: onHoverHook == null
               ? null
               : (inside, row) => onHoverHook(inside ? vendor : null, row),

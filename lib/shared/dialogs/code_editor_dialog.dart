@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_dialog.dart';
 import '../../core/native/native_control.dart';
 import '../../l10n/app_localizations.dart';
@@ -13,7 +14,8 @@ typedef CodeEditorChoice = ({CodeEditor editor, bool remember});
 Future<CodeEditorChoice?> showCodeEditorChoice(
   BuildContext context,
   List<CodeEditor> editors,
-) => showDialog<CodeEditorChoice>(
+) => showAppDialog<CodeEditorChoice>(
+  dialog: ActOf.codeEditor,
   context: Navigator.of(context, rootNavigator: true).context,
   builder: (context) => _CodeEditorDialog(editors: editors),
 );
@@ -22,7 +24,8 @@ Future<CodeEditorChoice?> showCodeEditorChoice(
 /// open it in the code editor, false with the system, nothing when the owner
 /// put the question aside.
 Future<bool?> showOutsideFileQuestion(BuildContext context, String path) =>
-    showDialog<bool>(
+    showAppDialog<bool>(
+      dialog: ActOf.outsideFile,
       context: Navigator.of(context, rootNavigator: true).context,
       builder: (context) {
         final words = AppLocalizations.of(context)!;

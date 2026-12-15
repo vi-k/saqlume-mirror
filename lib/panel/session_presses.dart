@@ -552,9 +552,7 @@ final class _SeenSession {
   /// tracker knows its holder: spaces and case aside.
   static String? _conversationOf(AgentSession row) =>
       row.vendor == AgentVendor.claude
-      ? (row.conversationId ?? row.unloaded?.conversationId)
-            ?.trim()
-            .toLowerCase()
+      ? row.knownConversationId?.trim().toLowerCase()
       : null;
 
   /// Each row of the session listed now is seen. It stands as the one the

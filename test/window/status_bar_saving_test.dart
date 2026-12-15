@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/action_log.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/app/localized_app.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
@@ -12,6 +13,8 @@ import 'package:saqlume/tracker/tracker_saving.dart';
 import 'package:saqlume/tracker/tracker_saving_note.dart';
 import 'package:saqlume/window/status_bar.dart' show statusBarQuiet;
 import 'package:saqlume/window/status_bar_saving.dart';
+
+import '../support/action_log_heard.dart';
 
 /// Six in the evening on the case's clock: `TZ=UTC`.
 final now = DateTime.utc(2026, 12, 15, 18);
@@ -130,10 +133,30 @@ void main() {
     expect(presses, 0);
   });
 
-  testWidgets('a press saves', (tester) async {
+  testWidgets('a press saves, and the journal of actions says so', (
+    tester,
+  ) async {
+    final said = actionsHeard();
     await pump(tester, const TrackerSavingView(shape: TrackerSavedShape.never));
     await tester.tap(item);
     expect(presses, 1);
+    await tester.runAsync(actionLog.flush);
+    expect(
+      [
+        for (final line in said)
+          {
+            for (final e in line.entries)
+              if (e.key != 'timestamp') e.key: e.value,
+          },
+      ],
+      [
+        {
+          'event': 'tracker_press',
+          'place': 'status_bar',
+          'what': 'save_tracker',
+        },
+      ],
+    );
   });
 
   testWidgets('a failure: red and short; foreign changes red too', (

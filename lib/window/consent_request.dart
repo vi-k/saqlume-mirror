@@ -5,6 +5,7 @@ import '../agents/desk/consent.dart';
 import '../agents/desk/privacy_prompt.dart';
 import '../agents/desk/run_book.dart';
 import '../agents/desk/run_journal.dart';
+import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../core/model/settings.dart';
 import '../core/native/native_control.dart';
@@ -228,9 +229,24 @@ void answerConsent(
   required bool allow,
   required bool remember,
   bool forSession = false,
+  ActBy? by,
 }) {
   final request = consentRequestOf(controller);
   if (request == null || request.key != key) return;
+  act(
+    Act(
+      OwnerAction.consentAnswer,
+      by: by,
+      what: request.kind,
+      to: remember
+          ? ActOf.always
+          : forSession
+          ? ActOf.session
+          : null,
+      row: request.sessionId,
+      on: allow,
+    ),
+  );
   final policy = allow ? AgentRunPolicy.allow : AgentRunPolicy.deny;
   switch (request.kind) {
     case ConsentKind.run:
@@ -275,11 +291,17 @@ void answerConsent(
 ///
 /// The session as the snapshot has it now; one that has gone is withdrawn
 /// with the next snapshot, and opens nothing until then.
-void openConsentSession(AppController controller, PanelHost host, String key) {
+void openConsentSession(
+  AppController controller,
+  PanelHost host,
+  String key, {
+  ActBy? by,
+}) {
   final sessionId = _sessionOf(controller, key);
   if (sessionId == null) return;
   for (final session in controller.snapshot?.agents ?? const []) {
     if (session.id == sessionId) {
+      act(Act(OwnerAction.consentOpen, by: by, session: session));
       unawaited(
         openSession(
           host,

@@ -497,6 +497,7 @@ void main() {
         colour: given,
         actions: [
           BlockAction.sign(
+            act: null,
             key: const Key('up'),
             sign: const AgentMark(AgentSign.up, size: 12),
             tooltip: 'up',
@@ -846,6 +847,7 @@ void main() {
         faded: true,
         actions: [
           BlockAction(
+            act: null,
             key: const Key('back'),
             icon: Icons.visibility_outlined,
             tooltip: 'Back',
@@ -896,6 +898,7 @@ void main() {
         },
         actions: [
           BlockAction(
+            act: null,
             key: const Key('up'),
             icon: Icons.arrow_upward,
             tooltip: 'Up',

@@ -124,16 +124,16 @@ extension TrackerDesk {
 
         var changed = doc
         var states = doc.offers
-        var notes: [String] = []
+        var notes: [TrackerNote] = []
         if let open = doc.openEdit {
             states[open] = .replaced
-            notes.append(PeriodicEdits.endNote(PeriodicEditOutcome(edit: open, end: .replaced(by: next))))
+            notes.append(.editEnded(PeriodicEditOutcome(edit: open, end: .replaced(by: next))))
         }
         states[next] = .edit
         changed.setOffers(states)
-        notes.append(PeriodicEdits.note(edit))
+        notes.append(.edit(edit))
         var out = TrackerFormat.replacingHeader(in: text, with: changed)
-        for note in notes { out = TrackerFormat.appending(entry(author: "note", text: note), to: out) }
+        for note in notes { out = TrackerFormat.appending(entry(note: note), to: out) }
         if let scriptText {
             try commit(scriptText, file: item.folder + "/" + PeriodicEdits.scriptFile(next), folder: item.folder)
         }
@@ -265,7 +265,7 @@ extension TrackerDesk {
                 for (key, change) in edit.settings { after.set(key, change.now) }
                 guard let settings = PeriodicSettings(after) else { throw TrackerRefusal.badPeriodic("periodic_bad_value") }
                 if let refusal = settings.refusal { throw TrackerRefusal.badPeriodic(refusal) }
-                Self.apply(settings, to: &changed, status: status)
+                Self.apply(settings, to: &changed, status: status, now: self.now, zone: writingZone)
             }
         }
         var states = changed.offers
@@ -279,7 +279,7 @@ extension TrackerDesk {
             out = replaced
         }
         out = TrackerFormat.appending(
-            entry(author: "note", text: PeriodicEdits.endNote(PeriodicEditOutcome(edit: editNumber, end: end))), to: out)
+            entry(note: .editEnded(PeriodicEditOutcome(edit: editNumber, end: end))), to: out)
         if let script { try commit(script, file: item.folder + "/" + PeriodicFormat.scriptFile, folder: item.folder) }
         try commit(out, file: file, folder: item.folder)
     }

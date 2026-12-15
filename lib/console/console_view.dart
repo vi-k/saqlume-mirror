@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../app/action_log.dart';
 import '../core/model/agent_session.dart';
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
@@ -25,7 +26,7 @@ import 'console_metrics.dart';
 import 'console_palette.dart';
 import 'console_session.dart';
 import 'console_table_cells.dart';
-import 'conversation_prompt.dart' show ConversationPromptChose;
+import 'field_choice.dart';
 import 'history_slot.dart';
 import 'pasted_paths.dart';
 import 'picker_card.dart' show PickerCard;
@@ -117,14 +118,19 @@ final class _ConsoleViewState extends State<ConsoleView> {
     _page = page?..addListener(_pageChosen);
   }
 
+  /// The fields of History's with a choice, if nothing was chosen since.
+  final _field = FieldChosen();
+
   void _pageChosen() {
     _letOwnGo();
     _words.letGo();
+    _field.letGo();
   }
 
   void _wordsChosen() {
     _letOwnGo();
     _page?.letGo();
+    _field.letGo();
   }
 
   final _consoleFocus = FocusNode(debugLabel: 'console');
@@ -414,11 +420,7 @@ final class _ConsoleViewState extends State<ConsoleView> {
   /// message.
   void _suggest(String text, {required bool send, Object? list}) {
     if (widget.session case final session?) {
-      chosenWays.choose(
-        session.id,
-        text,
-        list: list ?? session.summary?.suggestionsAt,
-      );
+      wayPressed(session, text, send: send, place: WayPlace.strip, list: list);
     }
     widget.console.type(text, send: send, after: true);
     _consoleFocus.requestFocus();
@@ -458,13 +460,19 @@ final class _ConsoleViewState extends State<ConsoleView> {
 
   /// Round [frame]: keys out of the console in it — History's own prompt
   /// over the whole agent — copy with Command-C what the summary or the
-  /// page has chosen, as the console's do ([_keyed]); the prompt's own
-  /// choice lets theirs go ([ConversationPromptChose]).
-  Widget _copies(Widget frame) => NotificationListener<ConversationPromptChose>(
-    onNotification: (_) {
+  /// page has chosen, as the console's do ([_keyed]); a choice in a field
+  /// of History's lets theirs go ([FieldChose]).
+  Widget _copies(Widget frame) => NotificationListener<FieldChose>(
+    onNotification: (told) {
+      if (told.cameWith) {
+        final page = _page?.isChosen ?? false;
+        _field.come(told, elsewhere: page || _words.text.isNotEmpty);
+        return true;
+      }
       _letOwnGo();
       _words.letGo();
       _page?.letGo();
+      _field.take(told);
       return true;
     },
     child: Focus(
@@ -1135,12 +1143,22 @@ final class _LaunchBar extends StatelessWidget {
           if (again case final again?) ...[
             FilledButton(
               key: const Key('console-launch-again'),
-              onPressed: onAgain,
+              onPressed: acted(
+                const Act(OwnerAction.consolePress, what: ActOf.again),
+                onAgain,
+              ),
               child: Text(again),
             ),
             const SizedBox(width: 8),
           ],
-          OutlinedButton(key: closeKey, onPressed: onClose, child: Text(close)),
+          OutlinedButton(
+            key: closeKey,
+            onPressed: acted(
+              const Act(OwnerAction.consolePress, what: ActOf.close),
+              onClose,
+            ),
+            child: Text(close),
+          ),
         ],
       ),
     ),
@@ -1177,7 +1195,13 @@ final class _Placeholder extends StatelessWidget {
               style: TextStyle(color: theme.foreground),
             ),
             const SizedBox(height: 12),
-            FilledButton(onPressed: onPressed, child: Text(action)),
+            FilledButton(
+              onPressed: acted(
+                const Act(OwnerAction.consolePress, what: ActOf.again),
+                onPressed,
+              ),
+              child: Text(action),
+            ),
           ],
         ),
       ),

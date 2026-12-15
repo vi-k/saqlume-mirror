@@ -9,6 +9,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
@@ -693,6 +694,7 @@ class _TodoRowsState extends State<TodoRows> {
   /// session the centre shows. The marks of words no longer in the file go.
   void _send(TodoSend send, AppLocalizations words, TodoItem item) {
     final now = !HardwareKeyboard.instance.isMetaPressed;
+    act(Act(OwnerAction.todoPress, what: ActOf.toSession, on: now));
     final typed = _sent(words, item);
     final window = widget.window;
     final path = widget.document.path;
@@ -801,6 +803,7 @@ class _TodoRowsState extends State<TodoRows> {
               child: SmallButton(
                 size: size,
                 tooltip: tooltip,
+                act: Act(OwnerAction.sessionOpen, row: id),
                 onPressed: () => sessions.open(id!),
                 child: Center(child: sign),
               ),
@@ -1056,9 +1059,11 @@ class _TodoRowsState extends State<TodoRows> {
     final before = document.text;
     if (words.trim().isEmpty) {
       if (emptyStays) return;
+      act(const Act(OwnerAction.todoPress, what: ActOf.remove));
       document.edit(removeTodo(before, item));
       _followWrite(item, words: null);
     } else if (_rename(document, item, words)) {
+      act(const Act(OwnerAction.todoPress, what: ActOf.edit));
       _followWrite(item, words: _oneLine(words));
     }
   }
@@ -1405,6 +1410,7 @@ class _TodoRowsState extends State<TodoRows> {
     final at = _press?.place == place ? _pressAt : null;
     final item = _pressed(built, place);
     if (item == null) return;
+    act(const Act(OwnerAction.todoPress, what: ActOf.remove));
     final text = document.text;
     document.edit(removeTodo(text, item));
     if (document.text == text) return;
@@ -1441,7 +1447,9 @@ class _TodoRowsState extends State<TodoRows> {
     final document = widget.document;
     if (document.state is! TodoReady) return;
     final item = _pressed(built, place);
-    if (item != null) document.edit(toggleTodo(document.text, item));
+    if (item == null) return;
+    act(Act(OwnerAction.todoPress, what: ActOf.tick, on: !item.done));
+    document.edit(toggleTodo(document.text, item));
   }
 
   /// Whether the keys are in a field of the rows, which moves the caret by
@@ -1948,6 +1956,7 @@ class _TodoRowsState extends State<TodoRows> {
                         color: _quiet(theme),
                       ),
                       tooltip: words.todoSendTask,
+                      act: null,
                       onPressed: () => _send(send, words, item),
                     ),
                   ),
@@ -1961,6 +1970,7 @@ class _TodoRowsState extends State<TodoRows> {
                         color: _quiet(theme),
                       ),
                       tooltip: words.todoNoteTask,
+                      act: const Act(OwnerAction.todoPress, what: ActOf.note),
                       onPressed: () => _startNote(item, place),
                     ),
                   ),
@@ -1973,6 +1983,7 @@ class _TodoRowsState extends State<TodoRows> {
                       color: _quiet(theme),
                     ),
                     tooltip: words.todoRemoveTask,
+                    act: null,
                     onPressed: () => _remove(item, place),
                   ),
                 ),
@@ -2298,13 +2309,21 @@ class _TodoRowsState extends State<TodoRows> {
     });
   }
 
+  /// The file with what was carried put in its place, [text]; none where
+  /// it cannot go.
+  void _letGo(String? text, {ActOf what = ActOf.move}) {
+    if (text == null) return;
+    act(Act(OwnerAction.todoPress, by: ActBy.drag, what: what));
+    widget.document.edit(text);
+  }
+
   /// The task carried put first in [heading]'s section ([moveTodoInto]).
   void _dropInto(TodoHeading heading) {
     final carried = _carrying;
     final document = widget.document;
     if (carried == null || document.state is! TodoReady) return;
     final moved = moveTodoInto(document.text, carried, heading);
-    if (moved != null) document.edit(moved.text);
+    _letGo(moved?.text);
   }
 
   /// The task carried put right over [heading], last in the section over it
@@ -2315,7 +2334,7 @@ class _TodoRowsState extends State<TodoRows> {
     final document = widget.document;
     if (carried == null || document.state is! TodoReady) return;
     final moved = moveTodoOver(document.text, carried, heading);
-    if (moved != null) document.edit(moved.text);
+    _letGo(moved?.text);
   }
 
   /// The carrying of a section starts: it is carried among those of its
@@ -2383,7 +2402,7 @@ class _TodoRowsState extends State<TodoRows> {
     final document = widget.document;
     if (carried == null || document.state is! TodoReady) return;
     final moved = moveSection(document.text, carried, target, after: after);
-    if (moved != null) document.edit(moved.text);
+    _letGo(moved?.text, what: ActOf.todoSection);
   }
 
   /// The task carried put before [target], or [after] it and what is nested
@@ -2393,7 +2412,7 @@ class _TodoRowsState extends State<TodoRows> {
     final document = widget.document;
     if (carried == null || document.state is! TodoReady) return;
     final moved = moveTodo(document.text, carried, target, after: after);
-    if (moved != null) document.edit(moved.text);
+    _letGo(moved?.text);
   }
 
   /// ⌥↑ or ⌥↓ in a field: its task changes places with the one of its level
@@ -2488,6 +2507,7 @@ class _TodoRowsState extends State<TodoRows> {
       String key,
       AgentSign sign,
       String tooltip, {
+      required ActOf what,
       required bool can,
       required bool Function() step,
     }) => Opacity(
@@ -2501,7 +2521,7 @@ class _TodoRowsState extends State<TodoRows> {
             child: InkWell(
               key: ValueKey(key),
               borderRadius: BorderRadius.circular(todoTabRadius),
-              onTap: () => _turn(step),
+              onTap: () => _turn(what, step),
               child: SizedBox(
                 width: _historyHeight + 2,
                 height: _historyHeight,
@@ -2528,6 +2548,7 @@ class _TodoRowsState extends State<TodoRows> {
                 'todo-undo',
                 AgentSign.undo,
                 words.todoUndo,
+                what: ActOf.undo,
                 // An open field may hold typing that its press puts in the
                 // file first, to be taken back ([_turn]).
                 can:
@@ -2543,6 +2564,7 @@ class _TodoRowsState extends State<TodoRows> {
                 'todo-redo',
                 AgentSign.redo,
                 words.todoRedo,
+                what: ActOf.redo,
                 can: document.canRedo,
                 step: document.redo,
               ),
@@ -2557,8 +2579,9 @@ class _TodoRowsState extends State<TodoRows> {
 
   /// A press on undo or redo: what is typed in a field goes into the file
   /// first, so that the press takes back the typing, as the last change.
-  void _turn(bool Function() step) {
+  void _turn(ActOf what, bool Function() step) {
     _commitAll();
+    act(Act(OwnerAction.todoPress, what: what));
     final done = step();
     setState(() => _refusedAt = done ? null : widget.document.text);
   }
@@ -2677,6 +2700,11 @@ class _TodoRowsState extends State<TodoRows> {
                           height: rowActionHeight,
                           child: PlainPress(
                             key: ValueKey('todo-fold-${heading.line}'),
+                            act: Act(
+                              OwnerAction.blockFold,
+                              what: ActOf.todoSection,
+                              on: !folded,
+                            ),
                             onPressed: () => widget.window.setTodoFolded(
                               file,
                               heading.text,
@@ -2746,6 +2774,10 @@ class _TodoRowsState extends State<TodoRows> {
                                 size: 10,
                               ),
                               tooltip: words.todoSectionAdd,
+                              act: const Act(
+                                OwnerAction.todoPress,
+                                what: ActOf.newTask,
+                              ),
                               onPressed: () => _openSectionTask(heading),
                             ),
                           ),
@@ -2787,6 +2819,11 @@ class _TodoRowsState extends State<TodoRows> {
       return BlockAction.sign(
         sign: sign,
         tooltip: words.todoSectionRemove,
+        act: const Act(
+          OwnerAction.todoPress,
+          what: ActOf.removeSection,
+          on: true,
+        ),
         onPressed: () => _removeSection(heading, whole: true),
       );
     }
@@ -2800,19 +2837,34 @@ class _TodoRowsState extends State<TodoRows> {
         MenuItemButton(
           key: ValueKey('todo-section-remove-heading-${heading.line}'),
           style: item,
-          onPressed: () => _removeSection(heading, whole: false),
+          onPressed: acted(
+            const Act(
+              OwnerAction.todoPress,
+              what: ActOf.removeSection,
+              on: false,
+            ),
+            () => _removeSection(heading, whole: false),
+          ),
           child: Text(words.todoSectionRemoveHeading),
         ),
         MenuItemButton(
           key: ValueKey('todo-section-remove-all-${heading.line}'),
           style: item,
-          onPressed: () => _removeSection(heading, whole: true),
+          onPressed: acted(
+            const Act(
+              OwnerAction.todoPress,
+              what: ActOf.removeSection,
+              on: true,
+            ),
+            () => _removeSection(heading, whole: true),
+          ),
           child: Text(words.todoSectionRemoveAll),
         ),
       ],
       builder: (context, menu, _) => BlockAction.sign(
         sign: sign,
         tooltip: words.todoSectionRemove,
+        act: null,
         onPressed: () => menu.isOpen ? menu.close() : menu.open(),
       ),
     );
@@ -3699,11 +3751,17 @@ class TodoConflictBar extends StatelessWidget {
               alignment: WrapAlignment.end,
               children: [
                 TextButton(
-                  onPressed: document.takeOutside,
+                  onPressed: acted(
+                    const Act(OwnerAction.todoPress, what: ActOf.takeOutside),
+                    document.takeOutside,
+                  ),
                   child: Text(words.todoTakeOutside),
                 ),
                 TextButton(
-                  onPressed: document.keepMine,
+                  onPressed: acted(
+                    const Act(OwnerAction.todoPress, what: ActOf.keepMine),
+                    document.keepMine,
+                  ),
                   child: Text(words.todoKeepMine),
                 ),
               ],

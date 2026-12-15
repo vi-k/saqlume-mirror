@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/blocks/agent_marks.dart';
@@ -52,7 +53,10 @@ class OldVersionsStrip extends StatelessWidget {
         color: scheme.surfaceContainerHigh,
         child: InkWell(
           key: const Key('old-versions-strip'),
-          onTap: onPress,
+          onTap: acted(
+            const Act(OwnerAction.menuPress, what: ActOf.agentVersions),
+            onPress,
+          ),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(
               panelSidePadding - 1,

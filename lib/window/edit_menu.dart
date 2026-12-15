@@ -10,6 +10,19 @@ class MenuPasteIntent extends Intent {
   const MenuPasteIntent();
 }
 
+/// The items of «Edit», by the names the host sends them under.
+enum EditCommand {
+  undo,
+  redo,
+  cut,
+  copy,
+  paste,
+  selectAll,
+  find,
+  findNext,
+  findPrevious,
+}
+
 /// What an item of «Edit» in the menu bar does, by the name the host sends
 /// it under: the same action its key takes wherever the focus is — a text
 /// field's own, a console's xterm2's. AppKit's responder chain sent the menu

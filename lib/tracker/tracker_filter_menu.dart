@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
@@ -105,11 +106,20 @@ class TrackerFilterMenu extends StatelessWidget {
                 ? words.trackerTypeNone
                 : words.trackerTaskType(type.name),
             on: !filter.hiddenTypes.contains(type),
-            onPressed: () => window.setTrackerTypeHidden(
-              block,
-              type,
-              hidden: !filter.hiddenTypes.contains(type),
-            ),
+            onPressed: acted(
+              Act(
+                OwnerAction.trackerView,
+                what: ActOf.filterType,
+                to: type,
+                on: filter.hiddenTypes.contains(type),
+                place: shelf,
+              ),
+              () => window.setTrackerTypeHidden(
+                block,
+                type,
+                hidden: !filter.hiddenTypes.contains(type),
+              ),
+            )!,
           ),
         if (tags.isNotEmpty) ...[
           panelMenuDivider(theme),
@@ -119,11 +129,18 @@ class TrackerFilterMenu extends StatelessWidget {
               '#$tag',
               on: ticked.contains(tag.toLowerCase()),
               count: count,
-              onPressed: () => book.setTags(project, shelf: shelf, {
-                for (final kept in filter.tags)
-                  if (kept.toLowerCase() != tag.toLowerCase()) kept,
-                if (!ticked.contains(tag.toLowerCase())) tag,
-              }),
+              onPressed: acted(
+                Act(
+                  OwnerAction.trackerView,
+                  what: ActOf.filterTag,
+                  place: shelf,
+                ),
+                () => book.setTags(project, shelf: shelf, {
+                  for (final kept in filter.tags)
+                    if (kept.toLowerCase() != tag.toLowerCase()) kept,
+                  if (!ticked.contains(tag.toLowerCase())) tag,
+                }),
+              )!,
             ),
         ],
       ],
@@ -135,6 +152,7 @@ class TrackerFilterMenu extends StatelessWidget {
           color: lit(filter) ? theme.colorScheme.primary : null,
         ),
         tooltip: words.trackerFilterTip,
+        act: null,
         onPressed: () {
           if (menu.isOpen) return menu.close();
           onOpen?.call();
@@ -194,8 +212,14 @@ class TrackerArchiveOrderButton extends StatelessWidget {
                       color: theme.colorScheme.primary,
                     )
                   : const SizedBox(width: 12),
-              onPressed: () =>
-                  window.setTrackerArchiveByNumber(project, number),
+              onPressed: acted(
+                Act(
+                  OwnerAction.trackerView,
+                  what: ActOf.archiveOrder,
+                  to: order,
+                ),
+                () => window.setTrackerArchiveByNumber(project, number),
+              ),
               child: Text(words.trackerArchiveOrder(order.name)),
             ),
         ],
@@ -207,6 +231,7 @@ class TrackerArchiveOrderButton extends StatelessWidget {
             color: byNumber ? theme.colorScheme.primary : null,
           ),
           tooltip: words.trackerArchiveOrderTip,
+          act: null,
           onPressed: () {
             if (menu.isOpen) return menu.close();
             onOpen?.call();

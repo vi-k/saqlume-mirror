@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import 'block_arrangement.dart';
 import 'compact_block.dart';
 import 'side_fit.dart';
@@ -169,6 +170,14 @@ class _BlockDropState extends State<BlockDrop> {
       final at = _at;
       setState(() => _at = null);
       if (at != null && widget.carry.fits(details.data.kind, at)) {
+        act(
+          Act(
+            OwnerAction.blockMove,
+            by: ActBy.drag,
+            what: details.data.kind,
+            to: at.beside,
+          ),
+        );
         widget.carry.onDrop(details.data.kind, at);
       }
     },
@@ -222,6 +231,9 @@ class BlockEndDrop extends StatelessWidget {
   Widget build(BuildContext context) => DragTarget<CarriedBlock>(
     onAcceptWithDetails: (details) {
       if (carry.fits(details.data.kind, _last)) {
+        act(
+          Act(OwnerAction.blockMove, by: ActBy.drag, what: details.data.kind),
+        );
         carry.onDrop(details.data.kind, _last);
       }
     },

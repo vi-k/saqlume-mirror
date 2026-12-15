@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 30
+    static let version = 33
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -243,7 +243,7 @@ when a fix of an earlier round brought it in, and every point of the bar; a clea
 findings: []. The task goes on
 from this stage only after it. When a verdict or a fate changes later,
 hand the last round again with corrected: true. A round begun that is
-none, such as a small fix closed by a test, says why in no_round.
+none, such as a minor fix closed by a test, says why in no_round.
 
 The project's rules set the bar. Where there is none or it says nothing,
 ask the owner about the kind of finding with ask_owner, optional: "Is it a
@@ -262,23 +262,29 @@ none, offer_task with the judge's verdict and recommendation, naming the
 archived one. Nothing is left as a known limit or put off into a
 report, notes or a backlog.
 
-A new round is set_stage onto this same stage, and only after a change of
-approach or a large fix of a defect (one that changes the design, not a
-few lines); a fix of a few lines is checked by a test that fails on the
-old code. Rounds after the first go on the delta: only the fix and what
-it touched. A finding of the last round the limit allows, when its fix
-does not change the design, you fix and cover with such a test, with no
-new round; a critical defect there (data lost, files spoiled, a
-feature stuck) means the approach is wrong: call the owner before you
-fix it.
+The fix of a critical or important defect is checked by a new round, even
+a fix of a few lines: the tracker holds the task on this stage until a
+round comes out clean of such defects, and no_round does not stand in for
+it. A fix of a minor defect is closed by a test that fails on the old
+code, with no new round. A change of approach takes a new round too. It
+begins with set_stage onto this same stage. Rounds after the first go on
+the delta: only the fix and what it touched.
 
-A large fix on the last round the limit allows goes to the owner before
-it too. A fix that changes the design (a record's format, a data schema,
-the order of parsing), not a few lines, brings findings of its own, and
-no round is left to find them. Do not make such a fix without the
-owner's word: ask them with ask_owner, with the table of rounds and the
-options: a round past the limit after the fix, a change of approach, or
-the fix with no review.
+A critical defect on the last round the limit allows (data lost, files
+spoiled, a feature stuck) means the approach is wrong: call the owner
+before you fix it. A large fix on that round goes to the owner before it
+too. A fix that changes the design (a record's format, a data schema, the
+order of parsing), not a few lines, brings findings of its own, and no
+round is left to find them.
+
+When the rounds are spent and the fix of a critical or important defect
+is not checked, do not go on: post the table of the rounds into the feed
+and call the owner with set_task review with reason. Name the options, a
+round past the limit or a change of approach, and the one you advise.
+Their "continue" gives one round past the limit. If the stage's time ran
+out too, the first "continue" gives half an hour, the second the round.
+Only the owner lets the task go with the fix unchecked, in the words that
+accept the stage: do not advise it.
 
 When the limit refuses a round, finish what is running and wait for the
 owner's word; when the stage's time runs out, finish what is running and
@@ -353,15 +359,15 @@ and wait for the owner's verdict as a live session: their Accept on the epic
 or the phrase the answer's accept_word names; give them both. Your work as
 its lead ends with the epic's close, not before: until then do not end, clear
 or leave the session, do not offer the owner a command or skill that does and
-do not say the session may be closed. Once they accept,
-clean up after yourself and after its tasks (your work's notes, worktrees,
-branches, temporary files), post what came of it into the epic's feed and
-close the epic with set_task done.
+do not say the session may be closed. Once they accept, post what came of it
+into the epic's feed and close the epic with set_task done: its answer says
+what to do next.
 
 ## Done {on: done}
-The epic is closed, and your work as its lead is over.
-Clean up after yourself and after its tasks whatever is left: worktrees,
-branches, temporary files. Then end the session as the project's rules say.
+The epic is closed. Clean up after yourself and after its tasks by the
+project's rules: your work's notes, worktrees, branches, temporary files.
+With that your work as its lead is over: end the session as the project's
+rules say.
 
 # Release {releases: accumulate}
 
@@ -617,8 +623,8 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 (critical, important, minor) и с from_fix, если его внесла правка
 прошлого круга, и все пункты планки; чистый круг — findings: []. Дальше этапа задача идёт только после итога.
 Изменился потом вердикт или судьба находки — сдай последний круг заново
-с corrected: true. Начатый круг, которого не будет, например мелкая
-правка закрыта тестом, — no_round с причиной.
+с corrected: true. Начатый круг, которого не будет, например правка
+мелкого дефекта закрыта тестом, — no_round с причиной.
 
 Планку задают правила проекта. Если её нет или она молчит, спроси
 владельца о классе находок через ask_owner с optional: «Считать ли дефектом,
@@ -635,21 +641,27 @@ post_task; в архиве или нет её — offer_task с вердикто
 Известным ограничением ничего не оставляют и в отчёт, заметки или бэклог
 не откладывают.
 
-Новый круг — set_stage на этот же этап, и только после смены подхода или
-крупной правки дефекта (меняет устройство, а не строки); правку
-в несколько строк проверяет тест, падающий на старом коде. Круги после
-первого — по дельте: только правка и то, что она задела. Находку
-последнего разрешённого круга, если её правка не меняет устройство,
-исправь и закрой таким тестом, без нового круга; критичный дефект
-на нём (потеря данных, порча файлов, вставшая функция) значит, что
-подход неверен: зови владельца до правки.
+Правку критичного или важного дефекта проверяет новый круг, даже правку
+в несколько строк: трекер держит задачу на этапе, пока круг не окажется
+чистым по таким дефектам, и no_round его не заменяет. Правку мелкого
+дефекта закрывает тест, падающий на старом коде, без нового круга. Новый
+круг нужен и после смены подхода. Начинает его set_stage на этот же этап.
+Круги после первого — по дельте: только правка и то, что она задела.
 
-Крупная правка на последнем разрешённом круге — тоже до правки
-к владельцу. Правка, меняющая устройство (формат записи, схему данных,
-порядок разбора), а не несколько строк, вносит свои находки, а круга,
-который их найдёт, уже не будет. Такую правку не делай без слова
-владельца: спроси его через ask_owner с таблицей кругов и вариантами:
-круг сверх предела после правки, смена подхода или правка без ревью.
+Критичный дефект на последнем разрешённом круге (потеря данных, порча
+файлов, вставшая функция) значит, что подход неверен: зови владельца
+до правки. Крупная правка на этом круге — тоже до правки к владельцу.
+Правка, меняющая устройство (формат записи, схему данных, порядок
+разбора), а не несколько строк, вносит свои находки, а круга, который их
+найдёт, уже не будет.
+
+Круги кончились, а правка критичного или важного дефекта не проверена —
+дальше не иди: напиши в ленту таблицу кругов и позови владельца через
+set_task review с reason. Назови варианты — круг сверх предела или смена
+подхода — и свой совет. Его «продолжай» даёт один круг сверх предела.
+Если время этапа тоже вышло, первое «продолжай» даёт полчаса, второе —
+круг. Отпустить задачу с непроверенной правкой может только сам
+владелец, словами, которыми принимают этап: не советуй этого.
 
 Предел отказал в круге — доведи начатое и жди слова владельца; время
 этапа вышло — доведи начатое и нового круга не начинай.
@@ -722,14 +734,14 @@ take_task. Сначала прочти комментарий владельца
 из accept_word ответа — назови ему и то и другое. Работа ведущей кончается
 закрытием эпика, не раньше: до него не завершай, не очищай сессию и не выходи
 из неё, не предлагай владельцу команд и скиллов, которые это делают, и
-не говори, что сессию можно закрыть. Принял — убери за собой
-и за его задачами (записи своей работы, worktree, ветки, временные файлы),
-напиши в ленту эпика, чем кончилось, и закрой эпик через set_task done.
+не говори, что сессию можно закрыть. Принял — напиши в ленту эпика, чем
+кончилось, и закрой эпик через set_task done: что делать дальше, скажет его
+ответ.
 
 ## Закрыли {on: done}
-Эпик закрыт, и работа ведущей окончена. Убери, что осталось за тобой и его
-задачами: worktree, ветки, временные файлы, — затем заверши сессию
-по правилам проекта.
+Эпик закрыт. Убери за собой и за его задачами по правилам проекта: записи
+своей работы, worktree, ветки, временные файлы. На этом работа ведущей
+окончена: заверши сессию по правилам проекта.
 
 # Выпуск {releases: accumulate}
 

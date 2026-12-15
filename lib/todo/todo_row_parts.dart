@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart';
 import '../panel/compact_block.dart';
@@ -321,6 +322,7 @@ class TodoBox extends StatelessWidget {
     final colour =
         this.colour ?? Theme.of(context).colorScheme.onSurfaceVariant;
     return PlainPress(
+      act: null,
       onPressed: onPressed,
       child: Center(
         key: markKey,
@@ -932,7 +934,7 @@ Widget todoDoneFold(
   final theme = Theme.of(context);
   return InkWell(
     key: key,
-    onTap: onToggle,
+    onTap: acted(const Act(OwnerAction.blockFold, what: ActOf.note), onToggle),
     child: Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: SizedBox(

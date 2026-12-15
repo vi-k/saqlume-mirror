@@ -441,7 +441,8 @@ git, Java, jar TLC или файла — мир идёт. Переменные J
   в `macos/Flutter/NativeInputs.xcfilelist` тем же движением, что и создаётся.
   Забытый файл собирается через SwiftPM и проходит все тесты, но фаза сборки
   Xcode о нём не знает, поэтому пересборка бандла может его не подхватить.
-  Стережёт `BundleWiringTests`.
+  Сверяет список `scripts/native_inputs.sh`: его зовут `BundleWiringTests`
+  и `scripts/show.sh` до вливания.
 - Общие опоры нативных тестов лежат в `native/Tests/SaqlumeCoreTests/Support/`:
   `DaemonFixture.swift` (собранный демон; `makeDaemon()` отдаёт его без
   запущенных стадий), `PersistentBackendDouble.swift` (двойник базы, умеет

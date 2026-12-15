@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_dialog.dart';
 import '../../app/formatting.dart';
 import '../../core/model/load_desk.dart';
@@ -24,7 +25,8 @@ Future<bool> askLoadStop(
   required bool kill,
   required DateTime now,
 }) async {
-  final agreed = await showDialog<bool>(
+  final agreed = await showAppDialog<bool>(
+    dialog: ActOf.loadStop,
     context: context,
     builder: (context) => _LoadStopDialog(
       run: run,

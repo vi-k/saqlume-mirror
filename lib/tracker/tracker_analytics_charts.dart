@@ -10,6 +10,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
@@ -167,7 +168,13 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
                               minimumSize: Size.zero,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
-                            onPressed: () => widget.onSince(change),
+                            onPressed: acted(
+                              const Act(
+                                OwnerAction.trackerView,
+                                what: ActOf.since,
+                              ),
+                              () => widget.onSince(change),
+                            ),
                             child: Text(words.trackerAnalyticsBeforeAfter),
                           ),
                         ],

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_dialog.dart';
 import '../../app/dashboard_section.dart';
@@ -492,17 +493,25 @@ class _ChartCard extends StatelessWidget {
                     iconSize: 18,
                     visualDensity: VisualDensity.compact,
                     tooltip: words.chartExplain,
-                    onPressed: () => showDialog<void>(
-                      context: context,
-                      builder: (context) => AppDialog(
-                        title: title,
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: Text(words.explanationClose),
-                          ),
-                        ],
-                        children: [Text(explanation)],
+                    onPressed: acted(
+                      const Act(
+                        OwnerAction.pageOpen,
+                        place: ActOf.overview,
+                        what: ActOf.chartHelp,
+                      ),
+                      () => showAppDialog<void>(
+                        dialog: ActOf.chartHelp,
+                        context: context,
+                        builder: (context) => AppDialog(
+                          title: title,
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.of(context).pop(),
+                              child: Text(words.explanationClose),
+                            ),
+                          ],
+                          children: [Text(explanation)],
+                        ),
                       ),
                     ),
                   ),

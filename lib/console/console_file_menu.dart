@@ -4,6 +4,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
 import 'console_link.dart';
@@ -695,14 +696,23 @@ List<Widget> consoleFileMenuItems(
 }) {
   final words = AppLocalizations.of(context)!;
   final item = panelMenuItemStyle(Theme.of(context));
-  void Function() asked(void Function() act) => () {
-    if (still?.call() ?? true) act();
+  void Function() asked(OwnerAction action, void Function() press) => () {
+    act(
+      Act(
+        action,
+        place: ActOf.fileMenu,
+        what: action == OwnerAction.copyPress ? ActOf.path : null,
+        file: file.folder ? null : file.path,
+      ),
+    );
+    if (still?.call() ?? true) press();
   };
   return [
     if (file.tab && links.tab != null)
       MenuItemButton(
         style: item,
         onPressed: asked(
+          OwnerAction.fileOpen,
           () => links.openInTab(file.path, line: file.place?.line),
         ),
         child: Text(words.menuOpenInTab),
@@ -711,6 +721,7 @@ List<Widget> consoleFileMenuItems(
       MenuItemButton(
         style: item,
         onPressed: asked(
+          OwnerAction.fileEdit,
           () => unawaited(
             links.editFile(
               file.path,
@@ -723,12 +734,16 @@ List<Widget> consoleFileMenuItems(
       ),
     MenuItemButton(
       style: item,
-      onPressed: asked(() => unawaited(links.revealFile(file.path))),
+      onPressed: asked(
+        OwnerAction.fileReveal,
+        () => unawaited(links.revealFile(file.path)),
+      ),
       child: Text(words.menuRevealInFinder),
     ),
     MenuItemButton(
       style: item,
       onPressed: asked(
+        OwnerAction.copyPress,
         () => unawaited(Clipboard.setData(ClipboardData(text: file.path))),
       ),
       child: Text(words.menuCopyPath),
@@ -737,6 +752,7 @@ List<Widget> consoleFileMenuItems(
       MenuItemButton(
         style: item,
         onPressed: asked(
+          OwnerAction.copyPress,
           () => unawaited(Clipboard.setData(ClipboardData(text: relative))),
         ),
         child: Text(words.menuCopyRelativePath),

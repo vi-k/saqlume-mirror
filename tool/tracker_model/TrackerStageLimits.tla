@@ -56,6 +56,19 @@
 (* so here a forgotten step needs no stop. no_round cancels the open       *)
 (* round. Without Findings reviewed is never read and the model is task    *)
 (* 72's. The design is task 269's design.md, part 2.                      *)
+(*                                                                         *)
+(* A grave fix (task 332): a result may have a critical or important       *)
+(* defect fixed in the task (grave, TrackerFormat.uncheckedFix); while no  *)
+(* round after it is clean of such, the step forward from Limited is       *)
+(* refused (fixUnreviewed), but on the owner's words that accept Limited,  *)
+(* no gate here (letGo, since the result; letNow, since the stop too,      *)
+(* which those answer as well). With no round left the owner's go on at    *)
+(* the session's call gives one past the limit (GoOnGives,                 *)
+(* TrackerDesk.given): not at the time run out, which gives the time       *)
+(* alone, nor in words said before that result (knows), after which the    *)
+(* next step onto Limited stops it for rounds. A result corrected, later   *)
+(* stages after it, Limited itself a gate and the refusal of a handing     *)
+(* over or of a close are the desk's tests'.                               *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -83,6 +96,10 @@ VARIABLES
     overStage,  \* the stage it stopped at
     rounds,     \* the rounds counted on Limited
     reviewed,   \* the results of its rounds handed (task 269)
+    grave,      \* the last result has a grave defect fixed, no round after it clean (task 332)
+    letGo,      \* the owner's words since that result accept Limited
+    letNow,     \* they do since the stop too
+    knows,      \* their "continue" since the stop came after that result
     extra,      \* the rounds the owner added on Limited
     spent,      \* the time of Limited is used up
     word,       \* the desk reads "continue" in the owner's last entry since the stop
@@ -95,14 +112,28 @@ VARIABLES
     acceptWord, \* the owner's words accept that gate: since the handing over, the stop or the call Continue answered
     resumedAt   \* the owner's Continue answered the call at the gate the task works on
 
+(* The grave fix no round has checked and the owner's word on it.          *)
+fix == <<grave, letGo, letNow, knows>>
+
 vars == <<stage, status, over, overStage, rounds, reviewed, extra, spent, word, said, halted, begun, granted,
-          acted, kept, acceptWord, resumedAt>>
+          acted, kept, acceptWord, resumedAt, grave, letGo, letNow, knows>>
 
 (* Whether the gate the task stands on is the owner's accepted. *)
 Accepted == kept \/ acceptWord
 
 (* A round of Limited whose result is not handed (task 269). *)
 Open == Findings /\ rounds > reviewed
+
+(* What the owner's go on gives at the stop (TrackerDesk.given, task 332):  *)
+(* a round past the limit at the session's call on Limited, whose grave     *)
+(* fix waits for a round while none is left, when they know of the fix;     *)
+(* else what the stop asks. A press comes after the result always.          *)
+Gives(knowing) ==
+    IF over = "stuck" /\ overStage = Limited /\ stage = Limited /\ grave /\ knowing /\ ~Open
+       /\ rounds + 1 > Rounds + extra
+    THEN "rounds" ELSE over
+GoOnGives == Gives(knows)
+PressGives == Gives(TRUE)
 
 TypeOK ==
     /\ stage \in Keys
@@ -118,7 +149,11 @@ TypeOK ==
     /\ halted \in BOOLEAN
     /\ begun \in Nat
     /\ granted \in Nat
-    /\ acted \in {"init", "step", "held", "owed", "stop", "call", "release", "take", "tick",
+    /\ grave \in BOOLEAN
+    /\ letGo \in BOOLEAN
+    /\ letNow \in BOOLEAN
+    /\ knows \in BOOLEAN
+    /\ acted \in {"init", "step", "held", "owed", "unchecked", "stop", "call", "release", "take", "tick",
                   "say", "halt", "more", "anew", "return", "hand", "accept", "post", "noround"}
     /\ kept \in BOOLEAN
     /\ acceptWord \in BOOLEAN
@@ -142,6 +177,10 @@ Init ==
     /\ kept = FALSE
     /\ acceptWord = FALSE
     /\ resumedAt = FALSE
+    /\ grave = FALSE
+    /\ letGo = FALSE
+    /\ letNow = FALSE
+    /\ knows = FALSE
 
 (* The count after the owner's "Anew" (TrackerStageLimits.anew):            *)
 (* the round the session is in stays one; a round the limit refused was never  *)
@@ -179,20 +218,25 @@ Step(k) ==
            \* A stop of the gate's own, answered by its acceptance (task 231).
            ownStop == over \in {"stuck", "time"} /\ overStage = stage /\ stage \in Gates
            answered == ownStop /\ forward /\ acceptWord /\ status = "review"
-           resume == over # "none" /\ word /\ ~answered
-           held == over # "none" /\ ~word /\ ~answered
+           \* Task 332: the step past a grave fix no round has checked, and
+           \* the owner's word that lets it go, which answers the stop too.
+           past == Findings /\ grave /\ stage = Limited /\ Idx(k) > Idx(stage)
+           freed == past /\ letNow /\ over # "none" /\ overStage = stage
+           resume == over # "none" /\ word /\ ~answered /\ ~freed
+           held == over # "none" /\ ~word /\ ~answered /\ ~freed
                    /\ (status = "review" \/ halted \/ (over = "time" /\ k = overStage))
            counted == resume /\ overStage = Limited
            \* The owner's word as their More (task 288): the count stays.
            r0 == rounds
            v0 == reviewed
-           x0 == IF counted /\ over = "rounds" THEN extra + 1 ELSE extra
-           s0 == IF counted /\ over # "stuck" THEN FALSE ELSE spent
-           o0 == IF resume \/ answered THEN "none" ELSE over
+           x0 == IF counted /\ GoOnGives = "rounds" THEN extra + 1 ELSE extra
+           s0 == IF counted /\ GoOnGives # "stuck" THEN FALSE ELSE spent
+           o0 == IF resume \/ answered \/ freed THEN "none" ELSE over
            \* Their word at the session's call, the step back onto the stage
            \* it stands on: work goes on, no round (task 288, finding 3 of
            \* the review of its design); the clock holds it to the time.
-           resumes == resume /\ over = "stuck" /\ k = stage /\ k = overStage
+           \* Where the word gave the round a grave fix needs, it begins it.
+           resumes == resume /\ GoOnGives = "stuck" /\ k = stage /\ k = overStage
            timeOut == o0 \in {"none", "stuck"} /\ k = Limited /\ s0 /\ ~resumes
            \* The gate is the owner's: their acceptance, kept or in their
            \* words read on review or after their Continue at it.
@@ -212,19 +256,24 @@ Step(k) ==
             \* for the owner's "continue" alone (task 231).
             /\ kept' = (kept \/ (forward /\ ~ownStop /\ acceptWord))
             /\ UNCHANGED <<stage, status, over, overStage, rounds, reviewed, extra, spent, word, said, halted,
-                           begun, granted, acceptWord, resumedAt>>
+                           begun, granted, acceptWord, resumedAt, fix>>
        ELSE IF ~timeOut /\ gateHeld
        THEN /\ acted' = "held"
             /\ UNCHANGED <<stage, status, over, overStage, rounds, reviewed, extra, spent, word, said, halted,
-                           begun, granted, kept, acceptWord, resumedAt>>
+                           begun, granted, kept, acceptWord, resumedAt, fix>>
        ELSE IF owed
        THEN /\ acted' = "owed"
             /\ UNCHANGED <<stage, status, over, overStage, rounds, reviewed, extra, spent, word, said, halted,
-                           begun, granted, kept, acceptWord, resumedAt>>
+                           begun, granted, kept, acceptWord, resumedAt, fix>>
+       ELSE IF past /\ ~letGo
+       THEN /\ acted' = "unchecked"
+            /\ UNCHANGED <<stage, status, over, overStage, rounds, reviewed, extra, spent, word, said, halted,
+                           begun, granted, kept, acceptWord, resumedAt, fix>>
        ELSE
          /\ halted' = FALSE
          \* The ghosts: "continue" grants one round past a limit of rounds.
-         /\ granted' = IF counted /\ over = "rounds" THEN granted + 1 ELSE granted
+         \* So does it where a grave fix waits for a round and none is left.
+         /\ granted' = IF counted /\ GoOnGives = "rounds" THEN granted + 1 ELSE granted
          /\ IF timeOut
             THEN /\ over' = "time"
                  /\ overStage' = Limited
@@ -235,7 +284,9 @@ Step(k) ==
                  /\ kept' = (forward /\ accepted)
                  /\ acceptWord' = FALSE
                  /\ resumedAt' = FALSE
-                 /\ UNCHANGED <<stage, status, rounds, reviewed, extra, spent, begun>>
+                 /\ letNow' = FALSE
+                 /\ knows' = FALSE
+                 /\ UNCHANGED <<stage, status, rounds, reviewed, extra, spent, begun, grave, letGo>>
             ELSE IF pastLimit /\ begins
             THEN /\ status' = "review"
                  /\ over' = "rounds"
@@ -251,7 +302,9 @@ Step(k) ==
                  /\ kept' = (accepted /\ forward)
                  /\ acceptWord' = FALSE
                  /\ resumedAt' = FALSE
-                 /\ UNCHANGED stage
+                 /\ letNow' = FALSE
+                 /\ knows' = FALSE
+                 /\ UNCHANGED <<stage, grave, letGo>>
             ELSE /\ stage' = k
                  /\ status' = "working"
                  /\ rounds' = IF begins THEN r0 + 1 ELSE r0
@@ -269,6 +322,11 @@ Step(k) ==
                  /\ kept' = (k = stage /\ kept)
                  /\ acceptWord' = (k = stage /\ acceptWord)
                  /\ resumedAt' = (k = stage /\ resumedAt)
+                 \* Let go on the owner's word, the result asks no round more.
+                 /\ grave' = (grave /\ ~past)
+                 /\ letGo' = (letGo /\ ~past)
+                 /\ letNow' = (letNow /\ ~past)
+                 /\ knows' = (knows /\ word')
 
 (* set_task review with a reason: the session calls the owner on any stage *)
 (* (TrackerDesk.agentStatus, task 72). A stop the owner has not answered   *)
@@ -288,7 +346,9 @@ Call ==
     /\ kept' = FALSE
     /\ acceptWord' = FALSE
     /\ resumedAt' = FALSE
-    /\ UNCHANGED <<stage, rounds, reviewed, extra, spent, begun, granted>>
+    /\ letNow' = FALSE
+    /\ knows' = FALSE
+    /\ UNCHANGED <<stage, rounds, reviewed, extra, spent, begun, granted, grave, letGo>>
 
 (* set_task review with no reason at a gate (task 231): a new wait, as the  *)
 (* call is; it ends the session's own call, and a stop at a limit stays.    *)
@@ -304,7 +364,9 @@ HandOver ==
     /\ acceptWord' = FALSE
     /\ resumedAt' = FALSE
     /\ acted' = "hand"
-    /\ UNCHANGED <<stage, overStage, rounds, reviewed, extra, spent, begun, granted>>
+    /\ letNow' = FALSE
+    /\ knows' = FALSE
+    /\ UNCHANGED <<stage, overStage, rounds, reviewed, extra, spent, begun, granted, grave, letGo>>
 
 (* set_task open: the session lets the task go; a stop stays. *)
 Release ==
@@ -315,7 +377,7 @@ Release ==
     /\ kept' = FALSE
     /\ resumedAt' = FALSE
     /\ UNCHANGED <<stage, over, overStage, rounds, reviewed, extra, spent, word, said, halted, begun, granted,
-                   acceptWord>>
+                   acceptWord, fix>>
 
 (* take_task of a task let go or returned. A task let go while it waited  *)
 (* for the owner waits on, now held: a stop for rounds or a call, or one   *)
@@ -326,16 +388,23 @@ Take ==
     /\ acted' = "take"
     /\ resumedAt' = FALSE
     /\ UNCHANGED <<stage, over, overStage, rounds, reviewed, extra, spent, word, said, halted, begun, granted,
-                   kept, acceptWord>>
+                   kept, acceptWord, fix>>
 
 (* post_review {round: n} (task 269): the result of the open round closes *)
 (* it, at work or handed over, on any stage; with none open the next      *)
 (* round's is a forgotten step onto Limited, begun and closed at once      *)
 (* within the limit; past it, or n another number, it is refused with     *)
-(* nothing written. The acceptance of a gate is not its to change.        *)
-PostReview(n) ==
+(* nothing written. The acceptance of a gate is not its to change. The     *)
+(* result has a grave defect fixed here (g) or not; the owner's word let   *)
+(* go the result before it, not this one (task 332).                      *)
+PostReview(n, g) ==
     /\ Findings
     /\ status \in {"working", "review"}
+    /\ grave' = g
+    /\ letGo' = FALSE
+    /\ letNow' = FALSE
+    \* "continue" said before a grave result was not said of it.
+    /\ knows' = (knows /\ ~g)
     /\ \/ /\ Open
           /\ n = rounds
           /\ reviewed' = rounds
@@ -352,15 +421,18 @@ PostReview(n) ==
     /\ UNCHANGED <<stage, status, over, overStage, extra, spent, word, said, halted, granted, kept, acceptWord,
                    resumedAt>>
 
-(* post_review with no_round: the open round was not one, and is undone. *)
+(* post_review with no_round: the open round was not one, and is undone;  *)
+(* it checks no fix.                                                      *)
 NoRound ==
     /\ Open
+    \* The bound of the world: the "continue" said already may give a round.
+    /\ (grave /\ word /\ knows /\ overStage = Limited) => extra < MostExtra
     /\ status \in {"working", "review"}
     /\ rounds' = reviewed
     /\ begun' = IF begun > 0 THEN begun - 1 ELSE 0
     /\ acted' = "noround"
     /\ UNCHANGED <<stage, status, over, overStage, reviewed, extra, spent, word, said, halted, granted, kept,
-                   acceptWord, resumedAt>>
+                   acceptWord, resumedAt, fix>>
 
 (***************************************************************************)
 (* The clock                                                               *)
@@ -379,7 +451,10 @@ Tick ==
     /\ said' = FALSE
     /\ halted' = FALSE
     /\ acted' = "tick"
-    /\ UNCHANGED <<stage, status, rounds, reviewed, extra, begun, granted, kept, acceptWord, resumedAt>>
+    /\ letNow' = FALSE
+    /\ knows' = FALSE
+    /\ UNCHANGED <<stage, status, rounds, reviewed, extra, begun, granted, kept, acceptWord, resumedAt, grave,
+                   letGo>>
 
 (* The time of a gate the session works at runs out (a gate's own limit,  *)
 (* the first review of task 231, finding 12): the task stays at work and   *)
@@ -398,7 +473,9 @@ GateTick ==
     /\ resumedAt' = FALSE
     /\ acted' = "tick"
     /\ acceptWord' = FALSE
-    /\ UNCHANGED <<stage, status, rounds, extra, spent, begun, granted, kept>>
+    /\ letNow' = FALSE
+    /\ knows' = FALSE
+    /\ UNCHANGED <<stage, status, rounds, reviewed, extra, spent, begun, granted, kept, grave, letGo>>
 
 (***************************************************************************)
 (* The owner                                                               *)
@@ -411,15 +488,18 @@ GateTick ==
 Say(acc) ==
     /\ acc => over # "none"
     \* The bound of the world, as More's: the word gives a round too.
-    /\ (acc /\ over = "rounds" /\ overStage = Limited) => extra < MostExtra
-    /\ over # "none" \/ acceptWord
+    /\ (acc /\ PressGives = "rounds" /\ overStage = Limited) => extra < MostExtra
+    /\ over # "none" \/ acceptWord \/ letGo
     /\ said' = acc
     /\ word' = acc
     /\ acceptWord' = (acc /\ acceptWord)
-    /\ <<said', word', acceptWord'>> # <<said, word, acceptWord>>
+    /\ letGo' = (acc /\ letGo)
+    /\ letNow' = (acc /\ letNow)
+    /\ knows' = acc
+    /\ <<said', word', acceptWord', letGo', knows'>> # <<said, word, acceptWord, letGo, knows>>
     /\ acted' = "say"
     /\ UNCHANGED <<stage, status, over, overStage, rounds, reviewed, extra, spent, halted, begun, granted, kept,
-                   resumedAt>>
+                   resumedAt, grave>>
 
 (* An entry that accepts the gate the task stands on, handed over or let   *)
 (* go on at it after the session's call (task 231): beside "continue" it   *)
@@ -429,9 +509,25 @@ SayAccept ==
     /\ status = "review" \/ resumedAt
     /\ ~acceptWord
     /\ acceptWord' = TRUE
+    /\ letGo' = FALSE
+    /\ letNow' = FALSE
     /\ acted' = "say"
     /\ UNCHANGED <<stage, status, over, overStage, rounds, reviewed, extra, spent, word, said, halted, begun,
-                   granted, kept, resumedAt>>
+                   granted, kept, resumedAt, grave, knows>>
+
+(* An entry that accepts Limited, on which a grave fix waits for a round   *)
+(* (task 332): the owner lets the task go with it unchecked. Beside        *)
+(* "continue" it takes nothing back.                                       *)
+SayLetGo ==
+    /\ grave
+    /\ stage = Limited
+    /\ status \in {"working", "review"}
+    /\ ~letNow
+    /\ letGo' = TRUE
+    /\ letNow' = TRUE
+    /\ acted' = "say"
+    /\ UNCHANGED <<stage, status, over, overStage, rounds, reviewed, extra, spent, word, said, halted, begun,
+                   granted, kept, acceptWord, resumedAt, grave, knows>>
 
 (* "Accept stage" at a gate the task waits at with no stop, or with one of *)
 (* the gate's own (the window's «Accept stage» beside «Continue», task      *)
@@ -447,7 +543,7 @@ AcceptPress ==
     /\ said' = FALSE
     /\ halted' = FALSE
     /\ acted' = "accept"
-    /\ UNCHANGED <<stage, overStage, rounds, reviewed, extra, spent, begun, granted, acceptWord, resumedAt>>
+    /\ UNCHANGED <<stage, overStage, rounds, reviewed, extra, spent, begun, granted, acceptWord, resumedAt, fix>>
 
 (* "Stop", for a stop for time the session still works on: the owner's    *)
 (* later word, a "continue" before it no longer counts.                   *)
@@ -460,7 +556,10 @@ Halt ==
     /\ said' = FALSE
     /\ acceptWord' = FALSE
     /\ acted' = "halt"
-    /\ UNCHANGED <<stage, over, overStage, rounds, reviewed, extra, spent, begun, granted, kept, resumedAt>>
+    /\ letNow' = FALSE
+    /\ knows' = FALSE
+    /\ UNCHANGED <<stage, over, overStage, rounds, reviewed, extra, spent, begun, granted, kept, resumedAt, grave,
+                   letGo>>
 
 (* "Continue › One more round" (TrackerStageLimits.oneMore): a round more  *)
 (* past a stop that is not for time, and half an hour; a call of the       *)
@@ -468,11 +567,11 @@ Halt ==
 More ==
     /\ over # "none"
     /\ status \in {"working", "review"}
-    /\ over = "rounds" => extra < MostExtra
-    /\ LET limitedStop == overStage = Limited /\ over # "stuck"
-       IN /\ extra' = IF limitedStop /\ over # "time" THEN extra + 1 ELSE extra
+    /\ PressGives = "rounds" => extra < MostExtra
+    /\ LET limitedStop == overStage = Limited /\ PressGives # "stuck"
+       IN /\ extra' = IF limitedStop /\ PressGives # "time" THEN extra + 1 ELSE extra
           /\ spent' = IF limitedStop THEN FALSE ELSE spent
-          /\ granted' = IF overStage = Limited /\ over = "rounds" THEN granted + 1 ELSE granted
+          /\ granted' = IF overStage = Limited /\ PressGives = "rounds" THEN granted + 1 ELSE granted
     /\ over' = "none"
     /\ status' = "working"
     /\ word' = FALSE
@@ -482,7 +581,7 @@ More ==
     \* Continue keeps the acceptance; on the gate's own stop the owner's
     \* words at it still accept it (task 231, Б1).
     /\ resumedAt' = (over \in {"stuck", "time"} /\ overStage = stage /\ stage \in Gates)
-    /\ UNCHANGED <<stage, overStage, rounds, reviewed, begun, kept, acceptWord>>
+    /\ UNCHANGED <<stage, overStage, rounds, reviewed, begun, kept, acceptWord, fix>>
 
 (* "Continue › Anew": the stopped stage's count from nothing. *)
 AnewPress ==
@@ -501,7 +600,7 @@ AnewPress ==
     /\ halted' = FALSE
     /\ acted' = "anew"
     /\ resumedAt' = (over \in {"stuck", "time"} /\ overStage = stage /\ stage \in Gates)
-    /\ UNCHANGED <<stage, overStage, kept, acceptWord>>
+    /\ UNCHANGED <<stage, overStage, kept, acceptWord, fix>>
 
 (* "Return" to k, the stage or one before it: the counts from k on begin   *)
 (* anew, the return being k's first round, and a stop goes with it.        *)
@@ -528,12 +627,13 @@ Return(k) ==
     /\ kept' = FALSE
     /\ acceptWord' = FALSE
     /\ resumedAt' = FALSE
-    /\ UNCHANGED overStage
+    \* A grave fix unchecked before it waits for a round still.
+    /\ UNCHANGED <<overStage, fix>>
 
 SessionNext ==
     (\E k \in Keys : Step(k)) \/ Call \/ HandOver \/ Release \/ Take
-    \/ (\E n \in 1..(Rounds + MostExtra) : PostReview(n)) \/ NoRound
-OwnerNext == (\E acc \in BOOLEAN : Say(acc)) \/ SayAccept \/ AcceptPress \/ Halt \/ More \/ AnewPress
+    \/ (\E n \in 1..(Rounds + MostExtra), g \in BOOLEAN : PostReview(n, g)) \/ NoRound
+OwnerNext == (\E acc \in BOOLEAN : Say(acc)) \/ SayAccept \/ SayLetGo \/ AcceptPress \/ Halt \/ More \/ AnewPress
              \/ (\E k \in Keys : Return(k))
 Next == SessionNext \/ Tick \/ GateTick \/ OwnerNext
 
@@ -562,9 +662,9 @@ OwnStopAccepted ==
 
 (* While the task waits for the owner at a stop, the session moves it      *)
 (* nowhere without their word: their "continue", or at the gate's own stop *)
-(* their acceptance.                                                       *)
+(* their acceptance, as at Limited the one that lets a grave fix go.        *)
 StopHoldsTheSession ==
-    [][(status = "review" /\ over # "none" /\ ~said /\ ~OwnStopAccepted /\ acted' \in {"step", "held", "stop"})
+    [][(status = "review" /\ over # "none" /\ ~said /\ ~OwnStopAccepted /\ ~letNow /\ acted' \in {"step", "held", "stop"})
        => stage' = stage /\ status' = status]_vars
 
 (* The owner's "continue" lets the session go: on a stop with their word  *)
@@ -596,7 +696,7 @@ SpentHoldsARound ==
 (* task let go and taken again too (the codex review of task 72, finding   *)
 (* 6).                                                                     *)
 HaltHoldsTheSession ==
-    [][(halted /\ ~said /\ acted' \in {"step", "held", "stop"}) => stage' = stage]_vars
+    [][(halted /\ ~said /\ ~letNow /\ acted' \in {"step", "held", "stop"}) => stage' = stage]_vars
 
 (* The time used up, the session steps onto Limited only on the owner's    *)
 (* word for Limited: their word for another stage is not it (the codex     *)
@@ -626,6 +726,9 @@ TakeKeepsTheWait ==
 TimeOverKeepsForward ==
     (over = "time" /\ status = "working" /\ ~halted /\ stage = overStage /\ After(stage) # stage
      /\ (stage \in Gates => kept)
+     \* Limited itself is left with its rounds handed (task 269) and no
+     \* grave fix unchecked (task 332).
+     /\ (stage = Limited => (~Open /\ (grave => letGo)))
      \* A round of Limited open, else its own stop answers (the third review
      \* of task 231, finding 3).
      /\ (stage \in Gates /\ After(stage) = Limited => (rounds + 1 <= Rounds + extra /\ ~spent)))
@@ -654,9 +757,10 @@ SessionKeepsTheCount ==
 
 (* The owner's "continue" read at a stop for rounds of Limited gives one   *)
 (* round more, as their "One more round" does, and keeps the count: no     *)
-(* count from nothing (task 288).                                          *)
+(* count from nothing (task 288); so does one at the session's call there  *)
+(* where a grave fix waits for a round and none is left (task 332).        *)
 WordGivesOneRound ==
-    [][(acted' \in {"step", "stop"} /\ word /\ ~word' /\ over = "rounds" /\ overStage = Limited)
+    [][(acted' \in {"step", "stop"} /\ word /\ ~word' /\ GoOnGives = "rounds" /\ overStage = Limited)
        => /\ extra' = extra + 1
           /\ rounds' >= rounds
           /\ reviewed' >= reviewed]_vars
@@ -703,7 +807,24 @@ ForwardOnlyHanded ==
 
 (* An open round can always be handed: the session is never stuck owing.  *)
 OpenRoundCanBeHanded ==
-    (Open /\ status \in {"working", "review"}) => ENABLED PostReview(rounds)
+    (Open /\ status \in {"working", "review"}) => ENABLED (\E g \in BOOLEAN : PostReview(rounds, g))
+
+(* Task 332: with a grave fix no round has checked the session leaves      *)
+(* Limited forward only on the owner's word that lets it go.               *)
+ForwardOnlyChecked ==
+    [][(acted' = "step" /\ grave /\ stage = Limited /\ Idx(stage') > Idx(stage)) => letGo]_vars
+
+(* Only the result of a round, or that word, ends the wait: not a round    *)
+(* that was none, a step through other stages or a count begun anew.       *)
+GraveFixWaitsForARound ==
+    [][(grave /\ ~grave') => (acted' = "post" \/ (acted' = "step" /\ letGo))]_vars
+
+(* The owner's go on at the time run out gives the time alone, whatever    *)
+(* fix waits for a round; nor does their "continue" at the call give one   *)
+(* for a fix they had not heard of (task 332).                             *)
+GoOnGivesWhatItWasSaidOf ==
+    [][/\ (acted' \in {"step", "stop", "more"} /\ over = "time") => extra' = extra
+       /\ (acted' \in {"step", "stop"} /\ over = "stuck" /\ ~knows) => extra' = extra]_vars
 
 (* A step onto Limited with a round open begins none.                      *)
 OpenRoundGoesOn ==

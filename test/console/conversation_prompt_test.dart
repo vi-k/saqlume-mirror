@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,10 +8,12 @@ import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/conversation_prompt.dart';
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
+import 'package:saqlume/console/prompt_drafts.dart';
 import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
+import 'package:saqlume/window/edit_menu.dart';
 
 import '../support/snapshot_fixtures.dart';
 
@@ -187,5 +190,192 @@ void main() {
     await tester.enterText(field, 'go');
     await tester.pump();
     expect(tester.getSize(field).height, closeTo(cell.height, 0.01));
+  });
+
+  // One field stands for every session, and what Command-Z took back was
+  // its last words, whoever's: another session's came into it, and were
+  // kept as this one's draft (task 362).
+  group('Command-Z', () {
+    final macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
+    AgentSession row(String id, {String? conversation}) =>
+        AgentSession.fromJson(
+          agentSessionJson(
+            id: id,
+            vendor: 'claude',
+            conversationId: conversation ?? 'talk-$id',
+          ),
+        );
+    final one = row('a1');
+    final other = row('b1');
+
+    TextEditingValue held(WidgetTester tester) =>
+        tester.widget<TextField>(field).controller!.value;
+    String? draftOf(AgentSession of) =>
+        conversationPromptDrafts[promptDraftKey(of)]?.text;
+
+    /// As the owner types: into the field with the keys, which nothing
+    /// gives it anew.
+    Future<void> type(WidgetTester tester, String text) async {
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        ),
+      );
+      await tester.pump();
+    }
+
+    /// Past the half a second Flutter keeps what was typed for before it
+    /// is a step to take back.
+    Future<void> settle(WidgetTester tester) =>
+        tester.pump(const Duration(milliseconds: 600));
+
+    Future<void> undo(WidgetTester tester, {bool again = false}) async {
+      const meta = LogicalKeyboardKey.metaLeft;
+      const shift = LogicalKeyboardKey.shiftLeft;
+      await tester.sendKeyDownEvent(meta, platform: 'macos');
+      if (again) await tester.sendKeyDownEvent(shift, platform: 'macos');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ, platform: 'macos');
+      if (again) await tester.sendKeyUpEvent(shift, platform: 'macos');
+      await tester.sendKeyUpEvent(meta, platform: 'macos');
+      await tester.pump();
+    }
+
+    for (final (moment, wait) in [
+      ('a while after', true),
+      ('at once after', false),
+    ]) {
+      testWidgets("brings back no words of the session before, shown $moment "
+          'they were typed', (tester) async {
+        conversationPromptDrafts.put(
+          promptDraftKey(other),
+          PromptDraft.atEnd('its own'),
+        );
+        await pump(tester, shown: one);
+        keys.requestFocus();
+        await tester.pump();
+        await type(tester, 'for the first');
+        await settle(tester);
+        await type(tester, 'for the first alone');
+        if (wait) await settle(tester);
+
+        await pump(tester, shown: other);
+        expect(held(tester).text, 'its own');
+        expect(keys.hasPrimaryFocus, isTrue);
+        for (final again in [false, true, false]) {
+          await undo(tester, again: again);
+          expect(held(tester).text, 'its own', reason: 'at once');
+        }
+        await settle(tester);
+        for (final again in [false, true, false, false]) {
+          await undo(tester, again: again);
+          expect(held(tester).text, 'its own', reason: 'once settled');
+          expect(draftOf(other), 'its own');
+        }
+
+        // Its own steps are its own, down to what it opened with.
+        await type(tester, 'its own, longer');
+        await settle(tester);
+        await undo(tester);
+        expect(held(tester).text, 'its own');
+        await undo(tester);
+        expect(held(tester).text, 'its own');
+        await undo(tester, again: true);
+        expect(held(tester).text, 'its own, longer');
+        expect(draftOf(other), 'its own, longer');
+        expect(draftOf(one), 'for the first alone');
+      }, variant: macOS);
+    }
+
+    testWidgets('empties a field the session opened empty, and no more', (
+      tester,
+    ) async {
+      await pump(tester, shown: one);
+      keys.requestFocus();
+      await tester.pump();
+      await type(tester, 'for the first');
+      await pump(tester, shown: other);
+      expect(held(tester).text, isEmpty);
+      await settle(tester);
+      await type(tester, 'hello');
+      await settle(tester);
+      await undo(tester);
+      expect(held(tester).text, isEmpty);
+      await undo(tester);
+      expect(held(tester).text, isEmpty);
+      await undo(tester, again: true);
+      expect(held(tester).text, 'hello');
+    }, variant: macOS);
+
+    // A guard: so it was before.
+    testWidgets('takes back what was typed last in the session, at once too, '
+        'and its conversation named anew changes nothing', (tester) async {
+      await pump(tester, shown: one);
+      keys.requestFocus();
+      await tester.pump();
+      await settle(tester);
+      await type(tester, 'run');
+      await settle(tester);
+      await type(tester, 'run the tests');
+      await undo(tester);
+      expect(held(tester).text, 'run', reason: 'typed this moment');
+      await undo(tester);
+      expect(held(tester).text, isEmpty);
+      await undo(tester, again: true);
+      expect(held(tester).text, 'run');
+      await type(tester, 'run them');
+      await settle(tester);
+
+      tester.widget<TextField>(field).controller!.selection =
+          const TextSelection(baseOffset: 0, extentOffset: 3);
+      await tester.pump();
+      final named = row('a1', conversation: 'talk-new');
+      await pump(tester, shown: named);
+      expect(held(tester).text, 'run them');
+      expect(
+        held(tester).selection,
+        const TextSelection(baseOffset: 0, extentOffset: 3),
+      );
+      expect(keys.hasPrimaryFocus, isTrue);
+      await undo(tester);
+      expect(held(tester).text, 'run');
+      expect(draftOf(named), 'run');
+      await undo(tester, again: true);
+      expect(held(tester).text, 'run them');
+
+      // The same conversation in another process: one history still, and
+      // the menu bar's items take it as the keys do.
+      await pump(tester, shown: row('c1', conversation: 'talk-new'));
+      expect(held(tester).text, 'run them');
+      expect(editFromMenu('undo'), isTrue);
+      await tester.pump();
+      expect(held(tester).text, 'run');
+      expect(editFromMenu('redo'), isTrue);
+      await tester.pump();
+      expect(held(tester).text, 'run them');
+    }, variant: macOS);
+
+    // The field is moved under another session's history, not built anew:
+    // its menu open over it and what it types go on.
+    testWidgets('the field goes on as it stood under another session', (
+      tester,
+    ) async {
+      await pump(tester, shown: one);
+      keys.requestFocus();
+      await tester.pump();
+      await type(tester, 'for the first');
+      final state = tester.state(find.byType(EditableText));
+      await tester.tap(field, buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await pump(tester, shown: other);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.state(find.byType(EditableText)), same(state));
+      expect(keys.hasPrimaryFocus, isTrue);
+      await type(tester, 'for the other');
+      expect(held(tester).text, 'for the other');
+      expect(draftOf(other), 'for the other');
+      expect(draftOf(one), 'for the first');
+    }, variant: macOS);
   });
 }

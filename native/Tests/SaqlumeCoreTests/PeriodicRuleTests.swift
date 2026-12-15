@@ -91,6 +91,8 @@ final class PeriodicRuleTests: XCTestCase {
         // first at 00:30 UTC, then at 01:30 UTC.
         let berlin = rule("at 02:30 daily", zone: "Europe/Berlin")
         XCTAssertEqual(berlin.next(after: date("2026-10-24T23:00:00Z")), date("2026-10-25T00:30:00Z"))
+        // A run over before the second 02:30 is not followed by another.
+        XCTAssertEqual(berlin.next(after: date("2026-10-25T00:41:00Z")), date("2026-10-26T01:30:00Z"))
     }
 
     func testTheClocksGoingForwardTakeTheFirstMomentAfterTheGap() {
@@ -99,12 +101,110 @@ final class PeriodicRuleTests: XCTestCase {
         XCTAssertEqual(berlin.next(after: date("2026-03-28T23:00:00Z")), date("2026-03-29T01:00:00Z"))
     }
 
-    func testAShiftIsBetweenAMinuteAndThirtyDays() {
+    // MARK: - Once a month (task 335)
+
+    /// The runs of [text] one after another, each ended [minutes] after it
+    /// began, the first after [start]: [count] of them.
+    private func runs(
+        _ text: String, zone: String = "UTC", after start: String, _ count: Int, minutes: Double = 10
+    ) -> [Date] {
+        let rule = rule(text, zone: zone)
+        var ended = date(start)
+        return (0..<count).map { _ in
+            let next = rule.next(after: ended)
+            ended = next.addingTimeInterval(minutes * 60)
+            return next
+        }
+    }
+
+    func testADayOfTheMonthReadsAndIsWrittenBack() {
+        for text in ["at 09:00 monthly 1", "at 23:59 monthly 15", "at 00:00 monthly 31"] {
+            XCTAssertEqual(rule(text, zone: "UTC").text, text)
+        }
+        XCTAssertEqual(rule("  at 09:00  monthly  05 ", zone: "UTC").text, "at 09:00 monthly 5")
+        XCTAssertEqual(rule("at 09:00 monthly 1", zone: "Asia/Almaty").zone, "Asia/Almaty")
+        XCTAssertEqual(refused("at 09:00 monthly 1"), .noZone)
+        XCTAssertEqual(refused("at 09:00 monthly 1", zone: "Mars/Olympus"), .unknownZone)
+    }
+
+    func testADayNoMonthHasIsRefusedByItsOwnCode() {
+        for day in ["0", "32", "99", "-1", "+5", "1.5", "1,15", "1-5", "last", "015", "\u{0665}", "", "1 15"] {
+            XCTAssertEqual(
+                refused("at 09:00 monthly \(day)", zone: "UTC")?.rawValue, "periodic_rule_bad_month_day", day)
+        }
+        XCTAssertEqual(refused("at 9:00 monthly 1", zone: "UTC"), .unreadable)
+        XCTAssertEqual(refused("monthly 1 09:00", zone: "UTC"), .unreadable)
+        XCTAssertEqual(refused("at 09:00 mon 1", zone: "UTC"), .unreadable)
+    }
+
+    func testADayOfTheMonthBeforeAndAfterItsTimeToday() {
+        let monthly = rule("at 09:00 monthly 15", zone: "UTC")
+        XCTAssertEqual(monthly.next(after: date("2026-12-15T08:59:59Z")), date("2026-12-15T09:00:00Z"))
+        XCTAssertEqual(monthly.next(after: date("2026-12-15T09:00:00Z")), date("2027-01-15T09:00:00Z"))
+        XCTAssertEqual(monthly.next(after: date("2026-12-16T00:00:00Z")), date("2027-01-15T09:00:00Z"))
+    }
+
+    func testAMonthWithoutTheDayRunsOnItsLastOne() {
+        XCTAssertEqual(
+            runs("at 09:00 monthly 31", after: "2026-12-31T10:00:00Z", 12),
+            ["01-31", "02-28", "03-31", "04-30", "05-31", "06-30", "07-31", "08-31", "09-30", "10-31", "11-30", "12-31"]
+                .map { date("2027-\($0)T09:00:00Z") })
+        XCTAssertEqual(
+            runs("at 09:00 monthly 30", after: "2027-01-01T00:00:00Z", 4),
+            ["01-30", "02-28", "03-30", "04-30"].map { date("2027-\($0)T09:00:00Z") })
+        // 2028 is a leap year, 2100 is none.
+        XCTAssertEqual(
+            runs("at 09:00 monthly 29", after: "2028-01-30T00:00:00Z", 2),
+            ["02-29", "03-29"].map { date("2028-\($0)T09:00:00Z") })
+        XCTAssertEqual(
+            runs("at 09:00 monthly 31", after: "2028-02-01T00:00:00Z", 1), [date("2028-02-29T09:00:00Z")])
+        XCTAssertEqual(
+            runs("at 09:00 monthly 29", after: "2100-02-01T00:00:00Z", 2),
+            ["02-28", "03-29"].map { date("2100-\($0)T09:00:00Z") })
+    }
+
+    func testADayOfTheMonthIsInItsZone() {
+        // The 1st at 03:00 in Almaty (UTC+5) is the last day before in UTC.
+        XCTAssertEqual(
+            runs("at 03:00 monthly 1", zone: "Asia/Almaty", after: "2026-12-13T12:00:00Z", 2),
+            [date("2026-12-31T22:00:00Z"), date("2027-01-31T22:00:00Z")])
+        XCTAssertEqual(
+            runs("at 23:30 monthly 31", zone: "America/New_York", after: "2027-02-01T12:00:00Z", 2),
+            [date("2027-03-01T04:30:00Z"), date("2027-04-01T03:30:00Z")])
+    }
+
+    func testADayOfTheMonthOnAChangeOfClocks() {
+        // Berlin has 02:30 twice on 2026-10-25 and none on 2026-03-29: one
+        // run each, on the first of the two and right after the gap.
+        XCTAssertEqual(
+            runs("at 02:30 monthly 25", zone: "Europe/Berlin", after: "2026-10-01T00:00:00Z", 2),
+            [date("2026-10-25T00:30:00Z"), date("2026-11-25T01:30:00Z")])
+        XCTAssertEqual(
+            runs("at 02:30 monthly 29", zone: "Europe/Berlin", after: "2026-03-01T00:00:00Z", 2),
+            [date("2026-03-29T01:00:00Z"), date("2026-04-29T00:30:00Z")])
+    }
+
+    /// A gap that ends the day takes the run into the first moment of the
+    /// next one: Nuuk skips 23:00–24:00 on Saturday 2030-03-30. The month,
+    /// and the week of a day of the week, still has its run.
+    func testAGapOverMidnightSkipsNoRun() {
+        XCTAssertEqual(
+            runs("at 23:30 monthly 30", zone: "America/Nuuk", after: "2030-03-01T12:00:00Z", 2),
+            [date("2030-03-31T01:00:00Z"), date("2030-05-01T00:30:00Z")])
+        XCTAssertEqual(
+            runs("at 23:30 sat", zone: "America/Nuuk", after: "2030-03-28T12:00:00Z", 2),
+            [date("2030-03-31T01:00:00Z"), date("2030-04-07T00:30:00Z")])
+    }
+
+    func testAShiftIsBetweenAMinuteAndNinetyDays() {
         let now = date("2026-12-13T21:00:00Z")
         XCTAssertFalse(PeriodicRule.shiftAllowed(now.addingTimeInterval(59), now: now))
         XCTAssertTrue(PeriodicRule.shiftAllowed(now.addingTimeInterval(60), now: now))
-        XCTAssertTrue(PeriodicRule.shiftAllowed(now.addingTimeInterval(30 * 86_400), now: now))
-        XCTAssertFalse(PeriodicRule.shiftAllowed(now.addingTimeInterval(30 * 86_400 + 1), now: now))
+        XCTAssertTrue(PeriodicRule.shiftAllowed(now.addingTimeInterval(90 * 86_400), now: now))
+        XCTAssertFalse(PeriodicRule.shiftAllowed(now.addingTimeInterval(90 * 86_400 + 1), now: now))
         XCTAssertFalse(PeriodicRule.shiftAllowed(now.addingTimeInterval(-3600), now: now))
+        // After the run of 15 December the next, on 15 January, moves on by
+        // two days (task 335, review round 1).
+        XCTAssertTrue(PeriodicRule.shiftAllowed(date("2027-01-17T09:00:00Z"), now: date("2026-12-15T09:05:00Z")))
     }
 }

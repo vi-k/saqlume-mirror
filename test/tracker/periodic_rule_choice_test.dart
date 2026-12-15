@@ -10,6 +10,8 @@ void main() {
       'at 09:00 daily',
       'at 10:05 mon,wed',
       'at 23:59 sun',
+      'at 09:00 monthly 1',
+      'at 00:05 monthly 31',
     ]) {
       expect(PeriodicRuleChoice.parse(rule)?.rule, rule, reason: rule);
     }
@@ -22,6 +24,10 @@ void main() {
       PeriodicRuleChoice.parse('at 08:00 mon,tue,wed,thu,fri,sat,sun')?.rule,
       'at 08:00 daily',
     );
+    expect(
+      PeriodicRuleChoice.parse('at 7:00 monthly 05')?.rule,
+      'at 07:00 monthly 5',
+    );
   });
 
   test('a rule written by hand the form cannot show reads as none, and none '
@@ -31,6 +37,14 @@ void main() {
       'every 90s',
       'every 0m',
       'at 25:00 daily',
+      'at 25:00 monthly 1',
+      'at 09:00 monthly',
+      'at 09:00 monthly 0',
+      'at 09:00 monthly 32',
+      'at 09:00 monthly 1.5',
+      'at 09:00 monthly last',
+      'at 09:00 monthly 1 15',
+      'at 09:00 mon 1',
       'cron 0 9 * * *',
     ]) {
       expect(PeriodicRuleChoice.parse(rule), isNull, reason: rule);

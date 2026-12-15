@@ -62,6 +62,7 @@ import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
 
 import '../markdown/md_grid_helpers.dart';
+import '../support/action_log_heard.dart';
 import '../support/centre_app.dart';
 import '../support/claude_screens.dart';
 import '../support/fake_console_pty.dart';
@@ -1070,6 +1071,31 @@ void main() {
         expect(
           window.layout.fileTabs['job:975e0f1b'],
           FileTabs(files: [picture], shown: picture),
+        );
+      });
+
+      testWidgets('an arrow to the next picture and Esc are a line each in '
+          'the journal', (tester) async {
+        final picture = '${room.path}/shot.png';
+        File(picture).writeAsBytesSync(const [0]);
+        File('${room.path}/shot2.png').writeAsBytesSync(const [0]);
+        final (_, consoles) = await console(tester);
+        await cmdClick(tester, consoles, picture);
+        final said = actionsHeard();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        expect(window.layout.fileTabs['job:975e0f1b']?.shown, isNot(picture));
+        await esc(tester);
+        expect(window.layout.fileTabs['job:975e0f1b'], isNull);
+        expect(
+          [
+            for (final line in said)
+              (line['event'], line['by'], line['what'], line['file']),
+          ],
+          [
+            ('tab_open', 'key', 'file', 'png'),
+            ('tab_close', 'key', 'file', 'png'),
+          ],
         );
       });
 
@@ -4898,6 +4924,7 @@ void main() {
           "sends one, History's and the strip's spent by it at once", (
         tester,
       ) async {
+        final pressed = actionsHeard();
         final pty = await failing(tester, 'strip-sends', failed);
         expect(onStrip(tester), ['★ continue', 'try again']);
         expect(quiet(tester, 0), isFalse);
@@ -4906,6 +4933,9 @@ void main() {
         await tester.pump(const Duration(milliseconds: 600));
         await tester.pump(const Duration(seconds: 1));
         expect(pty.written, ['\x1b[200~continue\x1b[201~', '\r']);
+        expect(pressed.single, containsPair('offered_by', 'error'));
+        expect(pressed.single, containsPair('place', 'strip'));
+        expect(pressed.single, containsPair('text', 'continue'));
         expect(chosenWays.of('strip-sends', list: windowWaysList(failedAt)), {
           'continue',
         }, reason: "chosen of the list History keys the error's ways by");

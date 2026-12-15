@@ -7,6 +7,7 @@ import 'package:flutter/services.dart'
     show HardwareKeyboard, KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../console/chosen_ways.dart' show agentAtWork;
 import '../console/console_keys.dart' show FindInHistoryIntent;
 import '../console/console_link.dart';
@@ -596,7 +597,10 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
             // place says: at its end, or at the entry pressed.
             key: ValueKey((session.id, widget.place.filter)),
             filter: widget.place.filter,
-            onWhole: (start) => _filter(HistoryFilter.all, at: start),
+            onWhole: (start) {
+              act(const Act(OwnerAction.conversationView, what: ActOf.entry));
+              _filter(HistoryFilter.all, at: start);
+            },
             onConsole: widget.onConsole,
             onAnswerPermission: widget.onAnswerPermission,
             lit: _opened,
@@ -707,7 +711,9 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         !widget.place.full) {
       return null;
     }
-    return heldSends.undoAll(session.id) ? KeyEventResult.handled : null;
+    if (!heldSends.undoAll(session.id)) return null;
+    act(Act(OwnerAction.sendCancel, by: ActBy.key, session: session));
+    return KeyEventResult.handled;
   }
 
   /// Escape from the picker's card, wherever on it the keys are: the
@@ -791,6 +797,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// under «Всё» where the filter shown leaves it out.
   void _show(ConversationShow show) {
     if (widget.session == null || !widget.place.full) return;
+    act(Act(OwnerAction.conversationView, what: show.kind));
     _shownAsked.value = show;
     final filter = widget.place.filter;
     _filter(filter.shows(show.kind) ? filter : HistoryFilter.all);
@@ -833,7 +840,11 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
       chosen: widget.place.filter.name,
       ground: ground,
       menu: menu,
-      onChoose: (key) => _filter(HistoryFilter.fromName(key)),
+      onChoose: (key) {
+        final filter = HistoryFilter.fromName(key);
+        act(Act(OwnerAction.conversationView, what: ActOf.filter, to: filter));
+        _filter(filter);
+      },
     );
   }
 
@@ -906,7 +917,15 @@ DrawerMenuBuilder historyMenu(
           label: _filterLabel(words, each),
           shortcut: null,
           on: filter == each,
-          onPressed: () => onFilter(each),
+          onPressed: acted(
+            Act(
+              OwnerAction.conversationView,
+              place: ActOf.menu,
+              what: ActOf.filter,
+              to: each,
+            ),
+            () => onFilter(each),
+          ),
         )),
       if (drawerMenu(
             context,

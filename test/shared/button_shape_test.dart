@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/action_log.dart';
 import 'package:saqlume/app/app_dialog.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/app/localized_app.dart';
@@ -84,6 +85,7 @@ void main() {
         home: Material(
           child: Center(
             child: RowAction.sign(
+              act: null,
               sign: const Icon(Icons.play_arrow),
               tooltip: 'play',
               onPressed: () {},
@@ -106,6 +108,7 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         home: Material(
           child: PaletteStrip(
+            place: ActOf.section,
             hueKey: (hue) => ValueKey(hue),
             ringed: null,
             onHue: (_) {},

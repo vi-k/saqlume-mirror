@@ -1089,7 +1089,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(lead.contains("their words in the epic's feed"), lead)
         // The lead waits for the verdict on the summary alive, offers no
         // end of the session before the epic closes, and closes it itself
-        // once it cleaned up (task 233).
+        // (task 233).
         let flatEpicLead = lead.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         for said in [
             "wait for the owner's verdict as a live session", "do not end, clear or leave the session",
@@ -1098,6 +1098,20 @@ final class MCPServerTests: XCTestCase {
         ] {
             XCTAssertTrue(flatEpicLead.contains(said), said)
         }
+        // What is closed is cleaned up after, by the text of its close, a
+        // task and an epic alike (task 358).
+        for said in [
+            "set_task done on each: the tracker itself reads",
+            "Once a task is closed, clean up after it as the answer's event_text says",
+            "post what came of it into the epic's feed and set_task done on the epic: its answer says what to clean up",
+        ] {
+            XCTAssertTrue(flatEpicLead.contains(said), said)
+        }
+        XCTAssertFalse(flatEpicLead.contains("accept, clean up"), flatEpicLead)
+        XCTAssertFalse(flatEpicLead.contains("clean up after those tasks"), flatEpicLead)
+        XCTAssertTrue(
+            SaqlumeTools.trackerInstructions.contains("the last accepted, set_task done, clean up as told"),
+            SaqlumeTools.trackerInstructions)
         XCTAssertFalse(flatEpicLead.contains("the owner closes the epic"), flatEpicLead)
         // No command or skill of one user's own (task 343).
         XCTAssertFalse(flatEpicLead.contains("/end"), flatEpicLead)
@@ -1140,7 +1154,9 @@ final class MCPServerTests: XCTestCase {
             description.contains(
                 "waits at a gate, or in your console a release you lead at its gate, they could go to it"),
             description)
-        XCTAssertTrue(description.contains("its lead cleans up and closes it with done"), description)
+        // Closed first, cleaned up after by the answer (task 358).
+        XCTAssertTrue(description.contains("its lead closes it with done"), description)
+        XCTAssertTrue(description.contains("and cleans up as the answer says"), description)
         XCTAssertTrue(description.contains("\"#207 accept epic\""), description)
     }
 
@@ -1211,6 +1227,23 @@ final class MCPServerTests: XCTestCase {
         ] {
             XCTAssertLessThanOrEqual(told.count, SaqlumeTools.maximumLength)
             XCTAssertTrue(told.contains(tracker))
+        }
+    }
+
+    /// set_stage, set_task and post_review say that a grave fix waits for a
+    /// round (task 332), as the refusal and the standard workflow do.
+    func testTheToolsSayAGraveFixWaitsForARound() async throws {
+        XCTAssertTrue(SaqlumeTools.advice(for: "tracker_fix_unreviewed")?.contains("set_task review with reason") == true)
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        for name in ["set_stage", "set_task", "post_review"] {
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name })
+            let said = try XCTUnwrap(tool["description"] as? String)
+            XCTAssertTrue(said.contains("tracker_fix_unreviewed"), "\(name): \(said)")
         }
     }
 

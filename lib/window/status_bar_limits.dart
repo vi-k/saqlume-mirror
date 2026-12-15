@@ -15,6 +15,7 @@ import '../panel/hover_card.dart'
     show HoverCardSurface, cardLabelColour, cardQuietColour, sentenceAround;
 import '../shared/charts/metric_chart.dart';
 import '../shared/sign_beside.dart';
+import '../shared/whole_commands.dart' show CopiedAsWritten;
 import 'status_bar.dart' show WindowStatusBar, statusBarQuiet;
 
 /// The logins whose limits the window's status bar shows, read at [now], in
@@ -439,7 +440,9 @@ final class _StatusBarCardState extends State<StatusBarCard> {
           key: widget.cardKey,
           onEnter: (_) => _enterCard(),
           onExit: (_) => _leaveCard(),
-          child: SelectionArea(child: Builder(builder: widget.card)),
+          child: SelectionArea(
+            child: CopiedAsWritten(child: Builder(builder: widget.card)),
+          ),
         ),
       ),
     );

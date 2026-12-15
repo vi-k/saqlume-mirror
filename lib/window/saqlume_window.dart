@@ -9,6 +9,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../app/app_dialog.dart';
 import '../app/dashboard_section.dart';
@@ -87,6 +88,7 @@ import 'consent_request.dart';
 import 'edit_menu.dart';
 import 'file_drop.dart';
 import 'file_tabs_bar.dart' show FileTabsBar;
+import 'host_words.dart';
 import 'lease_grant_teller.dart';
 import 'old_versions_strip.dart';
 import 'panel_tab.dart';
@@ -464,10 +466,14 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   @override
   void initState() {
     super.initState();
+    actionLog.scene = _scene;
     // The window's terminals as it left them: rows now, shells when shown.
     // Before anything is heard: the console of the centre opening tells the
     // layout what terminals there are, and there were none yet.
     widget.consoles.restoreTerminals(widget.window.layout.terminals);
+    // The tab of a new tracker item comes back with the draft the quit
+    // wrote (task 336); one that waits for none goes, as it went before.
+    widget.window.keepNewItemTabs((path) => _tracker.newDraft(path) != null);
     widget.links.editor = _consoleEditor;
     _trackerTabs = TrackerTabsFollower(
       book: _tracker,
@@ -486,7 +492,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       // Conversation, and the owner reading the item would lose it (task
       // 238, requirement 10).
       place: (project, number) =>
-          widget.links.trackerItem?.call(project, number),
+          widget.links.followItem?.call(project, number),
     );
     // ▶ of the tracker's rows, and the owner's words typed to its sessions.
     _tracker.sessions = windowTrackerSessions(
@@ -560,6 +566,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   @override
   void dispose() {
+    // Not a newer window's.
+    if (actionLog.scene == _scene) actionLog.scene = null;
     _sections.dispose();
     _sleepers.close();
     _codexWatch?.cancel();
@@ -867,22 +875,118 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// Whether [place] has a Conversation's tab, as its bar draws one: while
   /// the helper lists the session of a conversation's console, or codex in
   /// a terminal (the review of task 293).
-  bool _talks(CentreStop place) {
+  bool _talks(CentreStop place) => _rowIn(place) != null;
+
+  /// The session [place] shows, as the helper lists it; none on a page.
+  AgentSession? _rowIn(CentreStop place) {
     final rows = widget.controller.agentRows;
     return switch (place) {
       ConsoleStop(:final job) => switch (widget.consoles.consoles
           .where((console) => console.job == job)
           .firstOrNull) {
-        final console? => consoleRow(console, rows) != null,
-        null => false,
+        final console? => consoleRow(console, rows),
+        null => null,
       },
       TerminalStop(:final id) => switch (widget.consoles.terminal(id)) {
-        final terminal? => codexRowOn(terminal, rows) != null,
-        null => false,
+        final terminal? => codexRowOn(terminal, rows),
+        null => null,
       },
-      _ => false,
+      _ => null,
     };
   }
+
+  /// What the centre shows, for the journal of the owner's actions
+  /// ([ActionLog.scene]): what was open as they pressed. Through a round of
+  /// Control-Tab it is what the round began from.
+  ActScene? _scene() => _switchFrom ?? _sceneNow();
+
+  ActScene _sceneNow() {
+    final place = _centrePlace;
+    if (place == null) return const ActScene(centre: ActOf.launch);
+    final path = widget.window.layout.fileTabs[_tabsKeyOf(place)]?.shown;
+    final (centre, item) = switch (place) {
+      ConsoleStop() => (ActOf.console, null),
+      TerminalStop() => (ActOf.terminal, null),
+      ItemStop(:final path) => (ActOf.item, trackerTabOf(path)?.number),
+      ProjectStop() => (ActOf.project, null),
+      SectionStop(:final section) => (section as Enum, null),
+    };
+    final opened = path == null ? null : trackerTabOf(path);
+    return ActScene(
+      centre: centre,
+      row:
+          _rowIn(place)?.id ??
+          // Not seen by the helper yet, by what the window knows it.
+          switch (place) {
+            ConsoleStop(:final job) => job,
+            TerminalStop(:final id) => id,
+            _ => null,
+          },
+      item: opened?.number ?? item,
+      tab: path == null
+          ? _tabShown(place) == null
+                ? null
+                : ActOf.conversation
+          : opened != null
+          ? ActOf.item
+          : isTrackerTab(path)
+          ? ActOf.newItem
+          : ActOf.file,
+      file: path != null && !isTrackerTab(path) ? path : null,
+    );
+  }
+
+  /// [_sceneNow] as the round of Control-Tab in hand began; none with no
+  /// round.
+  ActScene? _switchFrom;
+
+  /// One line of the journal for a whole round of Control-Tab, once it has
+  /// ended on another page: where to, and in its scene where from. None for a
+  /// round that came back to where it began.
+  void _tellSwitch(CentreStop? before) {
+    final to = _centreStop;
+    if (_switchFrom != null && to != null && to != before) {
+      final path = to.tab;
+      final row = _rowIn(to);
+      act(
+        Act(
+          OwnerAction.centreSwitch,
+          by: ActBy.key,
+          what: switch (to) {
+            ConsoleStop() => ActOf.console,
+            TerminalStop() => ActOf.terminal,
+            ItemStop() => ActOf.item,
+            ProjectStop() => ActOf.project,
+            SectionStop(:final section) => section,
+          },
+          to: path == null
+              ? null
+              : path == conversationTab
+              ? ActOf.conversation
+              : isTrackerTab(path)
+              ? ActOf.item
+              : ActOf.file,
+          session: row,
+          row: switch (to) {
+            ConsoleStop(:final job) => job,
+            TerminalStop(:final id) => id,
+            _ => null,
+          },
+          item: switch (to) {
+            ItemStop(:final path) when to.tab == null => trackerTabOf(
+              path,
+            )?.number,
+            _ => path == null ? null : trackerTabOf(path)?.number,
+          },
+        ),
+      );
+    }
+    _switchFrom = null;
+    _switchBefore = null;
+  }
+
+  /// The stop the round of Control-Tab in hand began from.
+  CentreStop? _switchBefore;
 
   /// The key the tabs of [place] go by, as [centreFilesKey] has it while the
   /// centre shows it: a terminal with codex in it by its conversation.
@@ -1011,6 +1115,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// there and back does not flash it.
   void _turnCentre({required bool back}) {
     final first = !_recent.turning;
+    if (first) {
+      _switchFrom = _sceneNow();
+      _switchBefore = _centreStop;
+    }
     if (_recent.step(
           open: _openStops,
           standing: _standingStops,
@@ -1032,6 +1140,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     } else if (_switcherShown) {
       setState(() {});
     }
+    if (!_recent.turning) _tellSwitch(_switchBefore);
   }
 
   /// How long Control is held after the first Control-Tab before the list
@@ -1093,6 +1202,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _showStop(stop);
     _recent.settle(stop);
     _endSwitcher();
+    _tellSwitch(_switchBefore);
   }
 
   /// The rows of [StopSwitcher], one for each stop of the round in hand,
@@ -1438,6 +1548,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     if (_recent.turning && !HardwareKeyboard.instance.isControlPressed) {
       _recent.settle(_centreStop);
       _endSwitcher();
+      _tellSwitch(_switchBefore);
     }
     return false;
   }
@@ -1474,6 +1585,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           if (began != null && _standingStops.contains(began)) {
             _showStop(began);
           }
+          // Called off: back where it began, and no line of it.
+          _switchFrom = _switchBefore = null;
           return KeyEventResult.handled;
       }
     }
@@ -2816,7 +2929,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final failed = await askToRemoveTracker(context, project, _tracker);
     if (failed == null || !mounted) return;
     final words = AppLocalizations.of(context)!;
-    await showDialog<void>(
+    await showAppDialog<void>(
+      dialog: ActOf.removeTrackerFailed,
       context: context,
       builder: (context) => AppDialog(
         title: words.todoTrackerRemove,
@@ -2937,6 +3051,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // The book holds the sends after a change for as long as the owner
     // chose (task 317).
     heldSends.delay = widget.window.layout.sendDelay;
+    actionLog.enabled = widget.window.layout.actionLog;
     final minimum = widget.window.layout.minimumWindowWidth();
     if (minimum == _toldMinimum) return;
     _toldMinimum = minimum;
@@ -3000,6 +3115,23 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     });
   }
 
+  /// The divider of [side] let go: one line of the journal for the whole
+  /// drag.
+  void _resized(WindowSide side) {
+    act(Act(OwnerAction.panelResize, by: ActBy.drag, what: side));
+    widget.window.resizeEnded();
+  }
+
+  /// Whether the quit under way is in the journal already: asked about first,
+  /// it is told at the question.
+  var _quitTold = false;
+
+  void _tellQuit() {
+    if (_quitTold) return;
+    _quitTold = true;
+    act(const Act(OwnerAction.quit));
+  }
+
   /// Set once the owner has sent the app's data to the Trash: the quit that
   /// follows writes nothing there.
   var _dataGoes = false;
@@ -3011,8 +3143,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     await (
       widget.consoles.letGoBeforeDataGoes(),
       widget.world.forget().onError((_, _) {}),
+      _within(actionLog.stop()),
     ).wait;
   }
+
+  /// The journal's last lines, written in milliseconds: waited for a second
+  /// and no more, so that a disk that hangs holds up nothing else the quit
+  /// writes.
+  static Future<void> _within(Future<void> written) =>
+      written.timeout(const Duration(seconds: 1), onTimeout: () {});
 
   Future<Object?> _answerTheHost(MethodCall call) async {
     // Cmd-Q, or the window going by a script: what the Conversation holds a
@@ -3036,6 +3175,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       return null;
     }
     if (call.method == 'beforeQuit') {
+      _tellQuit();
       _keepQuitDrafts();
       // History's prompts' drafts go to the disk now, not as each letter is
       // typed: «можно не сохранять на каждой правке, а только при выходе?»
@@ -3049,6 +3189,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       // What a task's tab left unsent waits on the disk, nothing goes:
       // «недописанное само не уходит: ни при уходе с вкладки, ни по ⌘Q»
       // (the owner's task 209), where «отправляй» (2026-11-20) sent it.
+      // A new task, epic or periodic task not made waits so too, consoles
+      // or none: the host asks nothing without them and comes straight here
+      // (the owner's task 336).
       _tracker.saveDrafts();
       // The keys leave the fields of the To Do rows: what they hold goes to
       // the files before they are written, «New task» too (the owner's word
@@ -3064,6 +3207,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         widget.world.save().onError((_, _) {}),
         // A conflict is written too, both sides between markers.
         widget.todo.flushAll().onError((_, _) {}),
+        _within(actionLog.flush()),
       ).wait;
       // And a prompt a shell gave back later, if the host waits for it.
       conversationPromptDrafts.saveTo(prompts);
@@ -3078,19 +3222,19 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // does not answer for by then is not named. Codex's windows hand over
     // their drafts meanwhile, and one that does not is named too.
     if (call.method == 'quitQuestion') {
+      // Anew for each: the one before was called off.
+      _quitTold = false;
+      _tellQuit();
       final (places, drafts) = await (
         _busyPlaces(),
         _takeCodexDrafts(widget.controller.snapshot?.agentRows ?? const []),
       ).wait;
       if (!mounted) return null;
       final words = AppLocalizations.of(context)!;
-      // A new tracker task or epic written and not made goes with the
-      // window too: its tab is named, as a codex window's words are.
-      final unsent = [
-        ...drafts.lost,
-        for (final path in _tracker.newDraftsWithText)
-          trackerTabLabel(words, _tracker, path),
-      ];
+      // A new tracker item written and not made is not named: it waits on
+      // the disk with its tab, as a task's comment does (the owner's task
+      // 336, after task 209).
+      final unsent = drafts.lost;
       _quitDrafts = drafts.kept;
       _quitAsked = QuitAsk(places: places, unsent: unsent);
       return quitQuestion(words, [
@@ -3126,6 +3270,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     }
     // ⌘T and «File → New Terminal».
     if (call.method == 'newTerminal') {
+      act(const Act(OwnerAction.terminalNew, by: ActBy.menu));
       _openTerminal();
       return null;
     }
@@ -3133,13 +3278,29 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // «Tools → Claude and Codex Versions…» says the bundle's script.
     if (call.method == 'agentVersions') {
       final script = arguments is Map ? arguments['script'] : null;
-      if (script is String && script.isNotEmpty) _runTool(script);
+      if (script is String && script.isNotEmpty) {
+        act(
+          const Act(
+            OwnerAction.menuPress,
+            by: ActBy.menu,
+            what: ActOf.agentVersions,
+          ),
+        );
+        _runTool(script);
+      }
       return null;
     }
     // «File → New Session…» says nothing more; a recent folder of the menu
     // says its path.
     if (call.method == 'newSession') {
       final folder = arguments is Map ? arguments['folder'] : null;
+      act(
+        Act(
+          OwnerAction.sessionNew,
+          by: ActBy.menu,
+          what: folder is String ? ActOf.recentFolder : null,
+        ),
+      );
       _startNewSession(
         folder is String
             ? NewSessionInFolder(folder)
@@ -3179,7 +3340,18 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         // ⌘, as well as ⌘1–⌘3: the owner's word of 2026-11-01, «кнопка
         // Cmd+, пусть возвращает обратно в сессию при повторном нажатии как
         // Cmd+1/2/3».
-        if (section != null && arguments['by'] == 'viewMenu') {
+        final byMenu = arguments['by'] == 'viewMenu';
+        if (section != null) {
+          act(
+            Act(
+              OwnerAction.pageOpen,
+              by: byMenu ? ActBy.menu : ActBy.banner,
+              what: section,
+              to: anchor,
+            ),
+          );
+        }
+        if (section != null && byMenu) {
           _pagePressed(section);
         } else if (section != null) {
           _pageItself(section);
@@ -3193,29 +3365,74 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       case 'toggleTab':
         // A tab this build lacks changes nothing.
         final tab = enumFromWireName(arguments['tab'], PanelTab.values);
-        if (tab != null) _toggleTab(tab);
+        if (tab != null) {
+          final memory = widget.window.layout.memoryAt(world: _hasWorld);
+          act(
+            Act(
+              OwnerAction.panelTabPress,
+              by: ActBy.menu,
+              what: tab,
+              on: memory.folded || memory.tab != tab,
+            ),
+          );
+          _toggleTab(tab);
+        }
       case 'toggleSignMotion':
+        act(
+          Act(
+            OwnerAction.settingChange,
+            by: ActBy.menu,
+            what: ActOf.signMotion,
+            on: !widget.window.layout.signsMove,
+          ),
+        );
         widget.window.toggleSignMotion();
       case 'setSignStyle':
         // A word this build lacks changes nothing.
         final style = enumFromWireName(arguments['style'], SignStyle.values);
-        if (style != null) widget.window.setSignStyle(style);
+        if (style != null) {
+          act(
+            Act(
+              OwnerAction.settingChange,
+              by: ActBy.menu,
+              what: ActOf.signStyle,
+              to: style,
+            ),
+          );
+          widget.window.setSignStyle(style);
+        }
       case 'edit':
         // «Edit» in the menu bar: see [editFromMenu].
         final action = arguments['action'];
-        if (action is String) editFromMenu(action);
+        if (action is String) {
+          if (EditCommand.values.asNameMap()[action] case final command?) {
+            act(Act(OwnerAction.editCommand, by: ActBy.menu, what: command));
+          }
+          editFromMenu(action);
+        }
       case 'openInEditor':
         // «File → Open in Code Editor», ⌘O: the conversation's folder, as
         // </> in its card opens it.
         if (_consoleFolder case final folder?) {
+          act(const Act(OwnerAction.folderEdit, by: ActBy.menu));
           unawaited(_host.openInEditor(context, folder));
         }
       case 'removeTracker':
         // «Tools → Delete the Tracker of …».
+        act(
+          const Act(
+            OwnerAction.trackerPress,
+            by: ActBy.menu,
+            what: ActOf.removeTracker,
+          ),
+        );
         unawaited(_removeTracker());
       case 'revealFolder':
         // «File → Show in Finder», ⌥⌘R where no terminal took the keys.
-        if (_consoleFolder case final folder?) _host.revealFolder(folder);
+        if (_consoleFolder case final folder?) {
+          act(const Act(OwnerAction.folderReveal, by: ActBy.menu));
+          _host.revealFolder(folder);
+        }
       case 'toggleHistory':
         // «View → Conversation», ⌘Y: History's tab shown, and the console's
         // from it (the owner's task 74, 2026-12-03); over a file shown,
@@ -3228,10 +3445,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         final file = key == null
             ? null
             : widget.window.layout.fileTabs[key]?.shown;
-        widget.window.setHistoryDrawerOf(
-          key,
-          drawer.copyWith(full: file != null || !drawer.full),
-        );
+        final full = file != null || !drawer.full;
+        act(Act(OwnerAction.conversationToggle, by: ActBy.menu, on: full));
+        widget.window.setHistoryDrawerOf(key, drawer.copyWith(full: full));
         if (key != null && file != null) {
           widget.window.showFileTab(key, null);
         }
@@ -3258,6 +3474,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         final row = widget.controller.agentRows
             .where((row) => row.jobId == job)
             .firstOrNull;
+        act(Act(OwnerAction.sessionOpen, by: ActBy.banner, session: row));
         // A row still naming a terminal gone to another job's console has
         // none, and asks as one with none does.
         final terminalGone =
@@ -3284,6 +3501,17 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         // name, and the host takes him for there (the second review of task
         // 18), as a banner shows a page itself (task 77).
         final tty = arguments['tty'];
+        act(
+          Act(
+            OwnerAction.sessionOpen,
+            by: ActBy.banner,
+            session: tty is! String
+                ? null
+                : widget.controller.agentRows
+                      .where((row) => row.tty == tty)
+                      .firstOrNull,
+          ),
+        );
         if (tty is! String ||
             !(_host.showConsoleOn(tty) || _host.showTerminalOn(tty))) {
           return false;
@@ -3296,7 +3524,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       case 'openSession':
         // A banner of a codex thread no window shows: what a press on its
         // row does, asking first when it is foreign.
-        return _openSessionRow(arguments['session']);
+        final session = arguments['session'];
+        act(
+          Act(
+            OwnerAction.sessionOpen,
+            by: ActBy.banner,
+            row: session is String ? session : null,
+          ),
+        );
+        return _openSessionRow(session);
       case 'openItem':
         // A banner of a tracker's task (task 72): what a press on its row
         // does, the holding session's Conversation first (task 238,
@@ -3304,7 +3540,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         final item = arguments['item'];
         if (item is String) {
           if (trackerTabOf(item) case (:final project, :final number)) {
-            widget.links.pressItem?.call(project, number);
+            widget.links.pressItem?.call(project, number, by: ActBy.banner);
           }
         }
       case 'pressBannerButton':
@@ -3313,6 +3549,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         final id = arguments['id'];
         final button = arguments['button'];
         if (id is String && button is String) {
+          act(const Act(OwnerAction.bannerPress, by: ActBy.banner));
           unawaited(widget.controller.pressBannerButton(id, button));
         }
       case 'answerConsent':
@@ -3334,6 +3571,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             allow: allow,
             remember: remember,
             forSession: forSession,
+            by: ActBy.banner,
           );
         }
       case 'openConsentSession':
@@ -3341,7 +3579,24 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         // shown the window, and the session opens as from the plaque.
         final sessionId = arguments['sessionId'];
         if (sessionId is String) {
-          openConsentSession(widget.controller, _host, sessionId);
+          openConsentSession(
+            widget.controller,
+            _host,
+            sessionId,
+            by: ActBy.banner,
+          );
+        }
+      case 'windowState':
+        // The window went into the Dock, to the full screen or out of sight,
+        // or came back: the host's word alone, for AppKit's own buttons and
+        // keys do it.
+        final state = enumFromWireName(arguments['state'], WindowChange.values);
+        if (state != null) act(Act(OwnerAction.windowState, what: state));
+      case 'menuPress':
+        // An item of the menu bar the host answers by itself.
+        final item = enumFromWireName(arguments['item'], HostMenuItem.values);
+        if (item != null) {
+          act(Act(OwnerAction.menuPress, by: ActBy.menu, what: item));
         }
     }
     return null;
@@ -3612,7 +3867,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                       windowWidth: width,
                       column: column,
                     ),
-                    onEnd: widget.window.resizeEnded,
+                    onEnd: () => _resized(WindowSide.left),
                   ),
                 ),
               if (widths.right > 0)
@@ -3631,7 +3886,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                       windowWidth: width,
                       column: column,
                     ),
-                    onEnd: widget.window.resizeEnded,
+                    onEnd: () => _resized(WindowSide.right),
                   ),
                 ),
             ],

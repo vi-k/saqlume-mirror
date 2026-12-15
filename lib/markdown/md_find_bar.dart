@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/compact_block.dart' show BlockAction, HoverGround;
 import '../panel/search_frame.dart';
@@ -65,7 +66,7 @@ class MdFindBar extends StatelessWidget {
         query.value.composing.isValid && !query.value.composing.isCollapsed;
     if (keys.isMetaPressed && !keys.isControlPressed && !keys.isAltPressed) {
       if (key == LogicalKeyboardKey.keyG) {
-        keys.isShiftPressed ? onPrevious() : onNext();
+        _step(forward: !keys.isShiftPressed);
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.keyF && !keys.isShiftPressed) {
@@ -82,15 +83,39 @@ class MdFindBar extends StatelessWidget {
     }
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
-      keys.isShiftPressed ? onPrevious() : onNext();
+      _step(forward: !keys.isShiftPressed);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.escape) {
+      act(closedByKey);
       onClose();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
   }
+
+  /// A key that goes to the next match, or the one before: a line of the
+  /// journal of its own, as the arrows' press is.
+  void _step({required bool forward}) {
+    act(steppedByKey(forward: forward));
+    forward ? onNext() : onPrevious();
+  }
+
+  /// What a key that goes to the next match or the one before writes, here
+  /// and in the page under the bar.
+  static Act steppedByKey({required bool forward}) => Act(
+    OwnerAction.editCommand,
+    by: ActBy.key,
+    what: forward ? ActOf.findNext : ActOf.findPrevious,
+  );
+
+  /// What Esc that closes the bar writes.
+  static const closedByKey = Act(
+    OwnerAction.searchToggle,
+    by: ActBy.key,
+    place: ActOf.find,
+    on: false,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -173,6 +198,10 @@ class MdFindBar extends StatelessWidget {
                       tooltip: upward
                           ? words.markdownFindNext
                           : words.markdownFindPrevious,
+                      act: Act(
+                        OwnerAction.editCommand,
+                        what: upward ? ActOf.findNext : ActOf.findPrevious,
+                      ),
                       onPressed: upward ? onNext : onPrevious,
                     ),
                   ),
@@ -182,6 +211,10 @@ class MdFindBar extends StatelessWidget {
                       tooltip: upward
                           ? words.markdownFindPrevious
                           : words.markdownFindNext,
+                      act: Act(
+                        OwnerAction.editCommand,
+                        what: upward ? ActOf.findPrevious : ActOf.findNext,
+                      ),
                       onPressed: upward ? onPrevious : onNext,
                     ),
                   ),
@@ -190,6 +223,11 @@ class MdFindBar extends StatelessWidget {
                     child: BlockAction(
                       icon: Icons.close,
                       tooltip: words.markdownFindClose,
+                      act: const Act(
+                        OwnerAction.searchToggle,
+                        place: ActOf.find,
+                        on: false,
+                      ),
                       onPressed: onClose,
                     ),
                   ),

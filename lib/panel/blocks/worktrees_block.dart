@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../core/model/agent_session.dart';
 import '../../l10n/app_localizations.dart';
@@ -10,6 +11,7 @@ import '../../project/worktree_list.dart';
 import '../../project/worktree_watch.dart';
 import '../../shared/dialogs/worktree_remove_dialog.dart';
 import '../../todo/todo_book.dart';
+import '../block_arrangement.dart' show CompactBlockKind;
 import '../block_fold.dart' show BlockNamesProject;
 import '../compact_block.dart';
 import '../hover_card.dart';
@@ -433,6 +435,7 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
           key: Key('worktree-forget-$path'),
           sign: AgentMark(AgentSign.bin, color: inCard),
           tooltip: words.worktreeForget,
+          act: const Act(OwnerAction.worktreeRemove, what: ActOf.forget),
           onPressed: () => _forget(worktree),
         ),
       ];
@@ -446,6 +449,7 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
           key: Key('worktree-terminal-$path'),
           sign: AgentMark(AgentSign.shell, color: inCard),
           tooltip: words.rowActionNewTerminalHere,
+          act: Act(OwnerAction.terminalNew, place: CompactBlockKind.worktrees),
           onPressed: () => terminal(path),
         ),
       if (reveal != null)
@@ -453,6 +457,7 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
           key: Key('worktree-reveal-$path'),
           sign: AgentMark(finderSign(theme.brightness), color: inCard),
           tooltip: words.rowActionRevealInFinder,
+          act: Act(OwnerAction.folderReveal, place: CompactBlockKind.worktrees),
           onPressed: () => reveal(path),
         ),
       // The owner's word of 2026-11-05: «в карточку worktree добавь кнопку
@@ -465,6 +470,7 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
             final name? => words.worktreeOpenInEditor(name),
             null => words.worktreeOpenInCodeEditor,
           },
+          act: Act(OwnerAction.folderEdit, place: CompactBlockKind.worktrees),
           onPressed: () => editor(path),
         ),
       if (_removable(worktree, _agentsBy(worktrees)[path]!))
@@ -472,6 +478,7 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
           key: Key('worktree-remove-$path'),
           sign: AgentMark(AgentSign.bin, color: theme.colorScheme.error),
           tooltip: words.worktreeRemove,
+          act: const Act(OwnerAction.worktreeRemove),
           onPressed: () => _remove(worktree, worktrees.first),
         ),
     ];

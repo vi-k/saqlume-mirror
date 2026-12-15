@@ -1025,7 +1025,7 @@ void main() {
         }
         // A row pressed: as a press on an item, the holding session's
         // Conversation first (task 238); its link `#N` shows its tab at once.
-        ..pressItem = ((project, number) =>
+        ..pressItem = ((project, number, {by}) =>
             tabs.add(trackerTabPath(project, number)))
         ..trackerItem = (project, number) =>
             tabs.add('link ${trackerTabPath(project, number)}');
@@ -1875,10 +1875,10 @@ void main() {
           find.byKey(const Key('tracker-start-refused')).evaluate().isNotEmpty,
     );
 
-    // dart:io says a decode failure as a FileSystemException.
+    // dart:io says a decode failure as a FileSystemException, in English.
     expect(
       tester.widget<Text>(find.byKey(const Key('tracker-start-refused'))).data,
-      contains('Failed to decode'),
+      contains('the task file did not read'),
     );
     expect(changesAsked(helper), isEmpty);
   });
@@ -1914,7 +1914,10 @@ void main() {
     expect(changesAsked(helper), ['create', 'import_todo']);
     expect(find.byType(TrackerRows), findsOneWidget);
     expect(find.byKey(const Key('tracker-start-refused')), findsOneWidget);
-    expect(find.textContaining('The disk is full.'), findsOneWidget);
+    expect(
+      find.textContaining('nothing could be written to the disk.'),
+      findsOneWidget,
+    );
   });
 
   blockTest('a refused start says why and stays a file block', (tester) async {
@@ -1940,7 +1943,10 @@ void main() {
 
     expect(changesAsked(helper), ['create'], reason: 'nothing retried');
     expect(find.byKey(const Key('tracker-start-refused')), findsOneWidget);
-    expect(find.textContaining('A tracker is already here.'), findsOneWidget);
+    expect(
+      find.textContaining('the project has a tracker already'),
+      findsOneWidget,
+    );
     expect(find.byType(TrackerRows), findsNothing);
   });
 
@@ -2007,7 +2013,7 @@ void main() {
           }
           // A row pressed: as a press on an item, the holding session's
           // Conversation first (task 238); its link `#N` shows its tab at once.
-          ..pressItem = ((project, number) =>
+          ..pressItem = ((project, number, {by}) =>
               tabs.add(trackerTabPath(project, number)))
           ..trackerItem = (project, number) =>
               tabs.add('link ${trackerTabPath(project, number)}');

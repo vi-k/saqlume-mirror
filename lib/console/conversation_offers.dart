@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdLook;
 import '../markdown/md_glyphs.dart' show timeColour;
@@ -22,6 +23,7 @@ import '../tracker/tracker_offers.dart';
 import '../tracker/tracker_questions.dart' show trackerQuestionPresses;
 import '../tracker/tracker_session_offers.dart';
 import '../tracker/tracker_stage_actions.dart';
+import 'chosen_ways.dart' show WayPlace;
 import 'console_font.dart';
 import 'console_link.dart';
 import 'console_palette.dart';
@@ -828,7 +830,18 @@ class _ConversationOffersState extends State<ConversationOffers> {
       AppLocalizations.of(context)!,
       decision,
     );
-    return _send(offer, label, () => offers.decide(offer, decision));
+    return _send(
+      offer,
+      Act(
+        OwnerAction.offerAnswer,
+        place: WayPlace.conversation,
+        item: offer.item,
+        what: ActOf.finding,
+        to: decision,
+      ),
+      label,
+      () => offers.decide(offer, decision),
+    );
   }
 
   /// [press] under the edit [offer] is: its decision sent, or the task's
@@ -841,12 +854,35 @@ class _ConversationOffersState extends State<ConversationOffers> {
     }
     final offers = widget.offers;
     final label = trackerEditPressWords(AppLocalizations.of(context)!, press);
-    unawaited(_send(offer, label, () => offers.decideEdit(offer, decision)));
+    unawaited(
+      _send(
+        offer,
+        Act(
+          OwnerAction.offerAnswer,
+          place: WayPlace.conversation,
+          item: offer.item,
+          what: ActOf.edit,
+          to: decision,
+        ),
+        label,
+        () => offers.decideEdit(offer, decision),
+      ),
+    );
   }
 
   Future<void> _answer(SessionOffer offer, int? option, String said) async {
     final offers = widget.offers;
-    await _send(offer, said, () => offers.answer(offer, option, said));
+    await _send(
+      offer,
+      Act(
+        OwnerAction.itemAnswer,
+        place: WayPlace.conversation,
+        item: offer.item,
+        option: option,
+      ),
+      said,
+      () => offers.answer(offer, option, said),
+    );
     // The field goes with its question: the keys stay in the list.
     if (mounted &&
         _typing.hasFocus &&
@@ -892,7 +928,21 @@ class _ConversationOffersState extends State<ConversationOffers> {
             press == TrackerAcceptance.acceptSkip && actions.skip != null
             ? words.trackerStageAcceptSkip(actions.nameOf(actions.skip!))
             : words.trackerStageAccept;
-        unawaited(_send(offer, label, () => offers.accept(offer, change)));
+        unawaited(
+          _send(
+            offer,
+            Act(
+              OwnerAction.itemStage,
+              place: WayPlace.conversation,
+              item: offer.item,
+              what: press == TrackerAcceptance.accept
+                  ? ActOf.accept
+                  : ActOf.acceptSkip,
+            ),
+            label,
+            () => offers.accept(offer, change),
+          ),
+        );
     }
   }
 
@@ -931,6 +981,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
 
   Future<void> _send(
     SessionOffer offer,
+    Act action,
     String label,
     Future<String?> Function() send,
   ) async {
@@ -938,6 +989,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     if (_sendOf(key) != null) return;
     if (widget.heldFor case final row?) {
       if (_deciding.contains(key)) return;
+      act(action);
       final title = switch (offer.actions) {
         final actions? when actions.stage != null => actions.nameOf(
           actions.stage!,
@@ -951,6 +1003,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
       return;
     }
     if (!_deciding.add(key)) return;
+    act(action);
     _adopt();
     setState(() => _refused.remove(key));
     final refused = await send();
@@ -1012,7 +1065,10 @@ class _ConversationOffersState extends State<ConversationOffers> {
   /// отменяет отправку, а не закрывает блок» (the owner, 2026-12-14,
   /// task 317); a decision comes back on its tab ([_takenBack]).
   void _escape() {
-    if (widget.heldFor case final row? when heldSends.undoAll(row)) return;
+    if (widget.heldFor case final row? when heldSends.undoAll(row)) {
+      act(Act(OwnerAction.sendCancel, by: ActBy.key, row: row));
+      return;
+    }
     if (_open) _tell(const OffersPlace());
     setState(() => _lit = null);
     _keysBack();
@@ -1243,7 +1299,16 @@ class _ConversationOffersState extends State<ConversationOffers> {
         keys: tabKeys,
         shown: at,
         fill: ink.teal,
-        onTap: (to) => _show(offers[to]),
+        onTap: (to) {
+          act(
+            Act(
+              OwnerAction.conversationView,
+              what: ActOf.offer,
+              option: to + 1,
+            ),
+          );
+          _show(offers[to]);
+        },
       ),
       plain(
         consoleWrap(offerTitle(words, offer), wide),

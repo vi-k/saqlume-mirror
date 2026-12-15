@@ -8,6 +8,7 @@ import '../console/console_font.dart';
 import '../console/console_palette.dart';
 import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
+import '../console/field_choice.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
 import 'tracker_book.dart';
@@ -321,40 +322,43 @@ class _TrackerAnswerFieldState extends State<TrackerAnswerField> {
             ),
           ),
           Expanded(
-            child: ConsoleCaret(
-              focusNode: _focus,
-              ground: ground,
-              hint: words.trackerQuestionHint,
-              hintStyle: quiet,
-              field: Focus(
-                canRequestFocus: false,
-                skipTraversal: true,
-                onKeyEvent: _key,
-                child: TextField(
-                  controller: _text,
-                  focusNode: _focus,
-                  style: grid.text.copyWith(color: console.foreground),
-                  strutStyle: grid.strut,
-                  maxLines: 1,
-                  selectAllOnFocus: false,
-                  showCursor: false,
-                  // Not drawn: the room past the last letter for the block.
-                  cursorWidth: grid.cell.width,
-                  onChanged: widget.typed.keep,
-                  // Enter keeps the keys: a refused answer is corrected
-                  // where it stands.
-                  onEditingComplete: _text.clearComposing,
-                  onSubmitted: (_) => _send(),
-                  onTapOutside: (_) {
-                    if (widget.onTapOutside case final outside?) {
-                      outside();
-                    } else {
-                      _focus.unfocus();
-                    }
-                  },
-                  decoration: InputDecoration.collapsed(
-                    hintText: words.trackerQuestionHint,
-                    hintStyle: quiet,
+            child: FieldChoice(
+              controller: _text,
+              child: ConsoleCaret(
+                focusNode: _focus,
+                ground: ground,
+                hint: words.trackerQuestionHint,
+                hintStyle: quiet,
+                field: Focus(
+                  canRequestFocus: false,
+                  skipTraversal: true,
+                  onKeyEvent: _key,
+                  child: TextField(
+                    controller: _text,
+                    focusNode: _focus,
+                    style: grid.text.copyWith(color: console.foreground),
+                    strutStyle: grid.strut,
+                    maxLines: 1,
+                    selectAllOnFocus: false,
+                    showCursor: false,
+                    // Not drawn: the room past the last letter for the block.
+                    cursorWidth: grid.cell.width,
+                    onChanged: widget.typed.keep,
+                    // Enter keeps the keys: a refused answer is corrected
+                    // where it stands.
+                    onEditingComplete: _text.clearComposing,
+                    onSubmitted: (_) => _send(),
+                    onTapOutside: (_) {
+                      if (widget.onTapOutside case final outside?) {
+                        outside();
+                      } else {
+                        _focus.unfocus();
+                      }
+                    },
+                    decoration: InputDecoration.collapsed(
+                      hintText: words.trackerQuestionHint,
+                      hintStyle: quiet,
+                    ),
                   ),
                 ),
               ),

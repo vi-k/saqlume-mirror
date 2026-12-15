@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_dialog.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/worktree_facts.dart';
@@ -22,7 +23,8 @@ Future<void> runWorktreeRemoveFlow(
 }) async {
   // Asked of the navigator, as the other flows are: it outlives the block.
   final navigator = Navigator.of(context, rootNavigator: true);
-  final approved = await showDialog<bool>(
+  final approved = await showAppDialog<bool>(
+    dialog: ActOf.worktreeRemove,
     context: navigator.context,
     builder: (context) =>
         _AskDialog(name: name, path: path, branch: branch, base: base),
@@ -45,7 +47,8 @@ Future<void> runWorktreeRemoveFlow(
     _ => null,
   };
   if (told == null) return;
-  await showDialog<void>(
+  await showAppDialog<void>(
+    dialog: ActOf.worktreeRemoveDone,
     context: navigator.context,
     builder: (context) => AppDialog(
       title: told.$1,
@@ -72,7 +75,8 @@ Future<void> runWorktreeForgetFlow(
   final forgotten = await forget();
   if (!navigator.mounted) return;
   if (forgotten case WorktreeNotRemoved(:final said)) {
-    await showDialog<void>(
+    await showAppDialog<void>(
+      dialog: ActOf.worktreeForgetFailed,
       context: navigator.context,
       builder: (context) => AppDialog(
         title: AppLocalizations.of(context)!.worktreeForgetFailedTitle,

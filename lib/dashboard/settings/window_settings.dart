@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../core/model/settings.dart';
 import '../../l10n/app_localizations.dart';
 import '../../panel/block_arrangement.dart';
@@ -83,10 +84,17 @@ class ChartRows extends StatelessWidget {
                 child: Text(words.compactChartNone),
               ),
           ],
-          onChanged: (value) => _change(
-            row.id,
-            leftSlot: left,
-            chart: value == '' ? null : value,
+          onChanged: actedOn(
+            (v) => Act(
+              OwnerAction.settingChange,
+              what: ActOf.chart,
+              on: v != null && v != '',
+            ),
+            (value) => _change(
+              row.id,
+              leftSlot: left,
+              chart: value == '' ? null : value,
+            ),
           ),
         ),
       ),
@@ -144,20 +152,34 @@ class ChartRows extends StatelessWidget {
                       key: Key('chart-row-${row.id}-up'),
                       sign: AgentSign.up,
                       tooltip: words.blockMenuUp,
-                      onPressed: index > 0
-                          ? () => _move(index, up: true)
-                          : null,
+                      onPressed: acted(
+                        const Act(
+                          OwnerAction.settingChange,
+                          what: ActOf.chartOrder,
+                          to: ActOf.up,
+                        ),
+                        index > 0 ? () => _move(index, up: true) : null,
+                      ),
                     ),
                     _Press(
                       key: Key('chart-row-${row.id}-down'),
                       sign: AgentSign.down,
                       tooltip: words.blockMenuDown,
-                      onPressed: index < rows.length - 1
-                          ? () => _move(index, up: false)
-                          : null,
+                      onPressed: acted(
+                        const Act(
+                          OwnerAction.settingChange,
+                          what: ActOf.chartOrder,
+                          to: ActOf.down,
+                        ),
+                        index < rows.length - 1
+                            ? () => _move(index, up: false)
+                            : null,
+                      ),
                     ),
                   ],
                 ),
+                act: (v) =>
+                    Act(OwnerAction.settingChange, what: ActOf.chart, on: v),
                 onChanged: (shown) => _change(row.id, shown: shown),
               ),
           ],
@@ -219,12 +241,47 @@ class SendDelayChoice extends StatelessWidget {
               ),
           ],
           selected: {chosen},
+          act: (v) => Act(
+            OwnerAction.settingChange,
+            what: ActOf.sendDelay,
+            count: v.inSeconds,
+          ),
           onSelectionChanged: (selection) =>
               window.setSendDelay(selection.first),
         );
       },
     );
   }
+}
+
+/// Whether the window writes down the owner's actions (`ActionLog`): the
+/// switch of its own card, kept in the window's layout, whose journal it is.
+class ActionLogSwitch extends StatelessWidget {
+  const ActionLogSwitch({super.key, required this.window});
+
+  final WindowController window;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: window,
+    builder: (context, _) => DesktopSwitch(
+      key: const Key('setting-action-log'),
+      value: window.layout.actionLog,
+      act: null,
+      // Both presses are in the journal: the one that turns it off before it
+      // is, the one that turns it on after.
+      onChanged: (on) {
+        final turned = Act(
+          OwnerAction.settingChange,
+          what: ActOf.actionLog,
+          on: on,
+        );
+        if (!on) act(turned);
+        window.setActionLog(on);
+        if (on) act(turned);
+      },
+    ),
+  );
 }
 
 /// An arrow in the hand of the panel's own signs. The sign takes its

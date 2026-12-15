@@ -2,6 +2,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../app/formatting.dart';
 import '../console/console_palette.dart' show consoleTextStyle;
@@ -387,6 +388,7 @@ class TrackerPeriodicRuns extends StatelessWidget {
       final console = session == null ? null : consoleOf?.call(session);
       return PlainPress(
         key: ValueKey('tracker-periodic-run-${run.id}'),
+        act: null,
         onPressed: path != null && open != null ? () => open(path) : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
@@ -423,6 +425,7 @@ class TrackerPeriodicRuns extends StatelessWidget {
                 const SizedBox(width: 8),
                 PlainPress(
                   key: ValueKey('tracker-periodic-run-console-${run.id}'),
+                  act: null,
                   onPressed: console,
                   child: Text(words.trackerPeriodicRunConsole, style: link),
                 ),
@@ -682,6 +685,35 @@ class PeriodicSettingsFields extends StatelessWidget {
   final PeriodicChoices choices;
   final bool enabled;
 
+  /// The time of day of [choice], which a press changes in a picker.
+  Widget _time(BuildContext context, PeriodicRuleChoice choice) =>
+      OutlinedButton.icon(
+        key: const ValueKey('periodic-settings-at-time'),
+        icon: const Icon(Icons.schedule, size: 16),
+        label: Text(choice.time),
+        onPressed: enabled
+            ? () async {
+                final picked = await showTimePicker(
+                  context: context,
+                  initialTime: TimeOfDay(
+                    hour: choice.hour,
+                    minute: choice.minute,
+                  ),
+                  builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(context)
+                        .copyWith(alwaysUse24HourFormat: true),
+                    child: child!,
+                  ),
+                );
+                if (picked == null) return;
+                form.changeChoice(
+                  (now) =>
+                      now.copyWith(hour: picked.hour, minute: picked.minute),
+                );
+              }
+            : null,
+      );
+
   @override
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
@@ -784,69 +816,72 @@ class PeriodicSettingsFields extends StatelessWidget {
                 ],
               ),
             )
-          else if (choice.kind == PeriodicRuleKind.at) ...[
+          else ...[
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: OutlinedButton.icon(
-                  key: const ValueKey('periodic-settings-at-time'),
-                  icon: const Icon(Icons.schedule, size: 16),
-                  label: Text(
-                    '${choice.hour.toString().padLeft(2, '0')}:'
-                    '${choice.minute.toString().padLeft(2, '0')}',
-                  ),
-                  onPressed: enabled
-                      ? () async {
-                          final picked = await showTimePicker(
-                            context: context,
-                            initialTime: TimeOfDay(
-                              hour: choice.hour,
-                              minute: choice.minute,
-                            ),
-                            builder: (context, child) => MediaQuery(
-                              data: MediaQuery.of(context)
-                                  .copyWith(alwaysUse24HourFormat: true),
-                              child: child!,
-                            ),
-                          );
-                          if (picked == null) return;
-                          form.changeChoice(
-                            (now) => now.copyWith(
-                              hour: picked.hour,
-                              minute: picked.minute,
-                            ),
-                          );
-                        }
-                      : null,
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 4,
+              child: Row(
                 children: [
-                  for (final day in periodicWeekdays)
-                    FilterChip(
-                      key: ValueKey('periodic-settings-day-$day'),
-                      label: Text(words.trackerPeriodicWeekday(day)),
-                      selected: choice.days.contains(day),
-                      showCheckmark: false,
-                      onSelected: enabled
-                          ? (on) => form.changeChoice(
-                              (now) => now.copyWith(
-                                days: on
-                                    ? {...now.days, day}
-                                    : ({...now.days}..remove(day)),
-                              ),
+                  if (choice.kind == PeriodicRuleKind.month) ...[
+                    Text(words.trackerPeriodicMonthDayWord),
+                    const SizedBox(width: 8),
+                    DropdownButton<int>(
+                      key: const ValueKey('periodic-settings-month-day'),
+                      value: choice.monthDay,
+                      onChanged: enabled
+                          ? (day) => form.changeChoice(
+                              (now) => now.copyWith(monthDay: day),
                             )
                           : null,
+                      items: [
+                        for (var day = 1; day <= periodicMonthDays; day++)
+                          DropdownMenuItem<int>(
+                            key: ValueKey('periodic-settings-month-day-$day'),
+                            value: day,
+                            child: Text('$day'),
+                          ),
+                      ],
                     ),
+                    const SizedBox(width: 12),
+                  ],
+                  _time(context, choice),
                 ],
               ),
             ),
+            if (choice.kind == PeriodicRuleKind.month && choice.shortMonths)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  words.trackerPeriodicShortMonth('${choice.monthDay}'),
+                  key: const ValueKey('periodic-settings-month-short'),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            if (choice.kind == PeriodicRuleKind.at)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final day in periodicWeekdays)
+                      FilterChip(
+                        key: ValueKey('periodic-settings-day-$day'),
+                        label: Text(words.trackerPeriodicWeekday(day)),
+                        selected: choice.days.contains(day),
+                        showCheckmark: false,
+                        onSelected: enabled
+                            ? (on) => form.changeChoice(
+                                (now) => now.copyWith(
+                                  days: on
+                                      ? {...now.days, day}
+                                      : ({...now.days}..remove(day)),
+                                ),
+                              )
+                            : null,
+                      ),
+                  ],
+                ),
+              ),
           ],
           // The condition over the rule (task 152), under «When».
           Padding(
@@ -1105,7 +1140,8 @@ Future<PeriodicSettingsDraft?> trackerAskPeriodicSettings(
   BuildContext context,
   TrackerPeriodic periodic, {
   PeriodicChoices choices = const PeriodicChoices(),
-}) => showDialog<PeriodicSettingsDraft>(
+}) => showAppDialog<PeriodicSettingsDraft>(
+  dialog: ActOf.periodicSettings,
   context: context,
   builder: (context) =>
       _PeriodicSettingsDialog(periodic: periodic, choices: choices),
@@ -1174,7 +1210,8 @@ Future<bool> trackerAskAllowScript(
   String? commandWas,
   String? scriptWas,
 }) async {
-  final allowed = await showDialog<bool>(
+  final allowed = await showAppDialog<bool>(
+    dialog: ActOf.periodicAllow,
     context: context,
     builder: (context) {
       final words = AppLocalizations.of(context)!;
@@ -1186,7 +1223,7 @@ Future<bool> trackerAskAllowScript(
         width: double.infinity,
         padding: const EdgeInsets.all(8),
         color: theme.colorScheme.surfaceContainerHighest,
-        child: SelectableText(text, key: key, style: code),
+        child: Text(text, key: key, style: code),
       );
       final brightness = theme.brightness;
       final added = code.copyWith(
@@ -1200,7 +1237,7 @@ Future<bool> trackerAskAllowScript(
         width: double.infinity,
         padding: const EdgeInsets.all(8),
         color: theme.colorScheme.surfaceContainerHighest,
-        child: SelectableText.rich(
+        child: Text.rich(
           key: key,
           TextSpan(
             style: code,
@@ -1311,7 +1348,8 @@ DateTime? periodicFieldMoment(String typed) {
 Future<({DateTime next, String? reason})?> trackerAskPeriodicNext(
   BuildContext context, {
   DateTime? next,
-}) => showDialog<({DateTime next, String? reason})>(
+}) => showAppDialog<({DateTime next, String? reason})>(
+  dialog: ActOf.periodicNext,
   context: context,
   builder: (context) => _PeriodicNextDialog(next: next),
 );

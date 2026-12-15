@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/blocks/agents_block.dart' show markLamp;
 import '../panel/compact_block.dart' show hereGround, panelRule;
@@ -285,7 +286,9 @@ final class HistoryListState extends State<HistoryList> {
   void _choose(int index) {
     if (index >= _shown.length) return;
     final entry = _shown[index];
-    if (_available(entry)) widget.onChoose(entry.command);
+    if (!_available(entry)) return;
+    act(const Act(OwnerAction.consolePress, what: ActOf.history));
+    widget.onChoose(entry.command);
   }
 
   /// The choice in sight, after the frame that lays the rows out.

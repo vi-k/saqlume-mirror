@@ -437,6 +437,7 @@ String agentStateLabel(
 /// of its, another session.
 const turnCutPrefix = 'interrupt.';
 const turnCutByPermission = 'interrupt.permission_denied';
+const turnCutByClaude = 'interrupt.other';
 const turnCutBySession = 'interrupt.session';
 
 /// The word for what ended a waiting session's turn: one of four, for the

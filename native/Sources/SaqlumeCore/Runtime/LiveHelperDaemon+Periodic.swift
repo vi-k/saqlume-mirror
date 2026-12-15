@@ -460,13 +460,38 @@ extension LiveHelperDaemon {
         let state = FileManager.default.contents(atPath: folder + "/" + PeriodicFormat.stateFile)
             .flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
         fields["state"] = state ?? .null
-        let history = (try? String(contentsOfFile: folder + "/" + PeriodicFormat.runsFile, encoding: .utf8)) ?? ""
-        let runs = PeriodicFormat.runs(in: history).suffix(shown)
-        fields["runs"] = .array(runs.compactMap(value))
+        fields["runs"] = periodicRuns(in: folder, shown: shown)
         let open = index.items.filter { $0.periodicOrigin == item.number }.map { compact($0, in: index) }
         let archived = (index.archive?.rows ?? []).filter { $0.periodic == item.number }.map(archiveRowObject)
         fields["added_tasks"] = .array(open + archived)
         return fields
+    }
+
+    /// The last [shown] lines of the history in a periodic task's [folder],
+    /// oldest first, as the wire spells them: its folder in the tracker,
+    /// or its snapshot's for a closed one (task 320).
+    static func periodicRuns(in folder: String, shown: Int) -> JSONValue {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let history = (try? String(contentsOfFile: folder + "/" + PeriodicFormat.runsFile, encoding: .utf8)) ?? ""
+        return .array(PeriodicFormat.runs(in: history).suffix(shown).compactMap { line in
+            (try? encoder.encode(line)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+        })
+    }
+
+    /// [runs] as a tab is told them: each with `log_path`, where its log
+    /// is, for the tab to open it as a file; none for a log gone. The logs
+    /// are the helper's, kept by project and number, open or closed.
+    func periodicRunsWithLogs(_ runs: JSONValue, project: String, number: Int) -> JSONValue {
+        guard case let .array(lines) = runs else { return runs }
+        let logs = PeriodicCommandRunner(
+            root: Self.periodicLogs(baseDirectory: baseDirectory), path: trackerState.terminalPath)
+        return .array(lines.map { run in
+            guard case var .object(line) = run, case let .string(id)? = line["log"] else { return run }
+            let path = logs.log(project: project, number: number, id: id)
+            if FileManager.default.fileExists(atPath: path) { line["log_path"] = .string(path) }
+            return .object(line)
+        })
     }
 }
 

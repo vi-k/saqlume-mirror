@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 
 /// Which file to keep a project's tasks in: each task file [found] in the
@@ -102,13 +103,19 @@ class TodoOffer extends StatelessWidget {
               Text(words.todoFound(_relative(path)), style: style),
               TextButton(
                 style: button,
-                onPressed: () => onTake(path),
+                onPressed: acted(
+                  const Act(OwnerAction.todoPress, what: ActOf.takeFile),
+                  () => onTake(path),
+                ),
                 child: Text(words.todoTake),
               ),
               if (onMove case final onMove? when movable.contains(path))
                 TextButton(
                   style: button,
-                  onPressed: () => onMove(path),
+                  onPressed: acted(
+                    const Act(OwnerAction.todoPress, what: ActOf.moveFile),
+                    () => onMove(path),
+                  ),
                   child: Text(words.todoMoveToTodoFile),
                 ),
             ],
@@ -122,12 +129,18 @@ class TodoOffer extends StatelessWidget {
           children: [
             TextButton(
               style: button,
-              onPressed: onChoose,
+              onPressed: acted(
+                const Act(OwnerAction.todoPress, what: ActOf.chooseFile),
+                onChoose,
+              ),
               child: Text(words.todoChoose),
             ),
             TextButton(
               style: button,
-              onPressed: onCreate,
+              onPressed: acted(
+                const Act(OwnerAction.todoPress, what: ActOf.createFile),
+                onCreate,
+              ),
               child: Text(words.todoCreate),
             ),
             if (onTracker case final tracker?)
@@ -145,13 +158,19 @@ class TodoOffer extends StatelessWidget {
               TextButton(
                 key: const Key('todo-offer-cancel'),
                 style: button,
-                onPressed: cancel,
+                onPressed: acted(
+                  const Act(OwnerAction.todoPress, what: ActOf.cancel),
+                  cancel,
+                ),
                 child: Text(words.todoChangeCancel),
               )
             else
               TextButton(
                 style: button,
-                onPressed: onDecline,
+                onPressed: acted(
+                  const Act(OwnerAction.todoPress, what: ActOf.decline),
+                  onDecline,
+                ),
                 child: Text(words.todoDecline),
               ),
           ],

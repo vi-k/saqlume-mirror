@@ -1,14 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
+
 /// A desktop toggle with the standard switch's input and accessibility support.
 class DesktopSwitch extends StatelessWidget {
   const DesktopSwitch({
     super.key,
     required this.value,
+    required this.act,
     required this.onChanged,
   });
 
   final bool value;
+
+  /// What the journal of the owner's actions says of a value chosen; null
+  /// where what takes it writes it down, or where it is a field of a form.
+  final Act Function(bool on)? act;
   final ValueChanged<bool>? onChanged;
 
   @override
@@ -16,7 +23,7 @@ class DesktopSwitch extends StatelessWidget {
     width: 34,
     height: 22,
     child: FittedBox(
-      child: Switch(value: value, onChanged: onChanged),
+      child: Switch(value: value, onChanged: actedOn(act, onChanged)),
     ),
   );
 }
@@ -26,6 +33,7 @@ class DesktopSwitchTile extends StatelessWidget {
   const DesktopSwitchTile({
     super.key,
     required this.value,
+    required this.act,
     required this.onChanged,
     required this.title,
     this.subtitle,
@@ -34,6 +42,9 @@ class DesktopSwitchTile extends StatelessWidget {
   });
 
   final bool value;
+
+  /// [DesktopSwitch.act].
+  final Act Function(bool on)? act;
   final ValueChanged<bool>? onChanged;
   final Widget title;
   final Widget? subtitle;
@@ -49,9 +60,12 @@ class DesktopSwitchTile extends StatelessWidget {
       title: title,
       subtitle: subtitle,
       trailing: ExcludeFocus(
-        child: DesktopSwitch(value: value, onChanged: onChanged),
+        child: DesktopSwitch(value: value, act: act, onChanged: onChanged),
       ),
-      onTap: onChanged == null ? null : () => onChanged!(!value),
+      onTap: switch (actedOn(act, onChanged)) {
+        final press? => () => press(!value),
+        null => null,
+      },
     ),
   );
 }
@@ -62,6 +76,7 @@ class DesktopSegments<T> extends StatelessWidget {
     super.key,
     required this.segments,
     required this.selected,
+    required this.act,
     required this.onSelectionChanged,
     this.reselects = false,
     this.width,
@@ -69,6 +84,10 @@ class DesktopSegments<T> extends StatelessWidget {
 
   final List<ButtonSegment<T>> segments;
   final Set<T> selected;
+
+  /// What the journal of the owner's actions says of a value chosen; null
+  /// where what takes it writes it down, or where it is a field of a form.
+  final Act Function(T value)? act;
   final ValueChanged<Set<T>> onSelectionChanged;
 
   /// Whether a press on the segment already selected is told too: where the
@@ -137,6 +156,7 @@ class DesktopSegments<T> extends StatelessWidget {
       onPressed: (index) {
         final value = segments[index].value;
         if (reselects || !selected.contains(value)) {
+          if (act case final action?) actionLog.acted(action(value));
           onSelectionChanged({value});
         }
       },

@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../console/console_file_menu.dart';
 import '../console/console_link.dart';
 import '../console/task_files.dart';
@@ -1538,6 +1539,9 @@ class MdGridViewState extends State<MdGridView>
       return null;
     }
     if (event is KeyDownEvent) {
+      act(
+        const Act(OwnerAction.copyPress, by: ActBy.key, what: ActOf.selection),
+      );
       if (down.isShiftPressed && _cells.isNotEmpty) {
         _copyContent();
       } else {
@@ -2483,6 +2487,7 @@ class MdGridViewState extends State<MdGridView>
     // of task 86's review).
     if (_dismissMenus()) return;
     if (_finding) {
+      act(MdFindBar.closedByKey);
       _closeFind();
       return;
     }
@@ -2610,15 +2615,22 @@ class MdGridViewState extends State<MdGridView>
       const SingleActivator(LogicalKeyboardKey.keyA, meta: true): _selectAll,
       const SingleActivator(LogicalKeyboardKey.escape): _escape,
       if (widget.findable) ...{
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _openFind,
-        const SingleActivator(LogicalKeyboardKey.keyG, meta: true): () =>
-            _findStep(forward: true),
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
+          act(const Act(OwnerAction.searchToggle, by: ActBy.key, on: true));
+          _openFind();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyG, meta: true): () {
+          act(MdFindBar.steppedByKey(forward: true));
+          _findStep(forward: true);
+        },
         const SingleActivator(
           LogicalKeyboardKey.keyG,
           meta: true,
           shift: true,
-        ): () =>
-            _findStep(forward: false),
+        ): () {
+          act(MdFindBar.steppedByKey(forward: false));
+          _findStep(forward: false);
+        },
       },
     },
     child: Actions(
@@ -2690,7 +2702,10 @@ class MdGridViewState extends State<MdGridView>
                 LogicalKeyboardKey.keyC,
                 meta: true,
               ),
-              onPressed: () => _copy(markdown: false),
+              onPressed: acted(
+                const Act(OwnerAction.copyPress, what: ActOf.selection),
+                () => _copy(markdown: false),
+              ),
               child: Text(
                 cells ? words.markdownCopyTable : words.markdownCopyText,
               ),
@@ -2703,7 +2718,10 @@ class MdGridViewState extends State<MdGridView>
                 meta: true,
                 shift: true,
               ),
-              onPressed: _copyContent,
+              onPressed: acted(
+                const Act(OwnerAction.copyPress, what: ActOf.cells),
+                _copyContent,
+              ),
               child: Text(words.markdownCopyContent),
             ),
           if (some)
@@ -2714,7 +2732,10 @@ class MdGridViewState extends State<MdGridView>
                 meta: true,
                 alt: true,
               ),
-              onPressed: () => _copy(markdown: true),
+              onPressed: acted(
+                const Act(OwnerAction.copyPress, what: ActOf.markdown),
+                () => _copy(markdown: true),
+              ),
               child: Text(words.markdownCopyMarkdown),
             ),
         ])

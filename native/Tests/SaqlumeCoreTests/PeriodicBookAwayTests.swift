@@ -57,6 +57,29 @@ final class PeriodicBookAwayTests: XCTestCase {
         XCTAssertNil(begin?.missed)
     }
 
+    /// Once a month (task 335): its day passing while the owner is here keeps
+    /// the run waiting, and the next is counted from the end of it.
+    func testADayOfTheMonthWaitsForTheOwnerToBeAway() throws {
+        func date(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
+        let due = date("2027-01-31T23:00:00Z")
+        var monthly = task(next: due)
+        monthly.rule = try PeriodicRule.parse("at 23:00 monthly 31", zone: "UTC").get()
+        var here = world(0, gate: .ownerHere)
+        here.now = due
+        monthly.run = begun(PeriodicBook.tick(monthly, here))?.run
+        XCTAssertEqual(monthly.run?.phase, .away)
+        here.now = date("2027-02-02T12:00:00Z")
+        XCTAssertEqual(PeriodicBook.tick(monthly, here), .none)
+        here.away = nil
+        let begin = begun(PeriodicBook.tick(monthly, here))
+        XCTAssertNil(begin?.missed)
+        XCTAssertEqual(begin?.run.due, due)
+        monthly.run = begin?.run
+        let end = PeriodicEnd(outcome: .nothing, report: "", at: date("2027-02-02T13:00:00Z"))
+        XCTAssertEqual(
+            PeriodicBook.finish(monthly, end, zone: zone)?.next, date("2027-02-28T23:00:00Z"))
+    }
+
     func testDueWhileAwayStartsAtOnceWithoutPhaseAway() {
         XCTAssertEqual(begun(PeriodicBook.tick(task(), world(0.5)))?.run.phase, .command)
         XCTAssertEqual(begun(PeriodicBook.tick(task(.agent), world(0.5)))?.run.phase, .launching)

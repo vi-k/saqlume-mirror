@@ -351,6 +351,7 @@ void main() {
               children: [
                 for (final sign in moving)
                   RowAction.sign(
+                    act: null,
                     sign: AgentMark(sign),
                     tooltip: '$sign',
                     onPressed: () {},

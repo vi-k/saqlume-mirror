@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../app/action_log.dart';
+
 /// Where one key of the console goes.
 sealed class ConsoleKeyOutcome {
   const ConsoleKeyOutcome();
@@ -300,6 +302,17 @@ final class ConsoleKeyRouter {
   final bool _readsCsiU;
   final _pressed = <PhysicalKeyboardKey, ConsoleKeyOutcome>{};
 
+  /// Whether [event] is Command-V, [_paste]'s or xterm2's own: the one key
+  /// over a console the journal tells of, and nothing of what it put there.
+  static bool _pastes(KeyEvent event) {
+    final down = HardwareKeyboard.instance;
+    return event.logicalKey == LogicalKeyboardKey.keyV &&
+        down.isMetaPressed &&
+        !down.isShiftPressed &&
+        !down.isControlPressed &&
+        !down.isAltPressed;
+  }
+
   /// For TerminalView.onKeyEvent.
   ///
   /// `skipRemainingHandlers` stops the key in Flutter and still tells the
@@ -331,6 +344,9 @@ final class ConsoleKeyRouter {
         !_search!(outcome.upward)) {
       outcome = _pressed[event.physicalKey] = const LeaveToMenu();
     }
+    if (event is KeyDownEvent && _pastes(event)) {
+      act(const Act(OwnerAction.consolePaste, by: ActBy.key));
+    }
     switch (outcome) {
       case SendBytes(:final bytes):
         if (event is! KeyUpEvent && bytes.isNotEmpty) _send(bytes);
@@ -345,7 +361,10 @@ final class ConsoleKeyRouter {
         if (event is KeyDownEvent) _paste!();
         return KeyEventResult.handled;
       case RevealFolder():
-        if (event is KeyDownEvent) _reveal!();
+        if (event is KeyDownEvent) {
+          act(const Act(OwnerAction.folderReveal, by: ActBy.key));
+          _reveal!();
+        }
         return KeyEventResult.handled;
       case CommandToProgram():
         _commandC!(event);
@@ -357,6 +376,9 @@ final class ConsoleKeyRouter {
           return KeyEventResult.skipRemainingHandlers;
         }
         if (event is KeyDownEvent) {
+          act(
+            const Act(OwnerAction.editCommand, by: ActBy.key, what: ActOf.find),
+          );
           Actions.invoke(context, const FindInHistoryIntent());
         }
         return KeyEventResult.handled;

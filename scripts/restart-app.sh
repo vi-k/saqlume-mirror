@@ -53,9 +53,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUNDLE="${1:-${ROOT}/build/macos/Build/Products/Debug/saqlume.app}"
-# The window's lock: the holder's pid is in it, and the holder keeps it open.
-# The window's own temporary folder, TMPDIR as launchd sets it.
-LOCK="$(getconf DARWIN_USER_TEMP_DIR)com.saqlume.Saqlume.app.lock"
+# shellcheck source=scripts/window_lock.sh
+source "${ROOT}/scripts/window_lock.sh"
 # How long the quit waits for the owner's answer. AppleScript's own default is
 # two minutes, and an answer given after it still quits the window.
 PATIENCE=3600
@@ -91,15 +90,6 @@ function run(argv) {
   const number = reply.paramDescriptorForKeyword(0x6572726e) // errn
   return number.isNil() ? "0" : String(number.int32Value)
 }'
-
-# The pid of the copy holding the window's lock; nothing when none holds it.
-holder() {
-  local pid
-  pid="$(tr -dc '0-9' 2>/dev/null <"${LOCK}" || true)"
-  if [[ -n "${pid}" ]] && lsof -a -t -p "${pid}" "${LOCK}" >/dev/null 2>&1; then
-    echo "${pid}"
-  fi
-}
 
 # The program of this bundle, as a copy's command line starts.
 PROGRAM="${BUNDLE}/Contents/MacOS/saqlume"

@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import '../app/action_log.dart';
+
 /// Files dragged from the Finder and let go over [child]: the host's window
 /// takes the drag ([MainFlutterWindow]) and says the files and where they
 /// were let go ([FileDrop.drop]); the innermost [FileDrop] under that point
@@ -35,6 +37,7 @@ class FileDrop extends StatefulWidget {
       }
     }
     if (taker == null || paths.isEmpty) return false;
+    act(Act(OwnerAction.filesDrop, by: ActBy.drag, count: paths.length));
     taker.widget.onDrop(paths);
     return true;
   }

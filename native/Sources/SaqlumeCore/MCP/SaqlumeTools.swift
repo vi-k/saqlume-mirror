@@ -73,7 +73,7 @@ enum SaqlumeTools {
         To ask the owner: ask_owner, not post_task. \
         take_task first, then follow the text it and set_stage return. At a \
         gate in interactive mode (not auto) or on the last stage, set_task review and wait; \
-        the last accepted, clean up as told, set_task done. To redo, \
+        the last accepted, set_task done, clean up as told. To redo, \
         set_stage back or to the gate. Notes starting "Saqlume: the owner" or words typed \
         in your console are the owner's: follow them. On an epic, \
         describe_tracker {epic} first; a release, {release}.
@@ -102,10 +102,11 @@ enum SaqlumeTools {
         mode a task is done only on the owner's word: once you have checked a task's work, \
         set_task review on it and ask the owner to look, one task at a time or several \
         together, as suits the work, naming the phrase that accepts (set_task review's \
-        accept_word, word for word). When they accept, in your console or in a feed, clean up after those \
-        tasks as the project's rules say and set_task done on each: the tracker itself reads \
+        accept_word, word for word). When they accept, in your console or in a feed, \
+        set_task done on each: the tracker itself reads \
         whether their last words accept it (tracker_no_accept); when they ask for changes, \
-        set_stage the task back (one with no stage: set_task working) and go on. The lead \
+        set_stage the task back (one with no stage: set_task working) and go on. Once a task is \
+        closed, clean up after it as the answer's event_text says. The lead \
         may hand tasks to subagents; the statuses are set by the lead. A comment of the \
         owner's is told, not quoted: read it with describe_tracker. \
         While you lead an epic, after a turn that answered the owner's words in your \
@@ -119,8 +120,8 @@ enum SaqlumeTools {
         not before: until then do not end, clear or leave the session, do not offer a command or \
         skill that does and do not say it may be closed, even once its last task is closed and \
         whatever a text of a task's close says. Once they \
-        accept, clean up after yourself as the project's rules say, post what came of it into \
-        the epic's feed and set_task done on the epic: its answer says what is left, and then \
+        accept, post what came of it into \
+        the epic's feed and set_task done on the epic: its answer says what to clean up, and then \
         your work as its lead is over. However the epic closes, its close ends that work.
         """
 
@@ -474,7 +475,8 @@ enum SaqlumeTools {
             "settings": .object([
                 "type": .string("object"),
                 "description": .string(
-                    "The settings that change, by the keys of the task's periodic: rule, zone, runner "
+                    "The settings that change, by the keys of the task's periodic: rule "
+                        + "(\(periodicRuleForms)), zone, runner "
                         + "(agent, command or command_then_agent), command, agent, login, model, limit (as "
                         + "90m or 2h), when (away: only while the owner is not at the Mac) and on_return (what "
                         + "such a run does once the owner is back: go_on, lower, pause or ask; none, as the "
@@ -528,7 +530,7 @@ enum SaqlumeTools {
             + "new), found (something the owner should see) or stopped (the condition the task waited "
             + "for came: it runs no more until the owner says); report, one line the run's history "
             + "shows; details, the full report, kept in the run's log; state, a JSON object the next "
-            + "run gets as the task's memory (up to 64 KiB); next, a moment from a minute to 30 days "
+            + "run gets as the task's memory (up to 64 KiB); next, a moment from a minute to 90 days "
             + "on, when the next run is to be instead of the rule's, and next_reason, why. Failures "
             + "are the helper's to note: there is no failed. Only the session holding the run may end "
             + "it (tracker_periodic_not_running).",
@@ -576,6 +578,13 @@ enum SaqlumeTools {
         "minimum": .number(1),
         "description": .string("An epic's number."),
     ])
+
+    /// A periodic task's rule as a session writes it, for the tools that
+    /// take one.
+    private static let periodicRuleForms =
+        "every 30m, every 2h, every 1d (at least 5 minutes apart), at 09:00 daily, at 10:00 mon,wed (days "
+        + "mon…sun), or once a month at 09:00 monthly 15 (one day, 1 to 31; a month without it has its last "
+        + "day instead, so 31 is the last day of every month)"
 
     private static let slugField: JSONValue = .object([
         "type": .string("string"),
@@ -640,11 +649,14 @@ enum SaqlumeTools {
             + "which its lead sets at a gate as an epic's does. A task hands over with review on a "
             + "gate of its workflow in interactive mode or on its last stage, else tracker_gate; "
             + "with reason it hands over on any stage in any mode, to call the owner when you are "
-            + "stuck, and the task waits for them; a decision you need of them is ask_owner instead. "
+            + "stuck, and the task waits for them; a decision you need of them is ask_owner instead. A "
+            + "critical or important fix no round of review has checked is not handed over without reason "
+            + "(tracker_fix_unreviewed). "
             + "On an epic, open lets the lead go, and review on an epic at a gate waits there for "
             + "the owner, whose Accept, or their words that accept (see set_stage), let it go on; "
-            + "on its last stage they are the owner's verdict, after which its lead cleans up and "
-            + "closes it with done, its tasks on review with it (tracker_gate without the verdict). "
+            + "on its last stage they are the owner's verdict, after which its lead closes "
+            + "it with done, its tasks on review with it (tracker_gate without the verdict), and cleans "
+            + "up as the answer says. "
             + "done closes a task on its last stage waiting for review once the owner "
             + "has spoken since it was handed over, in its feed (your console's words land "
             + "there) or, for its epic's lead, in the epic's feed: the session holding it or "
@@ -802,14 +814,19 @@ enum SaqlumeTools {
             + "rounds is refused (tracker_stage_limit) and the task waits for the owner, every step "
             + "held until they answer. On a stage that asks the result of each round (review names "
             + "the round), the round stays open till post_review hands its result: a step onto the "
-            + "stage meanwhile begins none, and forward is refused (tracker_review_owed). When the "
+            + "stage meanwhile begins none, and forward is refused (tracker_review_owed). Forward is "
+            + "refused too, in either mode, while the last round handed has a critical or important defect "
+            + "with fate fix (tracker_fix_unreviewed): a round after the fix has to come out clean of such; "
+            + "with no round left, call the owner with set_task review with reason. When the "
             + "owner asks at a gate you handed over to change the work there, set_stage onto that "
             + "gate with rework: true. When a stage's time ran out, finish what runs and start no "
-            + "new round: going on to the next stage is open. The owner's last words since the stop go on as the "
+            + "new round: going on to the next stage is open, unless a fix waits for a round as above. "
+            + "The owner's last words since the stop go on as the "
             + "first press of their Continue does when a line of them ends with \"continue\" or its word "
             + "in the user's language («продолжай», «продолжи»): the tracker reads them itself, and they "
             + "give one more round past a limit of rounds, half an hour more past one of time; at your "
-            + "call they let you go on, and the step back onto the stage you stand on begins no round. "
+            + "call they let you go on, and the step back onto the stage you stand on begins no round, but "
+            + "where a fix waits for a round and none is left, they give that round. "
             + "Counting a stage anew is the owner's press alone. The owner's acceptance "
             + "of the gate the task stands on and their continue are two words, each said once, in "
             + "either order, in two entries or in one («#48 accept trial, continue»): an acceptance "
@@ -856,7 +873,10 @@ enum SaqlumeTools {
             + "every round, a clean one with findings: []; the task goes on from its review stage only "
             + "after it (tracker_review_owed). With no round open, the next number is taken as a step "
             + "onto the stage you forgot. When a finding's verdict or fate changes later, hand the last "
-            + "round again with corrected: true. A round begun that is none, as a small fix closed by "
+            + "round again with corrected: true. A critical or important defect with fate fix "
+            + "asks a round after it: the task goes on only once a round is clean of such "
+            + "(tracker_fix_unreviewed), and no_round does not stand in for one. "
+            + "A round begun that is none, as a minor fix closed by "
             + "a test, says why in no_round, with task alone, and only after a review (tracker_review_first). "
             + "The answer says the rounds begun and handed.",
         properties: [
@@ -1134,8 +1154,7 @@ enum SaqlumeTools {
                     "rule": .object([
                         "type": .string("string"),
                         "description": .string(
-                            "When it runs: every 30m, every 2h, every 1d (at least 5 minutes apart), or "
-                                + "at 09:00 daily, at 10:00 mon,wed (days mon…sun)."),
+                            "When it runs: \(periodicRuleForms)."),
                     ]),
                     "zone": .object([
                         "type": .string("string"),
@@ -1869,6 +1888,10 @@ enum SaqlumeTools {
         case "tracker_review_owed":
             "Hand the round's result with post_review, or say in no_round why the round is none; if "
                 + "post_review is not among your tools, ask the owner to restart this session."
+        case "tracker_fix_unreviewed":
+            "Have a round of review check the fixes: set_stage onto the review stage, then post_review. With "
+                + "no round left, post the table of the rounds and call the owner with set_task review with "
+                + "reason; do not look for another way past the stage."
         case "tracker_no_round":
             "Hand the round the refusal names, or the last one with corrected: true."
         case "tracker_review_first":

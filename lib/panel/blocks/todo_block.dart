@@ -5,10 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_dialog.dart';
 import '../../console/console_link.dart';
 import '../../console/project_history.dart';
-import '../../core/ipc/helper_client.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/git_watch.dart';
 import '../../todo/todo_book.dart';
@@ -20,6 +20,7 @@ import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_filter.dart';
 import '../../tracker/tracker_import.dart';
 import '../../tracker/tracker_model.dart';
+import '../../tracker/tracker_offers.dart' show trackerRefusalReason;
 import '../../tracker/tracker_rows.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart';
@@ -238,10 +239,7 @@ class _TodoBlockState extends State<TodoBlock> {
     final tracker = widget.tracker;
     if (tracker == null || _starting) return;
     final words = AppLocalizations.of(context)!;
-    String why(Object error) => switch (error) {
-      HelperProtocolException(:final message) => message,
-      _ => '$error',
-    };
+    String why(Object error) => trackerRefusalReason(words, error);
     _starting = true;
     setState(() => _refusal = null);
     String? refused;
@@ -251,7 +249,8 @@ class _TodoBlockState extends State<TodoBlock> {
         final import = trackerImportFromTodo(todo);
         if (import.epics.isNotEmpty || import.tasks.isNotEmpty) {
           try {
-            await tracker.change(project, import);
+            // A part of the press that made the tracker.
+            await tracker.change(project, import, pressed: false);
           } on Object catch (error) {
             refused = words.todoTrackerImportFailed(why(error));
           }
@@ -275,13 +274,13 @@ class _TodoBlockState extends State<TodoBlock> {
     try {
       final todo = await File(path).readAsString();
       if (mounted) await _startTracker(project, todo: todo);
-    } on FileSystemException catch (error) {
+    } on FileSystemException {
       // A file that is not UTF-8 too: dart:io says a decode failure so.
       if (!mounted) return;
       setState(
         () => _refusal = (
           project: project,
-          text: words.todoTrackerStartFailed(error.message),
+          text: words.todoTrackerStartFailed(words.todoTrackerFileUnread),
         ),
       );
     }
@@ -485,7 +484,10 @@ class _TodoBlockState extends State<TodoBlock> {
               key: const Key('todo-new-epic'),
               style: panelMenuItemStyle(Theme.of(context)),
               overflowAxis: inCardOverflow,
-              onPressed: asks ? openNewEpic : null,
+              onPressed: acted(
+                const Act(OwnerAction.itemNew, what: ActOf.epic),
+                asks ? openNewEpic : null,
+              ),
               child: Text(words.todoTrackerNewEpic),
             ),
           ],
@@ -494,7 +496,10 @@ class _TodoBlockState extends State<TodoBlock> {
               key: const Key('todo-ignore-file'),
               style: panelMenuItemStyle(Theme.of(context)),
               overflowAxis: inCardOverflow,
-              onPressed: () => unawaited(ignore.add(ignored)),
+              onPressed: acted(
+                const Act(OwnerAction.trackerPress, what: ActOf.ignore),
+                () => unawaited(ignore.add(ignored)),
+              ),
               child: Text(words.todoIgnoreAdd),
             ),
           // No «Show in Finder»: «убери из меню бэклога "Показать в Finder"»;
@@ -532,7 +537,10 @@ class _TodoBlockState extends State<TodoBlock> {
             visualDensity: VisualDensity.compact,
             textStyle: theme.textTheme.bodySmall,
           ),
-          onPressed: () => unawaited(_untrack(project, tracker)),
+          onPressed: acted(
+            const Act(OwnerAction.trackerPress, what: ActOf.untrack),
+            () => unawaited(_untrack(project, tracker)),
+          ),
           child: Text(words.trackerUntrack),
         ),
       ],
@@ -570,7 +578,10 @@ class _TodoBlockState extends State<TodoBlock> {
     key: const Key('todo-change-file'),
     style: panelMenuItemStyle(Theme.of(context)),
     overflowAxis: inCardOverflow,
-    onPressed: () => setState(() => _changing = project),
+    onPressed: acted(
+      const Act(OwnerAction.todoPress, what: ActOf.changeFile),
+      () => setState(() => _changing = project),
+    ),
     child: Text(words.todoChangeFile),
   );
 
@@ -584,10 +595,11 @@ class _TodoBlockState extends State<TodoBlock> {
     bool untracked,
   ) {
     final links = widget.links;
-    final items = <(Key, VoidCallback?, String)>[
+    final items = <(Key, Act?, VoidCallback?, String)>[
       if (untracked)
         (
           const Key('todo-ignore-file'),
+          const Act(OwnerAction.trackerPress, what: ActOf.ignore),
           () => unawaited(widget.book.ignore.add(path)),
           words.todoIgnoreAdd,
         ),
@@ -595,6 +607,7 @@ class _TodoBlockState extends State<TodoBlock> {
           when document?.state is TodoReady && tracker.canKeep(project))
         (
           const Key('todo-move-to-tracker'),
+          null,
           tracker.connected
               ? () => unawaited(_startTracker(project, todo: document!.text))
               : null,
@@ -603,23 +616,27 @@ class _TodoBlockState extends State<TodoBlock> {
       if (_movable)
         (
           const Key('todo-move-to-todo-md'),
+          const Act(OwnerAction.todoPress, what: ActOf.moveFile),
           () => unawaited(_move(project, path)),
           words.todoMoveToTodoFile,
         ),
       if (links != null) ...[
         (
           const Key('todo-open-in-editor'),
+          Act(OwnerAction.fileEdit, file: path),
           () => unawaited(_openFile(links, document, path)),
           words.todoOpenInEditor,
         ),
         (
           const Key('todo-reveal'),
+          Act(OwnerAction.fileReveal, file: path),
           () => unawaited(links.revealFile(path)),
           words.todoRevealInFinder,
         ),
       ],
       (
         const Key('todo-decline'),
+        const Act(OwnerAction.todoPress, what: ActOf.decline),
         () {
           setState(() => _changing = null);
           widget.window.setTodoFile(project, null);
@@ -630,12 +647,12 @@ class _TodoBlockState extends State<TodoBlock> {
     final style = panelMenuItemStyle(Theme.of(context));
     return [
       _changeFile(context, words, project),
-      for (final (key, onPressed, says) in items)
+      for (final (key, act, onPressed, says) in items)
         MenuItemButton(
           key: key,
           style: style,
           overflowAxis: inCardOverflow,
-          onPressed: onPressed,
+          onPressed: acted(act, onPressed),
           child: Text(says),
         ),
     ];
@@ -792,13 +809,19 @@ class TodoIgnoreLine extends StatelessWidget {
             TextButton(
               key: const Key('todo-ignore-add'),
               style: button,
-              onPressed: () => unawaited(ignore.add(path)),
+              onPressed: acted(
+                const Act(OwnerAction.trackerPress, what: ActOf.ignore),
+                () => unawaited(ignore.add(path)),
+              ),
               child: Text(words.todoIgnoreAdd),
             ),
             TextButton(
               key: const Key('todo-ignore-dismiss'),
               style: button,
-              onPressed: () => ignore.dismiss(path),
+              onPressed: acted(
+                const Act(OwnerAction.trackerPress, what: ActOf.dismiss),
+                () => ignore.dismiss(path),
+              ),
               child: Text(words.todoIgnoreDismiss),
             ),
           ],
@@ -821,7 +844,8 @@ Future<String?> askToRemoveTracker(
 ) async {
   final words = AppLocalizations.of(context)!;
   final name = todoBaseName(projectOf(project));
-  final removes = await showDialog<bool>(
+  final removes = await showAppDialog<bool>(
+    dialog: ActOf.removeTracker,
     context: context,
     builder: (context) => AppDialog(
       title: words.todoTrackerRemoveTitle(name),

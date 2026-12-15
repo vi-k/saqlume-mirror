@@ -2,6 +2,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../console/console_link.dart';
 import '../../core/model/periodic_task.dart';
 import '../../l10n/app_localizations.dart';
@@ -153,6 +154,7 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
                 key: const ValueKey('tracker-periodic-add'),
                 sign: const AgentMark(AgentSign.plus, size: 12),
                 tooltip: words.trackerAddPeriodic,
+                act: const Act(OwnerAction.itemNew, what: ActOf.periodic),
                 onPressed: () {
                   widget.onCloseCard?.call();
                   tab(
@@ -213,6 +215,7 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
     return KeyedSubtree(
       key: const Key('tracker-periodic-paused-fold'),
       child: PlainPress(
+        act: Act(OwnerAction.trackerView, what: ActOf.paused, on: !open),
         onPressed: window == null
             ? null
             : () {
@@ -280,6 +283,7 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
         if (_lit == task.number) setState(() => _lit = null);
       },
       child: PlainPress(
+        act: null,
         onPressed: open == null ? null : () => open(project, task.number),
         child: DecoratedBox(
           decoration: trackerLitRow(theme, lit: _lit == task.number),

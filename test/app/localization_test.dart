@@ -154,4 +154,33 @@ void main() {
 
     expect(offenders, isEmpty);
   });
+
+  // docs/conventions.md: the Russian window says «ты», and never in a past
+  // tense that would tell a man from a woman (the review of task 361,
+  // findings 13 and 14).
+  test('the Russian window says «ты» and no gender of the owner', () {
+    const word = '[а-яё]';
+    final polite = RegExp(
+      '(?<!$word)(?:вы|вас|вам|вами|ваш$word*|'
+      '(?!коммите(?!$word))$word{2,}(?:й|ь|и)те(?:сь)?)(?!$word)',
+      caseSensitive: false,
+    );
+    final gendered = RegExp(
+      '(?<!$word)ты(?: (?:сам|не|уже|ещё))* $word+(?:л|лся|ла|лась)(?!$word)|'
+      '(?<!$word)$word+(?:л|лся|ла|лась) ты(?!$word)',
+      caseSensitive: false,
+    );
+    final map = jsonDecode(
+      File('lib/l10n/app_ru.arb').readAsStringSync(),
+    ) as Map<String, Object?>;
+    expect([
+      for (final MapEntry(:key, :value) in map.entries)
+        if (value case final String phrase when !key.startsWith('@'))
+          for (final found in [
+            ...polite.allMatches(phrase),
+            ...gendered.allMatches(phrase),
+          ])
+            '$key: ${found[0]}',
+    ], isEmpty);
+  });
 }

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../tracker/tracker_feed.dart' show TrackerPictureSizes;
 import '../tracker/tracker_grid.dart';
@@ -23,6 +24,8 @@ Widget gridCross(
   message: tooltip,
   child: PlainPress(
     key: key,
+    // What its callers hand it is told by them.
+    act: null,
     onPressed: onTap,
     child: SizedBox(
       width: grid.across(2),
@@ -173,7 +176,10 @@ final class _WaitingPicturesState extends State<WaitingPictures> {
             key: ValueKey('$prefix-$group-remove-$index'),
             tooltip: widget.removeTip,
             colour: widget.colour,
-            onTap: picture.onRemove,
+            onTap: acted(
+              const Act(OwnerAction.pictureAttach, on: false),
+              picture.onRemove,
+            )!,
           ),
         ],
       );
@@ -290,7 +296,10 @@ final class PictureRefusals extends StatelessWidget {
                       : SystemMouseCursors.click,
                   child: GestureDetector(
                     key: ValueKey('$prefix-image-shrink'),
-                    onTap: shrinking ? null : onShrink,
+                    onTap: acted(
+                      const Act(OwnerAction.pictureAttach, what: ActOf.smaller),
+                      shrinking ? null : onShrink,
+                    ),
                     child: Text(
                       shrink,
                       style: grid.text.copyWith(

@@ -24,6 +24,7 @@ import 'package:flutter/services.dart'
     show HardwareKeyboard, KeyEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
 import '../core/model/agent_session.dart';
@@ -506,14 +507,19 @@ class _ConversationViewState extends State<ConversationView> {
   ConversationEntry? _askedEntry;
 
   /// The words of the window's ways to go on after an error, in the page's
-  /// language, set as it is built: «продолжи», recommended, and «повтори».
-  /// None before the first build, and no ways.
-  ({String goOn, String again})? _failureWords;
+  /// language, set as it is built: «продолжи», recommended, and «повтори»;
+  /// and what it says of a turn Claude Code cut ([turnCutsInPlace]), on a
+  /// refused permission and on anything else of its own. None before the
+  /// first build, and no ways.
+  ({String goOn, String again, String cutByPermission, String cutByClaude})?
+  _failureWords;
 
-  /// [_entries] with the window's ways to go on under each error that ended
-  /// a turn, and which entries those are ([failureWaysIn]), the session's
-  /// latest list under the error it was given after; made again only when
-  /// the entries, the words or that list change.
+  /// [_entries] with each turn Claude Code cut said in the page's language
+  /// ([turnCutsInPlace]), and with the window's ways to go on under each
+  /// error that ended a turn, and which entries those are ([failureWaysIn]),
+  /// the session's latest list under the error it was given after; made
+  /// again only when the entries, the words or that list change: in another
+  /// language, the cuts read before say it in its words too (task 344).
   ({
     List<ConversationEntry> entries,
     Map<ConversationEntry, List<String>> windowWays,
@@ -530,7 +536,12 @@ class _ConversationViewState extends State<ConversationView> {
       _givenBy = words;
       _givenLatest = latest;
       _givenWays = failureWaysIn(
-        _entries,
+        turnCutsInPlace(
+          _entries,
+          words: (kind) => kind == turnCutByPermission
+              ? words.cutByPermission
+              : words.cutByClaude,
+        ),
         ways: [words.goOn, words.again],
         recommended: [words.goOn],
         latest: latest,
@@ -540,7 +551,8 @@ class _ConversationViewState extends State<ConversationView> {
   }
 
   List<ConversationEntry>? _givenOf;
-  ({String goOn, String again})? _givenBy;
+  ({String goOn, String again, String cutByPermission, String cutByClaude})?
+  _givenBy;
   LatestWays? _givenLatest;
   ({
     List<ConversationEntry> entries,
@@ -626,7 +638,8 @@ class _ConversationViewState extends State<ConversationView> {
             ConversationEntryKind.aside ||
             ConversationEntryKind.question ||
             ConversationEntryKind.unanswered ||
-            ConversationEntryKind.failure:
+            ConversationEntryKind.failure ||
+            ConversationEntryKind.cut:
           since = true;
         case ConversationEntryKind.prompt:
           if (since) answered.add(entry);
@@ -1359,6 +1372,13 @@ class _ConversationViewState extends State<ConversationView> {
     final ask = widget.session.permissionAsk;
     final answer = widget.onAnswerPermission;
     if (ask == null || answer == null) return;
+    act(
+      Act(
+        OwnerAction.permissionAnswer,
+        session: widget.session,
+        option: option + 1,
+      ),
+    );
     unawaited(permissionPresses.press(widget.session.id, ask, option, answer));
   }
 
@@ -1870,6 +1890,8 @@ class _ConversationViewState extends State<ConversationView> {
     _failureWords = (
       goOn: words.conversationFailureGoOn,
       again: words.conversationFailureAgain,
+      cutByPermission: turnEndBanner(words, turnCutByPermission),
+      cutByClaude: turnEndBanner(words, turnCutByClaude),
     );
     _askWords = words.conversationPermissionAsked;
     _answerWords = (
@@ -2002,7 +2024,8 @@ class _ConversationViewState extends State<ConversationView> {
         ConversationEntryKind.task ||
         ConversationEntryKind.now ||
         ConversationEntryKind.prompt ||
-        ConversationEntryKind.failure => true,
+        ConversationEntryKind.failure ||
+        ConversationEntryKind.cut => true,
         // Nor the question of permission and its answers: they stand at
         // the page's end while it is asked, and go with the answer. Nor
         // the word that a picker's question went unanswered: no prompt.
@@ -2155,7 +2178,15 @@ class _ConversationViewState extends State<ConversationView> {
                   child: Center(
                     child: ConversationToEnd(
                       label: words.conversationToEnd,
-                      onPressed: () => _grid.currentState?.toEnd(),
+                      onPressed: () {
+                        act(
+                          const Act(
+                            OwnerAction.conversationView,
+                            what: ActOf.end,
+                          ),
+                        );
+                        _grid.currentState?.toEnd();
+                      },
                     ),
                   ),
                 ),
@@ -2512,7 +2543,8 @@ class _HistoryMap extends StatefulWidget {
     ConversationEntryKind.prompt ||
     ConversationEntryKind.task ||
     ConversationEntryKind.now ||
-    ConversationEntryKind.failure => true,
+    ConversationEntryKind.failure ||
+    ConversationEntryKind.cut => true,
     ConversationEntryKind.answer ||
     ConversationEntryKind.interim ||
     ConversationEntryKind.aside ||
@@ -3203,7 +3235,7 @@ class _MapPainter extends CustomPainter {
     for (final (index, y) in map.marks.indexed) {
       if (!map.shown[index]) continue;
       final kind = kinds[index];
-      if (kind == ConversationEntryKind.failure) continue;
+      if (kind.brokeATurn) continue;
       canvas.drawRect(
         switch (kind) {
           ConversationEntryKind.now => Rect.fromLTWH(
@@ -3232,7 +3264,7 @@ class _MapPainter extends CustomPainter {
     // stroke run into one hid its red.
     final red = Paint()..color = failure;
     for (final (index, y) in map.marks.indexed) {
-      if (map.shown[index] && kinds[index] == ConversationEntryKind.failure) {
+      if (map.shown[index] && kinds[index].brokeATurn) {
         canvas.drawRect(Rect.fromLTWH(0, y, stroke, map.heights[index]), red);
       }
     }
@@ -3625,7 +3657,9 @@ class ConversationToEnd extends StatelessWidget {
       // ставит перед ошибкой вместо нашей большой средней точки ⏺️» (the
       // owner's task 196, 2026-12-08). The console's family may lack it, as
       // Menlo does; the fallback's monospace one (Monaco's) fills its cell.
-      case ConversationEntryKind.failure:
+      // A turn Claude Code cut the same, in the window's words of it
+      // ([turnCutsInPlace], task 344).
+      case ConversationEntryKind.failure || ConversationEntryKind.cut:
         text.write(
           conversationLinesBroken(conversationFenceClosed(entry.text)),
         );
@@ -4211,8 +4245,40 @@ final class ConversationShow {
   int get hashCode => Object.hash(kind, back);
 }
 
+/// [entries] with each turn Claude Code cut ([ConversationEntryKind.cut])
+/// an error that ended it ([ConversationEntryKind.failure]), red, in the
+/// [words] the window says who cut it with, of the kind the helper kept:
+/// «ход оборвался: отказ в разрешении», «ход оборвал Claude Code», as the
+/// banner says them ([turnEndBanner]). «в истории Беседы на месте обрыва
+/// остаётся запись с причиной», «запись на языке окна» (task 344). Done
+/// for the page alone: where an entry stands in the helper's conversation
+/// counts the entries as it keeps them, one for one.
+///
+/// [entries] itself when it has no cut.
+List<ConversationEntry> turnCutsInPlace(
+  List<ConversationEntry> entries, {
+  required String Function(String kind) words,
+}) {
+  List<ConversationEntry>? said;
+  for (final (index, entry) in entries.indexed) {
+    if (entry.kind != ConversationEntryKind.cut) {
+      said?.add(entry);
+      continue;
+    }
+    (said ??= [...entries.take(index)]).add(
+      ConversationEntry(
+        kind: ConversationEntryKind.failure,
+        text: words(entry.text),
+        at: entry.at,
+      ),
+    );
+  }
+  return said == null ? entries : List.unmodifiable(said);
+}
+
 /// [entries] with the window's own ways to go on right under each error
-/// that ended a turn ([ConversationEntryKind.failure]), when the session
+/// that ended a turn ([ConversationEntryKind.failure], or a turn Claude
+/// Code cut, [ConversationEntryKind.cut]), when the session
 /// gave none of its own after it: [ways], a line each, of the error's
 /// time. The owner's task 208: «после ошибок предлагать подсказку, чтобы
 /// продолжить», «только "продолжи", а не "продолжай"» (2026-12-08).
@@ -4250,7 +4316,7 @@ failureWaysIn(
   final windowWays = Map<ConversationEntry, List<String>>.identity();
   for (final (index, entry) in entries.indexed) {
     given?.add(entry);
-    if (entry.kind != ConversationEntryKind.failure) continue;
+    if (!entry.kind.brokeATurn) continue;
     final end = _turnEndAt(entries, index);
     if (end == null) continue;
     final next = end.prompt?.at;
@@ -4424,6 +4490,7 @@ Object _sessionWaysList(DateTime at) => (sessionWaysAt: at);
           ConversationEntryKind.question ||
           ConversationEntryKind.unanswered ||
           ConversationEntryKind.failure ||
+          ConversationEntryKind.cut ||
           ConversationEntryKind.suggestions ||
           ConversationEntryKind.permission ||
           ConversationEntryKind.permissionAnswers:

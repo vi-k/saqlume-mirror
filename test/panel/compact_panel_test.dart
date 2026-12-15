@@ -57,6 +57,7 @@ import 'package:saqlume/window/code_editors.dart';
 import 'package:saqlume/window/edit_menu.dart';
 import 'package:saqlume/window/window_layout.dart';
 
+import '../support/action_log_heard.dart';
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/panel_app.dart';
@@ -8119,6 +8120,7 @@ void main() {
         helper.reply('set_section_order', {});
         await open(tester, snapshot: folders());
         expect(_headings(tester), ['d', 'my', 'tez']);
+        final said = actionsHeard();
 
         final mouse = await _carry(
           tester,
@@ -8140,6 +8142,11 @@ void main() {
         expect(orders(), [
           {'names': names},
         ]);
+        expect(
+          [for (final line in said) (line['event'], line['by'], line['what'])],
+          [('section_change', 'drag', 'move')],
+          reason: 'a line of the journal for the drop alone',
+        );
         expect(line, findsNothing);
         expect(tester.takeException(), isNull);
 

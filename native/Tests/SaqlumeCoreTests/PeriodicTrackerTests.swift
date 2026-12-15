@@ -209,8 +209,11 @@ final class PeriodicTrackerTests: XCTestCase {
         XCTAssertEqual(TrackerArchive.parse(Data((String(line) + "\n").utf8))?.row(2)?.kind, .periodic)
     }
 
-    func testAnArchivedPeriodicTaskOpensAgainWithNoNext() async throws {
-        let desk = try await deskWithPeriodic(closed("done"))
+    /// Opened again, it counts its next run from now at once: the one it was
+    /// closed with, long passed, is neither run nor missed.
+    func testAnArchivedPeriodicTaskOpensAgainWithItsNextFromNow() async throws {
+        let desk = try await deskWithPeriodic(closed("done").replacingOccurrences(
+            of: "next: 2026-12-13T15:30:00+05:00", with: "next: 2026-11-01T09:00:00+05:00\nnext_reason: позже"))
         let archived = await desk.index().archive?.row(2)
         XCTAssertNotNil(archived)
         let index = try await desk.apply(.reopen(number: 2))
@@ -219,8 +222,9 @@ final class PeriodicTrackerTests: XCTestCase {
         XCTAssertEqual(item.periodic?.status, .open)
         let doc = TrackerFormat.parse(try XCTUnwrap(read(item.folder + "/periodic.md")))
         XCTAssertNil(doc.periodicRun)
-        XCTAssertNil(doc.periodicNext, "the next tick sets its due by the rule")
         XCTAssertEqual(doc.periodicRule, .every(seconds: 1800))
+        XCTAssertEqual(doc.periodicNext, now.addingTimeInterval(1800))
+        XCTAssertNil(doc.periodicNextReason)
     }
 
     func testATaskARunAddedKeepsItsPeriodicTaskInTheArchive() async throws {
@@ -296,6 +300,7 @@ final class PeriodicTrackerTests: XCTestCase {
         XCTAssertEqual(doc.periodicCommand, "tool/mail.sh")
         XCTAssertEqual(doc.periodicLimit, 600)
         XCTAssertEqual(doc.periodicRuns, 0)
+        XCTAssertEqual(doc.periodicNext, now.addingTimeInterval(1800), "by the rule from now")
         XCTAssertNil(doc.value("workflow"), "no stage mark")
         XCTAssertNil(doc.value("agent"))
         XCTAssertEqual(read("1-pochta/runs.jsonl"), "")
@@ -312,6 +317,8 @@ final class PeriodicTrackerTests: XCTestCase {
             (PeriodicSettings(rule: "at 03:00 daily", zone: "", runner: .agent, agent: "claude"), "periodic_rule_no_zone"),
             (PeriodicSettings(rule: "at 03:00 daily", zone: "Mars/Olympus", runner: .agent, agent: "claude"),
              "periodic_rule_unknown_zone"),
+            (PeriodicSettings(rule: "at 03:00 monthly 32", runner: .agent, agent: "claude"), "periodic_rule_bad_month_day"),
+            (PeriodicSettings(rule: "at 03:00 monthly 1,15", runner: .agent, agent: "claude"), "periodic_rule_bad_month_day"),
             (PeriodicSettings(rule: "every 1h", runner: .command, command: "a\nb"), "periodic_bad_value"),
             (PeriodicSettings(rule: "every 1h", runner: .command, command: "x", limit: 30), "periodic_limit_out_of_range"),
         ]
@@ -330,6 +337,36 @@ final class PeriodicTrackerTests: XCTestCase {
         XCTAssertEqual(settings.zone, TimeZone.current.identifier)
         XCTAssertNil(settings.refusal)
         XCTAssertNil(PeriodicSettings(rule: "every 1h", runner: .command, command: "x").zone)
+    }
+
+    /// Once a month (task 335) and back: each new rule counts the next run
+    /// from now, the zone stays while the rule has a time of day.
+    func testARuleBecomesOnceAMonthAndBack() async throws {
+        let desk = try await deskWithAdded()
+        _ = try await change(desk, .arm(now))
+        func save(_ rule: String, zone: String? = nil) async throws -> TrackerDocument {
+            _ = try await change(desk, .settings(
+                PeriodicSettings(rule: rule, zone: zone, runner: .command, command: "tool/mail.sh", limit: 600)))
+            return TrackerFormat.parse(read("1-pochta/periodic.md") ?? "")
+        }
+        var doc = try await save("at 09:00 monthly 05", zone: "Asia/Almaty")
+        XCTAssertEqual(doc.value("rule"), "at 09:00 monthly 5")
+        XCTAssertEqual(doc.value("zone"), "Asia/Almaty")
+        let fifth = ISO8601DateFormatter().date(from: "2027-01-05T04:00:00Z")!
+        XCTAssertEqual(doc.periodicNext, fifth, "a new rule counts from now")
+        _ = try await change(desk, .nextOnce(now.addingTimeInterval(7200), reason: nil))
+        doc = try await save("at 09:00 monthly 5", zone: "Asia/Almaty")
+        XCTAssertEqual(doc.periodicNext, now.addingTimeInterval(7200), "the same rule keeps its next run")
+        doc = try await save("at 09:00 monthly 6", zone: "Asia/Almaty")
+        XCTAssertEqual(doc.periodicNext, fifth.addingTimeInterval(86_400))
+        doc = try await save("at 09:00 mon", zone: "Asia/Almaty")
+        XCTAssertEqual(doc.value("zone"), "Asia/Almaty")
+        XCTAssertEqual(doc.periodicNext, ISO8601DateFormatter().date(from: "2026-12-14T04:00:00Z")!)
+        doc = try await save("every 30m")
+        XCTAssertEqual(doc.periodicNext, now.addingTimeInterval(1800))
+        XCTAssertNil(doc.nonEmpty("zone"))
+        doc = try await save("at 09:00 monthly 31")
+        XCTAssertEqual(doc.value("zone"), TimeZone.current.identifier, "none said is the Mac's")
     }
 
     func testARunBeginsEndsAndSetsTheNext() async throws {
@@ -360,13 +397,14 @@ final class PeriodicTrackerTests: XCTestCase {
             _ = try await self.change(desk, .finish(run: "1-9", finish, state: nil, note: nil))
         }
         XCTAssertEqual(wrong, .periodicNotRunning(1))
-        _ = try await change(desk, .finish(run: "1-2", finish, state: Data(#"{"seen":3}"#.utf8), note: "Run 1-2 found: 2 письма"))
+        let note = PeriodicRunNote(end: .init(id: "1-2", outcome: .found, report: "2 письма"))
+        _ = try await change(desk, .finish(run: "1-2", finish, state: Data(#"{"seen":3}"#.utf8), note: note))
         let text = try XCTUnwrap(read("1-pochta/periodic.md"))
         doc = TrackerFormat.parse(text)
         XCTAssertNil(doc.periodicRun)
         XCTAssertNil(doc.periodicRunProcess)
         XCTAssertEqual(doc.periodicNext, next)
-        XCTAssertEqual(doc.entries.last?.text, "Run 1-2 found: 2 письма\n")
+        XCTAssertEqual(doc.entries.last?.text, "run 1-2 found: 2 письма\n")
         XCTAssertEqual(PeriodicFormat.runs(in: read("1-pochta/runs.jsonl") ?? "").map(\.id), ["1-1", "1-2"])
         XCTAssertEqual(read("1-pochta/state.json"), #"{"seen":3}"#)
     }
@@ -407,7 +445,15 @@ final class PeriodicTrackerTests: XCTestCase {
         XCTAssertEqual(doc.periodicStatus, .open)
         XCTAssertEqual(doc.periodicNext, now.addingTimeInterval(7200))
         XCTAssertEqual(doc.periodicNextReason, "после релиза")
-        XCTAssertTrue(doc.entries.last?.text.contains("после релиза") == true)
+        XCTAssertEqual(doc.entries.last?.author, "owner")
+        let stamp = try XCTUnwrap(doc.nonEmpty("next"))
+        XCTAssertEqual(doc.entries.last?.text, "Next run \(stamp): после релиза\n")
+        // Blank words are no reason.
+        for reason in [nil, " "] {
+            _ = try await change(desk, .nextOnce(now.addingTimeInterval(7200), reason: reason))
+            XCTAssertEqual(
+                TrackerFormat.parse(read("1-pochta/periodic.md") ?? "").entries.last?.text, "Next run \(stamp).\n")
+        }
     }
 
     /// A next run set once stays: settings saved with the same rule keep
@@ -425,11 +471,46 @@ final class PeriodicTrackerTests: XCTestCase {
         XCTAssertEqual(doc.periodicLimit, 1200)
         _ = try await change(desk, .settings(PeriodicSettings(rule: "every 1h", runner: .command, command: "tool/mail.sh")))
         doc = TrackerFormat.parse(read("1-pochta/periodic.md") ?? "")
-        XCTAssertNil(doc.periodicNext, "a new rule counts from now")
+        XCTAssertEqual(doc.periodicNext, now.addingTimeInterval(3600), "a new rule counts from now")
+
+        // One with a reason outlives a new rule too.
+        _ = try await change(desk, .nextOnce(once, reason: "после релиза"))
+        _ = try await change(desk, .settings(same))
+        doc = TrackerFormat.parse(read("1-pochta/periodic.md") ?? "")
+        XCTAssertEqual(doc.periodicNext, once)
+        XCTAssertEqual(doc.periodicNextReason, "после релиза")
 
         _ = try await change(desk, .begin(PeriodicBegin(run: run("1-1"), runs: 1, missed: nil), process: nil))
         let going = await refusal { _ = try await self.change(desk, .nextOnce(once, reason: nil)) }
         XCTAssertEqual(going, .periodicRunning(1))
+        // The end of the run sets its next, a new rule or not.
+        let before = TrackerFormat.parse(read("1-pochta/periodic.md") ?? "").periodicNext
+        _ = try await change(desk, .settings(settings))
+        XCTAssertEqual(TrackerFormat.parse(read("1-pochta/periodic.md") ?? "").periodicNext, before)
+    }
+
+    /// A paused task's new rule sets no time: Resume does.
+    func testANewRuleOfAPausedTaskSetsNoNext() async throws {
+        let desk = try await deskWithAdded()
+        _ = try await change(desk, .pause)
+        _ = try await change(desk, .settings(
+            PeriodicSettings(rule: "every 1h", runner: .command, command: "tool/mail.sh")))
+        XCTAssertNil(TrackerFormat.parse(read("1-pochta/periodic.md") ?? "").periodicNext)
+        _ = try await change(desk, .resume(next: nil))
+        XCTAssertEqual(
+            TrackerFormat.parse(read("1-pochta/periodic.md") ?? "").periodicNext, now.addingTimeInterval(3600))
+    }
+
+    /// A rule once a month has its next run up to 31 days on: the owner moves
+    /// it past thirty days (task 335, review round 1).
+    func testARunOnceAMonthIsMovedPastItsNext() async throws {
+        let desk = try await deskWithAdded()
+        // Since 13 December 10:00 UTC: 17 January 09:00 in Yekaterinburg.
+        let moved = ISO8601DateFormatter().date(from: "2027-01-17T04:00:00Z")!
+        _ = try await change(desk, .settings(PeriodicSettings(
+            rule: "at 09:00 monthly 15", zone: zone.identifier, runner: .command, command: "tool/mail.sh")))
+        _ = try await change(desk, .nextOnce(moved, reason: nil))
+        XCTAssertEqual(TrackerFormat.parse(read("1-pochta/periodic.md") ?? "").periodicNext, moved)
     }
 
     func testClosingWaitsForTheRunThenGoesIntoTheArchive() async throws {

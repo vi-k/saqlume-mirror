@@ -22,12 +22,14 @@ void main() {
           children: [
             HoverGround(
               child: BlockAction(
+                act: null,
                 icon: Icons.close,
                 tooltip: 'close',
                 onPressed: () {},
               ),
             ),
             SmallButton(
+              act: null,
               key: const ValueKey('small'),
               size: const Size(16, 18),
               tooltip: 'open',
@@ -72,6 +74,7 @@ void main() {
     Future<void> pump(VoidCallback? onPressed) => tester.pumpWidget(
       app(
         PlainPress(
+          act: null,
           key: const ValueKey('press'),
           onPressed: onPressed,
           child: const SizedBox(width: 20, height: 20),

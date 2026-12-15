@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/shared/whole_commands.dart';
 
+import '../support/selected_words.dart';
+
 void main() {
   /// «в пикере в шапке беседы команда /handoff некорректно перенеслась»
   /// (the owner's task 257): a joiner after a command's slash, nowhere else.
@@ -137,4 +139,243 @@ void main() {
       expect(copied.last, isNot(contains(breakBefore)));
     },
   );
+
+  /// Words copied from a card ran on into one line, «Stages on the
+  /// card#24 · 24-taskREVIEW» (task 363): they go out as they stand on the
+  /// screen, the words of a row a space apart, each row on a line.
+  group('a selection copies its words as they stand', () {
+    final page = find.byKey(const Key('page'));
+
+    Future<void> pump(WidgetTester tester, Widget child, {double? width}) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: Material(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: width,
+                  child: SelectionArea(
+                    child: CopiedAsWritten(
+                      child: KeyedSubtree(
+                        key: const Key('page'),
+                        child: DefaultTextStyle(
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontFamily: 'FlutterTest',
+                          ),
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+    testWidgets('rows on lines, the words of a row a space apart', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('title'),
+            Row(children: [Text('label'), SizedBox(width: 8), Text('value')]),
+            Text('foot'),
+          ],
+        ),
+      );
+      expect(await copiedWhole(tester, page), 'title\nlabel value\nfoot');
+    });
+
+    testWidgets('a label keeps its value beside it in columns', (tester) async {
+      await pump(
+        tester,
+        const Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Column(children: [Text('cpu'), Text('memory')]),
+            SizedBox(width: 8),
+            Column(children: [Text('12%'), Text('40 MB')]),
+          ],
+        ),
+      );
+      expect(await copiedWhole(tester, page), 'cpu 12%\nmemory 40 MB');
+    });
+
+    testWidgets('a row holds words of any size and height', (tester) async {
+      await pump(
+        tester,
+        const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // On one base line.
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text('name', style: TextStyle(fontSize: 30)),
+                Text('small'),
+                Text('middle', style: TextStyle(fontSize: 16)),
+              ],
+            ),
+            // A label set a little lower than its value, which Flutter's own
+            // order takes for the row under it.
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(padding: EdgeInsets.only(top: 4), child: Text('label')),
+                SizedBox(width: 8),
+                Text('value'),
+              ],
+            ),
+            // A label beside words of several lines.
+            Row(
+              children: [
+                Text('says'),
+                SizedBox(width: 8),
+                SizedBox(width: 60, child: Text('one two three four')),
+              ],
+            ),
+            Text('foot'),
+          ],
+        ),
+      );
+      expect(
+        await copiedWhole(tester, page),
+        'name small middle\nlabel value\nsays one two three four\nfoot',
+      );
+    });
+
+    testWidgets('a command that wraps stays on one line', (tester) async {
+      const command = 'git log --oneline /handoff main..task';
+      await pump(
+        tester,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [const Text('run'), Text(wholeCommands(command))],
+        ),
+        width: 100,
+      );
+      expect(
+        tester.getSize(find.text(wholeCommands(command))).height,
+        greaterThan(20),
+        reason: 'the case needs it wrapped',
+      );
+      expect(await copiedWhole(tester, page), 'run\n$command');
+    });
+
+    testWidgets('part of one text as it is, with nothing added', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [Text('one two three'), Text('foot')],
+        ),
+      );
+      final line = tester.getTopLeft(find.text('one two three'));
+      expect(
+        await copiedByDrag(
+          tester,
+          page,
+          from: line + const Offset(41, 5),
+          to: line + const Offset(79, 5),
+        ),
+        'two ',
+      );
+    });
+
+    testWidgets('from part of a row to part of another, up as down', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [Text('label'), SizedBox(width: 8), Text('value')]),
+            Text('middle'),
+            Row(children: [Text('other'), SizedBox(width: 8), Text('last')]),
+          ],
+        ),
+      );
+      final top = tester.getTopLeft(find.text('label')) + const Offset(21, 5);
+      final end = tester.getTopLeft(find.text('last')) + const Offset(19, 5);
+      const said = 'bel value\nmiddle\nother la';
+      expect(await copiedByDrag(tester, page, from: top, to: end), said);
+      expect(await copiedByDrag(tester, page, from: end, to: top), said);
+    });
+
+    testWidgets('a sign between words leaves nothing in them', (tester) async {
+      await pump(
+        tester,
+        const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [Icon(Icons.check), Text('done'), Icon(Icons.close)]),
+            Text.rich(
+              TextSpan(
+                children: [
+                  WidgetSpan(child: Icon(Icons.star, size: 10)),
+                  TextSpan(text: 'starred'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+      expect(await copiedWhole(tester, page), 'done\nstarred');
+    });
+
+    testWidgets('words that bring their own space get no second', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        const Row(children: [Text('5h'), Text(' · '), Text('7d')]),
+      );
+      expect(await copiedWhole(tester, page), '5h · 7d');
+    });
+
+    testWidgets('rows that scroll are rows too', (tester) async {
+      await pump(
+        tester,
+        const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('title'),
+            SizedBox(
+              height: 25,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text('label'),
+                        SizedBox(width: 8),
+                        Text('value'),
+                      ],
+                    ),
+                    Text('second'),
+                    Text('under the edge'),
+                  ],
+                ),
+              ),
+            ),
+            Text('foot'),
+          ],
+        ),
+      );
+      expect(
+        await copiedWhole(tester, page),
+        'title\nlabel value\nsecond\nunder the edge\nfoot',
+      );
+    });
+  });
 }

@@ -28,6 +28,7 @@ import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_new_view.dart';
+import 'package:saqlume/tracker/tracker_offers.dart' show trackerRefusalSaid;
 import 'package:saqlume/tracker/tracker_pill.dart' show trackerPillWords;
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show trackerPeriodicColour;
@@ -394,6 +395,59 @@ void main() {
         tester.widget<Text>(_key('tracker-new-problem')).data,
         words.trackerPeriodicNoDays,
       );
+    });
+
+    testWidgets('once a month is a day chosen and the time of the rule before '
+        'it, a short month said beside a day it may lack (task 335)', (
+      tester,
+    ) async {
+      await periodicTab(tester);
+      await press(tester, 'periodic-settings-rule-month');
+      expect(_key('periodic-settings-day-mon'), findsNothing);
+      expect(_key('periodic-settings-month-short'), findsNothing);
+
+      String short() =>
+          tester.widget<Text>(_key('periodic-settings-month-short')).data!;
+      for (final (day, said) in [
+        (28, null),
+        (29, 'In a month without the 29th, it runs on the last day.'),
+        (30, 'In a month without the 30th, it runs on the last day.'),
+        (
+          31,
+          'The last day of the month: the 28th, 29th or 30th in a short one.',
+        ),
+      ]) {
+        tester
+            .widget<DropdownButton<int>>(_key('periodic-settings-month-day'))
+            .onChanged!(day);
+        await tester.pumpAndSettle();
+        if (said == null) {
+          expect(_key('periodic-settings-month-short'), findsNothing);
+        } else {
+          expect(short(), said);
+        }
+      }
+      expect(
+        tester
+            .widget<DropdownButton<int>>(_key('periodic-settings-month-day'))
+            .items!
+            .map((item) => item.value),
+        [for (var day = 1; day <= 31; day++) day],
+      );
+      // Another field, and another rule and back, keep the day chosen.
+      await press(tester, 'periodic-settings-rule-at');
+      await press(tester, 'periodic-settings-day-mon');
+      await press(tester, 'periodic-settings-rule-month');
+      expect(
+        tester
+            .widget<DropdownButton<int>>(_key('periodic-settings-month-day'))
+            .value,
+        31,
+      );
+      await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+      expect((lastChange()['settings']! as Map)['rule'], 'at 09:00 monthly 31');
     });
 
     testWidgets('a command\'s file is chosen in a panel opened on the '
@@ -796,7 +850,7 @@ void main() {
     expect(made, isEmpty);
     expect(
       tester.widget<Text>(_key('tracker-new-problem')).data,
-      'Epic 8 is closed.',
+      words.trackerRefused('tracker_closed'),
     );
     expect(book.newDraft(path), (
       title: 'Pay by card',
@@ -1514,7 +1568,7 @@ void main() {
       foundIn: null,
       periodic: null,
     ));
-    expect(book.newDraftsWithText, [a, b]);
+    expect([a, b].where(book.hasNewDraftText), [a, b]);
 
     book.keepNewDraft(a, title: '', body: '');
     expect(book.newDraft(a), isNull);
@@ -1525,7 +1579,7 @@ void main() {
     book.keepNewDraft(a, title: 'A', body: '');
     book.dropNewDraft(a);
     expect(book.newDraft(a), isNull);
-    expect(book.newDraftsWithText, isEmpty);
+    expect(book.hasNewDraftText(a), isFalse);
   });
 
   group('the kind of a new task and deferring it (task 76)', () {
@@ -2076,7 +2130,10 @@ void main() {
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       expect(made, [22]);
-      expect(book.problem(_project), 'Release 21 is closed.');
+      expect(
+        trackerRefusalSaid(words, book.problem(_project)!),
+        words.trackerRefused('tracker_closed'),
+      );
     });
 
     // The two are each their own: the release closed meanwhile keeps the
@@ -2161,10 +2218,11 @@ void main() {
           ]);
           expect(made, [22]);
           expect(
-            book.problem(_project),
-            both
-                ? 'Release 21 is closed.\nThere is no release 5.'
-                : 'Release 21 is closed.',
+            trackerRefusalSaid(words, book.problem(_project)!),
+            [
+              words.trackerRefused('tracker_closed'),
+              if (both) words.trackerRefused('tracker_no_such_item'),
+            ].join('\n'),
           );
           expect(book.newDraft(path), isNull);
         },

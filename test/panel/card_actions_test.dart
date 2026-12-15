@@ -12,6 +12,7 @@ void main() {
   );
 
   RowAction seen(VoidCallback? onPressed) => RowAction.sign(
+    act: null,
     key: const Key('seen'),
     sign: const Icon(Icons.check),
     tooltip: 'Mark as seen',
@@ -65,6 +66,7 @@ void main() {
           children: [
             seen(() {}),
             RowAction.sign(
+              act: null,
               key: const Key('bin'),
               sign: const Icon(Icons.delete),
               tooltip: 'Forget the phone',
@@ -133,6 +135,7 @@ void main() {
   ) async {
     // A sign that brings its own colour, as the red bin does.
     RowAction bin(VoidCallback? onPressed) => RowAction.sign(
+      act: null,
       key: const Key('bin'),
       sign: const Icon(Icons.delete, color: Color(0xFFE53935)),
       tooltip: 'Forget the phone',

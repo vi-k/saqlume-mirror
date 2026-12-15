@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../window/panel_tab.dart';
 import '../window/window_controller.dart';
+import '../window/window_layout.dart' show WindowSide;
 import 'block_arrangement.dart';
 import 'block_colour.dart';
 import 'blocks/agent_marks.dart';
@@ -142,10 +144,18 @@ List<Widget> processRowItems(
           key: const Key('process-rows-switch'),
           isSelected: [for (final choice in processRowChoices) choice == rows],
           // The length asked for now asks for nothing.
-          onPressed: (index) {
-            final choice = processRowChoices[index];
-            if (choice != rows) onRows(choice);
-          },
+          onPressed: actedOn(
+            (index) => Act(
+              OwnerAction.blockOption,
+              what: ActOf.rowCount,
+              place: CompactBlockKind.processes,
+              count: processRowChoices[index],
+            ),
+            (index) {
+              final choice = processRowChoices[index];
+              if (choice != rows) onRows(choice);
+            },
+          ),
           constraints: const BoxConstraints(minHeight: 22, minWidth: 30),
           borderRadius: BorderRadius.circular(4),
           color: theme.colorScheme.onSurface,
@@ -207,10 +217,13 @@ class BlockMenuButton extends StatelessWidget {
           key: Key('block-menu-${kind.name}-to-${_target(tab)}'),
           style: item,
           overflowAxis: inCardOverflow,
-          onPressed: () {
-            if (tab == null) return window.carryBlockToLeft(kind);
-            window.sendBlockToTab(kind, tab);
-          },
+          onPressed: acted(
+            Act(OwnerAction.blockMove, what: kind, to: tab ?? WindowSide.left),
+            () {
+              if (tab == null) return window.carryBlockToLeft(kind);
+              window.sendBlockToTab(kind, tab);
+            },
+          ),
           child: Text(says),
         ),
       if (blockColourItems(context, kind) case final colours
@@ -232,6 +245,7 @@ class BlockMenuButton extends StatelessWidget {
         key: Key('block-menu-${kind.name}'),
         sign: const AgentMark(AgentSign.more, size: 12),
         tooltip: words.blockMenuTooltip,
+        act: null,
         onPressed: () {
           if (menu.isOpen) return menu.close();
           onOpen?.call();

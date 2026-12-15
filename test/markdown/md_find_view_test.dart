@@ -14,6 +14,7 @@ import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdRange;
 import 'package:saqlume/window/edit_menu.dart';
 
+import '../support/action_log_heard.dart';
 import 'md_grid_helpers.dart';
 
 void main() {
@@ -369,6 +370,47 @@ void main() {
     await tester.pump();
     expect(count(tester), '1 of 4');
     expect(mdGridDrawn(tester, grid), contains('the needle 7'));
+  });
+
+  testWidgets("the bar's keys are a line each in the journal, as its arrows "
+      'are, and an arrow pressed is one line', (tester) async {
+    await show(tester, text);
+    final said = actionsHeard();
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await chord(tester, LogicalKeyboardKey.keyG);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(bar, findsNothing);
+    // The page's own ⌘G, the bar closed, opens it again.
+    await chord(tester, LogicalKeyboardKey.keyG);
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pump();
+    expect(count(tester), '4 of 4');
+    expect(
+      [for (final line in said) (line['event'], line['by'], line['what'])],
+      [
+        ('search_toggle', 'key', null),
+        ('edit_command', 'key', 'find_next'),
+        ('edit_command', 'key', 'find_previous'),
+        ('edit_command', 'key', 'find_next'),
+        ('search_toggle', 'key', null),
+        ('edit_command', 'key', 'find_next'),
+        ('edit_command', null, 'find_next'),
+      ],
+    );
+    expect(
+      [for (final line in said) line['on']],
+      [
+        true, null, null, null, false, null, null, //
+      ],
+    );
   });
 
   testWidgets('Esc closes the bar and the match shown stays selected', (

@@ -15,6 +15,8 @@ import 'package:saqlume/shared/sign_beside.dart';
 import 'package:saqlume/window/status_bar.dart' show statusBarQuiet;
 import 'package:saqlume/window/status_bar_limits.dart';
 
+import '../support/selected_words.dart';
+
 /// Six in the evening of the day the limits came to the bar, on the case's
 /// clock: `TZ=UTC`, so the times below read as they are written.
 final now = DateTime.utc(2026, 12, 3, 18);
@@ -506,6 +508,22 @@ void main() {
       await pointer.moveTo(Offset.zero);
       await tester.pump(const Duration(milliseconds: 300));
       expect(card, findsNothing);
+    });
+
+    // Task 363: the card's words ran on into one line.
+    testWidgets('its card is copied as it stands, row by row', (tester) async {
+      final c1 = login('c1', fiveHour: tonight(32), sevenDay: inTwoDays(57));
+      await draw(tester, c1, locale: const Locale('en'));
+      final pointer = await rest(tester);
+      expect(
+        await copiedWhole(tester, find.byType(HoverCardSurface)),
+        'account c1\n'
+        '5h: 32% 7d: 57%\n'
+        'resets today at 19:00 resets Dec 5 at 15:00\n'
+        'updated at 17:40',
+      );
+      await pointer.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
     });
 
     testWidgets('its card goes under the item where there is no room above '

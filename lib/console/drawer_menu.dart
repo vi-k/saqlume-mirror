@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
@@ -119,6 +120,7 @@ List<Widget>? drawerMenu(
     Padding(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
       child: PaletteStrip(
+        place: kind,
         hueKey: (hue) => Key('${kind.name}-colour-${hue.name}'),
         ringed: switch (chosen) {
           DrawerColour(:final hue?) => hue,
@@ -137,10 +139,13 @@ List<Widget>? drawerMenu(
                 tooltip: kind == DrawerKind.terminal
                     ? words.drawerColourTerminals
                     : words.drawerColourDefault,
-                onPressed: () {
-                  scope.onChoose(kind, null);
-                  close();
-                },
+                onPressed: acted(
+                  Act(OwnerAction.colourChoice, place: kind, on: false),
+                  () {
+                    scope.onChoose(kind, null);
+                    close();
+                  },
+                )!,
               ),
       ),
     ),

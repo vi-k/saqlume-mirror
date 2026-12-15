@@ -323,7 +323,7 @@ final class TrackerGateStopDeskTests: XCTestCase {
         XCTAssertEqual(value("over"), "trial stuck")
         // Before the owner's word the refusal names both phrases.
         let waits = await refusal(desk, step("review"))
-        guard case let .stageLimit(_, "trial", .stuck, _, _, nil, phrase?) = waits else {
+        guard case let .stageLimit(_, "trial", .stuck, _, _, nil, phrase?, _) = waits else {
             return XCTFail("\(String(describing: waits))")
         }
         XCTAssertTrue(waits?.routeFailureMessage.contains("«\(phrase)»") == true, waits?.routeFailureMessage ?? "")

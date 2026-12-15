@@ -1,5 +1,5 @@
-// A periodic task's rule as its form chooses it (task 84): an interval or
-// a time of day on some days, rather than its header's words
+// A periodic task's rule as its form chooses it (task 84): an interval, or
+// a time of day on some days or once a month, rather than its header's words
 // typed by hand («всё остальное я должен в свободной форме писать?»,
 // the owner at the trial).
 
@@ -13,6 +13,10 @@ enum PeriodicRuleKind {
 
   /// At a time of day on some days of the week: `at 10:00 mon,wed`.
   at,
+
+  /// At a time of day on a day of every month: `at 10:00 monthly 15` (task
+  /// 335).
+  month,
 }
 
 /// The unit of an interval, as its rule writes it.
@@ -32,6 +36,20 @@ enum PeriodicUnit {
 /// The days of the week as a rule names them, Monday first.
 const periodicWeekdays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
+/// The longest a month is: a month without the day chosen runs on its last.
+const periodicMonthDays = 31;
+
+/// The shortest month is so long: a day after it some month lacks.
+const periodicShortMonthDays = 28;
+
+/// The day of the month [text] names as a rule writes it, 1 to 31, none for
+/// anything else, as the helper reads it.
+int? periodicMonthDay(String text) {
+  if (!RegExp(r'^\d{1,2}$').hasMatch(text)) return null;
+  final day = int.parse(text);
+  return day >= 1 && day <= periodicMonthDays ? day : null;
+}
+
 /// A rule in its parts.
 final class PeriodicRuleChoice {
   const PeriodicRuleChoice({
@@ -41,6 +59,7 @@ final class PeriodicRuleChoice {
     this.hour = 9,
     this.minute = 0,
     this.days = const {...periodicWeekdays},
+    this.monthDay = 1,
   });
 
   /// A new task's: every 30 minutes.
@@ -54,6 +73,9 @@ final class PeriodicRuleChoice {
 
   /// The days a time of day runs on; all seven are every day.
   final Set<String> days;
+
+  /// The day of the month a rule once a month runs on.
+  final int monthDay;
 
   /// [rule] in its parts: a new task's for none, and none for a rule the
   /// form cannot show, which stays as it is written until the owner chooses
@@ -73,23 +95,35 @@ final class PeriodicRuleChoice {
           count: count,
           unit: unit,
         );
-      case ['at', final time, final days]:
+      case ['at', final time, ...final on]:
         final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(time);
         final hour = int.tryParse(match?.group(1) ?? '');
         final minute = int.tryParse(match?.group(2) ?? '');
         if (hour == null || minute == null || hour > 23 || minute > 59) {
           return null;
         }
-        final named = days == 'daily' ? periodicWeekdays : days.split(',');
-        if (named.isEmpty || !named.every(periodicWeekdays.contains)) {
-          return null;
-        }
-        return PeriodicRuleChoice(
+        final at = PeriodicRuleChoice(
           kind: PeriodicRuleKind.at,
           hour: hour,
           minute: minute,
-          days: {...named},
         );
+        switch (on) {
+          case ['monthly', final day]:
+            final monthDay = periodicMonthDay(day);
+            if (monthDay == null) return null;
+            return at.copyWith(
+              kind: PeriodicRuleKind.month,
+              monthDay: monthDay,
+            );
+          case ['daily']:
+            return at;
+          case [final days]:
+            final named = days.split(',');
+            if (!named.every(periodicWeekdays.contains)) return null;
+            return at.copyWith(days: {...named});
+          default:
+            return null;
+        }
       default:
         return null;
     }
@@ -99,18 +133,27 @@ final class PeriodicRuleChoice {
   /// helper takes: [complete] says so.
   String get rule => switch (kind) {
     PeriodicRuleKind.every => 'every $count${unit.name}',
+    PeriodicRuleKind.at when days.length == periodicWeekdays.length =>
+      'at $time daily',
     PeriodicRuleKind.at =>
-      'at ${hour.toString().padLeft(2, '0')}:'
-          '${minute.toString().padLeft(2, '0')} '
-          '${days.length == periodicWeekdays.length ? 'daily' : [for (final day in periodicWeekdays)
-                  if (days.contains(day)) day].join(',')}',
+      'at $time ${periodicWeekdays.where(days.contains).join(',')}',
+    PeriodicRuleKind.month => 'at $time monthly $monthDay',
   };
+
+  /// The time of day as the rule writes it and the form shows it: `09:05`.
+  String get time =>
+      '${hour.toString().padLeft(2, '0')}:'
+      '${minute.toString().padLeft(2, '0')}';
+
+  /// Whether some months lack the day chosen: those run on their last.
+  bool get shortMonths => monthDay > periodicShortMonthDays;
 
   /// Whether the choice makes a rule the helper takes: an interval of at
   /// least one, a time of day on at least one day.
   bool get complete => switch (kind) {
     PeriodicRuleKind.every => count >= 1,
     PeriodicRuleKind.at => days.isNotEmpty,
+    PeriodicRuleKind.month => true,
   };
 
   PeriodicRuleChoice copyWith({
@@ -120,6 +163,7 @@ final class PeriodicRuleChoice {
     int? hour,
     int? minute,
     Set<String>? days,
+    int? monthDay,
   }) => PeriodicRuleChoice(
     kind: kind ?? this.kind,
     count: count ?? this.count,
@@ -127,6 +171,7 @@ final class PeriodicRuleChoice {
     hour: hour ?? this.hour,
     minute: minute ?? this.minute,
     days: days ?? this.days,
+    monthDay: monthDay ?? this.monthDay,
   );
 }
 

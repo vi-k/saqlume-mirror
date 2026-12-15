@@ -242,7 +242,7 @@ void main() {
         }
         // A row pressed: as a press on an item (task 238), told apart from
         // a tab opened (the review of task 125) and from its link `#N`.
-        ..pressItem = ((project, number) =>
+        ..pressItem = ((project, number, {by}) =>
             tabs.add('place ${trackerTabPath(project, number)}'))
         ..trackerItem = (project, number) =>
             tabs.add('link ${trackerTabPath(project, number)}');

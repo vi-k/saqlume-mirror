@@ -17,7 +17,10 @@
 /// none of it: History, the Conversation's page and the tracker's feed.
 library;
 
-import 'package:flutter/rendering.dart' show SelectedContent;
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart' show Selectable, SelectedContent;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/widgets.dart';
 
 /// U+2060 WORD JOINER: no break on either side of it, and no width.
@@ -82,8 +85,12 @@ String withoutJoiners(String text) =>
     ? text.replaceAll(_marks, '')
     : text;
 
-/// [child], under a [SelectionArea], copied without the [wordJoiner]s its
-/// texts were drawn with ([wholeCommands]): what was written.
+/// [child], under a [SelectionArea], copied as it stands on the screen: the
+/// words of a row a space apart, each row on a line of its own, where the
+/// area runs every text on into the next, «…the card#24 · 24-taskREVIEW»
+/// (task 363). Without the [wordJoiner]s its texts were drawn with
+/// ([wholeCommands]), and a text the room wraps stays one line: what was
+/// written.
 class CopiedAsWritten extends StatefulWidget {
   const CopiedAsWritten({super.key, required this.child});
 
@@ -107,12 +114,92 @@ class _CopiedAsWrittenState extends State<CopiedAsWritten> {
       SelectionContainer(delegate: _delegate, child: widget.child);
 }
 
-/// The selection's words as its texts give them, run on, the joiners out.
+/// A text of a selection, or the part of it chosen, and the room the whole
+/// text stands in.
+typedef _Piece = ({String text, Rect at});
+
+/// The selection's texts by where they stand rather than in the order the
+/// area walks them: of two texts of a row set a few points apart it takes
+/// the higher for the row above, a value before its label.
 class _AsWritten extends StaticSelectionContainerDelegate {
+  /// The area over this one learns of the first words a frame after this
+  /// one does, and a card opens with no frame to follow: a drag over it
+  /// took nothing until something else was drawn.
+  @override
+  void didChangeSelectables() {
+    final had = value.hasContent;
+    super.didChangeSelectables();
+    if (value.hasContent != had) SchedulerBinding.instance.scheduleFrame();
+  }
+
   @override
   SelectedContent? getSelectedContent() {
-    final content = super.getSelectedContent();
-    if (content == null) return null;
-    return SelectedContent(plainText: withoutJoiners(content.plainText));
+    final said = _said(selectables);
+    return said.isEmpty ? null : SelectedContent(plainText: said);
   }
+
+  /// What is chosen of [texts], row by row; one text alone as it is.
+  String _said(List<Selectable> texts) => _rows([
+    for (final text in texts)
+      if (_chosenOf(text) case final chosen when chosen.isNotEmpty)
+        (
+          text: chosen,
+          at: MatrixUtils.transformRect(
+            getTransformFrom(text),
+            text.boundingBoxes.reduce((a, b) => a.expandToInclude(b)),
+          ),
+        ),
+  ]).map(_saidInRow).join('\n');
+
+  /// What is chosen of [text]. A scroll view stands among the texts as one
+  /// and runs its own on: they are read here, apart from the ones around
+  /// the view, for those out of its sight lie over what stands under it.
+  String _chosenOf(Selectable text) => switch (text) {
+    State(
+      widget: SelectionContainer(
+        delegate: final MultiSelectableSelectionContainerDelegate inner,
+      ),
+    )
+        when inner is! StaticSelectionContainerDelegate =>
+      _said(inner.selectables),
+    _ => withoutJoiners(text.getSelectedContent()?.plainText ?? ''),
+  };
+}
+
+/// [pieces] by the rows they stand in, from the top, each row from the left.
+/// A row is of the texts that stand beside every other in it: a text as
+/// high as two rows goes with the first of them.
+List<List<_Piece>> _rows(List<_Piece> pieces) {
+  var left = [...pieces]..sort((a, b) => a.at.top.compareTo(b.at.top));
+  final rows = <List<_Piece>>[];
+  while (left.isNotEmpty) {
+    final row = <_Piece>[];
+    final below = <_Piece>[];
+    for (final piece in left) {
+      final beside = row.every((other) => _beside(piece.at, other.at));
+      (beside ? row : below).add(piece);
+    }
+    rows.add(row..sort((a, b) => a.at.left.compareTo(b.at.left)));
+    left = below;
+  }
+  return rows;
+}
+
+/// Whether [a] and [b] stand in one row: at least half of the shorter of them
+/// is level with the other, whatever the sizes of their type.
+bool _beside(Rect a, Rect b) =>
+    math.min(a.bottom, b.bottom) - math.max(a.top, b.top) >=
+    math.min(a.height, b.height) / 2;
+
+/// The words of [row] a space apart, and no second where one of them brings
+/// its own.
+String _saidInRow(List<_Piece> row) {
+  final said = StringBuffer();
+  var spaced = true;
+  for (final (:text, at: _) in row) {
+    if (!spaced && text.trimLeft().length == text.length) said.write(' ');
+    said.write(text);
+    spaced = text.trimRight().length < text.length;
+  }
+  return '$said';
 }

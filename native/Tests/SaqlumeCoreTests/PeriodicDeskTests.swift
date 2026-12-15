@@ -308,6 +308,54 @@ final class PeriodicDeskTests: XCTestCase {
         XCTAssertTrue(commands.orders.isEmpty)
     }
 
+    /// A time of day that comes between the save and the first tick is this
+    /// run's, not the next day's or month's (task 335, review round 1). 10:00
+    /// UTC is 15:00 in the zone, the last day of a month that lacks the 31st.
+    func testATimeThatComesBeforeTheFirstTickIsNotPassedOver() async throws {
+        let due = ISO8601DateFormatter().date(from: "2027-02-28T10:00:00Z")!
+        let monthly = PeriodicSettings(
+            rule: "at 15:00 monthly 31", zone: zone.identifier, runner: .command, command: "tool/mail.sh", limit: 600)
+        let edit = PeriodicEditProposal(
+            reason: "once a month is enough", verdict: "No defect", recommend: .accept, recommendReason: "less noise",
+            base: nil, title: nil, text: nil, settings: ["rule": monthly.rule, "zone": monthly.zone], script: nil)
+        let saves: [(String, (TrackerDesk) async throws -> Void)] = [
+            ("settings", { _ = try await $0.apply(.periodic(number: 1, change: .settings(monthly))) }),
+            ("an edit accepted", { desk in
+                _ = try await desk.apply(.agentProposeEdit(
+                    number: 1, by: TrackerAgent(holder: "claude A", author: "session app"), proposal: edit))
+                let base = try XCTUnwrap(PeriodicEdits.edits(in: self.header()).first).base
+                _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: base))
+            }),
+            ("back from the archive", { desk in
+                _ = try await desk.apply(.periodic(number: 1, change: .settings(monthly)))
+                _ = try await desk.apply(.periodic(number: 1, change: .close(.done)))
+                _ = try await desk.apply(.reopen(number: 1))
+            }),
+            ("a new task", { desk in
+                _ = try await desk.apply(.periodic(number: 1, change: .pause))
+                _ = try await desk.apply(.addPeriodic(title: "Bill", body: nil, settings: monthly))
+            }),
+        ]
+        var begun: [String: [String]] = [:]
+        for (index, (name, save)) in saves.enumerated() {
+            if index > 0 { try fm.removeItem(atPath: tracker) }
+            commands = Commands()
+            clock = Clock(wall: due.addingTimeInterval(-30), monotonic: 1000)
+            let desk = try await makeTask(commandTask(next: due.addingTimeInterval(86_400)))
+            prints.set(
+                project: project, number: 2,
+                print: PeriodicSettings.print(runner: .command, command: "tool/mail.sh", script: nil))
+            try await save(trackerDesk)
+            await desk.refresh(project: project)
+            clock.pass(40)
+            await desk.tick(PeriodicTickFacts(windowOpen: false))
+            begun[name] = commands.orders.map(\.id)
+        }
+        XCTAssertEqual(begun, [
+            "settings": ["1-1"], "an edit accepted": ["1-1"], "back from the archive": ["1-1"], "a new task": ["2-1"],
+        ])
+    }
+
     func testASleepSeenByTheTickIsAMissedRunAsleep() async throws {
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(600)))
         await desk.tick(PeriodicTickFacts(windowOpen: false))
@@ -517,7 +565,7 @@ final class PeriodicDeskTests: XCTestCase {
         XCTAssertEqual(window.ends.map(\.holder), ["codex abc"])
         XCTAssertEqual(window.ends.map(\.idle), [false])
         let said = try XCTUnwrap(header().entries.last?.text)
-        XCTAssertFalse(said.contains(PeriodicDesk.codexGoesOn), said)
+        XCTAssertFalse(said.contains(PeriodicRunNote.codexTurnGoesOn), said)
     }
 
     /// One that could not be stopped is said so, whatever ended its run: the
@@ -530,7 +578,7 @@ final class PeriodicDeskTests: XCTestCase {
         clock.pass(60)
         await desk.tick(facts)
         XCTAssertEqual(runs().map(\.why), ["timeout"], "the run ends all the same")
-        XCTAssertTrue(header().entries.last?.text.contains(PeriodicDesk.codexGoesOn) == true)
+        XCTAssertTrue(header().entries.last?.text.contains(PeriodicRunNote.codexTurnGoesOn) == true)
     }
 
     func testClosingTheTaskStopsItsCodexTurn() async throws {
@@ -544,7 +592,7 @@ final class PeriodicDeskTests: XCTestCase {
             XCTAssertEqual(window.ends.map(\.holder), ["codex abc"])
             let said = TrackerFormat.parse(archived("periodic.md")).entries.last?.text ?? ""
             XCTAssertTrue(said.contains("closed by owner"), said)
-            XCTAssertEqual(said.contains(PeriodicDesk.codexGoesOn), !stops, said)
+            XCTAssertEqual(said.contains(PeriodicRunNote.codexTurnGoesOn), !stops, said)
         }
     }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/search_frame.dart';
 import 'button_shape.dart';
@@ -152,7 +153,10 @@ class _SearchFieldState extends State<SearchField> {
       theme,
       key: ValueKey('${widget.name}-close'),
       tooltip: AppLocalizations.of(context)!.filesFilterClose,
-      onPressed: onClose,
+      onPressed: acted(
+        const Act(OwnerAction.searchToggle, on: false),
+        onClose,
+      )!,
     ),
   );
 

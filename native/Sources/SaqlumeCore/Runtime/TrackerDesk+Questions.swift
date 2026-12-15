@@ -54,7 +54,7 @@ extension TrackerDesk {
         changed.setOffers(states)
         try commit(
             TrackerFormat.appending(
-                entry(author: "note", text: TrackerFormat.questionNote(asked)),
+                entry(note: .question(asked)),
                 to: TrackerFormat.replacingHeader(in: source, with: changed)),
             file: file, folder: item.folder)
     }
@@ -145,10 +145,10 @@ extension TrackerDesk {
         var states = doc.offers
         states[offer] = end.state
         changed.setOffers(states)
-        let note = TrackerFormat.questionEndNote(TrackerQuestionOutcome(question: offer, end: end))
+        let note = TrackerNote.questionEnded(TrackerQuestionOutcome(question: offer, end: end))
         try commit(
             TrackerFormat.appending(
-                entry(author: "note", text: note), to: TrackerFormat.replacingHeader(in: text, with: changed)),
+                entry(note: note), to: TrackerFormat.replacingHeader(in: text, with: changed)),
             file: file, folder: item.folder)
     }
 
@@ -162,14 +162,14 @@ extension TrackerDesk {
     /// Takes the open questions of [doc] away because of [why], and answers
     /// the notes that say so: all of them when the item closes, those that
     /// may go unanswered when a stage is accepted.
-    static func lapse(_ doc: inout TrackerDocument, _ why: TrackerQuestionLapse) -> [String] {
+    static func lapse(_ doc: inout TrackerDocument, _ why: TrackerQuestionLapse) -> [TrackerNote] {
         let open = why == .closed ? doc.openQuestions + doc.optionalQuestions : doc.optionalQuestions
         guard !open.isEmpty else { return [] }
         var states = doc.offers
         for offer in open { states[offer] = .lapsed }
         doc.setOffers(states)
         return open.sorted().map {
-            TrackerFormat.questionEndNote(TrackerQuestionOutcome(question: $0, end: .lapsed(why)))
+            .questionEnded(TrackerQuestionOutcome(question: $0, end: .lapsed(why)))
         }
     }
 }

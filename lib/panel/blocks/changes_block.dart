@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../console/console_file_menu.dart';
 import '../../console/console_link.dart';
 import '../../core/model/agent_session.dart';
@@ -10,6 +11,7 @@ import '../../project/git_watch.dart';
 import '../../project/worktree_facts.dart';
 import '../../project/worktree_list.dart';
 import '../../todo/todo_book.dart';
+import '../block_arrangement.dart' show CompactBlockKind;
 import '../compact_block.dart';
 import '../hover_card.dart';
 import '../lazy_tail.dart';
@@ -210,7 +212,10 @@ class _ChangesBlockState extends State<ChangesBlock> {
       mark: Text(entry.sign, style: entry.conflicted ? flagged : quiet),
       dimmed: entry.gone,
       lit: widget.cardFor == id,
-      onTap: open,
+      onTap: acted(
+        Act(OwnerAction.fileOpen, place: CompactBlockKind.changes, file: path),
+        open,
+      ),
       onSecondaryTap: links == null || entry.gone
           ? null
           : (position) => _menu.offer(file, position),

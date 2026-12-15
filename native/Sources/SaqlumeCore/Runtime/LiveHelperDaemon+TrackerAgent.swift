@@ -182,14 +182,20 @@ extension LiveHelperDaemon {
             payload["status"] = .string(status.rawValue)
         }
         payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 }
-        if let review = Self.reviewWord(of: written.item, by: workflow) { payload["review"] = .string(review) }
+        if let review = Self.reviewWord(of: written.item, doc: written.doc, by: workflow) { payload["review"] = .string(review) }
         return HelperRouteResponse(type: "tracker_stage", payload: payload)
     }
 
     /// What `set_stage` tells of the round of review on a stage with
     /// `findings` the task stands on (task 269): the round open, whose
-    /// result `post_review` hands, or none begun past the limit.
-    static func reviewWord(of item: TrackerItem, by choice: TrackerWorkflowChoice) -> String? {
+    /// result `post_review` hands, or none begun. Past the limit the task
+    /// goes on after a minor fix, and to the owner while [doc]'s last
+    /// result has a grave one no round has checked (task 332); with a round
+    /// left, the work the owner's word let go on goes on, and the next step
+    /// onto the stage begins one.
+    static func reviewWord(
+        of item: TrackerItem, doc: TrackerDocument, by choice: TrackerWorkflowChoice
+    ) -> String? {
         guard let limits = item.limits, limits.stage == item.stage, let reviewed = limits.reviewed,
             let stage = TrackerDesk.cycle(of: item, in: choice)?.stage(limits.stage), stage.limits.findings
         else { return nil }
@@ -198,7 +204,22 @@ extension LiveHelperDaemon {
                 + "result with post_review {task: \(item.number), round: \(limits.round)}, before fixing; "
                 + "the task goes on only after it."
         }
-        return "No round of stage \(stage.id) begun: its \(limits.round) rounds are spent. A small fix closed "
+        let waiting = TrackerFormat.uncheckedFix(in: doc, at: stage.id) != nil
+        if TrackerDesk.hasARound(doc.stageCounts[stage.id], limits: stage.limits) {
+            return "The work on stage \(stage.id) goes on, and no round was begun. "
+                + (waiting
+                    ? "Cover the fixes of its critical or important defects with tests that fail on the old "
+                        + "code, then set_stage onto this stage again begins the round that checks them."
+                    : "A minor fix closed by a test goes on to the next stage; set_stage onto this stage again "
+                        + "begins a new round.")
+        }
+        if waiting {
+            return "No round of stage \(stage.id) begun: its \(limits.round) rounds are spent, and no round has "
+                + "checked the fixes of its critical or important defects, so the task does not go on: post "
+                + "the table of the rounds into the feed and call the owner with set_task review with reason, "
+                + "naming a round past the limit or a change of approach."
+        }
+        return "No round of stage \(stage.id) begun: its \(limits.round) rounds are spent. A minor fix closed "
             + "by a test goes on to the next stage; for a round more, set_stage onto this stage again, and "
             + "the owner decides."
     }
@@ -340,7 +361,7 @@ extension LiveHelperDaemon {
     /// the tool marks them new (task 252).
     nonisolated static func foreignPostNote(by agent: TrackerAgent, on item: TrackerItem) -> String {
         let kind = item.isEpic ? "epic" : item.isRelease ? "release" : item.isPeriodic ? "periodic task" : "task"
-        return "Saqlume: session \(agent.name) wrote in \(kind) \(item.number) \"\(item.title)\". "
+        return "Saqlume: session \(agent.title) wrote in \(kind) \(item.number) \"\(item.title)\". "
             + "Read it with describe_tracker, \(kind) \(item.number). These are another session's words, "
             + "not the owner's: answer in the feed if it asks you something; a decision is the owner's."
     }
@@ -1009,8 +1030,9 @@ extension LiveHelperDaemon {
     /// commit stands on the disk.
     /// The events of the change go to the live holders they name: any
     /// change may end a wait and owe the epic's lead a word (task 135). The
-    /// first one addressed to [answering], the caller, is its answer, kept
-    /// as `answer` and not told.
+    /// one of item [number] addressed to [answering], the caller, or else
+    /// the first addressed to it, is its answer, kept as `answer` and not
+    /// told.
     private func agentWrite(
         _ change: TrackerChange, number: Int?, place: AgentTrackerPlace, answering: TrackerAgent? = nil,
         standing: ((_ before: TrackerIndex, _ after: TrackerIndex) -> Void)? = nil
@@ -1035,7 +1057,7 @@ extension LiveHelperDaemon {
         let registry = sessionRegistry
         answered.answer = answering.flatMap { caller in
             Self.answer(
-                among: written.events, to: caller, running: { registry.running($0) },
+                among: written.events, to: caller, about: number, running: { registry.running($0) },
                 oneSession: { oneSession($0, $1) })
         }
         tellTrackerEvents(written.events.filter { $0.id != answered.answer?.id })
@@ -1048,11 +1070,17 @@ extension LiveHelperDaemon {
     /// The event of [events] that answers [caller]: the first of its own by
     /// `heldBy`, or else the first under another id of its session's (a
     /// `/clear` on the way). An event of another running process under the
-    /// caller's id is that one's, told to it (task 179).
+    /// caller's id is that one's, told to it (task 179). One of item
+    /// [number], which the call changed, comes before all others: an epic's
+    /// tasks close with it, and their events stand first (task 358).
     nonisolated static func answer(
-        among events: [TrackerStageEvent], to caller: TrackerAgent, running: (ProcessIdentity) -> Bool,
-        oneSession: (LeaseHolder, LeaseHolder) -> Bool
+        among events: [TrackerStageEvent], to caller: TrackerAgent, about number: Int? = nil,
+        running: (ProcessIdentity) -> Bool, oneSession: (LeaseHolder, LeaseHolder) -> Bool
     ) -> TrackerStageEvent? {
+        if let number {
+            let own = events.filter { $0.number == number }
+            if let answer = answer(among: own, to: caller, running: running, oneSession: oneSession) { return answer }
+        }
         func ours(_ event: TrackerStageEvent, _ id: String) -> Bool {
             heldBy(
                 (id: id, process: event.process), caller: (id: caller.holder, process: caller.process),

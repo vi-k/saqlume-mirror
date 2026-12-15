@@ -406,13 +406,11 @@ actor PeriodicDesk {
         // goes on spending the limit, and the feed says so rather than a
         // failure that looks like a stop (task 321).
         if goesOn {
-            note = [note, Self.codexGoesOn].compactMap { $0 }.joined(separator: "\n")
+            note = note ?? PeriodicRunNote()
+            note?.codexGoesOn = true
         }
         await write(project, number, .finish(run: key.run, finish, state: nil, note: note))
     }
-
-    /// The feed's line on a Codex turn that could not be stopped.
-    static let codexGoesOn = "the Codex turn is not stopped: stop it in its thread's console"
 
     /// A run that fails as it begins: its counter, missed line and failed
     /// line in one commit.
@@ -429,19 +427,13 @@ actor PeriodicDesk {
     }
 
     /// What the feed says of a run's end, or nil when nothing.
-    static func note(_ finish: PeriodicFinish, denied: Bool) -> String? {
-        var lines: [String] = []
-        if finish.noted {
-            let line = finish.line
-            let said = line.report.isEmpty ? (line.why ?? "") : line.report
-            let because = line.outcome == .failed && !line.report.isEmpty ? line.why.map { " (\($0))" } ?? "" : ""
-            lines.append("run \(line.id) \(line.outcome.rawValue): \(said)\(because)")
-        }
-        if denied {
-            lines.append("macOS refused the command something: a command of the helper has no local network and no protected folders")
-        }
-        if finish.lapsedShift { lines.append("the next run the command asked for had passed; the rule counts from the end") }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    static func note(_ finish: PeriodicFinish, denied: Bool) -> PeriodicRunNote? {
+        let line = finish.line
+        let note = PeriodicRunNote(
+            end: finish.noted
+                ? PeriodicRunNote.End(id: line.id, outcome: line.outcome, report: line.report, why: line.why) : nil,
+            denied: denied, lapsedShift: finish.lapsedShift)
+        return note.isEmpty ? nil : note
     }
 
     /// Writes [change] of task [number] in [project]; false when the

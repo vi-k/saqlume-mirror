@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../core/model/agent_session.dart';
 import '../../core/model/incident.dart';
@@ -497,6 +498,11 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
             color: theme.colorScheme.onSurfaceVariant,
           ),
           tooltip: consumer.pinned ? words.rowActionUnpin : words.rowActionPin,
+          act: Act(
+            OwnerAction.processPress,
+            what: ActOf.pin,
+            on: !consumer.pinned,
+          ),
           onPressed: () =>
               _setPin(consumer.programName, pinned: !consumer.pinned),
         ),
@@ -509,6 +515,7 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
           tooltip: running.length == 1
               ? words.rowActionStopProcess
               : words.rowActionStopProcesses,
+          act: const Act(OwnerAction.processPress, what: ActOf.stop),
           onPressed: () => widget.onStop!(running),
         ),
     ];
@@ -531,6 +538,7 @@ class _ConsumersBlockState extends State<ConsumersBlock> {
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
           tooltip: AppLocalizations.of(context)!.rowActionUnpin,
+          act: const Act(OwnerAction.processPress, what: ActOf.pin, on: false),
           onPressed: () => _setPin(program, pinned: false),
         ),
       ];

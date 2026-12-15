@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/action_log.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
@@ -35,6 +36,7 @@ void main() {
         child: Align(
           alignment: Alignment.topLeft,
           child: PaletteStrip(
+            place: ActOf.section,
             hueKey: (hue) => Key(hue.name),
             ringed: SectionHue.grey,
             onHue: (_) {},

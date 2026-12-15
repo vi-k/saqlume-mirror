@@ -80,6 +80,26 @@ void main() {
     ]);
   });
 
+  // Task 344: the helper keeps who cut the turn, the window says it.
+  test('a turn Claude Code cut is read with who cut it', () {
+    final entries = conversationEntriesFromJson({
+      'key': 'claude:abc',
+      'entries': [
+        {'kind': 'prompt', 'text': 'почини', 'at': '2026-11-12T10:00:00Z'},
+        {
+          'kind': 'cut',
+          'text': 'interrupt.permission_denied',
+          'at': '2026-11-12T10:01:00Z',
+        },
+      ],
+    });
+
+    expect(entries.map((entry) => (entry.kind.name, entry.text)), [
+      ('prompt', 'почини'),
+      ('cut', 'interrupt.permission_denied'),
+    ]);
+  });
+
   test('the settings keep no switch of the conversations on disk', () {
     // «Беседу хранить всегда на диске» (the owner's task 296): the helper
     // keeps them so always, and a key an older window wrote is not read.

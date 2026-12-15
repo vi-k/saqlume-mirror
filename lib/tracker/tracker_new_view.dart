@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../console/console_font.dart';
 import '../console/console_palette.dart';
@@ -11,7 +12,6 @@ import '../console/drawer_colour.dart' show historyPaint;
 import '../console/drawer_line.dart';
 import '../console/prompt_rule.dart';
 import '../console/session_words.dart' show heldTaskWords;
-import '../core/ipc/helper_client.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdFrame;
 import '../markdown/md_glyphs.dart' show timeColour;
@@ -21,7 +21,7 @@ import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_grid.dart';
 import 'tracker_item_block.dart' show trackerItemPaint;
 import 'tracker_model.dart';
-import 'tracker_offers.dart' show trackerRefusalSaid;
+import 'tracker_offers.dart' show TrackerSeveralRefusals, trackerRefusalSaid;
 import 'tracker_periodic_tab.dart';
 import 'tracker_pill.dart' show TrackerPill;
 import 'tracker_release_parts.dart';
@@ -57,7 +57,8 @@ Future<bool> trackerNewTabMayClose(
   if (book.sendingDraftOf(path)) return false;
   if (!book.hasNewDraftText(path)) return true;
   final words = AppLocalizations.of(context)!;
-  final yes = await showDialog<bool>(
+  final yes = await showAppDialog<bool>(
+    dialog: ActOf.draftDiscard,
     context: context,
     builder: (context) => AppDialog(
       title: words.trackerNewDiscardAsk,
@@ -416,31 +417,27 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     // becomes its tab: a refusal is said in the tracker
     // ([TrackerBook.noteRefusal]), once both are answered, for a change
     // made clears the one said before it.
-    final refusals = <String>[];
+    final refusals = <Object>[];
     for (final then in [
       if (release != null)
         TrackerMoveToRelease(number: number, release: release),
       if (foundIn != null) TrackerSetFoundIn(number: number, release: foundIn),
     ]) {
       try {
-        await book.change(made.project, then, words: words);
+        // A part of the press that made the task.
+        await book.change(made.project, then, words: words, pressed: false);
       } on Object catch (error) {
-        refusals.add(_said(error));
+        refusals.add(error);
       }
     }
     if (refusals.isNotEmpty) {
-      book.noteRefusal(made.project, refusals.join('\n'));
+      book.noteRefusal(made.project, TrackerSeveralRefusals(refusals));
     }
     book
       ..sendingDraft(path, sending: false)
       ..dropNewDraft(path);
     onMade(number);
   }
-
-  static String _said(Object error) => switch (error) {
-    HelperProtocolException(:final message) => message,
-    _ => '$error',
-  };
 
   /// How many lines what needs doing stands in while it holds fewer: as
   /// high as its words, «растут от одной строки до восьми, как промпт»

@@ -140,6 +140,14 @@ final class PeriodicEditTrackerTests: XCTestCase {
         XCTAssertEqual(empty, .periodicEditEmpty(1))
         let often = await refusal { _ = try await self.propose(desk, self.proposal(settings: ["rule": "every 1m"])) }
         XCTAssertEqual(often?.routeFailureCode, "periodic_rule_too_often")
+        let noDay = await refusal {
+            _ = try await self.propose(desk, self.proposal(settings: ["rule": "at 09:00 monthly 0"]))
+        }
+        XCTAssertEqual(noDay?.routeFailureCode, "periodic_rule_bad_month_day")
+        XCTAssertEqual(
+            noDay?.routeFailureMessage,
+            "The day of the month is one whole number from 1 to 31, as in at 09:00 monthly 15. In a month without "
+                + "that day it runs on the month's last one; two days of a month are two periodic tasks.")
         let unknown = await refusal { _ = try await self.propose(desk, self.proposal(settings: ["colour": "red"])) }
         XCTAssertEqual(unknown, .badPeriodic("periodic_bad_value"))
         let agentScript = await refusal {
@@ -230,7 +238,7 @@ final class PeriodicEditTrackerTests: XCTestCase {
         _ = try await propose(desk, proposal(settings: ["rule": "every 1h"]))
         _ = try await desk.apply(.decideEdit(number: 1, edit: 1, decision: .accept, base: try XCTUnwrap(edit(1)).base))
         XCTAssertEqual(doc.periodicRule, .every(seconds: 3600))
-        XCTAssertNil(doc.periodicNext)
+        XCTAssertEqual(doc.periodicNext, now.addingTimeInterval(3600))
     }
 
     func testAnEditOfTheScriptIsAcceptedOnlyByAllowOfThatScript() async throws {

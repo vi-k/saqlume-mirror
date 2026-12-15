@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../console/console_file_menu.dart';
 import '../../console/console_link.dart';
 import '../../console/dragged_files.dart';
@@ -10,7 +11,9 @@ import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_model.dart';
 import '../../tracker/tracker_row_parts.dart' show trackerPeriodicColour;
 import '../../tracker/tracker_task_view.dart';
+import '../../window/tab_act.dart';
 import '../../window/window_controller.dart';
+import '../block_arrangement.dart' show CompactBlockKind;
 import '../compact_block.dart';
 import 'agent_marks.dart';
 import 'files_block.dart' show fileKindSign;
@@ -141,10 +144,18 @@ class _OpenFilesBlockState extends State<OpenFilesBlock> {
           key: ValueKey('open-file-close:$path'),
           sign: const AgentMark(AgentSign.cross, size: 10),
           tooltip: words.fileTabClose,
+          act: tabAct(
+            OwnerAction.tabClose,
+            path,
+            place: CompactBlockKind.openFiles,
+          ),
           onPressed: () => links.closeOpenFile?.call(path),
         ),
       ),
-      onTap: () => links.showOpenFile?.call(path),
+      onTap: acted(
+        tabAct(OwnerAction.tabOpen, path, place: CompactBlockKind.openFiles),
+        () => links.showOpenFile?.call(path),
+      ),
       // A task's tab has no file of its own to offer.
       onSecondaryTap: task ? null : (position) => _menu.offer(path, position),
     );

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../core/model/pending_picker.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
@@ -16,6 +17,7 @@ import 'console_palette.dart';
 import 'console_tabs.dart';
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
+import 'field_choice.dart';
 import 'held_sends.dart';
 import 'picker_drafts.dart';
 import 'prompt_rule.dart';
@@ -567,8 +569,19 @@ class _PickerCardState extends State<PickerCard> {
 
   /// The answers leave the card at once. The book holds them for the
   /// page and the send keeps their draft until the helper replies.
-  void _send(List<String?> answers) {
+  ///
+  /// [option], from 1, is the one pressed where one press answers, and 0
+  /// the owner's own words: the journal tells of it, never of the words.
+  void _send(List<String?> answers, {int? option}) {
     if (_busy) return;
+    act(
+      Act(
+        OwnerAction.questionAnswer,
+        row: widget.picker.sessionId,
+        option: option,
+        count: _questions.length,
+      ),
+    );
     widget.keys?.onSent?.call();
     final row = widget.heldFor;
     if (row == null) {
@@ -665,6 +678,13 @@ class _PickerCardState extends State<PickerCard> {
     for (final (index, focus) in _focus.indexed) {
       if (focus.hasFocus && _own[index].value.composing.isValid) return false;
     }
+    act(
+      Act(
+        OwnerAction.questionDecline,
+        by: ActBy.key,
+        row: widget.picker.sessionId,
+      ),
+    );
     setState(() {
       _declining = true;
       _undelivered = false;
@@ -706,9 +726,17 @@ class _PickerCardState extends State<PickerCard> {
           ..add(option);
         _own[question].clear();
       });
-      _send([_questions.single.options[option].label]);
+      _send([_questions.single.options[option].label], option: option + 1);
       return;
     }
+    act(
+      Act(
+        OwnerAction.questionOption,
+        row: widget.picker.sessionId,
+        count: question + 1,
+        option: option + 1,
+      ),
+    );
     setState(() {
       _at[question] = option;
       final picked = _picked[question];
@@ -741,6 +769,16 @@ class _PickerCardState extends State<PickerCard> {
   /// choices, the keys on «Submit» under it.
   void _submitOwn(int index) {
     if (_own[index].text.trim().isEmpty) return;
+    if (_tabbed || _questions[index].multiSelect) {
+      act(
+        Act(
+          OwnerAction.questionOption,
+          row: widget.picker.sessionId,
+          count: index + 1,
+          option: 0,
+        ),
+      );
+    }
     if (_tabbed) {
       _go(index + 1);
       return;
@@ -749,7 +787,7 @@ class _PickerCardState extends State<PickerCard> {
       _toSend();
       return;
     }
-    _send(_answers);
+    _send(_answers, option: 0);
   }
 
   /// Tab [at] shown, the keys going with it when the card had them, as in
@@ -975,7 +1013,16 @@ class _PickerCardState extends State<PickerCard> {
                       'send',
                     ],
                     shown: _tab,
-                    onTap: _go,
+                    onTap: (to) {
+                      act(
+                        Act(
+                          OwnerAction.conversationView,
+                          what: ActOf.question,
+                          option: to + 1,
+                        ),
+                      );
+                      _go(to);
+                    },
                   ),
                   SizedBox(height: ink.grid.cell.height),
                 ],
@@ -1110,7 +1157,10 @@ class _PickerCardState extends State<PickerCard> {
           grid: ink.grid,
           pointer: pointing && at == count,
           mark: mark(own.text.trim().isNotEmpty),
-          field: _ownField(index, ink, words, lit: pointing && at == count),
+          field: FieldChoice(
+            controller: own,
+            child: _ownField(index, ink, words, lit: pointing && at == count),
+          ),
         ),
       ),
     ];

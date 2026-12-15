@@ -114,6 +114,9 @@ final class WindowController extends ChangeNotifier {
   /// How long a send from a Conversation is held (task 317).
   void setSendDelay(Duration delay) => _change(_layout.withSendDelay(delay));
 
+  /// Whether the journal of the owner's actions is kept (task 355).
+  void setActionLog(bool on) => _change(_layout.withActionLog(on));
+
   /// The heading over each session's words, as set in the settings.
   void setSessionHeading(SessionHeading heading) =>
       _change(_layout.withSessionHeading(heading));
@@ -356,6 +359,13 @@ final class WindowController extends ChangeNotifier {
     Set<String> unsure = const {},
   }) {
     final next = _layout.withTasksHeld(heldNow, unsure: unsure);
+    if (!identical(next, _layout)) _change(next);
+  }
+
+  /// Only the tabs of new tracker items [kept] says are there: see
+  /// [WindowLayout.withNewItemTabsKept].
+  void keepNewItemTabs(bool Function(String path) kept) {
+    final next = _layout.withNewItemTabsKept(kept);
     if (!identical(next, _layout)) _change(next);
   }
 

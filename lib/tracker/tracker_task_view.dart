@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:team_logger/team_logger.dart' show Logger;
 
+import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../app/formatting.dart' show formatDayWithYear;
 import '../console/claude_theme.dart' show claudeTheme;
@@ -27,7 +28,6 @@ import '../console/held_view.dart';
 import '../console/prompt_rule.dart';
 import '../console/session_words.dart'
     show ClosedTask, HeldKind, HeldStages, HeldTask, heldTaskWords;
-import '../core/ipc/helper_client.dart';
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdFrame;
@@ -43,6 +43,7 @@ import '../panel/compact_block.dart'
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/picture_intake.dart';
 import '../shared/sign_beside.dart';
+import '../shared/undo_apart.dart';
 import '../shared/waiting_pictures.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import '../window/edit_menu.dart';
@@ -1432,19 +1433,42 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     setState(_takeDraft);
   }
 
-  /// An edit sent after the tab was let go, and gone: the draft of [tab]
-  /// edits [entry] no more.
-  void _editLeft(String tab, TrackerEntryName entry) {
+  /// An edit the helper took as [sent], the field written on meanwhile:
+  /// what it holds stays, edited still, as a comment's words do, and is a
+  /// change from what went (task 362).
+  void _editOn(String sent) {
+    _editBase = sent;
+    _keepDraft();
+  }
+
+  /// An edit that went as [sent] after the tab was let go: the draft of
+  /// [tab] edits [entry] no more, unless it was written on before the tab
+  /// went and is not [asSent]; that waits, as [_editOn] leaves it. Whether
+  /// the edit is let go.
+  bool _editLeft(
+    String tab,
+    TrackerEntryName entry, {
+    required String sent,
+    required bool Function(TrackerDraftEdit edit) asSent,
+  }) {
     final book = widget.book;
     final draft = book.draft(tab);
-    final edited = draft?.edit?.entry;
+    final edit = draft?.edit;
     if (draft == null ||
-        edited == null ||
-        edited.entry != entry.entry ||
-        edited.at != entry.at) {
-      return;
+        edit == null ||
+        edit.entry.entry != entry.entry ||
+        edit.entry.at != entry.at) {
+      return true;
     }
-    book.putDraft(tab, draft.withMode(replying: draft.replying));
+    final done = asSent(edit);
+    book.putDraft(
+      tab,
+      draft.withMode(
+        edit: done ? null : edit.since(sent),
+        replying: draft.replying,
+      ),
+    );
+    return done;
   }
 
   static String _firstLine(String text) => text.trim().split('\n').first.trim();
@@ -1830,10 +1854,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     }
   }
 
-  static String _said(Object error) => switch (error) {
-    HelperProtocolException(:final message) => message,
-    _ => '$error',
-  };
+  String _said(Object error) => trackerRefusalSaid(_words, error);
 
   /// Makes [change]; true when it went through. A refusal is said in the
   /// tab until a change goes through, or by the book when the tab was let
@@ -2091,7 +2112,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// [project], where the window shows its items (codex review of task 167,
   /// round 2, P2-6).
   void _openMade(int task, String? project) {
-    if (project == null) {
+    // Not a press on an item: the window goes to what the press made.
+    if (widget.links.followItem case final follow?) {
+      follow(project ?? widget.project, task);
+    } else if (project == null) {
       widget.onOpenTask?.call(task);
     } else {
       widget.links.trackerItem?.call(project, task);
@@ -2225,6 +2249,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       ],
       builder: (context, menu, _) => PlainPress(
         key: const ValueKey('tracker-task-status'),
+        act: null,
         onPressed: () => menu.isOpen ? menu.close() : menu.open(),
         child: pill,
       ),
@@ -2708,7 +2733,18 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         !keys.isShiftPressed &&
         !keys.isAltPressed &&
         !keys.isControlPressed) {
-      if (event is KeyDownEvent) unawaited(_paste());
+      if (event is KeyDownEvent) {
+        // The menu's item writes its own line; the key, taken here, does not
+        // reach it.
+        act(
+          const Act(
+            OwnerAction.editCommand,
+            by: ActBy.key,
+            what: EditCommand.paste,
+          ),
+        );
+        unawaited(_paste());
+      }
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.escape &&
@@ -2946,12 +2982,22 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       final went = await _change(
         TrackerEdit(number: widget.number, body: body),
       );
+      bool asSent(String words) => _requestOf(words) == body;
       if (!mounted) {
-        if (went) _editLeft(tab, editing);
+        if (went) {
+          _editLeft(
+            tab,
+            editing,
+            sent: body,
+            asSent: (edit) => asSent(edit.text),
+          );
+        }
         return;
       }
       setState(() => _sending = false);
-      if (went && identical(_editing, editing)) _stopEdit();
+      if (went && identical(_editing, editing)) {
+        asSent(_comment.text) ? _stopEdit() : _editOn(body);
+      }
       return;
     }
     if (text.isEmpty && pasted.isEmpty && attached.isEmpty && _kept.isEmpty) {
@@ -2960,6 +3006,19 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     }
     setState(() => _sending = true);
     final tab = _tab;
+    final keep = _kept;
+    // Sent again, the entry has the pictures sent now once more: the copies
+    // made of them now go with the words they came with.
+    bool asSent(
+      String words,
+      List<String> kept,
+      List<String> pictures,
+      List<String> files,
+    ) =>
+        words.trim() == text &&
+        listEquals(kept, keep) &&
+        listEquals(pictures, pasted) &&
+        listEquals(files, attached);
     final went = await _change(
       TrackerEditEntry(
         number: widget.number,
@@ -2967,20 +3026,30 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         at: editing.at,
         author: editing.author,
         text: text,
-        keep: _kept,
+        keep: keep,
         images: pasted,
         files: attached,
       ),
     );
     if (!mounted) {
-      if (went) {
+      if (went &&
+          _editLeft(
+            tab,
+            editing,
+            sent: text,
+            asSent: (edit) =>
+                asSent(edit.text, edit.kept, edit.pictures, edit.files),
+          )) {
         pasted.forEach(deletePicture);
-        _editLeft(tab, editing);
       }
       return;
     }
     setState(() => _sending = false);
-    if (went && identical(_editing, editing)) _stopEdit();
+    if (went && identical(_editing, editing)) {
+      asSent(_comment.text, _kept, _pictures, _attachedFiles)
+          ? _stopEdit()
+          : _editOn(text);
+    }
   }
 
   /// A comment that came back after the tab was let go: its draft in the
@@ -3369,7 +3438,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final words = AppLocalizations.of(context)!;
     final tasks = (row?.isEpic ?? false) ? _archivedTasks() : 0;
     // Null is no delete; else whether the epic's tasks go with it.
-    final withTasks = await showDialog<bool>(
+    final withTasks = await showAppDialog<bool>(
+      dialog: ActOf.itemDelete,
       context: context,
       builder: (context) => AppDialog(
         title: words.trackerArchivedForgetTitle(widget.number),
@@ -3517,15 +3587,21 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               TrackerActionWord(
                 key: const ValueKey('tracker-unsent-copy'),
                 word: words.trackerUnsentCopy,
-                onPressed: () => unawaited(
-                  Clipboard.setData(ClipboardData(text: draft.text)),
+                onPressed: acted(
+                  const Act(OwnerAction.copyPress, what: ActOf.draft),
+                  () => unawaited(
+                    Clipboard.setData(ClipboardData(text: draft.text)),
+                  ),
                 ),
               ),
               SizedBox(width: grid.across(2)),
               TrackerActionWord(
                 key: const ValueKey('tracker-unsent-discard'),
                 word: words.trackerUnsentDiscard,
-                onPressed: _discardDraft,
+                onPressed: acted(
+                  const Act(OwnerAction.itemNote, what: ActOf.discard),
+                  _discardDraft,
+                ),
               ),
             ],
           ),
@@ -3586,7 +3662,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           Padding(
             padding: EdgeInsets.only(left: lead),
             child: Text(
-              words.trackerArchiveProblem(archive),
+              words.trackerArchiveProblem(trackerRefusalReason(words, archive)),
               style: grid.text.copyWith(color: theme.colorScheme.error),
               strutStyle: grid.strut,
             ),
@@ -4155,7 +4231,12 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             : (session) {
                 if (!sessions.live(session)) return null;
                 final row = sessions.rowId(session);
-                return row == null ? null : () => sessions.open(row);
+                return row == null
+                    ? null
+                    : acted(
+                        Act(OwnerAction.sessionOpen, row: row),
+                        () => sessions.open(row),
+                      );
               },
       ),
     );
@@ -4805,6 +4886,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                         message: words.trackerBarTag,
                         waitDuration: const Duration(milliseconds: 500),
                         child: PlainPress(
+                          act: const Act(
+                            OwnerAction.trackerView,
+                            what: ActOf.filterTag,
+                          ),
                           onPressed: () => widget.book.pressTag(
                             widget.project,
                             tag,
@@ -5427,6 +5512,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   message: words.todoTrackerDeleteFile,
                   child: PlainPress(
                     key: ValueKey('tracker-file-delete-$file'),
+                    // Asked about first, and the tracker's book writes it down.
+                    act: null,
                     onPressed: () => unawaited(_deleteFile(file)),
                     child: Text(' ×', style: label, strutStyle: grid.strut),
                   ),
@@ -5753,7 +5840,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// Whether the owner says yes to [title]: «Delete» or «Cancel».
   Future<bool> _confirm({required String title, required String body}) async {
     final words = AppLocalizations.of(context)!;
-    final yes = await showDialog<bool>(
+    final yes = await showAppDialog<bool>(
+      dialog: ActOf.itemConfirm,
       context: context,
       builder: (context) => AppDialog(
         title: title,
@@ -6018,14 +6106,20 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                                 ),
                                 tooltip: words.todoTrackerRemoveWaitingFile,
                                 colour: foreground,
-                                onTap: () => setState(() {
-                                  _attached = [
-                                    for (final waiting in _attached)
-                                      if (waiting != path) waiting,
-                                  ];
-                                  _filesTooLarge = const [];
-                                  _tooManyFiles = false;
-                                }),
+                                onTap: acted(
+                                  const Act(
+                                    OwnerAction.pictureAttach,
+                                    on: false,
+                                  ),
+                                  () => setState(() {
+                                    _attached = [
+                                      for (final waiting in _attached)
+                                        if (waiting != path) waiting,
+                                    ];
+                                    _filesTooLarge = const [];
+                                    _tooManyFiles = false;
+                                  }),
+                                )!,
                               ),
                             ],
                           ),
@@ -6093,20 +6187,27 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 onInvoke: (_) => unawaited(_paste()),
               ),
             },
-            child: trackerGridField(
-              key: const ValueKey('tracker-comment'),
+            // The comment and each entry edited in its place have steps of
+            // their own for Command-Z.
+            child: UndoApart(
+              of: (widget.project, widget.number, _editing),
               controller: _comment,
               focusNode: _commentFocus,
-              grid: grid,
-              enabled: open,
-              minLines: _commentStands,
-              maxLines: _commentLines,
-              keyboardType: TextInputType.multiline,
-              style: grid.text.copyWith(color: foreground),
-              hint: words.todoTrackerCommentHint,
-              hintStyle: quiet,
-              ground: consoleTheme(brightness).background,
-              maintainHintSize: false,
+              child: trackerGridField(
+                key: const ValueKey('tracker-comment'),
+                controller: _comment,
+                focusNode: _commentFocus,
+                grid: grid,
+                enabled: open,
+                minLines: _commentStands,
+                maxLines: _commentLines,
+                keyboardType: TextInputType.multiline,
+                style: grid.text.copyWith(color: foreground),
+                hint: words.todoTrackerCommentHint,
+                hintStyle: quiet,
+                ground: consoleTheme(brightness).background,
+                maintainHintSize: false,
+              ),
             ),
           ),
         ),

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../console/console_link.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/search_field.dart';
@@ -189,7 +190,10 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
               padding: const EdgeInsets.symmetric(horizontal: 6),
               minimumSize: Size.zero,
             ),
-            onPressed: onShow,
+            onPressed: acted(
+              const Act(OwnerAction.trackerView, what: ActOf.showNew),
+              onShow,
+            ),
             child: Text(words.trackerNewShow),
           ),
         ],
@@ -291,6 +295,7 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
           key: ValueKey(_key('tracker-search')),
           sign: const AgentMark(AgentSign.magnifier, size: 12),
           tooltip: words.trackerSearchTip,
+          act: Act(OwnerAction.searchToggle, what: _shelf, on: !searching),
           onPressed: searching
               ? closeSearch
               : () => setState(() => _searching = main),
@@ -300,6 +305,11 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
             key: ValueKey(_key('tracker-filter-reset')),
             sign: const AgentMark(AgentSign.cross, size: 10),
             tooltip: words.trackerFilterReset,
+            act: Act(
+              OwnerAction.trackerView,
+              what: ActOf.allTasks,
+              place: _shelf,
+            ),
             onPressed: showAll,
           ),
       ],
@@ -308,6 +318,7 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
           key: ValueKey(_key('tracker-add')),
           sign: const AgentMark(AgentSign.plus, size: 12),
           tooltip: words.trackerAddTask,
+          act: Act(OwnerAction.itemNew, what: ActOf.task, place: _shelf),
           onPressed: openNew,
         ),
     ];

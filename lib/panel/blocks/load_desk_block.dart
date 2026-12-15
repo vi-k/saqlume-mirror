@@ -4,6 +4,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../console/project_files.dart' show checkoutOf;
 import '../../console/project_history.dart' show projectOf;
@@ -484,6 +485,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
             tooltip: AppLocalizations.of(context)!.rowActionDismiss,
+            act: const Act(OwnerAction.loadPress, what: ActOf.dismiss),
             onPressed: () => dismiss(key),
           ),
           null => null,
@@ -823,6 +825,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       ),
       sign: AgentMark(paused ? AgentSign.play : AgentSign.pause),
       tooltip: paused ? words.rowActionGoOnRun : words.rowActionPauseRun,
+      act: Act(OwnerAction.loadPress, what: ActOf.pause, on: !paused),
       onPressed: () => pause(run.token, paused: !paused),
     );
   }
@@ -853,6 +856,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
         color: Theme.of(context).colorScheme.error,
       ),
       tooltip: stopping ? words.rowActionKillRun : words.rowActionStopRun,
+      act: Act(OwnerAction.loadPress, what: stopping ? ActOf.kill : ActOf.stop),
       onPressed: () => stop(run, kill: stopping),
     );
   }
@@ -887,6 +891,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
             tooltip: desk.held
                 ? words.rowActionReleaseQueue
                 : words.rowActionHoldQueue,
+            act: Act(OwnerAction.loadPress, what: ActOf.hold, on: !desk.held),
             onPressed: () => hold(!desk.held),
           );
     if (!desk.held) return button;
@@ -989,7 +994,10 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   /// A press on a run's row is a press on its session's row.
   VoidCallback? _openSession(AgentSession? known) =>
       switch ((known, widget.link)) {
-        (final row?, final link?) => () => link.open(row.id),
+        (final row?, final link?) => acted(
+          Act(OwnerAction.sessionOpen, session: row),
+          () => link.open(row.id),
+        ),
         _ => null,
       };
 

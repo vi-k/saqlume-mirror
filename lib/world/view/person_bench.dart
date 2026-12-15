@@ -5,6 +5,9 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
+import '../../app/app_dialog.dart';
+import '../../shared/whole_commands.dart' show CopiedAsWritten;
 import '../sim/preset.dart';
 import 'person_gait.dart';
 import 'person_look.dart';
@@ -266,22 +269,25 @@ class _PersonBenchState extends State<PersonBench>
                 ),
                 TextButton(
                   key: const Key('person-motion-source'),
-                  onPressed: () => showDialog<void>(
+                  onPressed: () => showAppDialog<void>(
+                    dialog: ActOf.worldBench,
                     context: context,
                     builder: (context) => SelectionArea(
-                      child: AlertDialog(
-                        title: const Text('Источник движений'),
-                        content: const SingleChildScrollView(
-                          child: Text(PersonMotion.attribution),
-                        ),
-                        actions: [
-                          SelectionContainer.disabled(
-                            child: TextButton(
-                              onPressed: () => Navigator.of(context).pop(),
-                              child: const Text('Закрыть'),
-                            ),
+                      child: CopiedAsWritten(
+                        child: AlertDialog(
+                          title: const Text('Источник движений'),
+                          content: const SingleChildScrollView(
+                            child: Text(PersonMotion.attribution),
                           ),
-                        ],
+                          actions: [
+                            SelectionContainer.disabled(
+                              child: TextButton(
+                                onPressed: () => Navigator.of(context).pop(),
+                                child: const Text('Закрыть'),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

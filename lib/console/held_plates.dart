@@ -44,7 +44,8 @@ TextStyle heldTitleStyle(ThemeData theme) =>
 
 /// [child], which a press opens [open] by, the hand over it.
 Widget heldOpening(VoidCallback open, Widget child) =>
-    PlainPress(onPressed: open, child: child);
+    // The window writes the item down as it opens it.
+    PlainPress(act: null, onPressed: open, child: child);
 
 /// An item's number, `#237`, bold (w700, as the mock) in its block's
 /// words, with no part in the words chosen; and its title in the text's

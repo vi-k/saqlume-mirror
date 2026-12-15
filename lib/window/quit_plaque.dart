@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../console/console_session.dart';
 import '../l10n/app_localizations.dart';
 
@@ -182,6 +183,7 @@ class _QuitPlaqueState extends State<QuitPlaque> {
       unawaited(SystemSound.play(SystemSoundType.alert));
       return;
     }
+    act(Act(OwnerAction.quitAnswer, on: quit));
     widget.onAnswer(quit);
   }
 
@@ -227,7 +229,17 @@ class _QuitPlaqueState extends State<QuitPlaque> {
                       message: words.quitPlaqueGo,
                       child: TextButton.icon(
                         key: ValueKey('quit-place-${place.label}'),
-                        onPressed: () => widget.onGo(place),
+                        onPressed: acted(switch (place) {
+                          ConsoleBottomPlace() => const Act(
+                            OwnerAction.sessionOpen,
+                            place: ActOf.quit,
+                          ),
+                          TerminalPlace(:final id) => Act(
+                            OwnerAction.terminalOpen,
+                            place: ActOf.quit,
+                            row: id,
+                          ),
+                        }, () => widget.onGo(place)),
                         style: TextButton.styleFrom(
                           foregroundColor: foreground,
                           visualDensity: VisualDensity.compact,

@@ -20,6 +20,7 @@ void main() {
     bool duplicate = false,
     bool headerBroken = false,
     List<String> files = const [],
+    bool periodic = false,
   }) => TrackerTask.fromJson({
     'item': {
       'number': 13,
@@ -35,6 +36,7 @@ void main() {
       'images': 0,
       'header_broken': headerBroken,
       'duplicate': duplicate,
+      'is_periodic': periodic,
     },
     'folder': '/p/.tracker/13-feed',
     'body': '',
@@ -80,6 +82,58 @@ void main() {
         layout.line(i).text.trimRight(),
     ];
   }
+
+  test('the next run the owner set once is said in the window\'s words', () {
+    // The helper writes these as the owner's, with no words of theirs but the
+    // reason (the review of task 361, finding 1).
+    const plain = 'Next run 2026-12-13T17:00:00+05:00.';
+    const why = 'Next run 2026-12-13T17:00:00+05:00: после: релиза';
+    String feed(AppLocalizations words, TrackerTask of) => trackerPage(
+      of,
+      words: words,
+      columns: 200,
+      pictureRows: (_, _) => 0,
+      when: (at) => '<${at.substring(5, 16)}>',
+    ).text;
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    final both = task([
+      said('owner', '$plain\n'),
+      said('owner', why),
+    ], periodic: true);
+    final russian = feed(ru, both);
+    expect(russian, contains('Следующий запуск — разово, <12-13T17:00>.'));
+    expect(
+      russian,
+      contains(
+        'Следующий запуск — разово, <12-13T17:00>. Почему: после: релиза',
+      ),
+    );
+    expect(russian, isNot(contains('Next run')));
+    final english = feed(words, both);
+    expect(english, contains('Next run once, <12-13T17:00>.'));
+    expect(
+      english,
+      contains('Next run once, <12-13T17:00>. Why: после: релиза'),
+    );
+    // The owner's own comment that only looks like one, and a session's.
+    for (final (author, text) in [
+      ('owner', 'Next run 2026-12-13 17:00.'),
+      ('owner', 'Next run 2026-12-13T17:00:00+05:00'),
+      ('owner', 'Next run 2026-12-13T17:00:00+05:00. Верно?'),
+      ('owner', 'Next run 2026-13-45T17:00:00+05:00.'),
+      ('owner', '$why\nи ещё строка'),
+      ('owner', 'А вот $plain'),
+      ('session claude 1', plain),
+    ]) {
+      expect(
+        feed(ru, task([said(author, text)], periodic: true)),
+        contains(text.split('\n').first),
+        reason: text,
+      );
+    }
+    // A task with stages has no next run.
+    expect(feed(ru, task([said('owner', plain)])), contains(plain));
+  });
 
   test('a file a session put is its picture or a link to it', () {
     final shown = page(
@@ -194,7 +248,7 @@ void main() {
       '',
       '${'⏺ Fixed.'.padRight(34)}15:11',
       '',
-      '${'◇ ${words.todoTrackerNoteCreated}'.padRight(34)}15:12',
+      '${'◇ ${words.todoTrackerNoteCreated('task')}'.padRight(34)}15:12',
     ]);
   });
 
@@ -578,7 +632,7 @@ void main() {
         '- дефект, Д1, чинится здесь: Карточка мигает\n'
         '- дефект, в задачу: Счёт врёт\n'
         '- не дефект, Н1: Серый выпуск\n'
-        '- не подтвердилась, предложена вам: Сама закрывается',
+        '- не подтвердилась, предложена тебе: Сама закрывается',
       );
       expect(
         trackerNoted(words, note, epic: false).split('\n').first,
@@ -698,7 +752,7 @@ void main() {
       );
       expect(
         trackerNoted(words, 'added by claude 1', epic: false),
-        words.todoTrackerNoteAdded('claude 1'),
+        words.todoTrackerNoteAdded('task', 'claude 1'),
       );
     });
 

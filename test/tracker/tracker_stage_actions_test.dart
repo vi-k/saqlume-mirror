@@ -342,7 +342,7 @@ void main() {
     expect(trackerStageByWordLine(en, atGate), 'or write “#7 accept plan”');
     expect(
       trackerStageByWordLine(ru, atGate),
-      'или напишите «#7 accept plan»',
+      'или напиши «#7 accept plan»',
       reason: 'the phrase is the helper\'s, the line the window\'s',
     );
     final onReview = trackerStageActions(task, _ref, around: [epic, task]);

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_colour.dart' show blockPaint;
 import '../panel/compact_block.dart' show HoverGround;
@@ -413,7 +414,14 @@ class HeldViewButton extends StatelessWidget {
     final pressed = onView;
     final VoidCallback? press = pressed == null
         ? null
-        : () => pressed(view.next);
+        : acted(
+            Act(
+              OwnerAction.conversationView,
+              what: ActOf.heldItem,
+              to: view.next,
+            ),
+            () => pressed(view.next),
+          );
     final sign = SizedBox.square(
       dimension: todoMarkWidth,
       child: Icon(signOf(view), size: 15, color: colour),

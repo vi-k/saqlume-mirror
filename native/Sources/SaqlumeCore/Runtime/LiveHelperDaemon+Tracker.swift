@@ -329,15 +329,8 @@ extension LiveHelperDaemon {
             }
             // Where each run's log is, for the tab to open it as a file;
             // none for a log gone.
-            let logs = PeriodicCommandRunner(
-                root: Self.periodicLogs(baseDirectory: baseDirectory), path: trackerState.terminalPath)
-            if case let .array(runs)? = payload["runs"] {
-                payload["runs"] = .array(runs.map { run in
-                    guard case var .object(line) = run, case let .string(id)? = line["log"] else { return run }
-                    let path = logs.log(project: index.project, number: number, id: id)
-                    if FileManager.default.fileExists(atPath: path) { line["log_path"] = .string(path) }
-                    return .object(line)
-                })
+            if let runs = payload["runs"] {
+                payload["runs"] = periodicRunsWithLogs(runs, project: index.project, number: number)
             }
         }
         // The owner's entries that meant to accept a gate, and did not: the
@@ -482,6 +475,13 @@ extension LiveHelperDaemon {
             }.value) { $1 }
         payload["archived"] = .bool(true)
         payload["row"] = Self.archiveRowObject(row)
+        // A closed periodic task's runs, as its tab showed them open (task
+        // 320): its history from the snapshot, its logs while the helper
+        // keeps them.
+        if row.kind == .periodic {
+            payload["runs"] = periodicRunsWithLogs(
+                Self.periodicRuns(in: folder, shown: Self.periodicRunsInTab), project: index.project, number: number)
+        }
         if row.kind == .epic {
             payload["tasks"] = .array(archive.rows.filter { $0.epic == number }.map(Self.archiveRowObject))
         }
@@ -1363,9 +1363,8 @@ extension LiveHelperDaemon {
     /// <reason>`, or `stage <key> skipped as accepted before by <name>:
     /// <reason>` (task 188), as the desk writes one on a skip; nil for any
     /// other entry. The key is read first, up to its space. The reason is all
-    /// after the first `: ` that follows the name, which has none of its own:
-    /// a session's name is cut to one line, and the name stands before the
-    /// reason.
+    /// after the first `: ` that follows the name, which has none of its own
+    /// (`TrackerAgent.name`) and stands before the reason.
     static func skipReason(_ entry: TrackerEntry) -> (key: String, reason: String)? {
         guard entry.author == "note" else { return nil }
         let text = entry.text.trimmingCharacters(in: .newlines)
@@ -1693,7 +1692,7 @@ extension LiveHelperDaemon {
         let written = try await desk.applyingForAgent(
             .offeredTask(
                 title: offer.title, body: offer.taskBody(trackerLanguage()()),
-                note: "added from offer \(offer.number) of #\(number) in \(project) by the owner"),
+                note: .addedFromOffer(offer.number, of: number, project: project)),
             number: nil)
         await noteTrackerRevision(project: written.index.project, revision: written.revision)
         return (written.item.number, written.index.project)
@@ -1718,7 +1717,7 @@ extension LiveHelperDaemon {
             let written = try await there.applying(
                 .helperNote(
                     number: made.task,
-                    text: "offer \(offer) of #\(number) in \(project) was not decided: \(reason)"))
+                    note: .offerNotDecided(offer, of: number, project: project, reason: reason)))
             await noteTrackerRevision(project: written.index.project, revision: written.revision)
         } catch {
             TrackerDesk.log.error(

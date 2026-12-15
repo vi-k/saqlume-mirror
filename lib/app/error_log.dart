@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:team_logger/team_logger_io.dart';
 
 import '../core/ipc/helper_client.dart';
+import 'action_log.dart';
 
 /// Where the journal lives: the user's own logs folder, where a person and
 /// Console look for an app's.
@@ -51,6 +52,7 @@ final class ErrorLog {
     this.log,
     this._home,
     this._helperLogs,
+    this._actionLogs,
     this._crashReports,
     this._clock,
   );
@@ -59,14 +61,16 @@ final class ErrorLog {
   /// in the background. A journal that cannot be written is not an error of
   /// the app's: what fails to reach the disk is dropped quietly.
   ///
-  /// [helperLogs] and [crashReports] are the folders [saveTo] adds to the
-  /// file the user sends: the helper's journal and macOS's reports of
-  /// saqlume's programs that crashed. Neither is read before then.
+  /// [helperLogs], [actionLogs] and [crashReports] are the folders [saveTo]
+  /// adds to the file the user sends: the helper's journal, that of the
+  /// owner's actions and macOS's reports of saqlume's programs that crashed.
+  /// None is read before then.
   factory ErrorLog.open({
     required String directory,
     required String home,
     Map<String, Object?> meta = const {},
     String? helperLogs,
+    String? actionLogs,
     String? crashReports,
     DateTime Function() clock = DateTime.now,
   }) {
@@ -88,7 +92,15 @@ final class ErrorLog {
       // A line the transformer could not make private is not published, and
       // its error must not come back here as an error of the app's.
       ..onError = (_, _) {};
-    return ErrorLog._(storage, log, home, helperLogs, crashReports, clock);
+    return ErrorLog._(
+      storage,
+      log,
+      home,
+      helperLogs,
+      actionLogs,
+      crashReports,
+      clock,
+    );
   }
 
   static const _megabyte = 1024 * 1024;
@@ -104,6 +116,7 @@ final class ErrorLog {
   final FileLogStorage _storage;
   final String _home;
   final String? _helperLogs;
+  final String? _actionLogs;
   final String? _crashReports;
   final DateTime Function() _clock;
 
@@ -188,18 +201,27 @@ final class ErrorLog {
   }
 
   /// Everything published so far and every kept session, then the
-  /// helper's journal and the week's crash reports, gzipped into [target]
-  /// as JSON Lines. A target that exists is written over.
+  /// helper's journal, that of the owner's actions and the week's crash
+  /// reports, gzipped into [target] as JSON Lines. A target that exists is
+  /// written over.
   ///
   /// The helper's lines come as [helperLine] leaves them, with `"source":
-  /// "helper"`; a crash report is one line, `"source": "crash"`, its file's
-  /// name and its text, the home folder as `~`. A folder that is not there
-  /// or cannot be read adds nothing: the window's own journal is worth
-  /// sending all the same.
+  /// "helper"`, the actions as [actionLine] does, `"source": "actions"` and
+  /// none of the owner's words; a crash report is one line, `"source":
+  /// "crash"`, its file's name and its text, the home folder as `~`. A folder
+  /// that is not there or cannot be read adds nothing: the window's own
+  /// journal is worth sending all the same.
   Future<void> saveTo(File target) async {
     // A storage whose writing failed says so here; the sessions on disk are
     // worth sending all the same.
     await _storage.flush().onError((_, _) {});
+    if (_actionLogs != null) {
+      // A disk that hangs does not hold the file back.
+      await actionLog.flush().timeout(
+        const Duration(seconds: 2),
+        onTimeout: () {},
+      );
+    }
     await target.parent.create(recursive: true);
     final sink = target.openWrite();
     try {
@@ -220,21 +242,10 @@ final class ErrorLog {
       if (!endsWithNewline) yield const [0x0A];
     }
     if (_helperLogs case final folder?) {
-      for (final file in _helperFiles(folder)) {
-        final List<String> lines;
-        try {
-          lines = await file.readAsLines();
-        } on FileSystemException {
-          continue;
-        } on FormatException {
-          continue;
-        }
-        for (final line in lines) {
-          if (helperLine(line) case final clean?) {
-            yield utf8.encode('${jsonEncode(clean)}\n');
-          }
-        }
-      }
+      yield* _linesOf(_helperFiles(folder), helperLine);
+    }
+    if (_actionLogs case final folder?) {
+      yield* _linesOf(ActionLogFiles(folder).oldestFirst(), actionLine);
     }
     if (_crashReports case final folder?) {
       final homeless = homelessIn(_home);
@@ -266,6 +277,31 @@ final class ErrorLog {
     for (var index = 4; index >= 1; index--) File('$folder/saqlume.log.$index'),
     File('$folder/saqlume.log'),
   ].where((file) => file.existsSync()).toList();
+
+  /// What [clean] leaves of each line of [files], one after another. A file
+  /// that cannot be read adds nothing.
+  static Stream<List<int>> _linesOf(
+    List<File> files,
+    Map<String, Object?>? Function(String line) clean,
+  ) async* {
+    for (final file in files) {
+      final List<String> lines;
+      try {
+        // A line cut through a character by the end of the app is one line
+        // lost, not the file.
+        lines = await file.readAsLines(
+          encoding: const Utf8Codec(allowMalformed: true),
+        );
+      } on FileSystemException {
+        continue;
+      }
+      for (final line in lines) {
+        if (clean(line) case final kept?) {
+          yield utf8.encode('${jsonEncode(kept)}\n');
+        }
+      }
+    }
+  }
 
   /// The reports of saqlume's programs — the app, its helper, its hook —
   /// from [crashReportsSince], newest first, at most [mostCrashReports].

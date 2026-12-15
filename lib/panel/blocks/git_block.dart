@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../core/model/agent_session.dart';
 import '../../l10n/app_localizations.dart';
@@ -411,6 +412,7 @@ class _GitBlockState extends State<GitBlock> {
               ),
             ),
             tooltip: words.gitCardCopyHash,
+            act: const Act(OwnerAction.copyPress, what: ActOf.commit),
             onPressed: () => unawaited(_copy(commit.hash)),
           ),
           if (page != null && open != null)
@@ -421,6 +423,7 @@ class _GitBlockState extends State<GitBlock> {
                 RepoHost.gitHub => words.gitCardOpenOnGitHub,
                 RepoHost.gitLab => words.gitCardOpenOnGitLab,
               },
+              act: const Act(OwnerAction.webOpen, what: ActOf.commit),
               onPressed: () => open(commitPage(page, commit.hash)),
             ),
         ];
@@ -958,7 +961,10 @@ class _PullLine extends StatelessWidget {
               cursor: SystemMouseCursors.click,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => open(pull.url),
+                onTap: acted(
+                  const Act(OwnerAction.webOpen, what: ActOf.pullRequest),
+                  () => open(pull.url),
+                ),
                 // The hand over the words too: a card's words can be
                 // selected, and wear the text cursor of their own.
                 child: linkCursor(line),

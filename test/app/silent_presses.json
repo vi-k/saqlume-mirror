@@ -1,0 +1,336 @@
+{
+  "lib/console/agent_frame.dart": [
+    "SessionSuggestions.onPressed: suggest == null ? null : (text, {required send}) => suggest(text, send…",
+    "GestureDetector.onTap: _closeHistory",
+    "DrawerLine.onPressed: () => _pressStrip(job)",
+    "TerminalView.onTapUp: (details, cell) => openPlainLink( widget.links, bottom.terminal, cell,…"
+  ],
+  "lib/console/console_file_menu.dart": [
+    "MenuItemButton.onPressed: open",
+    "MenuItemButton.onPressed: () => unawaited(links.open(found.opens(file), folder: found.root))",
+    "MenuItemButton.onPressed: asked( OwnerAction.fileOpen, () => links.openInTab(file.path, line: fi…",
+    "MenuItemButton.onPressed: asked( OwnerAction.fileEdit, () => unawaited( links.editFile( file.pat…",
+    "MenuItemButton.onPressed: asked( OwnerAction.fileReveal, () => unawaited(links.revealFile(file.p…",
+    "MenuItemButton.onPressed: asked( OwnerAction.copyPress, () => unawaited(Clipboard.setData(Clipbo…",
+    "MenuItemButton.onPressed: asked( OwnerAction.copyPress, () => unawaited(Clipboard.setData(Clipbo…"
+  ],
+  "lib/console/console_tabs.dart": [
+    "GestureDetector.onTap: () => onTap(at)"
+  ],
+  "lib/console/console_view.dart": [
+    "_Placeholder.onPressed: _reconnect",
+    "_Placeholder.onPressed: _reconnect",
+    "TerminalView.onTapUp: (details, cell) => _tapped( console.terminal, cell, folder: console.fo…"
+  ],
+  "lib/console/conversation_offers.dart": [
+    "GestureDetector.onTap: _press",
+    "TrackerActionWord.onPressed: deciding ? null : () => unawaited(_decide(offer, press.decision))",
+    "TrackerActionWord.onPressed: press.enabled && enabled(press.kind) ? () => _accept(offer, press.kind…",
+    "TrackerActionWord.onPressed: deciding ? null : () => _edit(offer, press.press)"
+  ],
+  "lib/console/conversation_view.dart": [
+    "GestureDetector.onTap: onPressed"
+  ],
+  "lib/console/drawer_line.dart": [
+    "GestureDetector.onTap: () { if (!_menuPress) widget.onPressed(); }",
+    "GestureDetector.onTap: button.onPressed",
+    "GestureDetector.onTap: () { if (!_menuPress && !chosen) onPressed(); }"
+  ],
+  "lib/console/drawer_menu.dart": [
+    "MenuItemButton.onPressed: action.onPressed"
+  ],
+  "lib/console/held_header.dart": [
+    "Semantics.onTap: press",
+    "GestureDetector.onTap: press"
+  ],
+  "lib/console/held_plates.dart": [
+    "PlainPress.onPressed: open"
+  ],
+  "lib/console/history_list.dart": [
+    "InkWell.onTap: available ? () => _choose(index) : null"
+  ],
+  "lib/console/picker_card.dart": [
+    "TrackerActionWord.onPressed: () => _send(_answers)",
+    "PickerRow.onTap: () => _click(index, option)",
+    "GestureDetector.onTap: onTap"
+  ],
+  "lib/console/session_words.dart": [
+    "_AnswerCount.onPressed: switch (onShow) { final show? => () => show( ConversationShow.answers,…",
+    "_Linked.onPressed: switch (widget.onMessage) { final told? => (unit) => told( widget.star…",
+    "_Linked.onPressed: onPressed == null ? null : (_) => onPressed()",
+    "GestureDetector.onTap: pressed",
+    "GestureDetector.onTap: pressed == null ? null : () { final meta = HardwareKeyboard.instance.i…"
+  ],
+  "lib/console/shell_view.dart": [
+    "GestureDetector.onTap: _closeHistory",
+    "TerminalView.onTapUp: (details, cell) => openPlainLink( widget.links, shell.terminal, cell, …"
+  ],
+  "lib/dashboard/settings/settings_page.dart": [
+    "FilledButton.onPressed: () => Navigator.of(context) .pop(_UninstallChoice(deleteLocalData: _de…",
+    "CheckboxListTile.onChanged: (value) => setState(() => _deleteLocalData = value ?? false)",
+    "FilledButton.onPressed: canCreate ? create : null",
+    "FilledButton.onPressed: keeps ? save : null"
+  ],
+  "lib/dashboard/settings/window_settings.dart": [
+    "IconButton.onPressed: onPressed"
+  ],
+  "lib/launch/new_session_dialog.dart": [
+    "FilledButton.onPressed: _ready == null ? null : _start"
+  ],
+  "lib/panel/block_menu.dart": [
+    "BlockAction.sign.onPressed: () { if (menu.isOpen) return menu.close(); onOpen?.call(); menu.open()…"
+  ],
+  "lib/panel/blocks/agents_block.dart": [
+    "RowAction.sign.onPressed: () { setState(() => _pickerFor = _pickerFor == id ? null : id); widget…",
+    "BlockAction.sign.onPressed: onPressed",
+    "_MenuItem.onTap: () => onPick(section.id)",
+    "_MenuItem.onTap: () => onPick(null)",
+    "_MenuItem.onTap: () => onPick(login)",
+    "InkWell.onTap: onTap"
+  ],
+  "lib/panel/blocks/files_block.dart": [
+    "CompactRow.onTap: () {}",
+    "CompactRow.onTap: () {}",
+    "CompactRow.onTap: renamed == null ? () => _press(row) : () {}"
+  ],
+  "lib/panel/blocks/load_desk_block.dart": [
+    "CompactRow.onTap: _openSession(known)",
+    "CompactRow.onTap: periodic != null ? _openTask(periodic) : _openSession(known)"
+  ],
+  "lib/panel/blocks/todo_block.dart": [
+    "MenuItemButton.onPressed: tracker.connected ? () => unawaited(_startTracker(project, todo: todo)…"
+  ],
+  "lib/panel/blocks/tracker_periodic_block.dart": [
+    "PlainPress.onPressed: open == null ? null : () => open(project, task.number)",
+    "TrackerOffersPill.onPressed: open == null ? null : () { widget.tracker?.askOffers( trackerTabPath(p…"
+  ],
+  "lib/panel/compact_block.dart": [
+    "PlainPress.onPressed: fold.turn",
+    "InkWell.onTap: press",
+    "InkWell.onTap: press",
+    "GestureDetector.onTap: onEmptyPress ?? press",
+    "InkWell.onTap: press",
+    "PlainPress.onPressed: fold.turn",
+    "GestureDetector.onTap: onEmptyPress ?? press",
+    "InkWell.onTap: section.folds ? section.onTap ?? open : null",
+    "InkWell.onTap: row.onTap ?? open"
+  ],
+  "lib/panel/compact_panel.dart": [
+    "GestureDetector.onTap: open"
+  ],
+  "lib/panel/hover_card.dart": [
+    "GestureDetector.onTap: type",
+    "_HolderLink.onPressed: onPressed",
+    "GestureDetector.onTap: onPressed"
+  ],
+  "lib/panel/palette_strip.dart": [
+    "BlockAction.sign.onPressed: source.sign.onPressed",
+    "BlockAction.sign.onPressed: reset.onPressed"
+  ],
+  "lib/shared/dialogs/code_editor_dialog.dart": [
+    "OutlinedButton.onPressed: () => Navigator.of(context) .pop((editor: editor, remember: _remember)…",
+    "CheckboxListTile.onChanged: (value) => setState(() => _remember = value ?? false)"
+  ],
+  "lib/shared/search_field.dart": [
+    "IconButton.onPressed: onPressed"
+  ],
+  "lib/shared/waiting_pictures.dart": [
+    "PlainPress.onPressed: onTap"
+  ],
+  "lib/todo/todo_offer.dart": [
+    "TextButton.onPressed: tracker"
+  ],
+  "lib/todo/todo_row_parts.dart": [
+    "PlainPress.onPressed: onPressed"
+  ],
+  "lib/todo/todo_rows.dart": [
+    "BlockAction.sign.onPressed: () => _send(send, words, item)",
+    "BlockAction.sign.onPressed: () => _remove(item, place)",
+    "InkWell.onTap: () => _turn(what, step)",
+    "BlockAction.sign.onPressed: () => menu.isOpen ? menu.close() : menu.open()",
+    "TodoBox.onPressed: ready ? () => _toggle(item, place) : null",
+    "TodoNoteField.onPressed: ready && !item.noteFixed ? (at, event) { if (_otherPressDown(event)) r…"
+  ],
+  "lib/tracker/tracker_analytics_charts.dart": [
+    "InkWell.onTap: openTask == null ? null : () => openTask(number)"
+  ],
+  "lib/tracker/tracker_analytics_view.dart": [
+    "InkWell.onTap: open == null ? null : () => open(number)",
+    "TextButton.onPressed: busy ? null : onPressed",
+    "InkWell.onTap: open == null ? null : () => open(said.task)"
+  ],
+  "lib/tracker/tracker_answer.dart": [
+    "TrackerActionWord.onPressed: widget.answering ? null : () => _press(press.option, options[press.opt…"
+  ],
+  "lib/tracker/tracker_bar.dart": [
+    "GestureDetector.onTap: onTap",
+    "TrackerBarButton.onTap: onTap",
+    "TrackerBarButton.onTap: onTap",
+    "TrackerBarButton.onTap: onTap",
+    "Semantics.onTap: press",
+    "PlainPress.onPressed: press"
+  ],
+  "lib/tracker/tracker_card.dart": [
+    "GestureDetector.onTap: onOpen == null ? null : () => onOpen(number)",
+    "TrackerHolderLine.onPressed: holderOpen",
+    "TrackerOffersPill.onPressed: onOffers",
+    "PlainPress.onPressed: () => onStatus(offered)",
+    "TrackerHolderLine.onPressed: leadOpen",
+    "TrackerOffersPill.onPressed: onOffers",
+    "TrackerHolderLine.onPressed: leadOpen"
+  ],
+  "lib/tracker/tracker_feed.dart": [
+    "TrackerActionWord.onPressed: widget.acceptingNear ? null : near.onPressed",
+    "TrackerActionWord.onPressed: deciding ? null : () => decide(offer, press.decision)",
+    "TrackerActionWord.onPressed: deciding ? null : () => decideEdit(edit, press.press.decision!)",
+    "GestureDetector.onTap: () => widget.onOpenFile?.call(paths[at])",
+    "PlainPress.onPressed: () => widget.onRemovePicture(_nameOf(entry), name, entry.pictures)",
+    "GestureDetector.onTap: () => widget.onOpenFile?.call(path)",
+    "PlainPress.onPressed: () => widget.onRemovePicture( _nameOf(entry), name, entry.pictures, )",
+    "TrackerActionWord.onPressed: action.press",
+    "GestureDetector.onTap: pressable ? widget.onPressed : null"
+  ],
+  "lib/tracker/tracker_filter_menu.dart": [
+    "MenuItemButton.onPressed: onPressed",
+    "BlockAction.sign.onPressed: () { if (menu.isOpen) return menu.close(); onOpen?.call(); menu.open()…",
+    "BlockAction.sign.onPressed: () { if (menu.isOpen) return menu.close(); onOpen?.call(); menu.open()…"
+  ],
+  "lib/tracker/tracker_new_view.dart": [
+    "GestureDetector.onTap: sending ? null : () { _deferred = !_deferred; _typed(); }",
+    "TrackerActionWord.onPressed: _canCreate ? () => unawaited(_create()) : null",
+    "TrackerActionWord.onPressed: _sending ? null : _openTags"
+  ],
+  "lib/tracker/tracker_offers.dart": [
+    "TextButton.onPressed: onPressed"
+  ],
+  "lib/tracker/tracker_periodic_tab.dart": [
+    "TrackerBarButton.onTap: onSettings",
+    "TrackerBarButton.onTap: onSettings",
+    "TrackerBarButton.onTap: onSettings",
+    "TrackerBarButton.onTap: onSettings",
+    "TrackerBarButton.onTap: onNextOnce",
+    "TrackerBarButton.onTap: onTap",
+    "MenuItemButton.onPressed: () => close(status)",
+    "TrackerBarButton.onTap: () => menu.isOpen ? menu.close() : menu.open()",
+    "PlainPress.onPressed: path != null && open != null ? () => open(path) : null",
+    "PlainPress.onPressed: console",
+    "OutlinedButton.icon.onPressed: enabled ? () async { final picked = await showTimePicker( context: con…",
+    "FilterChip.onSelected: enabled ? (on) => form.changeChoice( (now) => now.copyWith( days: on ?…",
+    "Checkbox.onChanged: enabled ? (on) => form.setAway(on ?? false) : null",
+    "TextButton.onPressed: enabled ? () async { final file = await choose( choices.startingAt ?? …",
+    "ChoiceChip.onSelected: enabled ? (_) => form.setModel('') : null",
+    "ChoiceChip.onSelected: enabled ? (_) => form.setModel(model) : null",
+    "FilledButton.onPressed: _save",
+    "FilledButton.onPressed: _set"
+  ],
+  "lib/tracker/tracker_pill.dart": [
+    "PlainPress.onPressed: pressed"
+  ],
+  "lib/tracker/tracker_release_parts.dart": [
+    "TrackerActionWord.onPressed: onPressed",
+    "TextButton.onPressed: onPressed",
+    "MenuItemButton.onPressed: onPressed",
+    "FilledButton.onPressed: make"
+  ],
+  "lib/tracker/tracker_row_parts.dart": [
+    "SessionName.onPressed: onPressed",
+    "PlainPress.onPressed: () => onChange(trackerNextType(type))",
+    "MenuItemButton.onPressed: onPressed",
+    "TrackerActionWord.onPressed: () => toggle(menu)",
+    "TextButton.onPressed: () => toggle(menu)",
+    "MenuItemButton.onPressed: mode == widget.mode ? null : () => choose(mode)",
+    "TrackerActionWord.onPressed: () => menu.isOpen ? menu.close() : menu.open()",
+    "TrackerBarButton.onTap: onTap",
+    "MenuItemButton.onPressed: kind == type ? null : () => choose(kind)",
+    "TrackerActionWord.onPressed: toggle"
+  ],
+  "lib/tracker/tracker_rows.dart": [
+    "MenuItemButton.onPressed: () => unawaited( _change( TrackerSetMode( number: epic.number, mode: e…",
+    "MenuItemButton.onPressed: () => unawaited(_change(TrackerLetGo(epic: epic.number)))",
+    "MenuItemButton.onPressed: () => _book.endSession(list.project, epic.number, words: words)",
+    "RowAction.sign.onPressed: () => menu.isOpen ? menu.close() : menu.open()",
+    "RowAction.sign.onPressed: onPressed",
+    "RowAction.sign.onPressed: isOpen && going + waiting + deferred > 0 ? null : () => unawaited( isO…",
+    "PlainPress.onPressed: () => _openTask?.call(item.waits.first)",
+    "MenuItemButton.onPressed: () => unawaited( _change( TrackerSetMode( number: item.number, mode: a…",
+    "RowAction.sign.onPressed: () => menu.isOpen ? menu.close() : menu.open()",
+    "RowAction.sign.onPressed: () { _closeCard?.call(); unawaited(_delete(list, item)); }",
+    "GestureDetector.onTap: () => widget.onOpen(epic.number)",
+    "TrackerOffersPill.onPressed: epic.duplicate || epic.headerBroken ? null : () => _openOffers(epic.nu…",
+    "GestureDetector.onTap: () => widget.onOpen(release.number)",
+    "GestureDetector.onTap: () => widget.onOpen(item.number)",
+    "TrackerOffersPill.onPressed: item.duplicate || item.headerBroken ? null : () => _openOffers(item.nu…",
+    "_TrackerArchivedRow.onTap: () => widget.onOpen(row.number)",
+    "_TrackerArchivedRow.onTap: () => widget.onOpen(row.number)",
+    "_TrackerArchivedRow.onTap: () => widget.onOpen(row.number)",
+    "GestureDetector.onTap: widget.onTap"
+  ],
+  "lib/tracker/tracker_stage_actions.dart": [
+    "TrackerActionWord.onPressed: onPressed",
+    "TextButton.onPressed: onPressed",
+    "MenuItemButton.onPressed: () => _answer(TrackerLimitAction.oneMore)",
+    "MenuItemButton.onPressed: () => _answer(TrackerLimitAction.anew)",
+    "MenuItemButton.onPressed: () => switch (widget.onReturn) { final onReturn? => onReturn(key), nul…"
+  ],
+  "lib/tracker/tracker_task_view.dart": [
+    "MenuItemButton.onPressed: () => unawaited(_setStatus(item, offered))",
+    "PlainPress.onPressed: () => menu.isOpen ? menu.close() : menu.open()",
+    "TrackerBarButton.onTap: onTap",
+    "GestureDetector.onTap: () => widget.onOpenFile?.call(path)",
+    "TrackerOffersPill.onPressed: () => _toOffers(item)",
+    "TrackerOffersPill.onPressed: () => _toOffers(item)",
+    "TrackerBarButton.onTap: _writable ? _openFolder : null",
+    "TrackerBarButton.onTap: _openTags",
+    "TrackerBarButton.onTap: () => unawaited(_rename(offer))",
+    "TrackerBarButton.onTap: () => setState(() => _offer = null)",
+    "GestureDetector.onTap: () => widget.onOpenFile?.call('____________________')",
+    "PlainPress.onPressed: () => unawaited(_deleteFile(file))",
+    "GestureDetector.onTap: () => widget.onOpenTask?.call(number)",
+    "TrackerActionWord.onPressed: () => unawaited( _change(TrackerMoveToRelease(number: number, release:…",
+    "MenuItemButton.onPressed: () => unawaited( _change( TrackerMoveToRelease( number: number, releas…",
+    "TrackerActionWord.onPressed: () => menu.isOpen ? menu.close() : menu.open()",
+    "GestureDetector.onTap: () => widget.onOpenFile?.call(path)"
+  ],
+  "lib/tracker/tracker_wait_dialog.dart": [
+    "FilledButton.onPressed: _sending ? null : () => _wait()"
+  ],
+  "lib/tracker/tracker_workflow_view.dart": [
+    "TextButton.onPressed: () => Navigator.of(dialog).pop()"
+  ],
+  "lib/window/centre.dart": [
+    "TextButton.onPressed: onPressed"
+  ],
+  "lib/window/consent_plaque.dart": [
+    "GestureDetector.onTap: plaque.onOpen",
+    "OutlinedButton.onPressed: () => _answer(false)",
+    "OutlinedButton.onPressed: () => _answer(false)",
+    "FilledButton.onPressed: () => _answer(true)",
+    "FilledButton.onPressed: () => _answer(true, forSession: true)",
+    "OutlinedButton.onPressed: () => _answer(false)",
+    "FilledButton.onPressed: () => _answer(true)",
+    "GestureDetector.onTap: flip",
+    "Checkbox.onChanged: (_) => flip()"
+  ],
+  "lib/window/file_tabs_bar.dart": [
+    "_Tab.onPressed: look(MdLook.text)",
+    "_Tab.onPressed: look(MdLook.source)",
+    "_Tab.onPressed: look(MdLook.changes)",
+    "_Tab.onPressed: _open",
+    "DrawerMenuArea.onPressed: onPressed",
+    "InkWell.onTap: onPressed"
+  ],
+  "lib/window/image_file_view.dart": [
+    "GestureDetector.onTap: _keys.requestFocus"
+  ],
+  "lib/window/quit_plaque.dart": [
+    "OutlinedButton.onPressed: () => _answer(false)",
+    "FilledButton.onPressed: () => _answer(true)"
+  ],
+  "lib/window/status_bar.dart": [
+    "InkWell.onTapUp: (details) => onPress(details.globalPosition)",
+    "InkWell.onTap: () {}"
+  ],
+  "lib/window/stop_switcher.dart": [
+    "InkWell.onTap: () => widget.onPick(row.stop)"
+  ]
+}

@@ -210,7 +210,7 @@ void main() {
         }
         // A row pressed: as a press on an item (task 238), told apart from
         // a tab opened (the review of task 125) and from its link `#N`.
-        ..pressItem = ((project, number) =>
+        ..pressItem = ((project, number, {by}) =>
             tabs.add('place ${trackerTabPath(project, number)}'))
         ..trackerItem = (project, number) =>
             tabs.add('link ${trackerTabPath(project, number)}');
@@ -463,8 +463,10 @@ void main() {
         ),
         periodic(2, 'Links', rule: 'at 09:00 mon,wed'),
         periodic(3, 'Asked', rule: null),
+        periodic(4, 'Bill', rule: 'at 09:00 monthly 31'),
       ]);
     });
+    expect(find.textContaining('every 31st at 09:00 · next '), findsOneWidget);
     expect(
       find.textContaining(words.trackerPeriodicEveryMinutes(30)),
       findsOneWidget,
@@ -485,7 +487,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining(words.trackerPeriodicOnRequest), findsOneWidget);
-    expect(find.text(words.trackerPeriodicNoRuns), findsNWidgets(2));
+    expect(find.text(words.trackerPeriodicNoRuns), findsNWidgets(3));
   });
 
   blockTest('a first run going is said so, not as no runs yet beside its '

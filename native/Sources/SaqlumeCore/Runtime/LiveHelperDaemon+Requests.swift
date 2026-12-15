@@ -245,6 +245,13 @@ extension LiveHelperDaemon {
                     .failure, text: failureText, vendor: event.vendor, sessionID: event.sessionID, at: moment
                 )
             }
+            // A turn Claude Code cut itself stays in History where it was
+            // cut, after the next prompt too: the book keeps who cut it, and
+            // the window says it in its language (task 344). Another
+            // session stops a turn on purpose, and its stop stays as it was.
+            if let cut = event.cutKind, cut != HookEvent.cutBySession {
+                sessionConversations.add(.cut, text: cut, vendor: event.vendor, sessionID: event.sessionID, at: moment)
+            }
             if event.startedByNotice == true, event.subagentID == nil {
                 noteNoticeTurn(vendor: event.vendor, sessionID: event.sessionID)
             } else if event.event == "UserPromptSubmit", event.subagentID == nil, event.prompt == nil {

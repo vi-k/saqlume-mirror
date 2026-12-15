@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../panel/blocks/agent_marks.dart' show SignMotion;
 import '../panel/compact_block.dart' show quieted;
 import 'button_shape.dart';
@@ -7,7 +8,10 @@ import 'button_shape.dart';
 // The app's own buttons, the ones Material's theme does not draw: a button on
 // a row and in its card, a control on a block's heading, the ground that
 // lights a button under the pointer, and a press with the hand over it. Their
-// size, corners, tooltip and ground are here, and only here (task 271).
+// size, corners, tooltip and ground are here, and only here (task 271). Each
+// asks for the [Act] its press writes into the journal of the owner's actions
+// (task 356), and takes null only where the press is written elsewhere: what
+// it calls writes it, or it opens a menu whose items do.
 
 /// How tall a row's action marks are, and therefore how tall every row is.
 const double rowActionHeight = 18;
@@ -33,6 +37,7 @@ class RowAction extends StatelessWidget {
     super.key,
     required this.sign,
     required this.tooltip,
+    required this.act,
     required this.onPressed,
   });
 
@@ -43,6 +48,9 @@ class RowAction extends StatelessWidget {
   /// that no button comes to a row without one; the wait is the heading's
   /// [BlockAction]'s, so that a hand running down the rows raises none.
   final String tooltip;
+
+  /// What a press is in the journal ([acted]).
+  final Act? act;
 
   /// What a press does; `null` leaves the button dead, on a row and in a card.
   final VoidCallback? onPressed;
@@ -65,7 +73,7 @@ class RowAction extends StatelessWidget {
           iconSize: 14,
           // The row under it does the row's own thing; a press on the button
           // is not a press on the row.
-          onPressed: onPressed,
+          onPressed: acted(act, onPressed),
           icon: sign,
         ),
       ),
@@ -91,7 +99,7 @@ class RowAction extends StatelessWidget {
       message: tooltip,
       waitDuration: buttonTooltipWait,
       child: IconButton(
-        onPressed: onPressed,
+        onPressed: acted(act, onPressed),
         iconSize: 14,
         style: IconButton.styleFrom(
           foregroundColor: theme.colorScheme.onSurfaceVariant,
@@ -168,6 +176,7 @@ class BlockAction extends StatelessWidget {
     super.key,
     required IconData this.icon,
     required this.tooltip,
+    required this.act,
     required this.onPressed,
   }) : sign = null;
 
@@ -178,6 +187,7 @@ class BlockAction extends StatelessWidget {
     super.key,
     required Widget this.sign,
     required this.tooltip,
+    required this.act,
     required this.onPressed,
   }) : icon = null;
 
@@ -190,6 +200,9 @@ class BlockAction extends StatelessWidget {
   /// What the press does, in the owner's language: the icon is 12 points, and
   /// twelve points of arrow cannot say «half the height» on its own.
   final String tooltip;
+
+  /// What a press is in the journal ([acted]).
+  final Act? act;
   final VoidCallback onPressed;
 
   @override
@@ -199,6 +212,7 @@ class BlockAction extends StatelessWidget {
     return SmallButton(
       size: size,
       tooltip: tooltip,
+      act: act,
       onPressed: onPressed,
       child: IconTheme(
         data: IconThemeData(size: 12, color: blockActionColour(context)),
@@ -217,12 +231,16 @@ class SmallButton extends StatelessWidget {
     super.key,
     required this.size,
     required this.tooltip,
+    required this.act,
     required this.onPressed,
     required this.child,
   });
 
   final Size size;
   final String tooltip;
+
+  /// What a press is in the journal ([acted]).
+  final Act? act;
   final VoidCallback? onPressed;
   final Widget child;
 
@@ -231,7 +249,7 @@ class SmallButton extends StatelessWidget {
     message: tooltip,
     waitDuration: buttonTooltipWait,
     child: InkWell(
-      onTap: onPressed,
+      onTap: acted(act, onPressed),
       borderRadius: smallButtonCorners,
       child: SizedBox.fromSize(size: size, child: child),
     ),
@@ -298,8 +316,15 @@ class HeadingWords extends InheritedWidget {
 /// small sign too. With no [onPressed] it takes none, and the pointer keeps
 /// the cursor of what is under it.
 class PlainPress extends StatelessWidget {
-  const PlainPress({super.key, required this.onPressed, required this.child});
+  const PlainPress({
+    super.key,
+    required this.act,
+    required this.onPressed,
+    required this.child,
+  });
 
+  /// What a press is in the journal ([acted]).
+  final Act? act;
   final VoidCallback? onPressed;
   final Widget child;
 
@@ -308,7 +333,7 @@ class PlainPress extends StatelessWidget {
     cursor: onPressed == null ? MouseCursor.defer : SystemMouseCursors.click,
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: onPressed,
+      onTap: acted(act, onPressed),
       child: child,
     ),
   );

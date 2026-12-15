@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../app/phrases.dart';
 import '../console/terminal_row.dart';
@@ -1044,7 +1045,10 @@ class _CopyButtonState extends State<CopyButton> {
       child: IconButton(
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(),
-        onPressed: () => unawaited(_copy()),
+        onPressed: acted(
+          const Act(OwnerAction.copyPress, what: ActOf.card),
+          () => unawaited(_copy()),
+        ),
         // Its own size: a mark does not read the button's icon size.
         icon: AgentMark(
           _copied ? AgentSign.tick : AgentSign.copy,
@@ -2254,7 +2258,10 @@ InlineSpan sessionNameSpan(
       style: named,
       markKey: Key('$key-mark-$id'),
       linkKey: Key('$key-link-$id'),
-      onPressed: live ? () => link.open(id) : null,
+      onPressed: acted(
+        Act(OwnerAction.sessionOpen, place: ActOf.card, row: id),
+        live ? () => link.open(id) : null,
+      ),
     ),
   );
 }

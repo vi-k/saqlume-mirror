@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
 import 'package:flutter/services.dart';
 
+import '../app/action_log.dart';
 import '../highlight/code_tones.dart';
 import 'project_files.dart';
 
@@ -648,16 +649,22 @@ final class ConsoleLinks {
   /// the window is up: its tab shown there at once (task 125): beside the
   /// console holding it, on its epic's page, or on a page of its own. Its
   /// link `#N` in a feed or the Conversation goes so, «человек уже читает,
-  /// и ему нужна сама задача», and so does the window following an item
-  /// taken (task 238, requirements 10 and 11).
+  /// и ему нужна сама задача» (task 238, requirements 10 and 11).
   void Function(String project, int number)? trackerItem;
 
   /// A press on the tracker item [number] of [project]: its row in a block
   /// of the panel, its banner. Set while the window is up. Held by a session
   /// whose console is in the window, it shows that session's Conversation
   /// first, and the item's tab once the Conversation is shown; otherwise it
-  /// goes as [trackerItem] does (task 238, requirements 1–4).
-  void Function(String project, int number)? pressItem;
+  /// goes as [trackerItem] does (task 238, requirements 1–4). [by] is how
+  /// it was pressed, for the journal of the owner's actions: nothing for
+  /// a row.
+  void Function(String project, int number, {ActBy? by})? pressItem;
+
+  /// The item's tab shown as by [trackerItem], but by the window itself: it
+  /// follows an item a session took, and no press of the owner's is written
+  /// down. Set while the window is up.
+  void Function(String project, int number)? followItem;
 
   /// The window's tabs for a file pressed in the Explorer, set while the
   /// window is up: true when a tab took the file at [path], fleeting in the
@@ -912,9 +919,21 @@ final class ConsoleLinks {
       _ => ConsoleLinkKind.address,
     };
     _note('console link: ${_journalWord(kind)}');
+    final folderLink =
+        kind == ConsoleLinkKind.file && _isFolder(target!.toFilePath());
+    act(
+      Act(
+        OwnerAction.linkOpen,
+        what: kind,
+        // A folder's name says nothing of a kind: «client.md» is a name.
+        file: kind == ConsoleLinkKind.file && !folderLink
+            ? target?.toFilePath()
+            : null,
+      ),
+    );
     if (target == null) {
       _beep();
-    } else if (kind == ConsoleLinkKind.file && _isFolder(target.toFilePath())) {
+    } else if (folderLink) {
       await _opener.open(target);
     } else if (kind == ConsoleLinkKind.file &&
         consoleLinkInTab(target.toFilePath()) &&

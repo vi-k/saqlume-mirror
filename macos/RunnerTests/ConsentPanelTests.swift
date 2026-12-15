@@ -375,6 +375,28 @@ final class ConsentPanelTests: XCTestCase {
     XCTAssertEqual(looks, 1)
   }
 
+  /// The words are those `WindowChange` takes in `lib/window/host_words.dart`.
+  func testWhatTheOwnerDoesToTheWindowIsToldOnce() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
+      styleMask: [.titled], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    var told: [String] = []
+    let states = WindowStates()
+    states.watch(window) { told.append($0) }
+
+    for name in [
+      NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification,
+      NSWindow.didDeminiaturizeNotification, NSWindow.didEnterFullScreenNotification,
+      NSWindow.didExitFullScreenNotification, NSWindow.didBecomeKeyNotification,
+    ] {
+      NotificationCenter.default.post(name: name, object: window)
+    }
+    // Another window's are not this one's.
+    NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: NSObject())
+    XCTAssertEqual(told, ["closed", "minimized", "restored", "fullScreen", "fullScreenLeft"])
+  }
+
   func testTheCornerFollowsTheWindow() {
     let window = NSWindow(
       contentRect: NSRect(x: 100, y: 100, width: 400, height: 300),

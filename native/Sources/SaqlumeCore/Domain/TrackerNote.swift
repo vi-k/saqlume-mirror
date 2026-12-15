@@ -1,0 +1,378 @@
+import Foundation
+
+/// What the helper itself writes into a feed, an entry by `note` or, for
+/// [nextRunOnce], by the owner whose press it is: a case for each thing it
+/// says, and its English text as the file keeps it (task 361).
+///
+/// The window says each in the owner's language (`trackerNoted` in
+/// `lib/tracker/tracker_page.dart`), and the files stay English. A note goes
+/// into a feed only as one of these (`TrackerDesk.entry(note:)`), so a new
+/// one needs a case, and a case needs a [kind]. `TrackerNoteTests` wants a
+/// sample of every kind in `protocol/fixtures/tracker-notes.json`, and
+/// `test/tracker/tracker_notes_test.dart` wants the window to say each sample
+/// there in Russian: a note the window does not know fails the project's
+/// check. The texts are read back by the desk and by the window, from files
+/// written long ago too: changing one changes the format.
+enum TrackerNote: Equatable, Sendable {
+    // An item comes to be.
+    case created
+    /// [from] is the main checkout of the project the session works in, when
+    /// another one; [said] the owner's words it was added on.
+    case added(by: String, from: String? = nil, said: String? = nil)
+    case addedFromOffer(Int, of: Int, project: String? = nil)
+
+    // Who holds it.
+    case taken(by: String)
+    case led(by: String)
+    case released(by: String)
+    case releasedByOwner
+    case sessionRemoved
+
+    // It waits for the owner.
+    /// [reason] is what a session calls the owner for on any stage.
+    case readyForReview(by: String, reason: String? = nil)
+    case roundsReached(by: String, stage: String, allowed: Int)
+    /// [composition] is the tasks of a release handed over, nil for an epic.
+    case atGate(String, by: String, composition: [Int]? = nil)
+    case reviewWithdrawn(by: String, forRework: Bool = false)
+
+    // It closes and opens.
+    case done(by: String, said: String? = nil)
+    case closedByOwner
+    case closed(by: String)
+    case droppedByOwner
+    case closedAtStage(String)
+    case closedWithEpic(Int)
+    case reopened
+    case deferred
+    case planned
+    case plannedOnWord(by: String, said: String)
+
+    // It waits on others (task 135).
+    /// [by] nil is the owner.
+    case waits(on: [Int], by: String?, said: String? = nil)
+    case waitLifted
+    case waitedClosed(Int, how: TrackerWaitedEnd)
+    case waitOver(stage: String?)
+
+    // Its stages.
+    case stage(String, by: String)
+    case stageSkipped(String, by: String, reason: String)
+    case stageSkippedAsAccepted(String, by: String, reason: String)
+    case stageSkippedOnWord(String, by: String, said: String)
+    case stageMaySkip(String)
+    case stageAccepted(String)
+    case stageAcceptedOnWord(String, by: String, said: String)
+    case returned(stage: String)
+    case outcome(stage: String, by: String, text: String)
+    case mode(TrackerMode)
+    case gatePassed(String)
+
+    // Its rounds and the limits of a stage (tasks 72, 269, 288).
+    case round(Int, stage: String, by: String)
+    case noRound(stage: String, by: String, reason: String)
+    case review(TrackerReviewResult)
+    /// [limit] in seconds.
+    case timeReached(stage: String, limit: Int)
+    case stoppedByOwner
+    case goesOn(stage: String, TrackerGoOn)
+    /// [was] is what the stage counted before (`TrackerDesk.countBefore`).
+    case limitsAnew(stage: String, was: String)
+    case goesOnOnWord(stage: String, TrackerGoOn, by: String, was: String, said: String)
+    case pastItsTime(stage: String)
+
+    // Findings, questions and edits put to the owner.
+    case offer(TrackerOffer)
+    case offerDecided(TrackerOfferDecision)
+    case offerDecidedOnWord(Int, by: String, said: String)
+    case offerNotDecided(Int, of: Int, project: String, reason: String)
+    case question(TrackerQuestion)
+    case questionEnded(TrackerQuestionOutcome)
+    case edit(PeriodicEdit)
+    case editEnded(PeriodicEditOutcome)
+
+    // Its request, its files, its place.
+    case requestEdited(by: String, reason: String, from: String, to: String)
+    case file(String, by: String)
+    /// [by] nil is the owner; a release's title is its version.
+    case title(String, by: String?)
+    case movedInto(epic: Int, by: String)
+    case movedOut(of: Int, by: String)
+    case movedBetween(epic: Int, into: Int, by: String)
+    case oldNameTaken(from: String, to: String)
+
+    // Releases.
+    case nextRelease
+    /// Two releases were next after an edit by hand: the one that stays.
+    case nextTakenOff(for: Int)
+    case nextStarted
+    case releaseGathered(Int)
+    case releaseChosen(Int)
+    case releaseLeft(Int)
+    case handingStale(Int, TrackerReleaseLeaving)
+    case acceptanceWithdrawn(Int, TrackerReleaseLeaving)
+
+    /// The end of a periodic task's run.
+    case run(PeriodicRunNote)
+    /// The owner set a periodic task's next run once: [at] as the tracker
+    /// writes a moment (`PeriodicFormat.stamp`), [reason] theirs, one line.
+    /// An entry of the owner's (`author`).
+    case nextRunOnce(at: String, reason: String?)
+
+    /// The text of the project's workflow for an event nobody alive is there
+    /// to hear (`TrackerDesk.cycleEvent`): the project's words, in its
+    /// language, which the window shows as they are.
+    case workflowText(String)
+
+    /// The case without its values: the name of its samples in
+    /// `protocol/fixtures/tracker-notes.json`.
+    enum Kind: String, CaseIterable, Sendable {
+        case created, added, addedFromOffer
+        case taken, led, released, releasedByOwner, sessionRemoved
+        case readyForReview, roundsReached, atGate, reviewWithdrawn
+        case done, closedByOwner, closed, droppedByOwner, closedAtStage, closedWithEpic, reopened, deferred
+        case planned, plannedOnWord
+        case waits, waitLifted, waitedClosed, waitOver
+        case stage, stageSkipped, stageSkippedAsAccepted, stageSkippedOnWord, stageMaySkip, stageAccepted
+        case stageAcceptedOnWord, returned, outcome, mode, gatePassed
+        case round, noRound, review, timeReached, stoppedByOwner, goesOn, limitsAnew, goesOnOnWord, pastItsTime
+        case offer, offerDecided, offerDecidedOnWord, offerNotDecided, question, questionEnded, edit, editEnded
+        case requestEdited, file, title, movedInto, movedOut, movedBetween, oldNameTaken
+        case nextRelease, nextTakenOff, nextStarted, releaseGathered, releaseChosen, releaseLeft
+        case handingStale, acceptanceWithdrawn
+        case run, nextRunOnce, workflowText
+    }
+
+    var kind: Kind {
+        switch self {
+        case .created: .created
+        case .added: .added
+        case .addedFromOffer: .addedFromOffer
+        case .taken: .taken
+        case .led: .led
+        case .released: .released
+        case .releasedByOwner: .releasedByOwner
+        case .sessionRemoved: .sessionRemoved
+        case .readyForReview: .readyForReview
+        case .roundsReached: .roundsReached
+        case .atGate: .atGate
+        case .reviewWithdrawn: .reviewWithdrawn
+        case .done: .done
+        case .closedByOwner: .closedByOwner
+        case .closed: .closed
+        case .droppedByOwner: .droppedByOwner
+        case .closedAtStage: .closedAtStage
+        case .closedWithEpic: .closedWithEpic
+        case .reopened: .reopened
+        case .deferred: .deferred
+        case .planned: .planned
+        case .plannedOnWord: .plannedOnWord
+        case .waits: .waits
+        case .waitLifted: .waitLifted
+        case .waitedClosed: .waitedClosed
+        case .waitOver: .waitOver
+        case .stage: .stage
+        case .stageSkipped: .stageSkipped
+        case .stageSkippedAsAccepted: .stageSkippedAsAccepted
+        case .stageSkippedOnWord: .stageSkippedOnWord
+        case .stageMaySkip: .stageMaySkip
+        case .stageAccepted: .stageAccepted
+        case .stageAcceptedOnWord: .stageAcceptedOnWord
+        case .returned: .returned
+        case .outcome: .outcome
+        case .mode: .mode
+        case .gatePassed: .gatePassed
+        case .round: .round
+        case .noRound: .noRound
+        case .review: .review
+        case .timeReached: .timeReached
+        case .stoppedByOwner: .stoppedByOwner
+        case .goesOn: .goesOn
+        case .limitsAnew: .limitsAnew
+        case .goesOnOnWord: .goesOnOnWord
+        case .pastItsTime: .pastItsTime
+        case .offer: .offer
+        case .offerDecided: .offerDecided
+        case .offerDecidedOnWord: .offerDecidedOnWord
+        case .offerNotDecided: .offerNotDecided
+        case .question: .question
+        case .questionEnded: .questionEnded
+        case .edit: .edit
+        case .editEnded: .editEnded
+        case .requestEdited: .requestEdited
+        case .file: .file
+        case .title: .title
+        case .movedInto: .movedInto
+        case .movedOut: .movedOut
+        case .movedBetween: .movedBetween
+        case .oldNameTaken: .oldNameTaken
+        case .nextRelease: .nextRelease
+        case .nextTakenOff: .nextTakenOff
+        case .nextStarted: .nextStarted
+        case .releaseGathered: .releaseGathered
+        case .releaseChosen: .releaseChosen
+        case .releaseLeft: .releaseLeft
+        case .handingStale: .handingStale
+        case .acceptanceWithdrawn: .acceptanceWithdrawn
+        case .run: .run
+        case .nextRunOnce: .nextRunOnce
+        case .workflowText: .workflowText
+        }
+    }
+
+    /// The entry's author, as the file keeps it.
+    var author: String {
+        if case .nextRunOnce = self { return "owner" }
+        return "note"
+    }
+
+    /// The entry's text, as the file keeps it.
+    var text: String {
+        switch self {
+        case .created: "created"
+        case let .added(by, from, said):
+            (from.map { "added from \($0) by \(by)" } ?? "added by \(by)") + Self.onWord(said)
+        case let .addedFromOffer(offer, number, project):
+            "added from offer \(offer) of #\(number)" + (project.map { " in \($0)" } ?? "") + " by the owner"
+        case let .taken(by): "taken by \(by)"
+        case let .led(by): "led by \(by)"
+        case let .released(by): "released by \(by)"
+        case .releasedByOwner: "released by owner"
+        case .sessionRemoved: TrackerDesk.sessionRemovedNote
+        case let .readyForReview(by, reason): "ready for review by \(by)" + (reason.map { ": \($0)" } ?? "")
+        case let .roundsReached(by, stage, allowed):
+            "ready for review by \(by): stage \(stage) reached its limit of \(allowed) rounds"
+        case let .atGate(gate, by, composition):
+            "at gate \(gate) by \(by)" + (composition.map { "\n" + TrackerDesk.compositionLine($0) } ?? "")
+        case let .reviewWithdrawn(by, forRework): "review withdrawn \(forRework ? "for rework " : "")by \(by)"
+        case let .done(by, said): "done by \(by)" + Self.onWord(said)
+        case .closedByOwner: "closed by the owner"
+        case let .closed(by): "closed by \(by)"
+        case .droppedByOwner: "dropped by the owner"
+        case let .closedAtStage(stage): "closed at stage \(stage)"
+        case let .closedWithEpic(epic): "closed with epic \(epic)"
+        case .reopened: "reopened by the owner"
+        case .deferred: "deferred by the owner"
+        case .planned: "put back in the plan by the owner"
+        case let .plannedOnWord(by, said): "put back in the plan by \(by)" + Self.onWord(said)
+        case let .waits(numbers, by, said):
+            "waits on \(TrackerRefusal.numbers(numbers)) by \(by ?? "the owner")" + Self.onWord(said)
+        case .waitLifted: "wait lifted by the owner"
+        case let .waitedClosed(number, how): "#\(number) \(how.rawValue)"
+        case let .waitOver(stage): "waiting over: you may go on" + (stage.map { " at stage \($0)" } ?? "")
+        case let .stage(stage, by): "stage \(stage) by \(by)"
+        case let .stageSkipped(stage, by, reason): "stage \(stage) skipped by \(by): \(reason)"
+        case let .stageSkippedAsAccepted(stage, by, reason):
+            "stage \(stage) skipped as accepted before by \(by): \(reason)"
+        case let .stageSkippedOnWord(stage, by, said): "stage \(stage) skipped by \(by)" + Self.onWord(said)
+        case let .stageMaySkip(stage): "stage \(stage) may be skipped, by owner"
+        case let .stageAccepted(stage): "stage \(stage) accepted by owner"
+        case let .stageAcceptedOnWord(stage, by, said): "stage \(stage) accepted by \(by)" + Self.onWord(said)
+        case let .returned(stage): "returned to stage \(stage) by owner"
+        case let .outcome(stage, by, text): TrackerFormat.outcomeNote(stage: stage, by: by, text: text)
+        case let .mode(mode): "mode \(mode.rawValue) by owner"
+        case let .gatePassed(gate): "gate \(gate) passed: mode auto"
+        case let .round(round, stage, by): "round \(round) of stage \(stage) by \(by)"
+        case let .noRound(stage, by, reason): TrackerFormat.noRoundNote(stage: stage, by: by, reason: reason)
+        case let .review(result): TrackerFormat.reviewNote(result)
+        case let .timeReached(stage, limit): "stage \(stage) time limit \(TrackerStageLimit.duration(limit)) reached"
+        case .stoppedByOwner: TrackerDesk.ownersStopNote
+        case let .goesOn(stage, more): "stage \(stage) \(more.rawValue) by owner"
+        case let .limitsAnew(stage, was): "stage \(stage) limits anew by owner" + Self.before(was)
+        case let .goesOnOnWord(stage, more, by, was, said):
+            "stage \(stage) \(more.rawValue) by \(by) on the owner's word\(Self.before(was)): \(said)"
+        case let .pastItsTime(stage): "stage \(stage) ended past its time"
+        case let .offer(offer):
+            TrackerFormat.offerNote(
+                number: offer.number, by: offer.by, title: offer.title, text: offer.text, project: offer.project,
+                advice: offer.advice, verdict: offer.verdict)
+        case let .offerDecided(decision): TrackerFormat.offerDecisionNote(decision)
+        case let .offerDecidedOnWord(offer, by, said):
+            TrackerFormat.offerOnWordNote(offer: offer, by: by, quote: said)
+        case let .offerNotDecided(offer, number, project, reason):
+            "offer \(offer) of #\(number) in \(project) was not decided: \(reason)"
+        case let .question(question): TrackerFormat.questionNote(question)
+        case let .questionEnded(outcome): TrackerFormat.questionEndNote(outcome)
+        case let .edit(edit): PeriodicEdits.note(edit)
+        case let .editEnded(outcome): PeriodicEdits.endNote(outcome)
+        case let .requestEdited(by, reason, old, new):
+            TrackerDesk.requestEditNote(by: by, reason: reason, from: old, to: new)
+        case let .file(name, by): "file \(name) by \(by)"
+        case let .title(title, by): "title \(title) by \(by ?? "owner")"
+        case let .movedInto(epic, by): "moved into epic \(epic) by \(by)"
+        case let .movedOut(epic, by): "moved out of epic \(epic) by \(by)"
+        case let .movedBetween(from, to, by): "moved from epic \(from) into epic \(to) by \(by)"
+        case let .oldNameTaken(from, to):
+            "Moved from \(from) to \(to). Something already took the old name, "
+                + "so no link to the new folder was left there."
+        case .nextRelease: "next by saqlume"
+        case let .nextTakenOff(kept): "next taken off: #\(kept) is next"
+        case .nextStarted: "next taken off: started"
+        case let .releaseGathered(release): "release \(release) by saqlume"
+        case let .releaseChosen(release): "release \(release) by owner"
+        case let .releaseLeft(release): "out of release \(release) by owner"
+        case let .handingStale(number, cause): "\(TrackerDesk.staleHanding) #\(number) \(cause.rawValue)"
+        case let .acceptanceWithdrawn(number, cause):
+            "\(TrackerDesk.withdrawnAcceptance) #\(number) \(cause.rawValue)"
+        case let .run(run): run.text
+        case let .nextRunOnce(at, reason): "Next run \(at)" + (reason.map { ": \($0)" } ?? ".")
+        case let .workflowText(text): text
+        }
+    }
+
+    private static func onWord(_ said: String?) -> String { said.map { " on the owner's word: \($0)" } ?? "" }
+
+    private static func before(_ was: String) -> String { was.isEmpty ? "" : " (was \(was))" }
+}
+
+/// How a task another one waited on ended (task 135).
+enum TrackerWaitedEnd: String, CaseIterable, Sendable {
+    case done, dropped
+    /// Its folder is gone, and no row of the archive has it.
+    case removed
+}
+
+/// What the owner's go on gives at a stop (task 288).
+enum TrackerGoOn: String, CaseIterable, Sendable {
+    case goesOn = "goes on"
+    case halfHour = "half an hour more"
+    case oneRound = "one more round"
+}
+
+/// What the feed says of a run's end: the run's line when it found, stopped
+/// or failed, and what went wrong beside it, a line each.
+struct PeriodicRunNote: Equatable, Sendable {
+    struct End: Equatable, Sendable {
+        let id: String
+        let outcome: PeriodicOutcome
+        var report: String = ""
+        var why: String? = nil
+    }
+
+    var end: End?
+    /// macOS refused the command something.
+    var denied = false
+    var lapsedShift = false
+    /// The limit of a run whose Codex turn nothing stops.
+    var codexGoesOn = false
+
+    static let codexTurnGoesOn = "the Codex turn is not stopped: stop it in its thread's console"
+
+    var isEmpty: Bool { text.isEmpty }
+
+    var text: String {
+        var lines: [String] = []
+        if let end {
+            let said = end.report.isEmpty ? (end.why ?? "") : end.report
+            let because = end.outcome == .failed && !end.report.isEmpty ? end.why.map { " (\($0))" } ?? "" : ""
+            lines.append("run \(end.id) \(end.outcome.rawValue): \(said)\(because)")
+        }
+        if denied {
+            lines.append(
+                "macOS refused the command something: a command of the helper has no local network and no protected folders")
+        }
+        if lapsedShift { lines.append("the next run the command asked for had passed; the rule counts from the end") }
+        if codexGoesOn { lines.append(Self.codexTurnGoesOn) }
+        return lines.joined(separator: "\n")
+    }
+}

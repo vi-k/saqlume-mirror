@@ -441,6 +441,7 @@ void main() {
                   buttons: CardActions(
                     children: [
                       RowAction.sign(
+                        act: null,
                         sign: const AgentMark(AgentSign.power),
                         tooltip: 'stop',
                         onPressed: () {},

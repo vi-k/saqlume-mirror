@@ -117,7 +117,9 @@ pictures pasted into a comment with ⌘V lie beside it. saqlume is the only one
 that writes there, and a file you change in an editor is picked up as it is.
 What you type into a task's comment field and do not send, a comment, a reply
 or an edit, never goes by itself: it waits when you leave the tab, close it or
-quit, and comes back with the tab. Where a project has no tracker, the To Do
+quit, and comes back with the tab. A new task, epic or periodic task you have
+not created yet waits over a quit too: after the start its tab stands where it
+was, with all you typed. Where a project has no tracker, the To Do
 block offers **Start a tracker**, and where it has a to-do file, **Move to a
 tracker** makes the tracker from the file's open tasks, its sections becoming
 epics. A project with a `.tracker/` folder shows the tracker in blocks of their
@@ -420,8 +422,8 @@ mistake. The stage's name may be inflected, and its key will do too. When your
 words speak of accepting but do not count, the feed offers **Accept “Design”**
 right under them, which does what **Accept** does. On the last stage,
 **Accept** is your word that the work is done, and so are your words with a
-line ending with "accept task": the session cleans up after itself and closes
-the task. No session closes a task before its last stage; you may, at any
+line ending with "accept task": the session closes the task and cleans up after
+itself. No session closes a task before its last stage; you may, at any
 stage, after a question. When you close, drop or return a task, its session
 hears what the workflow says to do then. A task made before the tracker had
 stages keeps the old rules until a session moves it onto a stage. The standard
@@ -431,37 +433,47 @@ workflow comes in English and Russian, in the app's language.
 heading `rounds: 3` and `limit: 4h` (or `45m`, `1h30m`), as the standard Review
 is marked, `## Review {id: review, rounds: 3, limit: 4h, findings}`. A round is
 each entry into the stage and each start of it over again, as after fixing what
-a review found. On a stage marked `findings`, as the standard Review is, a round
-ends with its result: the session hands what the review found with
+a review found. On a stage marked `findings`, as the standard Review is, a
+round ends with its result: the session hands what the review found with
 `post_review`, each finding with the judge's verdict, the point of the bar and
-what was done with it, and the task's feed shows it as «Review, round 2 (codex):
-4 defects, 1 not a defect», the findings under it. Until the result comes, the
-round stays open: the task does not leave the stage forward, and coming back to
-the stage goes on with the same round. The time runs while the session holding
-the task is busy, its background jobs included. The app keeps the count, not the
+what was done with it, and the task's feed shows it as «Review, round 2
+(codex): 4 defects, 1 not a defect», the findings under it. Until the result
+comes, the round stays open: the task does not leave the stage forward, and
+coming back to the stage goes on with the same round. Nor does it leave, in
+either mode, while the last result has a critical or important defect fixed in
+the task: a round after the fix has to come out clean of such defects, and only
+a minor one is closed by its test. With no round left the session calls you
+with a table of the rounds, and your **Continue** gives one past the limit. If
+the stage's time ran out too, the first **Continue** gives half an hour, the
+second the round. To let the task go with the fix unchecked, write the words
+that accept the stage, such as "#12 accept review": the session does not advise
+it. An acceptance you gave before the defect was found, of the stage or of the
+whole task, does not cover it, nor does leave to skip the stage, and the
+tracker waits for your word again. The time runs while the session holding the
+task is busy, its background jobs included. The app keeps the count, not the
 session: a round past the limit is refused, and the task waits for you on
 review, its card saying the stage used its rounds. When the time runs out, the
 session finishes what it is doing but starts no new round, and the task waits
 for you while it works: **Stop** tells the session to stop and wait, and
 **Continue ▾** gives the stage **One more round** (half an hour more with it
-where the stage has a time limit), **30 more minutes** when its time ran out, or
-counts it **Anew**. A notification tells you when a stage's time runs out. A
+where the stage has a time limit), **30 more minutes** when its time ran out,
+or counts it **Anew**. A notification tells you when a stage's time runs out. A
 session that sees it will not finish within the limits calls you itself, and
 **Continue** lets it go on. Ending a line of your last words in the task's feed
 or the session's console with «continue» (in Russian «продолжай» or «продолжи»)
 works as the first item of **Continue ▾**: one more round, 30 more minutes, or,
 when the session called you itself, just going on, as the quiet line under
 **Continue** says. **Anew** is the button's alone, and **Return ▾** counts the
-stage anew too. Accepting a gate and going on past a limit are two
-words. When a session calls you at a gate, they count in either order, even in
-one line («accept trial, continue»). Said before the stage after the gate stops,
+stage anew too. Accepting a gate and going on past a limit are two words. When
+a session calls you at a gate, they count in either order, even in one line
+(«accept trial, continue»). Said before the stage after the gate stops,
 «continue» counts for nothing: a trial you accepted stays accepted when the
 stage after it, one not marked `findings`, is out of rounds, and you say
-«continue» once it stops. Out of rounds,
-the standard Review lets the task in without a stop and begins no round. When a
-session calls you at a gate, **Accept stage** stands beside **Continue**:
-accepting the stage answers the call too. The counts are shown after the current
-stage in the task's tab and on its card, as round 2 of 3 · 40 min of 2 h.
+«continue» once it stops. Out of rounds, the standard Review lets the task in
+without a stop and begins no round. When a session calls you at a gate,
+**Accept stage** stands beside **Continue**: accepting the stage answers the
+call too. The counts are shown after the current stage in the task's tab and on
+its card, as round 2 of 3 · 40 min of 2 h.
 
 **Your own workflow.** **Tracker workflow** in Settings changes the workflow
 for every project, and **Project workflow…** in the ⋯ of In progress for one
@@ -576,9 +588,9 @@ epic keeps the story once the session is gone. The epic's ⋯ switches between
 the two and releases the session. **Close the epic** in the same menu waits
 until none of its tasks is open or at work, and closes the tasks still on
 review with the epic. At the epic's Summary your verdict is **Accept** or the
-phrase its lead names ("#12 accept epic"), as on a task: the lead cleans up
-after itself and closes the epic, its tasks on review with it, and with no lead
-live the epic closes at once. The lead's work ends with the epic's close, not
+phrase its lead names ("#12 accept epic"), as on a task: the lead closes the
+epic, its tasks on review with it, and then cleans up after itself and its
+tasks; with no lead live the epic closes at once. The lead's work ends with the epic's close, not
 before: until then it keeps its session and offers you no command that ends or
 clears it. Once the epic is closed, by you or by its lead on
 your verdict, or you press **End the session** in its ⋯, the window waits for
@@ -607,30 +619,35 @@ the models run at night. The **+** of the **Periodic** block makes one, with
 when it runs, what it runs and its limit, each picked from what the form
 offers; a press on them in its tab changes them later. It runs every so many
 minutes, hours or days, the next run counted from the end of the last and at
-least 5 minutes after it, or at a time of day on the days you mark, in the time
-zone it was made in. With **Only when you're away from the Mac** ticked under
-**When**, a run that comes due waits until you are away (**Heavy runs**,
-below). It runs a command, typed or a file picked with **Choose file…**, an
-agent's session with the agent, login and model you pick, or a command and then
-a session with what the command found. A run longer than its limit, 2 hours
-unless you pick another, is stopped and fails; a session's time waiting for you
-does not count. The **Periodic** block lists each task with its rule, its next
-run, its last run and a pill: **RUNNING**, **RUN PAUSED**, **WAITING FOR YOU**,
-**AWAITING IDLE**, **PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or
-**OVERDUE**. The tasks whose pill says **PAUSED** stand last, under **Paused ·
-N**, folded until you press it; one paused while its run goes keeps its place
-and the run's pill until the run ends. A task's tab holds the rule, what it
-runs, the limit and the next run, which a press moves once, with a reason,
-while no run goes; **Run now**, **Pause** and **Resume** for the schedule,
-**Pause the run** and **Go on** for the run itself, and **Close** as done or
-dropped. **Runs** above the conversation lists the latest runs, each with when,
-how long, its end and its report; a press opens the run's log, or the console
-of its session while it lives. saqlume's helper keeps the schedule, so commands
-run while the window is closed, and a session waits until the window is open.
-Runs missed while the Mac slept or saqlume did not run make one line,
-**missed**, and one run that catches up. The task's folder holds `periodic.md`,
-`runs.jsonl` with the last 500 runs and `state.json`, the task's memory that
-its runs read and write; the logs, the last 30 a task, lie in
+least 5 minutes after it; at a time of day on the days of the week you mark; or
+once a month, on the day you pick, at a time of day. A month without that day
+has its run on its last day, so the 31st is the last day of every month. A time
+of day is in the time zone the Mac had when the task was given one. With **Only
+when you're away from the Mac** ticked under **When**, a run that comes due
+waits until you are away (**Heavy runs**, below). It runs a command, typed or a
+file picked with **Choose file…**, an agent's session with the agent, login and
+model you pick, or a command and then a session with what the command found. A
+run longer than its limit, 2 hours unless you pick another, is stopped and
+fails; a session's time waiting for you does not count. The **Periodic** block
+lists each task with its rule, its next run, its last run and a pill:
+**RUNNING**, **RUN PAUSED**, **WAITING FOR YOU**, **AWAITING IDLE**,
+**PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. The tasks whose
+pill says **PAUSED** stand last, under **Paused · N**, folded until you press
+it; one paused while its run goes keeps its place and the run's pill until the
+run ends. A task's tab holds the rule, what it runs, the limit and the next
+run, which a press moves once, with a reason, while no run goes; **Run now**,
+**Pause** and **Resume** for the schedule, **Pause the run** and **Go on** for
+the run itself, and **Close** as done or dropped. **Runs** above the
+conversation lists the latest runs, each with when, how long, its end and its
+report; a press opens the run's log, or the console of its session while it
+lives. A closed task in the archive keeps the same list, read only; a run whose
+log is no longer kept says **log deleted**. saqlume's helper keeps the
+schedule, so commands run while the window is
+closed, and a session waits until the window is open. Runs missed while the Mac
+slept or saqlume did not run make one line, **missed**, and one run that
+catches up. The task's folder holds `periodic.md`, `runs.jsonl` with the last
+500 runs and `state.json`, the task's memory that its runs read and write; the
+logs, the last 30 a task, lie in
 `~/Library/Caches/com.saqlume.Saqlume.helper/periodic-runs/`.
 
 A command runs in the project's folder through your shell, with the PATH your
@@ -876,9 +893,11 @@ earlier ones go grey there and take only a Command-click, and one you chose
 goes grey in both places. When a turn ended on an error and the agent left no
 suggestions after it, the window offers its own, **★ continue** and **try
 again**, under the error in the Conversation and on the **Terminal** strip, and
-they work the same way. An address or a path in a suggestion opens nothing: the
-click is the suggestion's. A session that keeps working is reminded to update
-its step.
+they work the same way. A turn Claude Code cut itself, on a refused permission
+or for a reason of its own, leaves the same red entry where it broke off, which
+says why in the window's language. An address or a path in a suggestion opens
+nothing: the click is the suggestion's. A session that keeps working is
+reminded to update its step.
 
 To start a new Claude Code session, press **+** in the heading of the
 **Agents** block on the left, or ⌘N (**File → New Session…**), and pick a
@@ -1698,8 +1717,8 @@ full command lines. Of a process it keeps the identity, the executable path,
 the working directory's last component, and its resource use. What you and an
 agent said it keeps only for the summary and the Conversation, as listed
 below. There
-are five exceptions in all, and the first four stay on this Mac, out of the
-diagnostics export, the log and Telegram:
+are six exceptions in all, and the first five stay on this Mac, out of the
+diagnostics export, the log you save from **Help** and Telegram:
 
 - for the summary, each session's latest message from you and the agent's
   answers after it, which the agent's hooks bring, in `summaries.json`; a
@@ -1713,9 +1732,50 @@ diagnostics export, the log and Telegram:
   agent's reason, the command's output, and the name and folder of the session
   that asked;
 - the newest 20 pictures show whatever the screen or the window showed,
-  other apps and a console's text included.
+  other apps and a console's text included;
+- the action log keeps each suggestion you pressed, its text and the session's
+  name with it, as described next.
 
-The fifth is a session's name in an incident, below.
+The sixth is a session's name in an incident, below.
+
+**The action log.** What you press and open in the window goes into a file, so
+that you or a session can look up later what came before a bug, and whether a
+message was typed or pressed:
+
+```text
+~/Library/Application Support/Saqlume/actions/actions.jsonl
+```
+
+Each line is one action: a button, a menu item, a key the window takes for
+itself, a switch of tab or session, something dragged, a prompt sent, a setting
+changed, the window minimized or hidden. It says when, in UTC, what and where
+in the window, over which session, task or file, and what the window showed at
+that moment. A session goes by its id and a task by its number; of a file only
+its usual extension is kept, such as `md` or `dart`.
+
+These never go there:
+
+- what you type into a console, a prompt, a search or any other field, not even
+  that you typed it;
+- anything from a file, a conversation or the clipboard: a paste or a prompt
+  sent leaves only the fact of it;
+- the names of sessions, tasks, projects, folders and files, and any address.
+
+One kind of line has words in it: a press on a session's suggestion keeps the
+suggestion's text and the session's name. It also says whether you pressed the
+suggestion to send it or only to put it into the prompt, and where, on the
+**Terminal** strip or in the Conversation, and whether it was the session's or
+the window's own after an error.
+
+A line tells of the press, not of what came of it: a question you called off
+was still asked, and Codex with a list open over its prompt does not take a
+suggestion. What saqlume does by itself, such as bringing your tabs back at
+launch, is not in the log. A full file, 1 MB, becomes `actions.jsonl.1`, and
+four such older files are kept, 5 MB in all. saqlume sends the log nowhere;
+**Help → Save Log…** puts its lines into the file you save, without the
+suggestions' texts and the sessions' names. The log is on from the start, and
+**Settings → Action log** turns it off. Nothing is written from then on, and
+what is there stays until you delete the `actions` folder.
 
 The session name shown on a row is the one you gave the session in the agent
 itself. For Claude Code it is read from the session file the agent keeps beside
@@ -1724,10 +1784,10 @@ session shows. Since Codex 0.157.1 a session hands its threads to a shared
 server and holds none itself; saqlume then finds the thread from the session's
 events, the thread locks the server holds, and three columns of Codex's table
 of threads: identifier, directory and origin. None of this opens a transcript.
-saqlume stores the name in two places only. An incident about one session
+saqlume stores the name in three places only. An incident about one session
 names it, and the name goes with the incident into the history, the export and
-Telegram. The run journal names the session that asked for a command, and
-stays on this Mac.
+Telegram. The run journal names the session that asked for a command, the
+action log the one whose suggestion you pressed, and both stay on this Mac.
 
 The login word beside a Claude Code session is the one thing read from a
 session's environment: a single variable, cut down to the last part of the
@@ -1783,10 +1843,11 @@ and your home folder is written as `~`.
 
 To send it, choose **Help → Save Log…**. saqlume saves every launch it kept
 into one file, `saqlume-log-<date>.jsonl.gz`, and shows it in the Finder. The
-file also carries the helper's own log, what happened and when without names
-or folders, and macOS's reports from the last week if saqlume, its helper or
-its hook crashed, your home folder written as `~` there too. Send the file to
-whoever gave you saqlume, and say what you were doing when it happened.
+file also carries the helper's own log, what happened and when without names or
+folders, the [action log](#privacy) without the suggestions' texts and the
+sessions' names, and macOS's reports from the last week if saqlume, its helper
+or its hook crashed, your home folder written as `~` there too. Send the file
+to whoever gave you saqlume, and say what you were doing when it happened.
 **Help → Show Log in Finder** opens the folder itself.
 
 The file is text compressed with gzip, and `gunzip -c` shows all of it before

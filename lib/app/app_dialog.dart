@@ -2,6 +2,42 @@ import 'package:material_ui/material_ui.dart';
 
 import '../shared/button_shape.dart';
 import '../shared/whole_commands.dart' show CopiedAsWritten, wholeCommands;
+import 'action_log.dart';
+
+/// Shows a dialog of the app and writes the owner's answer into the journal
+/// of their actions as [dialog]: yes or no for an answer that is one, yes for
+/// any other, and neither for a dialog put away. Never what the answer holds:
+/// a name may be in it. [answered] says it in other words where the answer
+/// is an action of its own.
+///
+/// Every dialog goes through here, and no other place calls [showDialog].
+Future<T?> showAppDialog<T>({
+  required BuildContext context,
+  required Enum dialog,
+  required WidgetBuilder builder,
+  bool useSafeArea = true,
+  Act Function(T answer)? answered,
+}) async {
+  final answer = await showDialog<T>(
+    context: context,
+    useSafeArea: useSafeArea,
+    builder: builder,
+  );
+  act(
+    answer != null && answered != null
+        ? answered(answer)
+        : Act(
+            OwnerAction.dialogAnswer,
+            what: dialog,
+            on: switch (answer) {
+              null => null,
+              final bool yes => yes,
+              _ => true,
+            },
+          ),
+  );
+  return answer;
+}
 
 /// Dialogs share their content and actions across both windows. The dashboard
 /// arranges actions in a row; the narrow panel keeps full-width stacked actions.

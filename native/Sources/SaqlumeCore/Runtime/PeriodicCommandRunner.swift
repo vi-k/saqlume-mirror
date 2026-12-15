@@ -151,7 +151,7 @@ final class PeriodicCommandRunner: Sendable {
         guard let data = FileManager.default.contents(atPath: resultFile) else {
             return PeriodicCommandResult(outcome: .nothing, report: fallback, state: state, log: log)
         }
-        // A shift outside a minute to thirty days is a slip as much as a
+        // A shift outside a minute to ninety days is a slip as much as a
         // key misspelt.
         guard let said = PeriodicResult.parse(String(decoding: data, as: UTF8.self)),
             said.next.map({ PeriodicRule.shiftAllowed($0, now: now) }) ?? true

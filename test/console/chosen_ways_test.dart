@@ -1,5 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/app/action_log.dart';
 import 'package:saqlume/console/chosen_ways.dart';
+import 'package:saqlume/core/model/agent_session.dart';
+
+import '../support/action_log_heard.dart';
+import '../support/snapshot_fixtures.dart';
 
 void main() {
   final first = DateTime.utc(2026, 11, 29, 11);
@@ -133,5 +138,116 @@ void main() {
     expect(ways.sendPrompt('s', 'c', onDropped: () => drop('c')), isFalse);
     expect(sent, ['почини\nтесты']);
     expect(dropped, ['почини'], reason: "the console's to call");
+  });
+
+  // «заведи лог на нажатия на подсказки» (the owner, task 355).
+  group('a way pressed goes into the journal', () {
+    late List<Map<String, Object?>> said;
+
+    setUp(() => said = actionsHeard());
+
+    AgentSession row(Map<String, Object?> more) =>
+        AgentSession.fromJson({...agentSessionJson(id: 'row-1'), ...more});
+
+    test('with its session, words, how and where', () async {
+      final session = row({
+        'vendor': 'claude',
+        'name': 'saqlume#355',
+        'conversation_id': '7bf3895b-e015-4724-af20-a6c2b541054f',
+      });
+      wayPressed(session, 'влей', send: true, place: WayPlace.strip);
+      wayPressed(
+        session,
+        'собери\nи покажи\n',
+        send: false,
+        place: WayPlace.conversation,
+      );
+      await actionLog.flush();
+      expect(
+        [for (final each in said) each..remove('timestamp')],
+        [
+          {
+            'event': 'suggestion_pressed',
+            'place': 'strip',
+            'how': 'sent',
+            'offered_by': 'session',
+            'agent': 'claude',
+            'session_id': '7bf3895b-e015-4724-af20-a6c2b541054f',
+            'row_id': 'row-1',
+            'session_name': 'saqlume#355',
+            'text': 'влей',
+          },
+          {
+            'event': 'suggestion_pressed',
+            'place': 'conversation',
+            'how': 'inserted',
+            'offered_by': 'session',
+            'agent': 'claude',
+            'session_id': '7bf3895b-e015-4724-af20-a6c2b541054f',
+            'row_id': 'row-1',
+            'session_name': 'saqlume#355',
+            'text': 'собери\nи покажи',
+          },
+        ],
+      );
+    });
+
+    test("the window's own under an error are told apart, spent too, and a "
+        'session with no name or id says neither', () async {
+      final session = row({'name': null});
+      final underError = (windowWaysAfter: later);
+      for (final list in [underError, spentWaysList(underError), later]) {
+        wayPressed(
+          session,
+          'continue',
+          send: true,
+          place: WayPlace.strip,
+          list: list,
+        );
+      }
+      await actionLog.flush();
+      expect(
+        [for (final each in said) each['offered_by']],
+        ['error', 'error', 'session'],
+      );
+      expect(said.first.keys, isNot(contains('session_name')));
+      expect(said.first.keys, isNot(contains('session_id')));
+    });
+
+    // The review of task 355: a job with no process keeps its conversation's
+    // id apart from a process's.
+    test("a sleeping job's with its conversation's id", () async {
+      final session = UnloadedSession.fromJson(
+        unloadedSessionJson(
+          conversationId: '7bf3895b-e015-4724-af20-a6c2b541054f',
+        ),
+      ).asRow;
+      expect(session.conversationId, isNull, reason: 'it names a process');
+      wayPressed(session, 'влей', send: true, place: WayPlace.conversation);
+      await actionLog.flush();
+      expect(said.single['session_id'], '7bf3895b-e015-4724-af20-a6c2b541054f');
+    });
+
+    // The name the window shows, as the owner will look for it.
+    test("with the owner's name for the session, lost by its agent", () async {
+      final session = row({'name': '975e0f1b', 'forgotten_name': 'release'});
+      wayPressed(session, 'влей', send: true, place: WayPlace.strip);
+      await actionLog.flush();
+      expect(said.single['session_name'], 'release');
+    });
+
+    test('a journal that cannot be written leaves the way chosen', () async {
+      actionLog.writeTo((_) => throw StateError('no disk'));
+      final session = row(const {});
+      wayPressed(
+        session,
+        'влей',
+        send: true,
+        place: WayPlace.strip,
+        list: first,
+      );
+      await actionLog.flush();
+      expect(chosenWays.of(session.id, list: first), {'влей'});
+    });
   });
 }

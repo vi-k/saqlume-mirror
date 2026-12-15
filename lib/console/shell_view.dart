@@ -27,7 +27,7 @@ import 'console_view.dart'
         offerConsoleLink,
         openConsoleHyperlink,
         openPlainLink;
-import 'conversation_prompt.dart' show ConversationPromptChose;
+import 'field_choice.dart';
 import 'history_list.dart';
 import 'history_slot.dart';
 import 'picker_card.dart' show PickerCard;
@@ -101,8 +101,12 @@ final class _ShellViewState extends State<ShellView> {
     onChosen: () {
       widget.terminal.shell.controller.clearSelection();
       _page?.letGo();
+      _field.letGo();
     },
   );
+
+  /// The fields of History's with a choice, if nothing was chosen since.
+  final _field = FieldChosen();
 
   /// What History's page over the terminal has chosen
   /// ([HistorySlot.chosen]), copied with Command-C here as a console of
@@ -121,6 +125,7 @@ final class _ShellViewState extends State<ShellView> {
   void _pageChosen() {
     widget.terminal.shell.controller.clearSelection();
     _words.letGo();
+    _field.letGo();
   }
 
   /// The shell's words chosen: the field's and the page's let go.
@@ -368,13 +373,19 @@ final class _ShellViewState extends State<ShellView> {
 
   /// Round [frame]: keys out of the shell in it — History's own prompt
   /// over the whole agent — copy with Command-C what the summary or the
-  /// page has chosen, as the shell's do ([_key]); the prompt's own choice
-  /// lets theirs go ([ConversationPromptChose]).
-  Widget _copies(Widget frame) => NotificationListener<ConversationPromptChose>(
-    onNotification: (_) {
+  /// page has chosen, as the shell's do ([_key]); a choice in a field of
+  /// History's lets theirs go ([FieldChose]).
+  Widget _copies(Widget frame) => NotificationListener<FieldChose>(
+    onNotification: (told) {
+      if (told.cameWith) {
+        final page = _page?.isChosen ?? false;
+        _field.come(told, elsewhere: page || _words.text.isNotEmpty);
+        return true;
+      }
       widget.terminal.shell.controller.clearSelection();
       _words.letGo();
       _page?.letGo();
+      _field.take(told);
       return true;
     },
     child: Focus(
@@ -483,11 +494,7 @@ final class _ShellViewState extends State<ShellView> {
   /// list [list] says; the keys go to the terminal.
   void _suggest(String text, {required bool send, Object? list}) {
     if (widget.session case final session?) {
-      chosenWays.choose(
-        session.id,
-        text,
-        list: list ?? session.summary?.suggestionsAt,
-      );
+      wayPressed(session, text, send: send, place: WayPlace.strip, list: list);
     }
     final terminal = widget.terminal;
     if (send ? _send(text) : terminal.putTask(text)) {

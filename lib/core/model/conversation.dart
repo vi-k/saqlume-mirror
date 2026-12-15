@@ -94,6 +94,14 @@ enum ConversationEntryKind {
   now,
   suggestions,
   failure,
+
+  /// A turn Claude Code cut itself, where it was cut: the helper keeps
+  /// who cut it as the row's kind (`interrupt.permission_denied`,
+  /// `interrupt.other`, [turnCutByPermission]), and the page says it in
+  /// the window's language as an error that ended the turn, red, with the
+  /// window's ways under it ([turnCutsInPlace]). «в истории Беседы на
+  /// месте обрыва остаётся запись с причиной» (task 344).
+  cut,
   permission,
   permissionAnswers,
 
@@ -101,6 +109,10 @@ enum ConversationEntryKind {
   /// suggestions addressed to the owner by the agent.
   decision,
   unanswered;
+
+  /// Whether an entry of this kind says what ended a turn that went wrong,
+  /// red: an API error's words, or a cut by Claude Code itself (task 344).
+  bool get brokeATurn => this == failure || this == cut;
 
   /// Whether the window makes entries of this kind itself, from the row or
   /// of the helper's entries: the helper's book never holds them.
@@ -173,7 +185,8 @@ List<ConversationEntry> turnTextsInPlace(List<ConversationEntry> entries) {
       kind == ConversationEntryKind.answer ||
       kind == ConversationEntryKind.decision ||
       kind == ConversationEntryKind.question ||
-      kind == ConversationEntryKind.failure;
+      kind == ConversationEntryKind.failure ||
+      kind == ConversationEntryKind.cut;
   final white = <int>{};
   final said = <int>{};
   for (final (index, entry) in entries.indexed) {

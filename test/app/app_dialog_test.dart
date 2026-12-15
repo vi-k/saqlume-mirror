@@ -6,6 +6,8 @@ import 'package:saqlume/app/app_dialog.dart';
 import 'package:saqlume/app/localized_app.dart';
 import 'package:saqlume/dashboard/dashboard_theme.dart';
 
+import '../support/selected_words.dart';
+
 /// How big a dialog gets, held to what the owner asked for.
 ///
 /// The insets were set for the narrow panel. In the one window a dialog with a
@@ -150,6 +152,33 @@ void main() {
       expect(cancelled, 1);
     });
   }
+
+  /// Task 363: the title ran on into the body, and the lines of the body,
+  /// which scrolls, into one another.
+  testWidgets('a dialog is copied as it stands, a line each', (tester) async {
+    await open(
+      tester,
+      window: const Size(1400, 900),
+      theme: dashboardLightTheme,
+      paragraphs: 0,
+      lines: 3,
+    );
+    expect(
+      await copiedWhole(tester, find.text('line 0')),
+      'Stop the session?\nline 0\nline 1\nline 2',
+    );
+    final from = tester.getTopLeft(find.text('Stop the session?'));
+    final to = tester.getTopRight(find.text('line 1'));
+    for (final (from, to) in [
+      (from + const Offset(1, 2), to + const Offset(-1, 5)),
+      (to + const Offset(-1, 5), from + const Offset(1, 2)),
+    ]) {
+      expect(
+        await copiedByDrag(tester, find.text('line 0'), from: from, to: to),
+        'Stop the session?\nline 0\nline 1',
+      );
+    }
+  });
 
   testWidgets('in the narrow panel a dialog still takes the panel', (
     tester,

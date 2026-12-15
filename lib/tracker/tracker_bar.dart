@@ -306,6 +306,8 @@ class TrackerModeToggle extends StatelessWidget {
           excludeSemantics: true,
           child: PlainPress(
             key: ValueKey('$keyPrefix-mode-${of.name}'),
+            // The tracker's book writes it down.
+            act: null,
             onPressed: press,
             child: Container(
               width: 24,

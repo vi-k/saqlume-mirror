@@ -4,6 +4,7 @@ import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/dashboard/desktop_controls.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
@@ -134,6 +135,24 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(opened.window.layout.sendDelay, const Duration(seconds: 2));
+  });
+
+  /// Task 355: on from the start, the switch turns it off and on again in
+  /// the window's layout.
+  testWidgets('the Action log is on, and its switch turns it off', (
+    tester,
+  ) async {
+    final opened = await openSettings(tester);
+    final choice = find.byKey(const Key('setting-action-log'));
+    await reveal(tester, choice);
+    expect(find.text(words.settingsActionLogTitle), findsOneWidget);
+    expect(tester.widget<DesktopSwitch>(choice).value, isTrue);
+    for (final on in [false, true]) {
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(opened.window.layout.actionLog, on);
+      expect(tester.widget<DesktopSwitch>(choice).value, on);
+    }
   });
 
   CompactBlockChoice chartRow(WindowController window, String id) =>

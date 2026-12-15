@@ -20,6 +20,7 @@ import 'package:saqlume/console/conversation_view.dart'
     show ConversationShow, WindowWays, conversationPage;
 import 'package:saqlume/console/drawer_colour.dart' show historyPaint;
 import 'package:saqlume/console/drawer_line.dart';
+import 'package:saqlume/console/field_choice.dart';
 import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/history_slot.dart';
 import 'package:saqlume/console/offers_place.dart';
@@ -43,6 +44,7 @@ import 'package:saqlume/window/history_drawer.dart';
 import 'package:saqlume/window/window_layout.dart';
 
 import '../markdown/md_grid_helpers.dart';
+import '../support/action_log_heard.dart';
 import '../support/snapshot_fixtures.dart';
 
 /// History on its tab over the agent: «беседу сделать отдельной вкладкой
@@ -104,7 +106,7 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         home: Material(
           // As the console round its frame hears it ([ConsoleView]).
-          child: NotificationListener<ConversationPromptChose>(
+          child: NotificationListener<FieldChose>(
             onNotification: (_) {
               onPromptChose?.call();
               return true;
@@ -935,6 +937,7 @@ void main() {
       await tester.pump();
       keys.requestFocus();
       await tester.pump();
+      final pressed = actionsHeard();
       // A Command-click, or a draft: in, not sent.
       chosenWays.press(session.id, 'собери\n', send: false);
       await tester.pump();
@@ -958,6 +961,21 @@ void main() {
       chosenWays.press(session.id, 'проверь', send: true);
       await tester.pump(heldSendDelay);
       expect(sent, ['собери\nи покажи\nвлей', 'проверь']);
+      // «заведи лог на нажатия на подсказки» (the owner, task 355): a press
+      // a line, as pressed, not what was sent with it.
+      expect(
+        [
+          for (final each in pressed)
+            if (each['event'] == 'suggestion_pressed')
+              (each['place'], each['how'], each['text']),
+        ],
+        [
+          ('conversation', 'inserted', 'собери'),
+          ('conversation', 'inserted', 'и покажи'),
+          ('conversation', 'sent', 'влей'),
+          ('conversation', 'sent', 'проверь'),
+        ],
+      );
 
       // The console's tab shown, no page to press one on, and nothing takes
       // it: the strip's ways go to the console straight.

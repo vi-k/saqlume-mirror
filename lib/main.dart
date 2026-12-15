@@ -11,6 +11,7 @@ import 'agents/desk/privacy_prompt.dart';
 import 'agents/desk/run_book.dart';
 import 'agents/desk/run_journal.dart';
 import 'agents/desk/screen_capture.dart';
+import 'app/action_log.dart';
 import 'app/app_controller.dart';
 import 'app/build_stamp.dart';
 import 'app/dashboard_section.dart';
@@ -75,6 +76,7 @@ Future<void> main() async {
           home: home,
           meta: errorLogMeta(version: version, builtAt: builtAt),
           helperLogs: helperLogPath(home),
+          actionLogs: actionLogPath(home),
           crashReports: crashReportPath(home),
         )
         ..catchErrors()
@@ -180,6 +182,14 @@ Future<void> main() async {
   // itself is.
   final underTests = await native.runsUnderTests();
   if (underTests) errors.log.i('under the app\'s tests');
+  // The owner's actions, from the first press. Not in the test host: its
+  // presses are no owner's.
+  if (!underTests) {
+    actionLog.writeTo(
+      ActionLogFiles(actionLogPath(home)).append,
+      onFailure: (error) => errors.log.w('action log not written: $error'),
+    );
+  }
   // A release does not show the World: «Мир не должен быть виден в релизе»
   // (the owner, 2026-11-16). Its runner stays, empty, so the window needs no
   // second shape: no world is read, so none runs, none is written, and its

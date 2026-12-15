@@ -21,7 +21,13 @@ import '../panel/block_arrangement.dart';
 import '../panel/block_colour.dart';
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
 import '../tracker/tracker_model.dart'
-    show TrackerTaskType, trackerPageKey, trackerPageOf, trackerTabOf;
+    show
+        TrackerTaskType,
+        isTrackerTab,
+        trackerNewTabOf,
+        trackerPageKey,
+        trackerPageOf,
+        trackerTabOf;
 import '../tracker/tracker_session_offers.dart' show SessionOfferKey;
 import 'panel_tab.dart';
 import 'tab_blocks.dart';
@@ -208,6 +214,7 @@ final class WindowLayout {
     bool signsMove = true,
     SignStyle signStyle = SignStyle.robots,
     Duration sendDelay = heldSendDelay,
+    bool actionLog = true,
     String? codeEditor,
     String? consoleFont,
     int? consoleWeight,
@@ -260,6 +267,7 @@ final class WindowLayout {
       signsMove: signsMove,
       signStyle: signStyle,
       sendDelay: sendDelay,
+      actionLog: actionLog,
       codeEditor: codeEditor,
       consoleFont: consoleFont,
       consoleWeight: consoleWeight,
@@ -307,6 +315,7 @@ final class WindowLayout {
     required this.signsMove,
     required this.signStyle,
     required this.sendDelay,
+    required this.actionLog,
     required this.codeEditor,
     required this.consoleFont,
     required this.consoleWeight,
@@ -496,6 +505,11 @@ final class WindowLayout {
   /// task 317). [heldSendDelay] until he chooses; [Duration.zero] sends at
   /// once. Like the widths it is not arranging.
   final Duration sendDelay;
+
+  /// Whether the window keeps the journal of the owner's actions
+  /// (`ActionLog.enabled`, task 355): it does until he turns it off in
+  /// Settings. Like the widths it is not arranging.
+  final bool actionLog;
 
   /// The code editor the owner chose to open folders and files with, by the
   /// scheme it answers (`vscode`), when he ticked «Remember the choice» or
@@ -886,6 +900,7 @@ final class WindowLayout {
     signsMove: signsMove,
     signStyle: signStyle,
     sendDelay: sendDelay,
+    actionLog: actionLog,
     codeEditor: codeEditor,
     consoleFont: consoleFont,
     consoleWeight: consoleWeight,
@@ -940,6 +955,7 @@ final class WindowLayout {
     signsMove: signsMove,
     signStyle: signStyle,
     sendDelay: sendDelay,
+    actionLog: actionLog,
     codeEditor: codeEditor,
     consoleFont: consoleFont,
     consoleWeight: consoleWeight,
@@ -1093,6 +1109,8 @@ final class WindowLayout {
 
   WindowLayout withSendDelay(Duration delay) => copyWith(sendDelay: delay);
 
+  WindowLayout withActionLog(bool on) => copyWith(actionLog: on);
+
   /// The longest [sendDelay] a stored layout is read with.
   static const sendDelayMost = Duration(seconds: 10);
 
@@ -1118,6 +1136,7 @@ final class WindowLayout {
     signsMove: signsMove,
     signStyle: signStyle,
     sendDelay: sendDelay,
+    actionLog: actionLog,
     codeEditor: codeEditor,
     consoleFont: font,
     consoleWeight: consoleWeight,
@@ -1165,6 +1184,7 @@ final class WindowLayout {
     signsMove: signsMove,
     signStyle: signStyle,
     sendDelay: sendDelay,
+    actionLog: actionLog,
     codeEditor: codeEditor,
     consoleFont: consoleFont,
     consoleWeight: weight,
@@ -1213,6 +1233,7 @@ final class WindowLayout {
     signsMove: signsMove,
     signStyle: signStyle,
     sendDelay: sendDelay,
+    actionLog: actionLog,
     codeEditor: codeEditor,
     consoleFont: consoleFont,
     consoleWeight: consoleWeight,
@@ -1260,6 +1281,7 @@ final class WindowLayout {
     signsMove: signsMove,
     signStyle: signStyle,
     sendDelay: sendDelay,
+    actionLog: actionLog,
     codeEditor: id,
     consoleFont: consoleFont,
     consoleWeight: consoleWeight,
@@ -1591,6 +1613,22 @@ final class WindowLayout {
               }),
             ),
     );
+  }
+
+  /// Only the tabs of new tracker items (`trackerNewTabPath`) [kept] says
+  /// are there, the others closed ([withFileClosed]); the same layout when
+  /// none go. As the window starts: a tab comes back with its draft
+  /// (task 336), one whose draft is gone goes.
+  WindowLayout withNewItemTabsKept(bool Function(String path) kept) {
+    var layout = this;
+    for (final MapEntry(:key, value: tabs) in fileTabs.entries) {
+      for (final path in tabs.files) {
+        if (trackerNewTabOf(path) != null && !kept(path)) {
+          layout = layout.withFileClosed(key, path);
+        }
+      }
+    }
+    return layout;
   }
 
   /// Only the tabs of the rows [live] says are there; the same layout when
@@ -2063,6 +2101,7 @@ final class WindowLayout {
     bool? signsMove,
     SignStyle? signStyle,
     Duration? sendDelay,
+    bool? actionLog,
     Map<String, String?>? todoFiles,
     bool? todoDoneOpen,
     bool? trackerWaitingOnly,
@@ -2107,6 +2146,7 @@ final class WindowLayout {
       signsMove: signsMove ?? this.signsMove,
       signStyle: signStyle ?? this.signStyle,
       sendDelay: sendDelay ?? this.sendDelay,
+      actionLog: actionLog ?? this.actionLog,
       codeEditor: codeEditor,
       consoleFont: consoleFont,
       consoleWeight: consoleWeight,
@@ -2160,6 +2200,7 @@ final class WindowLayout {
     'signs_move': signsMove,
     'sign_style': signStyle.name,
     'send_delay_ms': sendDelay.inMilliseconds,
+    'action_log': actionLog,
     'session_heading': sessionHeading.toJson(),
     'code_editor': ?codeEditor,
     'console_font': ?consoleFont,
@@ -2476,6 +2517,8 @@ final class WindowLayout {
           Duration(milliseconds: ms),
         _ => heldSendDelay,
       },
+      // A layout of before the journal keeps it.
+      actionLog: value['action_log'] != false,
       codeEditor: switch (value['code_editor']) {
         final String id when id.isNotEmpty => id,
         _ => null,
@@ -2987,8 +3030,9 @@ Map<String, FileTabs> _fileTabsFromJson(Object? value) {
     final gone = said is String && _goneTrackerTab(said);
     String? instead;
     var passed = false;
-    // A new tracker item's tab (`tracker-new:`) is let go: its draft lives
-    // in the run that wrote it.
+    // A new tracker item's tab (`tracker-new:`) stays: its draft waits on
+    // the disk over the quit (task 336), and the window lets go of one
+    // that waits for none (`withNewItemTabsKept`).
     if (stored['files'] case final List paths) {
       for (final path in paths) {
         if (gone && path == said) {
@@ -2998,7 +3042,7 @@ Map<String, FileTabs> _fileTabsFromJson(Object? value) {
         }
         if (path is String &&
             (path.startsWith('/') && consoleLinkInTab(path) ||
-                trackerTabOf(path) != null) &&
+                isTrackerTab(path)) &&
             !files.contains(path)) {
           files.add(path);
           if (passed) instead ??= path;

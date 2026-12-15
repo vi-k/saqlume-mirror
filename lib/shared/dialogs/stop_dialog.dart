@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_dialog.dart';
 import '../../app/formatting.dart';
@@ -287,7 +288,8 @@ Future<bool> _runStopFlow(
   final pending = prepare();
   final StopChallengeReady ready;
   if (graceful != null) {
-    final answer = await showDialog<_Answer>(
+    final answer = await showAppDialog<_Answer>(
+      dialog: ActOf.sessionStop,
       context: navigator.context,
       builder: (context) =>
           _Asking(pending: pending, check: check, grow: grow, build: graceful),
@@ -324,7 +326,8 @@ Future<bool> _runStopFlow(
   // nothing when there is nothing to escalate. It used to be a `bool`, and the
   // identifier was fetched afterwards with a `!` on a field that was allowed to
   // be absent.
-  final escalateFrom = await showDialog<String>(
+  final escalateFrom = await showAppDialog<String>(
+    dialog: ActOf.sessionStopped,
     context: navigator.context,
     builder: (context) => _StopResultDialog(result: result),
   );
@@ -337,7 +340,8 @@ Future<bool> _runStopFlow(
     return false;
   }
   final forceReady = forceChallenge as StopChallengeReady;
-  final forceApproved = await showDialog<bool>(
+  final forceApproved = await showAppDialog<bool>(
+    dialog: ActOf.sessionStopForce,
     context: navigator.context,
     builder: (context) =>
         _ForceStopDialog(challenge: forceReady, remaining: result.remaining),
@@ -348,7 +352,8 @@ Future<bool> _runStopFlow(
   if (forceResult == null) return false;
   if (_isClean(forceResult)) return true;
   if (!navigator.mounted) return false;
-  await showDialog<String>(
+  await showAppDialog<String>(
+    dialog: ActOf.sessionStopped,
     context: navigator.context,
     builder: (context) => _StopResultDialog(result: forceResult),
   );
@@ -372,7 +377,8 @@ bool _isClean(StopResult result) => switch (result) {
 Future<void> _showRefusal(
   NavigatorState navigator,
   StopChallengeRejected challenge,
-) => showDialog<void>(
+) => showAppDialog<void>(
+  dialog: ActOf.sessionStopRefused,
   context: navigator.context,
   builder: (context) {
     final words = AppLocalizations.of(context)!;

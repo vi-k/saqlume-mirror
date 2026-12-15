@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../core/model/agent_session.dart';
 import '../l10n/app_localizations.dart';
@@ -415,7 +416,15 @@ final class _AgentFrameState extends State<AgentFrame> {
     final job = widget.job;
     if (job == null) return;
     final focused = _bottomFocus.hasFocus || _bottom?.state is BottomFailed;
-    switch (bottomStep(open: _isOpen(), focused: focused)) {
+    final step = bottomStep(open: _isOpen(), focused: focused);
+    act(
+      Act(
+        OwnerAction.bottomTerminalToggle,
+        by: ActBy.menu,
+        on: step != BottomStep.hide,
+      ),
+    );
+    switch (step) {
       case BottomStep.openAndFocus:
         _openBottom(job);
       case BottomStep.focus:
@@ -433,8 +442,11 @@ final class _AgentFrameState extends State<AgentFrame> {
   }
 
   /// A press on the strip: open closes, closed opens with the keys.
-  void _pressStrip(String job) =>
-      _isOpen() ? _hideBottom(job) : _openBottom(job);
+  void _pressStrip(String job) {
+    final open = _isOpen();
+    act(Act(OwnerAction.bottomTerminalToggle, on: !open));
+    open ? _hideBottom(job) : _openBottom(job);
+  }
 
   void _openBottom(String job) {
     final bottom = _bottomOrNew();
@@ -467,6 +479,13 @@ final class _AgentFrameState extends State<AgentFrame> {
     if (dragged == null) return;
     if (_dragWent < _pressSlop) return _pressStrip(job);
     if (moved.abs() < _pressSlop) return;
+    act(
+      const Act(
+        OwnerAction.panelResize,
+        by: ActBy.drag,
+        what: ActOf.bottomTerminal,
+      ),
+    );
     if (dragged * below <
         consoleCell(style: ConsoleFont.of(context)).height * 3) {
       if (_dragFromOpen) _hideBottom(job);
@@ -1121,17 +1140,27 @@ final class _AgentFrameState extends State<AgentFrame> {
           alt: true,
         ),
         on: null,
-        onPressed: () =>
-            unawaited(widget.links.reveal(bottom?.standsIn ?? widget.folder)),
+        onPressed: acted(
+          const Act(OwnerAction.folderReveal, place: ActOf.bottomTerminal),
+          () =>
+              unawaited(widget.links.reveal(bottom?.standsIn ?? widget.folder)),
+        ),
       ),
       (
         key: 'restart',
         label: words.drawerRestartShell,
         shortcut: null,
         on: null,
-        onPressed: bottom != null && bottom.state is BottomLive
-            ? () => _restartShell(bottom)
-            : null,
+        onPressed: acted(
+          const Act(
+            OwnerAction.consolePress,
+            place: ActOf.bottomTerminal,
+            what: ActOf.restart,
+          ),
+          bottom != null && bottom.state is BottomLive
+              ? () => _restartShell(bottom)
+              : null,
+        ),
       ),
     ];
   }
@@ -1255,7 +1284,14 @@ final class BottomFailedLine extends StatelessWidget {
           const SizedBox(width: 12),
           FilledButton(
             key: const Key('bottom-again'),
-            onPressed: onAgain,
+            onPressed: acted(
+              const Act(
+                OwnerAction.consolePress,
+                place: ActOf.bottomTerminal,
+                what: ActOf.again,
+              ),
+              onAgain,
+            ),
             child: Text(again),
           ),
         ],
@@ -1325,7 +1361,10 @@ final class OtherCopyLine extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   textStyle: style.copyWith(fontWeight: FontWeight.w600),
                 ),
-                onPressed: onGo,
+                onPressed: acted(
+                  const Act(OwnerAction.consolePress, what: ActOf.otherCopy),
+                  onGo,
+                ),
                 child: Text(go),
               ),
               Semantics(
@@ -1336,7 +1375,14 @@ final class OtherCopyLine extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   iconSize: 14,
                   color: theme.foreground,
-                  onPressed: onHide,
+                  onPressed: acted(
+                    const Act(
+                      OwnerAction.consolePress,
+                      what: ActOf.otherCopy,
+                      on: false,
+                    ),
+                    onHide,
+                  ),
                   icon: const Icon(Icons.close),
                 ),
               ),

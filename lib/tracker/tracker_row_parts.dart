@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../core/model/agent_session.dart' show AgentVendor;
 import '../l10n/app_localizations.dart';
@@ -186,7 +187,8 @@ Future<bool> _trackerCloseAsk(
   required List<String> lines,
   int lapsing = 0,
 }) async {
-  final closes = await showDialog<bool>(
+  final closes = await showAppDialog<bool>(
+    dialog: ActOf.itemClose,
     context: context,
     builder: (context) {
       final words = AppLocalizations.of(context)!;
@@ -614,7 +616,10 @@ class TrackerTags extends StatelessWidget {
                   cursor: SystemMouseCursors.click,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => onTag(tag),
+                    onTap: acted(
+                      const Act(OwnerAction.trackerView, what: ActOf.filterTag),
+                      () => onTag(tag),
+                    ),
                     // A link, as a card's other links: in a card's selection
                     // its word stays selectable, with the hand over it, not
                     // the text cursor — «теги в карточке тоже сделай с
@@ -773,6 +778,12 @@ class TrackerTypeFilter extends StatelessWidget {
             tooltip: hidden.contains(type)
                 ? words.trackerTypeShow(type.name)
                 : words.trackerTypeHide(type.name),
+            act: Act(
+              OwnerAction.trackerView,
+              what: ActOf.filterType,
+              to: type,
+              on: hidden.contains(type),
+            ),
             onPressed: () => onToggle(type),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 1),
@@ -882,6 +893,7 @@ class TrackerTypeSign extends StatelessWidget {
           ? KeyedSubtree(key: key, child: sign)
           : PlainPress(
               key: key,
+              act: null,
               onPressed: () => onChange(trackerNextType(type)),
               child: sign,
             ),

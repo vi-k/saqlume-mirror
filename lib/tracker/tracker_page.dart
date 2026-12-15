@@ -19,6 +19,7 @@ import '../markdown/md_inline.dart';
 import 'tracker_edits.dart';
 import 'tracker_model.dart';
 import 'tracker_offers.dart';
+import 'tracker_periodic_words.dart' show periodicWhyWords;
 import 'tracker_questions.dart';
 import 'tracker_search.dart' show trackerArchiveMoment;
 
@@ -368,7 +369,12 @@ TrackerPage trackerPage(
     // picture and no link that leads nowhere.
     final gone = put != null && !task.files.contains(put.file);
     final putPicture = put != null && !gone && trackerIsPicture(put.file);
-    final split = note
+    final nextRun = entry.author == 'owner' && task.item.isPeriodic
+        ? trackerNextRunOnceSaid(words, entry.text, when)
+        : null;
+    final split = nextRun != null
+        ? (quote: null, rest: nextRun)
+        : note
         ? (
             quote: null,
             rest: trackerNoted(
@@ -808,6 +814,11 @@ String trackerGist(AppLocalizations words, TrackerEntry reply) {
 /// releasing an [epic] lets it go; the owner releasing one, and changing
 /// its mode, is the owner's own word. A stage is said by its name in the
 /// workflow, [stageName] of its key, or by its key when it has none there.
+///
+/// The notes are the cases of `TrackerNote` on the helper's side:
+/// `test/tracker/tracker_notes_test.dart` wants each of them said here in
+/// Russian (task 361). What the project's workflow says by itself stays as
+/// it is, and so does a note this build does not know.
 String trackerNoted(
   AppLocalizations words,
   String text, {
@@ -816,21 +827,35 @@ String trackerNoted(
   String? Function(String key)? stageName,
 }) {
   final said = text.trim();
+  final kind = release
+      ? 'release'
+      : epic
+      ? 'epic'
+      : 'task';
+  if (_limitNoted(words, said, stageName) case final limit?) return limit;
   if (_stageNoted(words, said, stageName) case final stage?) return stage;
   if (_reviewNoted(words, said) case final review?) return review;
-  if (said == 'created') return words.todoTrackerNoteCreated;
+  if (_placeNoted(words, said, release: release) case final place?) {
+    return place;
+  }
+  if (_runNoted(words, said) case final run?) return run;
+  if (said == 'created') return words.todoTrackerNoteCreated(kind);
+  if (said == 'closed by the owner') {
+    return words.trackerNoteClosedByOwner(kind);
+  }
+  if (said == 'dropped by the owner') {
+    return words.trackerNoteDroppedByOwner(kind);
+  }
+  if (said == 'reopened by the owner') return words.trackerNoteReopened(kind);
+  if (_closedWithEpic.firstMatch(said) case final m?) {
+    return words.trackerNoteClosedWithEpic('#${m[1]}');
+  }
   if (said == 'released by owner') {
     return words.todoTrackerNoteReleasedByOwner;
   }
   // The owner deleted the session that held it (task 193).
   if (said == 'session removed by owner') {
-    return words.todoTrackerNoteSessionRemoved(
-      release
-          ? 'release'
-          : epic
-          ? 'epic'
-          : 'task',
-    );
+    return words.todoTrackerNoteSessionRemoved(kind);
   }
   // The owner's deferral and its undoing (task 76).
   if (said == 'deferred by the owner') return words.todoTrackerNoteDeferred;
@@ -873,7 +898,11 @@ String trackerNoted(
     };
   }
   if (_doneOnTheOwnersWord.firstMatch(said) case final done?) {
-    return words.todoTrackerNoteDoneQuoting(done.group(1)!, done.group(2)!);
+    return words.todoTrackerNoteDoneQuoting(
+      kind,
+      done.group(1)!,
+      done.group(2)!,
+    );
   }
   // The owner's decision on an offer, and the task made of one (task 167).
   if (trackerOfferDecidedOf(said) case final decided?) {
@@ -938,26 +967,182 @@ String trackerNoted(
       _folderName(added.group(1)!),
     );
   }
+  // What the session calls the owner for, on any stage: its own words, of
+  // several lines at times.
+  if (_callsYou.firstMatch(said) case final m?) {
+    return words.trackerNoteCallsYou(m[1]!, m[2]!);
+  }
   final by = _sessionNote.firstMatch(said);
   if (by == null) return text;
   final name = by.group(2)!;
   return switch (by.group(1)) {
     'taken' => words.todoTrackerNoteTaken(name),
-    'ready for review' => words.todoTrackerNoteReview(name),
+    'ready for review' => words.todoTrackerNoteReview(kind, name),
     // An epic's lead closing a task on its own: «закрытие задачи в задаче
     // прописано как "done by доработки беседы". во-первых, английский.
     // во-вторых, может добавить слово сессия?» (the owner, 2026-11-29).
-    'done' => words.todoTrackerNoteDone(name),
-    'released' when epic => words.todoTrackerNoteLetGo(name),
+    'done' => words.todoTrackerNoteDone(kind, name),
+    // The lead of a release closes it once it is published.
+    'closed' when release => words.todoTrackerNoteDone(kind, name),
+    'closed' => text,
+    'released' when epic || release => words.todoTrackerNoteLetGo(kind, name),
     'released' => words.todoTrackerNoteReleased(name),
-    'led' => words.todoTrackerNoteLed(name),
-    _ => words.todoTrackerNoteAdded(name),
+    'led' => words.todoTrackerNoteLed(kind, name),
+    _ => words.todoTrackerNoteAdded(kind, name),
   };
 }
 
 final _sessionNote = RegExp(
-  r'^(taken|ready for review|done|released|added|led) by (.+)$',
+  r'^(taken|ready for review|done|closed|released|added|led) by (.+)$',
 );
+
+/// The name runs to the first «: », as the helper reads it.
+final _callsYou = RegExp(r'^ready for review by (.+?): (.+)$', dotAll: true);
+
+/// A task closed as its epic was.
+final _closedWithEpic = RegExp(r'^closed with epic (\d+)$');
+
+// Where an item stands: its epic, its release, its folder (task 361).
+final _movedInto = RegExp(r'^moved into epic (\d+) by (.+)$');
+final _movedOut = RegExp(r'^moved out of epic (\d+) by (.+)$');
+final _movedBetween = RegExp(
+  r'^moved from epic (\d+) into epic (\d+) by (.+)$',
+);
+final _oldNameTaken = RegExp(
+  r'^Moved from (.+) to (.+)\. Something already took the old name, so no '
+  r'link to the new folder was left there\.$',
+);
+final _titled = RegExp(r'^title (.+) by (.+?)$');
+final _nextTakenOff = RegExp(r'^next taken off: #(\d+) is next$');
+final _intoRelease = RegExp(r'^release (\d+) by (saqlume|owner)$');
+final _outOfRelease = RegExp(r'^out of release (\d+) by owner$');
+final _compositionChanged = RegExp(
+  r'^(handing stale|acceptance withdrawn): #(\d+) '
+  r'(moved|dropped|reopened|forgotten)$',
+);
+
+/// What a note of an item's epic, release or folder says, in [words]; none
+/// for any other note. Only a [release] has a title given it by a note.
+String? _placeNoted(
+  AppLocalizations words,
+  String said, {
+  required bool release,
+}) {
+  if (_movedInto.firstMatch(said) case final m?) {
+    return words.trackerNoteMovedInto(m[2]!, '#${m[1]}');
+  }
+  if (_movedOut.firstMatch(said) case final m?) {
+    return words.trackerNoteMovedOut(m[2]!, '#${m[1]}');
+  }
+  if (_movedBetween.firstMatch(said) case final m?) {
+    return words.trackerNoteMovedBetween(m[3]!, '#${m[1]}', '#${m[2]}');
+  }
+  if (_oldNameTaken.firstMatch(said) case final m?) {
+    return words.trackerNoteOldNameTaken(m[1]!, m[2]!);
+  }
+  if (said == 'next by saqlume') return words.trackerNoteNextRelease;
+  if (said == 'next taken off: started') return words.trackerNoteNextStarted;
+  if (_nextTakenOff.firstMatch(said) case final m?) {
+    return words.trackerNoteNextTakenOff('#${m[1]}');
+  }
+  if (_intoRelease.firstMatch(said) case final m?) {
+    return m[2] == 'owner'
+        ? words.trackerNoteReleaseChosen('#${m[1]}')
+        : words.trackerNoteReleaseGathered('#${m[1]}');
+  }
+  if (_outOfRelease.firstMatch(said) case final m?) {
+    return words.trackerNoteReleaseLeft('#${m[1]}');
+  }
+  if (_compositionChanged.firstMatch(said) case final m?) {
+    return m[1] == 'handing stale'
+        ? words.trackerNoteHandingStale(m[3]!, '#${m[2]}')
+        : words.trackerNoteAcceptanceWithdrawn(m[3]!, '#${m[2]}');
+  }
+  if (!release) return null;
+  if (_titled.firstMatch(said) case final m?) {
+    return m[2] == 'owner'
+        ? words.trackerNoteTitled(m[1]!)
+        : words.trackerNoteTitledBy(m[2]!, m[1]!);
+  }
+  return null;
+}
+
+final _runEnded = RegExp(
+  r'^run (\d+-\d+) (found|stopped|failed):(?: (.*))?$',
+  dotAll: true,
+);
+
+/// Why a run failed, after the report it left: `<report> (<why>)`.
+final _runBecause = RegExp(r'^(.+) \(([^()]+)\)$', dotAll: true);
+
+/// What a note of a periodic task's run says, in [words]: how the run ended
+/// and its report, then a line for each thing that went wrong beside it
+/// (`PeriodicRunNote` of the helper, task 361). None for any other note.
+String? _runNoted(AppLocalizations words, String said) {
+  final lines = said.split('\n');
+  final beside = <String>[];
+  while (lines.isNotEmpty) {
+    final line = switch (lines.last) {
+      'macOS refused the command something: a command of the helper has no '
+          'local network and no protected folders' =>
+        words.trackerNoteRunDenied,
+      'the next run the command asked for had passed; the rule counts from '
+          'the end' =>
+        words.trackerNoteRunLapsed,
+      "the Codex turn is not stopped: stop it in its thread's console" =>
+        words.trackerNoteRunCodexGoesOn,
+      _ => null,
+    };
+    if (line == null) break;
+    beside.insert(0, line);
+    lines.removeLast();
+  }
+  if (lines.isEmpty) return beside.join('\n');
+  final ended = _runEnded.firstMatch(lines.join('\n'));
+  if (ended == null) return null;
+  String because(String why) => why == 'folder not trusted'
+      ? words.trackerNoteRunNotTrusted
+      : periodicWhyWords(words, why);
+  var report = ended[3] ?? '';
+  if (report.isEmpty) {
+    report = words.trackerNoteRunSilent;
+  } else if (ended[2] == 'failed') {
+    // The why alone, or after what the run had reported. A report that only
+    // ends in brackets of its own keeps them, its words no code of the
+    // helper's.
+    report = switch (_runBecause.firstMatch(report)) {
+      final m? => '${m[1]} (${because(m[2]!)})',
+      null => because(report),
+    };
+  }
+  return [
+    words.trackerNoteRun(ended[1]!, ended[2]!, report),
+    ...beside,
+  ].join('\n');
+}
+
+/// What the helper writes as the owner's when they set a periodic task's
+/// next run once (`TrackerNote.nextRunOnce`): the whole entry, one line, with
+/// nothing of theirs in it but the reason.
+final _nextRunOnce = RegExp(
+  r'^Next run (\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])'
+  r'T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2})(?:\.|: (.+))$',
+);
+
+/// [text], an entry of the owner's in a periodic task's feed, in [words] when
+/// it is the helper's line of the next run set once, its moment said by
+/// [when]; null for a comment they wrote themselves (task 361).
+String? trackerNextRunOnceSaid(
+  AppLocalizations words,
+  String text,
+  String Function(String at) when,
+) => switch (_nextRunOnce.firstMatch(text.trim())) {
+  null => null,
+  final m => switch (m[2]) {
+    final reason? => words.trackerNextRunOnceWhy(when(m[1]!), reason),
+    null => words.trackerNextRunOnce(when(m[1]!)),
+  },
+};
 
 /// A session of another project added the task (task 93): the helper
 /// writes the whole path of that project's main checkout, and the session's
@@ -1053,9 +1238,120 @@ final _noRound = RegExp('^no round at stage $_stageKey by (.+?): (.+)\$');
 final _gatePassed = RegExp('^gate $_stageKey passed: mode auto\$');
 final _closedAtStage = RegExp('^closed at stage $_stageKey\$');
 final _atGate = RegExp('^at gate $_stageKey by (.+)\$');
+// A release handed over names its tasks (task 290), or none.
+final _atGateWith = RegExp(
+  '^at gate $_stageKey by (.+)\ncomposition:(?: (.+))?\$',
+);
 // What a session said of the stage it left or handed over (task 322):
 // the name runs to the first «: », a «: » in it written « - ».
 final _outcome = RegExp('^outcome of stage $_stageKey by (.+?): (.+)\$');
+
+/// A length as the helper writes it: `30m`, `4h`, `1h30m`.
+const _length = r'(?:\d+h)?(?:\d+m)?';
+final _lengthParts = RegExp(r'^(?:(\d+)h)?(?:(\d+)m)?$');
+
+/// What a stage had counted before its limits were moved, as the helper
+/// writes it: `3 of 3 rounds, 20m of 1h`, either part alone too.
+const _counted =
+    '(?:\\d+ of \\d+ rounds(?:, $_length of $_length)?|$_length of $_length)';
+final _roundsReached = RegExp(
+  '^ready for review by (.+?): stage $_stageKey reached its limit of '
+  '(\\d+) rounds\$',
+);
+final _timeReached = RegExp(
+  '^stage $_stageKey time limit ($_length) reached\$',
+);
+final _pastItsTime = RegExp('^stage $_stageKey ended past its time\$');
+final _goesOnByOwner = RegExp(
+  '^stage $_stageKey (goes on|half an hour more|one more round|limits anew) '
+  'by owner(?: \\(was ($_counted)\\))?\$',
+);
+// On the owner's words, which the session quoted: the name runs to the
+// first « on the owner's word». «counted anew» is of files from before task
+// 288, and no helper writes it now.
+final _goesOnQuoting = RegExp(
+  '^stage $_stageKey '
+  '(goes on|half an hour more|one more round|limits anew|counted anew) '
+  "by (.+?) on the owner's word(?: \\(was ($_counted)\\))?: (.+)\$",
+  dotAll: true,
+);
+
+/// What a note of a stage's limits says (tasks 72 and 288), in [words];
+/// none for any other note.
+String? _limitNoted(
+  AppLocalizations words,
+  String said,
+  String? Function(String key)? stageName,
+) {
+  String name(String key) => stageName?.call(key) ?? key;
+  String length(String written) {
+    final m = _lengthParts.firstMatch(written)!;
+    final time = Duration(
+      hours: int.parse(m[1] ?? '0'),
+      minutes: int.parse(m[2] ?? '0'),
+    );
+    return time == Duration.zero
+        ? words.durationMinutes(0)
+        : formatDuration(words, time);
+  }
+
+  String before(String line, String? was) => was == null
+      ? line
+      : words.trackerNoteBefore(
+          line,
+          [
+            for (final part in was.split(', '))
+              switch (part.split(' ')) {
+                [final round, _, final rounds, _] => words.trackerLimitRounds(
+                  int.parse(round),
+                  int.parse(rounds),
+                ),
+                [final worked, _, final limit] => words.trackerLimitTime(
+                  length(worked),
+                  length(limit),
+                ),
+                _ => part,
+              },
+          ].join(', '),
+        );
+  String more(String given) => switch (given) {
+    'half an hour more' => 'minutes',
+    'one more round' => 'round',
+    _ => 'other',
+  };
+
+  if (said == 'stopped at the stage limit by owner') {
+    return words.trackerNoteStoppedByOwner;
+  }
+  if (_roundsReached.firstMatch(said) case final m?) {
+    return words.trackerNoteRoundsReached(m[1]!, name(m[2]!), int.parse(m[3]!));
+  }
+  if (_timeReached.firstMatch(said) case final m? when m[2]!.isNotEmpty) {
+    return words.trackerNoteTimeReached(name(m[1]!), length(m[2]!));
+  }
+  if (_pastItsTime.firstMatch(said) case final m?) {
+    return words.trackerNotePastItsTime(name(m[1]!));
+  }
+  if (_goesOnByOwner.firstMatch(said) case final m?) {
+    final stage = name(m[1]!);
+    return before(
+      m[2] == 'limits anew'
+          ? words.trackerNoteLimitsAnew(stage)
+          : words.trackerNoteStageMore(more(m[2]!), stage),
+      m[3],
+    );
+  }
+  if (_goesOnQuoting.firstMatch(said) case final m?) {
+    final stage = name(m[1]!);
+    return before(
+      m[2]!.endsWith(' anew')
+          ? words.trackerNoteLimitsAnewQuoting(m[3]!, stage, m[5]!)
+          : words.trackerNoteStageMoreQuoting(m[3]!, more(m[2]!), stage, m[5]!),
+      m[4],
+    );
+  }
+  return null;
+}
 
 /// What a note of the stages says, `stage <key> by <session>` and the
 /// rest of «Общие требования» of the stages' design, in [words]; none for
@@ -1123,6 +1419,12 @@ String? _stageNoted(
   }
   if (_closedAtStage.firstMatch(said) case final m?) {
     return words.trackerNoteClosedAtStage(name(m[1]!));
+  }
+  if (_atGateWith.firstMatch(said) case final m?) {
+    return switch (m[3]) {
+      final tasks? => words.trackerNoteAtGateWith(m[2]!, name(m[1]!), tasks),
+      null => words.trackerNoteAtGateEmpty(m[2]!, name(m[1]!)),
+    };
   }
   if (_atGate.firstMatch(said) case final m?) {
     return words.trackerNoteAtGate(m[2]!, name(m[1]!));

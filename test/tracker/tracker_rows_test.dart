@@ -44,6 +44,7 @@ import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_offers.dart' show trackerRefusalSaid;
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show
@@ -652,7 +653,7 @@ void main() {
       matching: _key('tracker-held-refused'),
     );
     expect(refused, findsOneWidget);
-    expect(find.text('The tracker is busy; try again.'), findsOneWidget);
+    expect(find.text(words.trackerRefused('tracker_busy')), findsOneWidget);
 
     // Said under the card it came from, and no other: neither another
     // task's, nor the same task's opened again.
@@ -696,7 +697,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(changes(), hasLength(sent + 1));
     expect(refused, findsNothing);
-    expect(rows.book.problem(_project), 'The tracker is busy; try again.');
+    expect(
+      trackerRefusalSaid(words, rows.book.problem(_project)!),
+      words.trackerRefused('tracker_busy'),
+    );
     helper.stopRefusing('tracker_change');
 
     // The session gone while the dialog stands: the card's press changes
@@ -2870,9 +2874,9 @@ void main() {
     await tester.tap(_key('tracker-card-status-done'));
     await tester.pumpAndSettle();
 
-    expect(find.text('The tracker is busy; try again.'), findsOneWidget);
+    expect(find.text(words.trackerRefused('tracker_busy')), findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('The tracker is busy; try again.')).dy,
+      tester.getTopLeft(find.text(words.trackerRefused('tracker_busy'))).dy,
       lessThan(tester.getTopLeft(find.text('Task 1')).dy),
     );
 
@@ -2880,7 +2884,7 @@ void main() {
     await mouseOver(tester, find.text('Task 1'));
     await tester.tap(_key('tracker-card-status-done'));
     await tester.pumpAndSettle();
-    expect(find.text('The tracker is busy; try again.'), findsNothing);
+    expect(find.text(words.trackerRefused('tracker_busy')), findsNothing);
   });
 
   // «убирай перенос, эпик — в карточке» (the owner, 2026-12-04): the
@@ -2906,7 +2910,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(changes().last, {'kind': 'place', 'number': 2, 'epic': 1});
-    expect(find.text('The tracker is busy; try again.'), findsOneWidget);
+    expect(find.text(words.trackerRefused('tracker_busy')), findsOneWidget);
   });
 
   // «Ленивые ряды» of `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`:
@@ -6574,7 +6578,7 @@ void main() {
         [(4, 'next'), (6, 'next')],
         reason: 'the third is not sent after the refusal',
       );
-      expect(find.text('The tracker is busy; try again.'), findsOneWidget);
+      expect(find.text(words.trackerRefused('tracker_busy')), findsOneWidget);
     });
 
     testWidgets('releases off: the section says so, with no ▶ and no button '

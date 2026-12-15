@@ -1785,12 +1785,15 @@ extension TrackerDesk {
         guard !doc.headerBroken else { throw TrackerRefusal.headerBroken(row.number) }
         if row.kind == .task { doc.set("status", TrackerStatus.open.rawValue) }
         if row.kind == .periodic {
-            // Open again with no run going and no due moment: the next
-            // tick sets one by its rule from then (task 84).
+            // Open again with no run going, its next run by the rule from
+            // now, as Resume counts it: one due while it lay in the archive
+            // is no missed run, and one due before the next tick is not
+            // passed over (task 335).
             doc.set("status", PeriodicStatus.open.rawValue)
             for key in ["run", "run_process", "run_report", "next", "next_reason", "session", "session_process"] {
                 doc.set(key, nil)
             }
+            doc.set("next", doc.periodicRule.map { PeriodicFormat.stamp($0.next(after: now), zone: writingZone) })
         }
         // The stage stays; an acceptance and a gate do not outlive the close,
         // nor the counts of the stages' limits (task 72): going on with a
@@ -1820,7 +1823,7 @@ extension TrackerDesk {
         }
         doc.set("order", String(order))
         let out = TrackerFormat.appending(
-            entry(author: "note", text: "reopened by the owner"),
+            entry(note: .reopened),
             to: TrackerFormat.replacingHeader(in: text, with: doc))
         try commit(out, file: file, folder: folder)
         return left

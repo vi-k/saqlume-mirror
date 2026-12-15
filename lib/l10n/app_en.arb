@@ -2681,6 +2681,8 @@
   "@trackerPeriodicAtDaily": {"description": "A periodic task's rule: a run each day at a time of day.", "placeholders": {"time": {"type": "String"}}},
   "trackerPeriodicAtDays": "{days} at {time}",
   "@trackerPeriodicAtDays": {"description": "A periodic task's rule: a run at a time of day on some days of the week, days the short names of the days joined with commas.", "placeholders": {"days": {"type": "String"}, "time": {"type": "String"}}},
+  "trackerPeriodicAtMonthDay": "every {day, select, 1{1st} 2{2nd} 3{3rd} 21{21st} 22{22nd} 23{23rd} 31{31st} other{{day}th}} at {time}",
+  "@trackerPeriodicAtMonthDay": {"description": "A periodic task's rule: a run once a month, on a day of the month at a time of day (task 335); day is 1 to 31.", "placeholders": {"day": {"type": "String"}, "time": {"type": "String"}}},
   "trackerPeriodicWeekday": "{day, select, mon{Mon} tue{Tue} wed{Wed} thu{Thu} fri{Fri} sat{Sat} sun{Sun} other{?}}",
   "@trackerPeriodicWeekday": {"description": "The short name of a day of the week in a periodic task's rule.", "placeholders": {"day": {"type": "String"}}},
   "trackerPeriodicOnRequest": "on request",
@@ -2792,14 +2794,18 @@
   "@trackerPeriodicAgentLabel": {"description": "The label of the choice of a periodic task's agent."},
   "trackerPeriodicWhenLabel": "When",
   "@trackerPeriodicWhenLabel": {"description": "The heading of a periodic task's rule in its settings."},
-  "trackerPeriodicRuleKind": "{kind, select, every{Every} at{At a time} other{?}}",
-  "@trackerPeriodicRuleKind": {"description": "How a periodic task's rule runs it: every so often, or at a time of day on some days.", "placeholders": {"kind": {"type": "String"}}},
+  "trackerPeriodicRuleKind": "{kind, select, every{Every} at{Days of the week} month{Once a month} other{?}}",
+  "@trackerPeriodicRuleKind": {"description": "How a periodic task's rule runs it: every so often, at a time of day on some days of the week, or at a time of day on a day of every month (task 335).", "placeholders": {"kind": {"type": "String"}}},
   "trackerPeriodicRawRule": "Rule from the file: {rule}",
   "@trackerPeriodicRawRule": {"description": "A periodic task's rule written by hand that the settings cannot show in their parts; it stays until another is chosen.", "placeholders": {"rule": {"type": "String"}}},
   "trackerPeriodicEveryWord": "every",
   "@trackerPeriodicEveryWord": {"description": "Before the count of a periodic task's interval."},
   "trackerPeriodicUnit": "{unit, select, m{min} h{h} d{days} other{?}}",
   "@trackerPeriodicUnit": {"description": "The unit of a periodic task's interval: minutes, hours, days.", "placeholders": {"unit": {"type": "String"}}},
+  "trackerPeriodicMonthDayWord": "on day",
+  "@trackerPeriodicMonthDayWord": {"description": "Before the day of the month, 1 to 31, chosen for a periodic task's rule once a month (task 335); its time of day stands after it."},
+  "trackerPeriodicShortMonth": "{day, select, 31{The last day of the month: the 28th, 29th or 30th in a short one.} other{In a month without the {day}th, it runs on the last day.}}",
+  "@trackerPeriodicShortMonth": {"description": "Under the day of the month chosen for a periodic task's rule, 29, 30 or 31, which some months lack (task 335): when it runs in those.", "placeholders": {"day": {"type": "String"}}},
   "trackerPeriodicNoDays": "Mark at least one day.",
   "@trackerPeriodicNoDays": {"description": "A periodic task's rule by a time of day has no day marked."},
   "trackerPeriodicNoCount": "The interval is a number from 1.",
@@ -2850,7 +2856,7 @@
   "@trackerPeriodicRunConsole": {"description": "The link of a periodic task's run whose session lives: it shows the session's console."},
   "trackerPeriodicRunNext": "next {next}: {reason}",
   "@trackerPeriodicRunNext": {"description": "Said under a periodic task's run that moved the next run once.", "placeholders": {"next": {"type": "String"}, "reason": {"type": "String"}}},
-  "trackerPeriodicRefused": "{code, select, cannot_pause{The run can't be paused, or it is over.} periodic_rule_too_often{Runs are at least 5 minutes apart.} periodic_rule_unreadable{The rule does not read: write every 30m, at 09:00 daily or at 10:00 mon,wed.} periodic_rule_unknown_day{The rule names a day it does not know: mon, tue, wed, thu, fri, sat, sun.} periodic_rule_no_zone{A rule by a time of day needs a time zone.} periodic_rule_unknown_zone{The time zone is not known.} periodic_limit_out_of_range{The limit is from 1 minute to 24 hours.} periodic_no_command{Write the command.} periodic_no_agent{Choose the agent.} periodic_bad_value{A field holds a line break.} periodic_shift_out_of_range{The next run is moved at most 30 days ahead, and not into the past.} tracker_periodic_running{A run is going on already.} tracker_periodic_not_open{The task is paused, stopped or closed.} tracker_periodic_closed{The task is closed.} tracker_periodic_edit_stale{The task changed after this edit: it can only be rejected.} tracker_periodic_edit_needs_allow{The command or the script changed after they were shown: open the edit again.} other{The periodic task does not take that.}}",
+  "trackerPeriodicRefused": "{code, select, cannot_pause{The run can't be paused, or it is over.} periodic_rule_too_often{Runs are at least 5 minutes apart.} periodic_rule_unreadable{The rule does not read: write every 30m, at 09:00 daily, at 10:00 mon,wed or at 10:00 monthly 15.} periodic_rule_unknown_day{The rule names a day it does not know: mon, tue, wed, thu, fri, sat, sun.} periodic_rule_bad_month_day{The day of the month is one number from 1 to 31.} periodic_rule_no_zone{A rule by a time of day needs a time zone.} periodic_rule_unknown_zone{The time zone is not known.} periodic_limit_out_of_range{The limit is from 1 minute to 24 hours.} periodic_no_command{Write the command.} periodic_no_agent{Choose the agent.} periodic_bad_value{A field holds a line break.} periodic_shift_out_of_range{The next run is moved at most 90 days ahead, and not into the past.} tracker_periodic_running{A run is going on already.} tracker_periodic_not_open{The task is paused, stopped or closed.} tracker_periodic_closed{The task is closed.} tracker_periodic_edit_stale{The task changed after this edit: it can only be rejected.} tracker_periodic_edit_needs_allow{The command or the script changed after they were shown: open the edit again.} tracker_periodic_not_running{That run is over already.} periodic_bad_status{A periodic task has no such status: it is paused, resumed or closed.} periodic_script_needs_command{A script is run by a command: choose a run with a command.} periodic_script_too_long{The script is too long: the limit is 64 KB.} other{The periodic task does not take that.}}",
   "@trackerPeriodicRefused": {"description": "Said in a periodic task's tab when the helper refused a change: what it did not take.", "placeholders": {"code": {"type": "String"}}},
   "trackerReleasesOffNote": "Releases are off in this workflow",
   "@trackerReleasesOffNote": {"description": "The Releases block's line while the project's workflow keeps no releases: no new one can be made."},
@@ -3127,9 +3133,12 @@
   "@todoTrackerFiles": {
     "description": "Label before the links to the other files of a tracker task's folder, each opening in a tab of the window."
   },
-  "todoTrackerNoteCreated": "task created",
+  "todoTrackerNoteCreated": "{kind, select, epic{epic created} release{release created} other{task created}}",
   "@todoTrackerNoteCreated": {
-    "description": "A service entry of a tracker task's feed (note created in the file): the task was made at the entry's time. Shown on the left of the feed, as the agents' messages are."
+    "description": "A service entry of a tracker task's feed (note created in the file): the task was made at the entry's time. Shown on the left of the feed, as the agents' messages are. {kind} is epic, release or task (task 361).",
+    "placeholders": {
+      "kind": {"type": "String"}
+    }
   },
   "todoTrackerNoteTaken": "session {name} took the task",
   "@todoTrackerNoteTaken": {
@@ -3138,24 +3147,27 @@
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteReview": "session {name} handed the task in for review",
+  "todoTrackerNoteReview": "session {name} handed the {kind, select, epic{epic} release{release} other{task}} in for review",
   "@todoTrackerNoteReview": {
-    "description": "A service entry of a tracker task's feed (note ready for review by in the file): the session named {name} handed the task in for review. Shown on the left of the feed, as the agents' messages are.",
+    "description": "A service entry of a tracker task's feed (note ready for review by in the file): the session named {name} handed the task in for review. Shown on the left of the feed, as the agents' messages are. {kind} is epic, release or task (task 361).",
     "placeholders": {
+      "kind": {"type": "String"},
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteDone": "session {name} closed the task",
+  "todoTrackerNoteDone": "session {name} closed the {kind, select, epic{epic} release{release} other{task}}",
   "@todoTrackerNoteDone": {
-    "description": "A service entry of a tracker task's feed (note done by in the file): the session named {name}, an epic's lead working on its own, closed the task as done.",
+    "description": "A service entry of a tracker task's feed (note done by in the file): the session named {name}, an epic's lead working on its own, closed the task as done. {kind} is epic, release or task (task 361).",
     "placeholders": {
+      "kind": {"type": "String"},
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteDoneQuoting": "session {name} closed the task on the owner's words: “{quote}”",
+  "todoTrackerNoteDoneQuoting": "session {name} closed the {kind, select, epic{epic} release{release} other{task}} on the owner's words: “{quote}”",
   "@todoTrackerNoteDoneQuoting": {
-    "description": "A service entry of a tracker task's feed (note done by … on the owner's word: in the file): the session named {name} closed the task as done, reading the owner's words {quote}, which it quoted, as approval. The owner sees what the session took for approval.",
+    "description": "A service entry of a tracker task's feed (note done by … on the owner's word: in the file): the session named {name} closed the task as done, reading the owner's words {quote}, which it quoted, as approval. The owner sees what the session took for approval. {kind} is epic, release or task (task 361).",
     "placeholders": {
+      "kind": {"type": "String"},
       "name": {"type": "String"},
       "quote": {"type": "String"}
     }
@@ -3175,10 +3187,11 @@
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteAdded": "session {name} added the task",
+  "todoTrackerNoteAdded": "session {name} added the {kind, select, epic{epic} release{release} other{task}}",
   "@todoTrackerNoteAdded": {
-    "description": "A service entry of a tracker task's feed (note added by in the file): the session named {name} made the task. Shown on the left of the feed, as the agents' messages are.",
+    "description": "A service entry of a tracker task's feed (note added by in the file): the session named {name} made the task. Shown on the left of the feed, as the agents' messages are. {kind} is epic, release or task (task 361).",
     "placeholders": {
+      "kind": {"type": "String"},
       "name": {"type": "String"}
     }
   },
@@ -5944,6 +5957,14 @@
       }
     }
   },
+  "settingsActionLogTitle": "Action log",
+  "@settingsActionLogTitle": {
+    "description": "Title of the Settings section with the switch of the journal of the owner's actions in the window."
+  },
+  "settingsActionLogDescription": "What you press and open in saqlume goes into a file: when, what, where, over which session or task. It shows later what came before a bug, and whether a message was typed or pressed. What you type never goes there, nor does anything from files, conversations or the clipboard. The only texts in it are a suggestion you pressed and its session's name, and Help → Save Log… leaves both out. The file is on this Mac, in ~/Library/Application Support/Saqlume/actions, 5 MB at most. Off, saqlume writes nothing there and keeps what is written.",
+  "@settingsActionLogDescription": {
+    "description": "Description of the Settings section «Action log». The path stays as it is."
+  },
   "settingsCodeEditorAsk": "Ask each time",
   "@settingsCodeEditorAsk": {
     "description": "The choice in Settings → Code editor that asks which editor to open with at each press."
@@ -8473,17 +8494,19 @@
       "epic": {"type": "int"}
     }
   },
-  "todoTrackerNoteLed": "session {name} leads the epic",
+  "todoTrackerNoteLed": "session {name} leads the {kind, select, epic{epic} release{release} other{task}}",
   "@todoTrackerNoteLed": {
-    "description": "A service entry of a tracker epic's feed (note led by in the file): the session named {name} took the epic to lead it. Shown on the left of the feed, as the agents' messages are.",
+    "description": "A service entry of a tracker epic's feed (note led by in the file): the session named {name} took the epic to lead it. Shown on the left of the feed, as the agents' messages are. {kind} is epic, release or task (task 361).",
     "placeholders": {
+      "kind": {"type": "String"},
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteLetGo": "session {name} let the epic go",
+  "todoTrackerNoteLetGo": "session {name} let the {kind, select, epic{epic} release{release} other{task}} go",
   "@todoTrackerNoteLetGo": {
-    "description": "A service entry of a tracker epic's feed (note released by in the file): the session named {name} stopped leading the epic.",
+    "description": "A service entry of a tracker epic's feed (note released by in the file): the session named {name} stopped leading the epic. {kind} is epic, release or task (task 361).",
     "placeholders": {
+      "kind": {"type": "String"},
       "name": {"type": "String"}
     }
   },
@@ -8510,7 +8533,7 @@
   },
   "trackerStageAccept": "Accept",
   "@trackerStageAccept": {
-    "description": "A button of a tracker task's or epic's hover card and of its tab: the owner accepts the stage the item waits at, and its session goes on to the next; on a task's last stage they accept the task. Then with a live session holding the task, or leading its epic, the press is the owner's word to that session, which cleans up and closes the task; with none, the task is closed at once."
+    "description": "A button of a tracker task's or epic's hover card and of its tab: the owner accepts the stage the item waits at, and its session goes on to the next; on a task's last stage they accept the task. Then with a live session holding the task, or leading its epic, the press is the owner's word to that session, which closes the task and cleans up; with none, the task is closed at once."
   },
   "trackerStageAcceptSkip": "Accept and skip “{stage}”",
   "@trackerStageAcceptSkip": {
@@ -8671,7 +8694,7 @@
   },
   "trackerStageAcceptedLast": "Accepted — waits for its session to close it",
   "@trackerStageAcceptedLast": {
-    "description": "A line of a tracker task's hover card and of its tab, where «Accept» stood: the owner accepted the task at the last stage of its workflow, and the session holding it, or its epic's lead, is now to clean up and close it."
+    "description": "A line of a tracker task's hover card and of its tab, where «Accept» stood: the owner accepted the task at the last stage of its workflow, and the session holding it, or its epic's lead, is now to close it and clean up."
   },
   "trackerStageWaits": "Waits for you at “{stage}”",
   "@trackerStageWaits": {
@@ -8954,6 +8977,56 @@
   "@trackerOffersFirstBody": {
     "description": "The words of the dialog of open offers over their list: the owner decides each with its buttons, and the task or epic then closes, unless he chose “Fix it here” for one: then the task stays open for its holder to fix it.",
     "context": "tracker"
+  },
+  "trackerRefused": "{code, select, tracker_missing{The project has no .tracker folder. Put it back or start the tracker anew.} tracker_exists{The project has a tracker already: its .tracker folder is there. No second one is needed.} tracker_no_such_item{The tracker has no such number any more: the task, epic or release may have been deleted. Look at the list again.} tracker_header_broken{The header of the task's file does not read, so saqlume leaves the file alone. Fix the lines between the --- marks at its top; comments go through as it is.} tracker_not_an_epic{This is not an epic. Choose an epic.} tracker_bad_status{That status does not go here. Put a deferred task back in the plan or close it, lift the wait of a waiting one, close an epic or open it again.} tracker_bad_type{A task keeps a type: feature, bug or tech debt.} tracker_busy{saqlume is writing into this task's folder now. Try again in a few seconds.} tracker_duplicate{Two folders in .tracker carry the same number, and saqlume does not choose between them. Give one of them a free number by hand and try again.} tracker_not_an_image{Only png, jpg, jpeg, gif, heic and tiff pictures go into a comment.} tracker_image_too_large{The picture is larger than 20 MB. Make it smaller and paste it again.} tracker_write_failed{Nothing could be written to the disk. Check that the folder can be written to and that the disk has room, and try again.} tracker_no_git{git is not installed, and the tracker keeps its history in it. Install the Xcode Command Line Tools (xcode-select --install) or git from Homebrew.} tracker_entry_changed{The feed has changed meanwhile, and the entry is not where it was. Look at the feed again and repeat.} tracker_file_shown{This file is a picture of the request or of a comment. Take it out of there first.} tracker_not_a_file{The file is not there, or it is a folder or a link. A regular file goes into a task.} tracker_file_too_large{The file is too large: the limit is 20 MB, and 1 MB for a text.} tracker_bad_file_name{That file name does not do: up to 100 Latin letters, digits, dots, dashes and underscores, a letter or a digit first. The names task.md, epic.md, release.md, notes.md and img-… are taken. Rename the file and try again.} tracker_closed{The task, epic or release is closed already. Reopen a closed task or epic first, and choose another release in the place of a closed one.} tracker_bad_wait{The task cannot wait on that. Name tasks of this tracker that are not closed, other than the task itself.} tracker_wait_cycle{That task waits on this one already, directly or through others, and neither would ever open. Name another.} tracker_archived{The task is closed and kept in the archive. Reopen it, then change it.} tracker_epic_not_finished{The epic still has tasks that are not closed. Close or drop them first.} tracker_in_project_git{The .tracker folder is in the project's own git, so the tracker cannot keep its history. Take it out of the project's git (git rm -r --cached .tracker) and try again.} tracker_archive_broken{The tracker's archive, the file archive.jsonl, does not read, and its history has no whole copy. Until it is fixed no task can be closed, reopened or deleted.} tracker_number_unknown{The next free number is not known: the file .tracker/.last-number is missing or broken. Write the highest number in use into it and try again.} tracker_place_taken{The task's folder has nowhere to go back to: something is in its place in .tracker. Move that away and try again.} tracker_git_failed{git did not write the tracker's history. Try again; if it fails again, see to git in the .tracker folder.} tracker_snapshot_lost{The tracker's history no longer has a copy of this task: it can be neither read nor brought back.} tracker_answer_too_large{The archived task is too long for the window to show. Its files are still in the history of the .tracker folder.} tracker_stage_stale{Things have changed since, and the press did not go through. Look again and repeat it if you still need to.} tracker_no_such_stage{The workflow has no such stage any more. Look at the task again.} tracker_not_a_project{This is not a project's folder. Choose one, not the home folder or the root of the disk.} tracker_workflow_broken{The project's workflow file does not apply. Fix it first.} tracker_workflow_changed{The workflow file has changed. Look at it again and repeat.} tracker_stage_notes_full{The stage has as many rules as it can. Remove or merge old ones.} tracker_bad_note{A rule is one short line with no <!-- or -->.} tracker_releases_off{Releases are off in this workflow. Switch them on there first.} tracker_release_unfinished{The release still has tasks that are not done. Finish them or move them to another release.} tracker_release_has_tasks{The release has tasks, and only an empty one can be deleted. Take them out or move them to another release first.} tracker_offer_decided{This finding is decided already: the decision is in the feed.} tracker_not_periodic{This is not a periodic task.} tracker_is_periodic{This is a periodic task: it has no stages, epic, release, wait or usual status. Pause or close it in its tab.} owner_only{The helper did not know this window, and the change did not go through. Restart saqlume and try again.} invalid_response{The window could not read the helper's answer. Restart saqlume: the window and the helper may be of different versions.} other{The helper did not take this change. Look at the task again and repeat.}}",
+  "@trackerRefused": {
+    "description": "What the window says when the helper refused a change of the tracker the owner pressed: what did not come out and what to do (task 361). {code} is the refusal's code; those only a session gets are not here.",
+    "placeholders": {
+      "code": {"type": "String"}
+    }
+  },
+  "trackerRefusedWith": "{said} Details: {detail}",
+  "@trackerRefusedWith": {
+    "description": "A refusal of trackerRefused ({said}) with what it is about: the tasks (#14, #15), a path in .tracker, or the words of git, which are English (task 361).",
+    "placeholders": {
+      "said": {"type": "String"},
+      "detail": {"type": "String"}
+    }
+  },
+  "trackerRefusedExists": ".tracker already has {name}. Choose another name, or move away what is there, and try again.",
+  "@trackerRefusedExists": {
+    "description": "Said when a folder of the tracker could not be moved or renamed, for {name}, a path in .tracker, is there already (task 361).",
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "trackerRefusedKept": "The workflow file could not be written. What an editor saved meanwhile is beside it, in the file {name}: bring those changes over by hand.",
+  "@trackerRefusedKept": {
+    "description": "Said when the workflow file and an editor's save of it met, and the save could not be put back in its place: it is left in the file {name} (task 361).",
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "trackerRefusedByHand": "The disk {name} is on does not let saqlume write that file over safely. Edit it by hand.",
+  "@trackerRefusedByHand": {
+    "description": "Said when the volume of the workflow file {name} cannot swap two files at once (task 361).",
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "trackerWaitRefused": "{reason, select, closed{Task {task} is closed already: nothing to wait for. Take it off the list.} missing{This tracker has no task {task}. Check the number.} itself{A task cannot wait on itself. Take {task} off the list.} other{{task} is an epic, a release or a periodic task, and only a plain task can be waited on. Name another number.}}",
+  "@trackerWaitRefused": {
+    "description": "Said under the list of tasks to wait on, when {task} of it cannot be: it is closed, the tracker has none, it is the task itself, or it is no plain task (task 361).",
+    "placeholders": {"reason": {"type": "String"}, "task": {"type": "String"}}
+  },
+  "trackerWaitRefusedCircle": "Task {other} waits on {task} already, directly or through others, and neither would ever open. Take it off the list.",
+  "@trackerWaitRefusedCircle": {
+    "description": "Said under the list of tasks for {task} to wait on, when {other} of it waits on {task} itself (task 361).",
+    "placeholders": {"other": {"type": "String"}, "task": {"type": "String"}}
+  },
+  "todoTrackerFileUnread": "the task file did not read. Check that it is there, opens and is in UTF-8.",
+  "@todoTrackerFileUnread": {
+    "description": "Why a tracker was not started from a project's task file, after todoTrackerStartFailed: the file could not be read (task 361)."
   },
   "trackerOffersOpenRefused": "Decide each finding of the task first: they wait in its feed.",
   "@trackerOffersOpenRefused": {
@@ -9694,6 +9767,268 @@
   "trackerNumbersAnd": "and",
   "@trackerNumbersAnd": {
     "description": "The word between the last two numbers of tasks in a list such as \"#10, #12 and #14\", in a tracker feed's note of waiting (task 135)."
+  },
+  "trackerNoteClosedByOwner": "the owner closed the {kind, select, epic{epic} release{release} other{task}}",
+  "@trackerNoteClosedByOwner": {
+    "description": "A service entry of a tracker item's feed (note closed by the owner in the file, task 361): the owner closed the item of {kind}.",
+    "placeholders": {
+      "kind": {"type": "String"}
+    }
+  },
+  "trackerNoteDroppedByOwner": "the owner dropped the {kind, select, epic{epic} release{release} other{task}}",
+  "@trackerNoteDroppedByOwner": {
+    "description": "A service entry of a tracker item's feed (note dropped by the owner in the file, task 361): the owner dropped the item of {kind}: it will not be done.",
+    "placeholders": {
+      "kind": {"type": "String"}
+    }
+  },
+  "trackerNoteReopened": "the owner reopened the {kind, select, epic{epic} release{release} other{task}}",
+  "@trackerNoteReopened": {
+    "description": "A service entry of a tracker item's feed (note reopened by the owner in the file, task 361): the owner took the closed item of {kind} out of the archive.",
+    "placeholders": {
+      "kind": {"type": "String"}
+    }
+  },
+  "trackerNoteClosedWithEpic": "the task closed with epic {epic}",
+  "@trackerNoteClosedWithEpic": {
+    "description": "A service entry of a tracker item's feed (note closed with epic 5 in the file, task 361): the task was closed as its epic {epic} (\"#5\") closed.",
+    "placeholders": {
+      "epic": {"type": "String"}
+    }
+  },
+  "trackerNoteCallsYou": "session {name} calls you: {reason}",
+  "@trackerNoteCallsYou": {
+    "description": "A service entry of a tracker item's feed (note ready for review by <session>: <reason> in the file, task 361): the session named {name} stopped in the middle of a stage and waits for the owner, its reason {reason} in its own words, of several lines at times.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "reason": {"type": "String"}
+    }
+  },
+  "trackerNoteRoundsReached": "session {name} waits for you: stage “{stage}” is out of rounds, the limit is {rounds}",
+  "@trackerNoteRoundsReached": {
+    "description": "A service entry of a tracker item's feed (note ready for review by <session>: stage <key> reached its limit of 3 rounds in the file, task 361): the session named {name} may begin no more rounds of the stage {stage} without the owner's word.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "stage": {"type": "String"},
+      "rounds": {"type": "int"}
+    }
+  },
+  "trackerNoteAtGateWith": "session {name} waits for you at gate “{stage}”. In the release: {tasks}",
+  "@trackerNoteAtGateWith": {
+    "description": "A service entry of a tracker item's feed (note at gate <key> by <session>, with a line composition: #14, #15 in the file, task 361): the session named {name} that leads the release waits for the owner at the gate {stage}; {tasks} are the tasks of the release it handed over (\"#14, #15\").",
+    "placeholders": {
+      "name": {"type": "String"},
+      "stage": {"type": "String"},
+      "tasks": {"type": "String"}
+    }
+  },
+  "trackerNoteAtGateEmpty": "session {name} waits for you at gate “{stage}”. The release has no tasks",
+  "@trackerNoteAtGateEmpty": {
+    "description": "The same for a release handed over with no tasks (task 361).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteTimeReached": "the time of stage “{stage}” ran out: the limit is {limit}",
+  "@trackerNoteTimeReached": {
+    "description": "A service entry of a tracker item's feed (note stage <key> time limit 4h reached in the file, task 361): the work on the stage {stage} took all the time the workflow gives it, {limit} (\"4h\").",
+    "placeholders": {
+      "stage": {"type": "String"},
+      "limit": {"type": "String"}
+    }
+  },
+  "trackerNoteStoppedByOwner": "the owner stopped the task: the time of its stage ran out",
+  "@trackerNoteStoppedByOwner": {
+    "description": "A service entry of a tracker item's feed (note stopped at the stage limit by owner in the file, task 361): the owner pressed Stop once the time of the stage ran out."
+  },
+  "trackerNoteStageMore": "the owner {more, select, minutes{gave stage “{stage}” another 30 minutes} round{gave stage “{stage}” one more round} other{let stage “{stage}” go on}}",
+  "@trackerNoteStageMore": {
+    "description": "A service entry of a tracker item's feed (note stage <key> goes on, half an hour more or one more round by owner in the file, task 361): the owner's answer at a limit of the stage {stage}; {more} is what it gave: minutes, round, or no more than to go on.",
+    "placeholders": {
+      "more": {"type": "String"},
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteStageMoreQuoting": "session {name} {more, select, minutes{took another 30 minutes of stage “{stage}”} round{took one more round of stage “{stage}”} other{went on with stage “{stage}”}} on the owner's words: “{quote}”",
+  "@trackerNoteStageMoreQuoting": {
+    "description": "The same, taken by the session named {name} on the owner's words {quote}, which it quoted (task 361).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "more": {"type": "String"},
+      "stage": {"type": "String"},
+      "quote": {"type": "String"}
+    }
+  },
+  "trackerNoteLimitsAnew": "the owner started the count of stage “{stage}” anew",
+  "@trackerNoteLimitsAnew": {
+    "description": "A service entry of a tracker item's feed (note stage <key> limits anew by owner in the file, task 361): the rounds and the time of the stage {stage} are counted from nothing again.",
+    "placeholders": {
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteLimitsAnewQuoting": "session {name} started the count of stage “{stage}” anew on the owner's words: “{quote}”",
+  "@trackerNoteLimitsAnewQuoting": {
+    "description": "A service entry of a tracker item's feed (note stage <key> counted anew by <session> on the owner's word: <quote>, of older files only in the file, task 361): the session named {name} did so on the owner's words {quote}.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "stage": {"type": "String"},
+      "quote": {"type": "String"}
+    }
+  },
+  "trackerNoteBefore": "{said} (before: {count})",
+  "@trackerNoteBefore": {
+    "description": "A service entry about the limits of a stage ({said}) with what the stage had counted before it ({count}: \"round 3 of 3, 20 m of 1 h\"; task 361).",
+    "placeholders": {
+      "said": {"type": "String"},
+      "count": {"type": "String"}
+    }
+  },
+  "trackerNotePastItsTime": "stage “{stage}” ended past its time limit",
+  "@trackerNotePastItsTime": {
+    "description": "A service entry of a tracker item's feed (note stage <key> ended past its time in the file, task 361): the task left the stage {stage} after its time had run out.",
+    "placeholders": {
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteTitled": "the owner named the release “{title}”",
+  "@trackerNoteTitled": {
+    "description": "A service entry of a tracker item's feed (note title 1.2 by owner in the file, task 361): the owner gave the release the title {title}, its version or a word.",
+    "placeholders": {
+      "title": {"type": "String"}
+    }
+  },
+  "trackerNoteTitledBy": "session {name} named the release “{title}”",
+  "@trackerNoteTitledBy": {
+    "description": "The same by the session named {name} that leads the release (task 361).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "title": {"type": "String"}
+    }
+  },
+  "trackerNoteMovedInto": "session {name} moved the task into epic {epic}",
+  "@trackerNoteMovedInto": {
+    "description": "A service entry of a tracker item's feed (note moved into epic 5 by <session> in the file, task 361): the session named {name} put the task into the epic {epic} (\"#5\").",
+    "placeholders": {
+      "name": {"type": "String"},
+      "epic": {"type": "String"}
+    }
+  },
+  "trackerNoteMovedOut": "session {name} moved the task out of epic {epic}",
+  "@trackerNoteMovedOut": {
+    "description": "A service entry of a tracker item's feed (note moved out of epic 5 by <session> in the file, task 361): the session named {name} took the task out of the epic {epic} (\"#5\"), into no other.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "epic": {"type": "String"}
+    }
+  },
+  "trackerNoteMovedBetween": "session {name} moved the task from epic {from} into epic {into}",
+  "@trackerNoteMovedBetween": {
+    "description": "A service entry of a tracker item's feed (note moved from epic 5 into epic 6 by <session> in the file, task 361): the session named {name} moved the task from the epic {from} (\"#5\") into the epic {into} (\"#6\").",
+    "placeholders": {
+      "name": {"type": "String"},
+      "from": {"type": "String"},
+      "into": {"type": "String"}
+    }
+  },
+  "trackerNoteOldNameTaken": "the folder moved from {from} to {to}. Something already took the old name, so it has no link to the new folder",
+  "@trackerNoteOldNameTaken": {
+    "description": "A service entry of a tracker item's feed (note Moved from <folder> to <folder>. Something already took the old name, … in the file, task 361): the folder of the task moved from {from} to {to}, paths in .tracker, and the link saqlume leaves at the old place could not be made.",
+    "placeholders": {
+      "from": {"type": "String"},
+      "to": {"type": "String"}
+    }
+  },
+  "trackerNoteNextRelease": "saqlume made the next release",
+  "@trackerNoteNextRelease": {
+    "description": "A service entry of a tracker item's feed (note next by saqlume in the file, task 361): saqlume itself made the release that gathers the tasks done from now on."
+  },
+  "trackerNoteNextTakenOff": "this is no longer the next release: {release} is",
+  "@trackerNoteNextTakenOff": {
+    "description": "A service entry of a tracker item's feed (note next taken off: #9 is next in the file, task 361): two releases were marked as the next one by an edit of the files; {release} (\"#9\") stays the next.",
+    "placeholders": {
+      "release": {"type": "String"}
+    }
+  },
+  "trackerNoteNextStarted": "this is no longer the next release: it has started",
+  "@trackerNoteNextStarted": {
+    "description": "A service entry of a tracker item's feed (note next taken off: started in the file, task 361): the release moved on from its first stage, and the tasks done from now on go into another."
+  },
+  "trackerNoteReleaseGathered": "saqlume put the task into release {release}",
+  "@trackerNoteReleaseGathered": {
+    "description": "A service entry of a tracker item's feed (note release 9 by saqlume in the file, task 361): the task was done, and saqlume put it into the next release, {release} (\"#9\").",
+    "placeholders": {
+      "release": {"type": "String"}
+    }
+  },
+  "trackerNoteReleaseChosen": "the owner moved the task into release {release}",
+  "@trackerNoteReleaseChosen": {
+    "description": "A service entry of a tracker item's feed (note release 9 by owner in the file, task 361): the owner put the task into the release {release} (\"#9\").",
+    "placeholders": {
+      "release": {"type": "String"}
+    }
+  },
+  "trackerNoteReleaseLeft": "the owner took the task out of release {release}",
+  "@trackerNoteReleaseLeft": {
+    "description": "A service entry of a tracker item's feed (note out of release 9 by owner in the file, task 361): the owner took the task out of the release {release} (\"#9\"), into no other.",
+    "placeholders": {
+      "release": {"type": "String"}
+    }
+  },
+  "trackerNoteHandingStale": "the release has to be handed over again: {cause, select, dropped{task {task} was dropped} reopened{task {task} was reopened} forgotten{task {task} was deleted from the archive} other{task {task} was moved into it or out of it}}",
+  "@trackerNoteHandingStale": {
+    "description": "A service entry of a tracker item's feed (note handing stale: #14 moved in the file, task 361): the release waits at a gate, and its tasks changed since its lead handed it over: {cause} is what happened to the task {task} (\"#14\").",
+    "placeholders": {
+      "cause": {"type": "String"},
+      "task": {"type": "String"}
+    }
+  },
+  "trackerNoteAcceptanceWithdrawn": "the acceptance of the release is withdrawn: {cause, select, dropped{task {task} was dropped} reopened{task {task} was reopened} forgotten{task {task} was deleted from the archive} other{task {task} was moved into it or out of it}}",
+  "@trackerNoteAcceptanceWithdrawn": {
+    "description": "A service entry of a tracker item's feed (note acceptance withdrawn: #14 moved in the file, task 361): the owner had accepted the release, and its tasks changed since: {cause} is what happened to the task {task} (\"#14\").",
+    "placeholders": {
+      "cause": {"type": "String"},
+      "task": {"type": "String"}
+    }
+  },
+  "trackerNoteRun": "run {run} {outcome, select, found{found: {report}} failed{failed: {report}} other{ended the task, its condition is met: {report}}}",
+  "@trackerNoteRun": {
+    "description": "A service entry of a tracker item's feed (note run 84-3 found, stopped or failed: <report> in the file, task 361): a run {run} of a periodic task ended; {outcome} is how, {report} what it reported or why it failed.",
+    "placeholders": {
+      "run": {"type": "String"},
+      "outcome": {"type": "String"},
+      "report": {"type": "String"}
+    }
+  },
+  "trackerNoteRunSilent": "there is no report",
+  "@trackerNoteRunSilent": {
+    "description": "In the place of the report of trackerNoteRun when the run left none (task 361)."
+  },
+  "trackerNoteRunNotTrusted": "Claude Code does not trust the project's folder yet; start a session in it from the window once",
+  "@trackerNoteRunNotTrusted": {
+    "description": "In the place of the report of trackerNoteRun: Claude Code did not start in a folder the owner has not trusted (task 361)."
+  },
+  "trackerNoteRunDenied": "macOS refused the command something: a command of the helper has no local network and no protected folders",
+  "@trackerNoteRunDenied": {
+    "description": "A line under trackerNoteRun: macOS refused something to the command of the run (task 361)."
+  },
+  "trackerNoteRunLapsed": "the next run the command asked for had passed already: the next one goes by the rule",
+  "@trackerNoteRunLapsed": {
+    "description": "A line under trackerNoteRun: the command named a time of the next run that is in the past (task 361)."
+  },
+  "trackerNoteRunCodexGoesOn": "the Codex turn is not stopped: stop it in the console of its thread",
+  "@trackerNoteRunCodexGoesOn": {
+    "description": "A line under trackerNoteRun: the time limit of the run passed, and nothing stops the turn Codex is at (task 361)."
+  },
+  "trackerNextRunOnce": "Next run once, {next}.",
+  "@trackerNextRunOnce": {
+    "description": "The entry of a periodic task's feed for the owner setting its next run once, at {next} (task 361).",
+    "placeholders": {"next": {"type": "String"}}
+  },
+  "trackerNextRunOnceWhy": "Next run once, {next}. Why: {reason}",
+  "@trackerNextRunOnceWhy": {
+    "description": "trackerNextRunOnce with the reason the owner gave (task 361).",
+    "placeholders": {"next": {"type": "String"}, "reason": {"type": "String"}}
   },
   "settingsWorkflowTitle": "Tracker workflow",
   "@settingsWorkflowTitle": {

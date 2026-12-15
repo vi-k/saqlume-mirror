@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../agents/desk/command_line.dart';
 import '../../agents/desk/run_book.dart';
 import '../../agents/desk/run_journal.dart';
+import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
 import '../../app/formatting.dart';
 import '../../core/model/settings.dart';
@@ -50,6 +51,11 @@ final class AgentCommands extends StatelessWidget {
               ),
             ],
             selected: {settings.agentCapturePolicy},
+            act: (v) => Act(
+              OwnerAction.settingChange,
+              what: ActOf.capturePolicy,
+              to: v,
+            ),
             onSelectionChanged: (selection) => controller.updateSettings(
               (settings) =>
                   settings.copyWith(agentCapturePolicy: selection.first),
@@ -78,6 +84,8 @@ final class AgentCommands extends StatelessWidget {
               ),
             ],
             selected: {settings.agentRunPolicy},
+            act: (v) =>
+                Act(OwnerAction.settingChange, what: ActOf.runPolicy, to: v),
             onSelectionChanged: (selection) => controller.updateSettings(
               (settings) => settings.copyWith(agentRunPolicy: selection.first),
             ),
@@ -146,7 +154,13 @@ class _RecordingRightState extends State<_RecordingRight> {
               Flexible(child: Text(words.settingsScreenRecordingMissing)),
               const SizedBox(width: 12),
               OutlinedButton(
-                onPressed: widget.controller.askForScreenRecording,
+                onPressed: acted(
+                  const Act(
+                    OwnerAction.settingsPress,
+                    what: ActOf.screenRecording,
+                  ),
+                  widget.controller.askForScreenRecording,
+                ),
                 child: Text(words.settingsScreenRecordingGrant),
               ),
             ],
@@ -323,7 +337,14 @@ class _RunRow extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       minimumSize: Size.zero,
                     ),
-                    onPressed: stop,
+                    onPressed: acted(
+                      const Act(
+                        OwnerAction.loadPress,
+                        place: ActOf.settings,
+                        what: ActOf.stop,
+                      ),
+                      stop,
+                    ),
                     child: Text(words.runStop),
                   ),
               ],

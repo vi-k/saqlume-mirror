@@ -14,6 +14,7 @@ import 'package:clock/clock.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../core/ipc/helper_client.dart';
 import '../dashboard/desktop_controls.dart';
@@ -21,6 +22,7 @@ import '../l10n/app_localizations.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import 'tracker_analytics.dart';
 import 'tracker_analytics_charts.dart';
+import 'tracker_offers.dart' show trackerRefusalReason;
 import 'tracker_page.dart' show trackerWhen;
 
 /// One `tracker_analytics` request over the period [ask] names.
@@ -246,7 +248,7 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
         setState(() {
           if (_dataFor != asked) _data = null;
           _line = words.trackerStagesUnread(switch (error) {
-            HelperProtocolException(:final message) => message,
+            HelperProtocolException() => trackerRefusalReason(words, error),
             // In the owner's words, as the rest of the window says it: the
             // exception's own text is English for the log.
             HelperDisconnectedException() => words.failureHelperDisconnected,
@@ -321,8 +323,7 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
             words.trackerStagesWhyFull(trackerStageRulesMost),
           HelperProtocolException(code: 'tracker_bad_note') =>
             words.trackerStagesWhyBadNote(trackerStageRuleLength),
-          HelperProtocolException(:final message) => message,
-          _ => error.toString(),
+          _ => trackerRefusalReason(words, error),
         }),
       );
     } finally {
@@ -376,6 +377,12 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                   ],
                   selected: since == null ? {_days} : const {},
                   reselects: since != null,
+                  act: (v) => Act(
+                    OwnerAction.trackerView,
+                    place: ActOf.analytics,
+                    what: ActOf.period,
+                    count: v,
+                  ),
                   onSelectionChanged: (chosen) => _choose(() {
                     _days = chosen.single;
                     _since = null;
@@ -396,6 +403,12 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                     ),
                   ],
                   selected: {_mode},
+                  act: (v) => Act(
+                    OwnerAction.trackerView,
+                    place: ActOf.analytics,
+                    what: ActOf.mode,
+                    to: v,
+                  ),
                   onSelectionChanged: (chosen) => setState(() {
                     _mode = chosen.single;
                     _open = null;
@@ -441,10 +454,17 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                 IconButton(
                   tooltip: words.trackerAnalyticsSinceClear,
                   icon: const Icon(Icons.close, size: 16),
-                  onPressed: () => _choose(() {
-                    _since = null;
-                    _sinceChange = null;
-                  }),
+                  onPressed: acted(
+                    const Act(
+                      OwnerAction.trackerView,
+                      what: ActOf.since,
+                      on: false,
+                    ),
+                    () => _choose(() {
+                      _since = null;
+                      _sinceChange = null;
+                    }),
+                  ),
                 ),
               ],
             ),
@@ -1217,7 +1237,10 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
               InkWell(
                 key: Key('tracker-analytics-fig-${figure.key}'),
                 borderRadius: BorderRadius.circular(4),
-                onTap: figure.opens ? () => _toggle(figure) : null,
+                onTap: acted(
+                  const Act(OwnerAction.trackerView, what: ActOf.figure),
+                  figure.opens ? () => _toggle(figure) : null,
+                ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 3),
                   child: Row(
@@ -1283,7 +1306,10 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
               InkWell(
                 key: Key('tracker-analytics-fig-${figure.key}'),
                 borderRadius: BorderRadius.circular(4),
-                onTap: figure.opens ? () => _toggle(figure) : null,
+                onTap: acted(
+                  const Act(OwnerAction.trackerView, what: ActOf.figure),
+                  figure.opens ? () => _toggle(figure) : null,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -1331,7 +1357,10 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
             child: InkWell(
               key: Key('tracker-analytics-fig-${figure.key}'),
               borderRadius: BorderRadius.circular(4),
-              onTap: figure.opens ? () => _toggle(figure) : null,
+              onTap: acted(
+                const Act(OwnerAction.trackerView, what: ActOf.figure),
+                figure.opens ? () => _toggle(figure) : null,
+              ),
               child: Text.rich(
                 TextSpan(
                   children: [
@@ -1383,7 +1412,10 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
     Widget number(_Figure figure) => InkWell(
       key: Key('tracker-analytics-fig-${figure.key}'),
       borderRadius: BorderRadius.circular(4),
-      onTap: figure.opens ? () => _toggle(figure) : null,
+      onTap: acted(
+        const Act(OwnerAction.trackerView, what: ActOf.figure),
+        figure.opens ? () => _toggle(figure) : null,
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
         child: Column(
@@ -1441,7 +1473,10 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
                   InkWell(
                     key: Key('tracker-analytics-fig-${row.figure.key}'),
                     borderRadius: BorderRadius.circular(4),
-                    onTap: row.figure.opens ? () => _toggle(row.figure) : null,
+                    onTap: acted(
+                      const Act(OwnerAction.trackerView, what: ActOf.figure),
+                      row.figure.opens ? () => _toggle(row.figure) : null,
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         vertical: 4,
@@ -1514,7 +1549,10 @@ class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
       child: InkWell(
         key: Key('tracker-analytics-more-${figure.key}$place'),
         borderRadius: BorderRadius.circular(4),
-        onTap: () => setState(() => _openAll = true),
+        onTap: acted(
+          const Act(OwnerAction.trackerView, what: ActOf.more),
+          () => setState(() => _openAll = true),
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
           child: Text(text, style: faint),
