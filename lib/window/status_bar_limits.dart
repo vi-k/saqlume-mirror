@@ -109,7 +109,7 @@ List<(RateLimitWindowKind, RateLimitWindow)> _running(
 /// stand faded ([limitsFaded]). The owner's choices of 2026-12-03: the
 /// resets on hover, and a press that opens nothing.
 ///
-/// A pointer resting on it opens a card ([_LimitsCard]) that says the login,
+/// A pointer resting on it opens a card ([StatusBarCard]) that says the login,
 /// each of its windows with when it resets, «при наведении на лимиты
 /// показывай дату сброса» (the owner, 2026-12-03), and when its numbers last
 /// changed. VoiceOver reads the same lines from the item.
@@ -196,8 +196,9 @@ final class StatusBarLimits extends StatelessWidget {
     // the numbers changed.
     return Semantics(
       tooltip: _said(words, facts),
-      child: _LimitsCard(
-        login: facts,
+      child: StatusBarCard(
+        cardKey: const ValueKey('status-bar-limits-card'),
+        card: (_) => _LimitsFacts(facts),
         child: limitsFaded(login, now)
             ? Opacity(opacity: limitsFadedOpacity, child: row)
             : row,
@@ -292,7 +293,8 @@ typedef _CardLogin = ({
   String changed,
 });
 
-/// The card [StatusBarLimits] opens over itself under a resting pointer:
+/// The card an item of the status bar opens over itself under a resting
+/// pointer, [StatusBarLimits]'s first:
 /// «давай сделаем не тултипом, а в виде небольшой карточки серого цвета»
 /// (the owner, 2026-12-04). A card of the panel ([HoverCardSurface]) on the
 /// panel's grey, as the session's name opens its card on the same bar, with
@@ -300,17 +302,28 @@ typedef _CardLogin = ({
 /// pointer crossing the bar opens nothing, and stays a moment once the
 /// pointer has left the item, for it to go up onto the card. Its words can
 /// be selected and copied, as in every card of the panel.
-final class _LimitsCard extends StatefulWidget {
-  const _LimitsCard({required this.login, required this.child});
+final class StatusBarCard extends StatefulWidget {
+  const StatusBarCard({
+    super.key,
+    required this.card,
+    required this.cardKey,
+    required this.child,
+  });
 
-  final _CardLogin login;
+  /// What the card says, on its [HoverCardSurface].
+  final WidgetBuilder card;
+
+  /// The card's own key, for the tests to find it by.
+  final Key cardKey;
+
+  /// The item.
   final Widget child;
 
   @override
-  State<_LimitsCard> createState() => _LimitsCardState();
+  State<StatusBarCard> createState() => _StatusBarCardState();
 }
 
-final class _LimitsCardState extends State<_LimitsCard> {
+final class _StatusBarCardState extends State<StatusBarCard> {
   final _portal = OverlayPortalController();
   final _item = GlobalKey();
   Timer? _opening;
@@ -423,10 +436,10 @@ final class _LimitsCardState extends State<_LimitsCard> {
       child: CustomSingleChildLayout(
         delegate: _OverItem(at),
         child: MouseRegion(
-          key: const ValueKey('status-bar-limits-card'),
+          key: widget.cardKey,
           onEnter: (_) => _enterCard(),
           onExit: (_) => _leaveCard(),
-          child: SelectionArea(child: _LimitsFacts(widget.login)),
+          child: SelectionArea(child: Builder(builder: widget.card)),
         ),
       ),
     );

@@ -1,0 +1,239 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:clock/clock.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/project/worktree_facts.dart';
+import 'package:saqlume/tracker/tracker_push.dart';
+import 'package:saqlume/tracker/tracker_saving.dart';
+import 'package:saqlume/tracker/tracker_saving_git.dart';
+import 'package:saqlume/tracker/tracker_saving_note.dart';
+
+void main() {
+  final gitPath = findGit();
+
+  late Directory home;
+  late String project;
+  late String tracker;
+  late GitRunner git;
+  late StreamController<String> changes;
+  late List<Completer<TrackerPushOutcome>> pushes;
+  late List<TrackerSavingFacts> pushed;
+  late TrackerSaving saving;
+
+  Future<String> run(List<String> arguments, {String? folder}) async {
+    final result = await git(arguments, folder: folder ?? tracker);
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    return '${result.stdout}'.trim();
+  }
+
+  Future<String> commit(String message) async {
+    await run(['commit', '-q', '--allow-empty', '-m', message]);
+    return run(['rev-parse', 'HEAD']);
+  }
+
+  /// Until [saving] has heard all it is going to.
+  Future<void> settled() async {
+    for (var i = 0; i < 20; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+  }
+
+  TrackerSavingView? view() => saving.viewOf(project);
+
+  setUp(() async {
+    home = Directory.systemTemp.createTempSync('tracker-saving');
+    final root = home.resolveSymbolicLinksSync();
+    project = '$root/project';
+    tracker = '$project/.tracker';
+    Directory(tracker).createSync(recursive: true);
+    git = (arguments, {required folder}) => Process.run(
+      gitPath!,
+      arguments,
+      workingDirectory: folder,
+      environment: {
+        'HOME': root,
+        'PATH': '/usr/bin:/bin',
+        'LC_ALL': 'C',
+        'GIT_CONFIG_NOSYSTEM': '1',
+        'GIT_AUTHOR_NAME': 't',
+        'GIT_AUTHOR_EMAIL': 't@t',
+        'GIT_COMMITTER_NAME': 't',
+        'GIT_COMMITTER_EMAIL': 't@t',
+      },
+      includeParentEnvironment: false,
+    );
+    await run(['init', '-q', '-b', 'main']);
+    await run(['remote', 'add', 'origin', '$root/server.git']);
+    changes = StreamController<String>.broadcast();
+    pushes = [];
+    pushed = [];
+    saving = TrackerSaving(
+      git: git,
+      environment: () async => const {},
+      watch: (_) => changes.stream,
+      settle: const Duration(milliseconds: 10),
+      pusher: (facts, {required environment, progress}) {
+        pushed.add(facts);
+        progress?.call(40);
+        final push = Completer<TrackerPushOutcome>();
+        pushes.add(push);
+        return push.future;
+      },
+    );
+  });
+  tearDown(() async {
+    saving.dispose();
+    await changes.close();
+    home.deleteSync(recursive: true);
+  });
+
+  group('on real git', () {
+    test('no commit: no item; the first commit: never saved', () async {
+      saving.show(project);
+      await settled();
+      expect(view(), isNull);
+      await commit('a');
+      changes.add('$tracker/.git/refs/heads/main');
+      await settled();
+      expect(view()?.shape, TrackerSavedShape.never);
+      expect(view()?.savedAt, isNull);
+    }, tags: 'macos');
+
+    test('a press shows the push at once, a second one does nothing', () async {
+      final head = await commit('a');
+      saving.show(project);
+      await settled();
+      unawaited(saving.save(project));
+      expect(view()?.pushing, isTrue);
+      await settled();
+      expect(view()?.percent, 40);
+      unawaited(saving.save(project));
+      await settled();
+      expect(pushed, hasLength(1));
+      pushes.single.complete(const TrackerPushOutcome.saved());
+      await settled();
+      expect(view()?.pushing, isFalse);
+      expect(view()?.shape, TrackerSavedShape.saved);
+      final note = await TrackerSavingNote.read(pushed.single.note);
+      expect(note?.own?.commit, head);
+    }, tags: 'macos');
+
+    test('a commit made while the push went stays new', () async {
+      await commit('a');
+      saving.show(project);
+      await settled();
+      unawaited(saving.save(project));
+      await settled();
+      await commit('b');
+      pushes.single.complete(const TrackerPushOutcome.saved());
+      await settled();
+      expect(view()?.shape, TrackerSavedShape.fresh);
+      expect(view()?.savedAt, isNotNull);
+    }, tags: 'macos');
+
+    test(
+      'a refusal shows foreign changes, its words kept until a press',
+      () async {
+        await commit('a');
+        saving.show(project);
+        await settled();
+        unawaited(saving.save(project));
+        await settled();
+        pushes.single.complete(
+          const TrackerPushOutcome.failed(
+            TrackerPushFailure.rejected,
+            '! [rejected] (fetch first)',
+          ),
+        );
+        await settled();
+        expect(view()?.shape, TrackerSavedShape.foreign);
+        expect(view()?.failure?.words, contains('fetch first'));
+        // Read anew, the refusal is still there; the words are not the file's.
+        changes.add('$tracker/.git/HEAD');
+        await settled();
+        expect(view()?.failure?.failure, TrackerPushFailure.rejected);
+        unawaited(saving.save(project));
+        expect(view()?.failure, isNull);
+        await settled();
+        pushes.last.complete(
+          const TrackerPushOutcome.failed(TrackerPushFailure.offline, 'x'),
+        );
+        await settled();
+        // A failure other than a refusal changes nothing of what is saved.
+        expect(view()?.shape, TrackerSavedShape.foreign);
+        expect(view()?.failure?.failure, TrackerPushFailure.offline);
+      },
+      tags: 'macos',
+    );
+
+    test(
+      'the address changed while the push went: nothing is written',
+      () async {
+        await commit('a');
+        saving.show(project);
+        await settled();
+        unawaited(saving.save(project));
+        await settled();
+        await run(['remote', 'set-url', 'origin', '${home.path}/other.git']);
+        changes.add('$tracker/.git/config');
+        await settled();
+        pushes.single.complete(const TrackerPushOutcome.saved());
+        await settled();
+        expect(view()?.shape, TrackerSavedShape.never);
+      },
+      tags: 'macos',
+    );
+
+    test(
+      "a change in the git directory reads anew, its objects' do not",
+      () async {
+        await commit('a');
+        saving.show(project);
+        await settled();
+        expect(view()?.shape, TrackerSavedShape.never);
+        // A push from a terminal, which the reflog writes.
+        await run([
+          'init',
+          '-q',
+          '--bare',
+          '-b',
+          'main',
+          '${home.path}/server.git',
+        ]);
+        await run(['push', '-q', 'origin', 'main']);
+        changes.add('$tracker/.git/objects/ab/cdef');
+        await settled();
+        expect(view()?.shape, TrackerSavedShape.never);
+        changes.add('$tracker/.git/logs/refs/remotes/origin/main');
+        await settled();
+        expect(view()?.shape, TrackerSavedShape.saved);
+      },
+      tags: 'macos',
+    );
+
+    test('new unsaved for over a day is stale', () async {
+      await commit('a');
+      await run([
+        'init',
+        '-q',
+        '--bare',
+        '-b',
+        'main',
+        '${home.path}/server.git',
+      ]);
+      await run(['push', '-q', 'origin', 'main']);
+      await commit('b');
+      saving.show(project);
+      await settled();
+      expect(view()?.shape, TrackerSavedShape.fresh);
+      await withClock(
+        Clock.fixed(DateTime.now().add(const Duration(days: 1, minutes: 1))),
+        () async {
+          await saving.refresh(project);
+        },
+      );
+      expect(view()?.shape, TrackerSavedShape.stale);
+    }, tags: 'macos');
+  }, skip: gitPath == null ? 'no git' : false);
+}

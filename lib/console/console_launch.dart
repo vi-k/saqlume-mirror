@@ -115,6 +115,42 @@ Future<String?> launchdSshAgent({
   return socket.isEmpty ? null : socket;
 }
 
+/// The ssh agent the owner's shell sets up, asked as a terminal starts it
+/// ([askAsTerminal]): `.zshrc` changes `SSH_AUTH_SOCK` for gpg-agent, a
+/// YubiKey or Secretive, and a key behind such an agent works only with it.
+///
+/// The shell gets launchd's agent, [launchd] ([launchdSshAgent]), or none:
+/// not the one of whoever started the window, which [parent], the window's
+/// environment, may carry. A shell that says nothing, or nothing but an
+/// empty name, leaves [launchd]. Task 88: a tracker's push logs in as the
+/// owner's terminal would.
+Future<String?> shellSshAgent({
+  required String shell,
+  required String? launchd,
+  Map<String, String>? parent,
+  Duration patience = const Duration(seconds: 5),
+}) async {
+  final environment = {
+    for (final MapEntry(:key, :value)
+        in (parent ?? Platform.environment).entries)
+      if (key != 'SSH_AUTH_SOCK') key: value,
+    'SSH_AUTH_SOCK': ?launchd,
+  };
+  final said = await askAsTerminal(
+    shell,
+    value: r'"$SSH_AUTH_SOCK"',
+    login: r'printf "%s\n" "$SSH_AUTH_SOCK"',
+    patience: patience,
+    ask: (shell, arguments, {required patience}) => askLoginShell(
+      shell,
+      arguments,
+      patience: patience,
+      environment: environment,
+    ),
+  );
+  return (said == null || said.isEmpty) ? launchd : said;
+}
+
 /// Answer of a login shell: its last line, or null when it said nothing
 /// within [patience], failed or could not start. Kills it at [patience].
 typedef LoginShell = Future<String?> Function(
@@ -129,15 +165,24 @@ typedef LoginShell = Future<String?> Function(
 /// the patience covers reading its output too: something a profile starts
 /// can hold the output open after the shell has ended. A profile can talk,
 /// so only the last line counts, and only from a shell that ended well.
+///
+/// [environment], when given, is the shell's whole environment; else it gets
+/// the window's.
 Future<String?> askLoginShell(
   String shell,
   List<String> arguments, {
   required Duration patience,
+  Map<String, String>? environment,
 }) async {
   final clock = Stopwatch()..start();
   final Process process;
   try {
-    process = await Process.start(shell, arguments);
+    process = await Process.start(
+      shell,
+      arguments,
+      environment: environment,
+      includeParentEnvironment: environment == null,
+    );
   } on ProcessException {
     return null;
   }

@@ -1,0 +1,7 @@
+# The epic's lead puts its deferred task back into the plan with no order of
+# the owner's. Task 354.
+in: AgentUndefer
+property: BackOnlyOnOwnersWord
+world: stages_t
+-     /\ s \in backWord[t] \cup now
++     /\ s \in backWord[t] \cup now \/ (t = T /\ holder[E] = s)

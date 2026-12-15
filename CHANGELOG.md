@@ -10,6 +10,11 @@ and this project uses
 
 ### Added
 
+- **Saving the tracker.** A tracker with a remote is saved from the status
+  bar: an item left of your Claude limits shows when it was last saved, turns
+  amber when something new has waited more than a day, and a press sends the
+  history. saqlume only sends: changes it has not seen are left alone and
+  named in red. The README says how to restore a tracker from its repository.
 - **The whole turn in the Conversation.** A text the agent wrote before
   calling a tool no longer disappears: it stands in the Conversation in quiet
   ink, with its time. The turn's last text is white, and so is the one right
@@ -806,6 +811,18 @@ and this project uses
   window is hidden.
 
 ### Fixed
+
+- **A Codex in a terminal of the window stops calling while you are in it.**
+  With that terminal in the centre, a Codex that finished its turn called you
+  from its row and with a banner all the same, and went on until something else
+  ended the wait. Now it is seen at once, as a session in its console is. Under
+  a file's tab it still calls: you do not see it there.
+
+- **A session under a file's tab calls you when it is done.** With a file or a
+  task open in a tab over a Claude Code console, a finished answer was taken as
+  seen: the row did not call and no banner came out. Now it calls as from any
+  other place, and a Codex in a terminal of the window does the same. A press
+  on its banner shows the session itself, not the file over it.
 
 - **A prompt sent from the window no longer answers Claude Code's own
   question.** When Claude Code shows a question or a menu where its input line

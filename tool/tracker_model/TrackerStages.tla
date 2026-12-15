@@ -145,7 +145,10 @@ CONSTANTS
     BugEarlyWord, \* a broken desk: a word before the handing over counts
     Typing,       \* a task's type may change (Retype)
     Naming,       \* the owner's words may name the gates they pass over
-    Deferring     \* the owner may defer a task (Defer)
+    Deferring,    \* the owner may defer a task (Defer)
+    OrderWaits    \* the owner's order to put a deferred task back is a step
+                  \* of its own (SayBack) and waits for the session; else it is
+                  \* given in the step that takes it (AgentUndefer)
 
 (* A gate that holds once entered is a gate (TrackerStage.gateOnEntry is   *)
 (* gate && entered) and optional, as the trial: one that may not be        *)
@@ -221,8 +224,9 @@ VARIABLES
                 \* order to put task t back into the plan: a line naming it,
                 \* said since the deferral by the time it was heard (task 187)
     saidBack,   \* ghost: the sessions the owner told so since t was deferred
-    putBack     \* ghost: who put task t back into the plan last, the owner
-                \* or a session, None before any
+    putBack     \* ghost: who put task t back into the plan since t was
+                \* deferred: the owner, a session "told" to, or one by its
+                \* name that was not; None while nobody has
 
 (* The cycle item i goes by now: a task whose type takes Gone out goes by  *)
 (* the cycle without it (TrackerCycle.variant, task 104); the epic has no  *)
@@ -272,10 +276,21 @@ ghosts == <<openGhosts, closedAs, released, chosen>>
 \* names the group, and a count of it says nothing of each action in it.
 \* The owner's order to put a deferred task back, the words that name it to
 \* a session, goes with them: it changes only with the order, the deferral
-\* and the putting back (SayBack, Defer, Undefer, AgentUndefer, task 187).
+\* and the leaving of it (SayBack, Defer, and Undefer, AgentUndefer, Close,
+\* Drop: task 187, task 354).
 backNames == <<backWord, saidBack, putBack>>
 names == <<named, wordNamed, backNames>>
-vars == <<deskVars, pending, clicked, ghosts, seenOver, names>>
+
+(* The view for TLC (task 354): all but putBack. No action reads it, and a *)
+(* property only as the step that puts the task back writes it, which TLC  *)
+(* checks on every step, into a state it has seen too. While the task is   *)
+(* deferred it is None (Defer), so two states that differ in it alone go   *)
+(* on the same; told apart, each cycle after a putting back was walked     *)
+(* once for each hand that did it. vars is the view and putBack, so a new  *)
+(* variable goes into both.                                                *)
+StageView == <<deskVars, pending, clicked, ghosts, seenOver, named, wordNamed,
+               backWord, saidBack>>
+vars == <<StageView, putBack>>
 
 Waits == [key : Keys, since : 0..2]
 
@@ -314,7 +329,7 @@ TypeOK ==
     /\ \A i \in Items : seenOver[i] => clicked[i] \in Waits
     /\ backWord \in [Tasks -> SUBSET Sessions]
     /\ saidBack \in [Tasks -> SUBSET Sessions]
-    /\ putBack \in [Tasks -> Sessions \cup {None, "owner"}]
+    /\ putBack \in [Tasks -> Sessions \cup {None, "owner", "told"}]
 
 Init ==
     /\ stage = [i \in Items |-> "none"]
@@ -866,6 +881,14 @@ ReturnTo(i, k) ==
                    chosen>>
     /\ UNCHANGED names
 
+(* Task t is out of deferred, and the words that would put it back go. The *)
+(* desk keeps them and counts none said before the next deferral; they are *)
+(* said to a deferred task alone (SayBack), so going here is the same, and *)
+(* no state after the deferral is told apart by them (task 354).           *)
+BackWordsGo(t) ==
+    /\ backWord' = [backWord EXCEPT ![t] = {}]
+    /\ saidBack' = [saidBack EXCEPT ![t] = {}]
+
 (* done on any stage (closed at stage ...) or dropped. *)
 Close(t) ==
     /\ status[t] \notin {"done", "dropped"}
@@ -876,7 +899,8 @@ Close(t) ==
                    waitSince, spoke, spokeEpic, pending, clicked, openGhosts,
                    released, chosen>>
     /\ EndWait({t})
-    /\ UNCHANGED names
+    /\ BackWordsGo(t)
+    /\ UNCHANGED <<named, wordNamed, putBack>>
 
 Drop(t) ==
     /\ status[t] \notin {"done", "dropped"}
@@ -887,7 +911,8 @@ Drop(t) ==
                    waitSince, spoke, spokeEpic, pending, clicked, openGhosts,
                    released, chosen>>
     /\ EndWait({t})
-    /\ UNCHANGED names
+    /\ BackWordsGo(t)
+    /\ UNCHANGED <<named, wordNamed, putBack>>
 
 (* deferred, the owner's: an open task nobody takes (task 76). The desk     *)
 (* lets go of it as on the owner's open: the holder, accepted and the wait *)
@@ -903,25 +928,31 @@ Defer(t) ==
                    spokeEpic, closedBy, pending, clicked, visited, approved, handedAt,
                    passedGate, word, wordEpic, closedAs, released, chosen>>
     /\ EndWait({t})
-    \* Words said before the deferral put back nothing (task 187).
-    /\ backWord' = [backWord EXCEPT ![t] = {}]
+    \* Words said before the deferral put back nothing (task 187). The desk's
+    \* are gone since the task left the deferral before this one
+    \* (BackWordsGo); the truth of them begins anew here by itself, so that a
+    \* word left there is seen. And nobody has put the task back yet, which
+    \* StageView leans on.
     /\ saidBack' = [saidBack EXCEPT ![t] = {}]
-    /\ UNCHANGED <<named, wordNamed, putBack>>
+    /\ putBack' = [putBack EXCEPT ![t] = None]
+    /\ UNCHANGED <<named, wordNamed, backWord>>
 
 (* "Into the plan": the owner raises a deferred task to open. *)
 Undefer(t) ==
     /\ status[t] = "deferred"
     /\ status' = [status EXCEPT ![t] = "open"]
     /\ putBack' = [putBack EXCEPT ![t] = "owner"]
+    /\ BackWordsGo(t)
     /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, mode, atGate,
                    waitSince, spoke, spokeEpic, closedBy, pending, clicked,
                    openGhosts, closedAs, released, chosen, seenOver>>
-    /\ UNCHANGED <<named, wordNamed, backWord, saidBack>>
+    /\ UNCHANGED <<named, wordNamed>>
 
 (* The owner tells session s to put deferred task t back into the plan:    *)
 (* a plain order of theirs naming it, typed into its console (task 187).   *)
 (* Said to s, it is not another session's.                                 *)
 SayBack(t, s) ==
+    /\ OrderWaits
     /\ status[t] = "deferred"
     /\ s \notin saidBack[t]
     /\ backWord' = [backWord EXCEPT ![t] = @ \cup {s}]
@@ -931,16 +962,25 @@ SayBack(t, s) ==
 (* set_task open of session s on deferred task t with the owner's line in  *)
 (* quote (task 187): the desk writes the owner's Into the plan. A session  *)
 (* between its read and its write puts nothing back, as it takes nothing.  *)
-AgentUndefer(s, t) ==
+(*                                                                         *)
+(* Where the order does not wait (OrderWaits), now is whom the owner tells *)
+(* right before it. Nothing between an order and the step that takes it    *)
+(* reads the order, and the order reads of the world only that the task is *)
+(* deferred (SayBack), so told that late it lets the same steps through,   *)
+(* and no state of the epic is walked once more for each who was told      *)
+(* (task 354). An order that outlives a deferral needs the one that waits. *)
+AgentUndefer(s, t) == \E now \in IF OrderWaits THEN {{}} ELSE SUBSET Sessions :
     /\ pending[s] = None
     /\ status[t] = "deferred"
-    /\ s \in backWord[t]
+    /\ s \in backWord[t] \cup now
     /\ status' = [status EXCEPT ![t] = "open"]
-    /\ putBack' = [putBack EXCEPT ![t] = s]
+    /\ putBack' = [putBack EXCEPT ![t] =
+                      IF s \in saidBack[t] \cup now THEN "told" ELSE s]
+    /\ BackWordsGo(t)
     /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, mode, atGate,
                    waitSince, spoke, spokeEpic, closedBy, pending, clicked,
                    openGhosts, closedAs, released, chosen, seenOver>>
-    /\ UNCHANGED <<named, wordNamed, backWord, saidBack>>
+    /\ UNCHANGED <<named, wordNamed>>
 
 (* To auto: tasks on review at an intermediate gate go on working (gate    *)
 (* passed: mode auto), the epic leaves at_gate there. Back to interactive  *)
@@ -1291,11 +1331,11 @@ DeferredLeavesByOwner ==
 
 (* A deferred task goes back into the plan by the owner's hand, or by a    *)
 (* session's the owner told to since the task was deferred (task 187): the *)
-(* ghost saidBack, not the words the desk counts, judges it.               *)
+(* ghost saidBack, not the words the desk counts, judges it, in putBack.   *)
 BackOnlyOnOwnersWord ==
     [][\A t \in Tasks :
          status[t] = "deferred" /\ status'[t] = "open" =>
-           putBack'[t] = "owner" \/ putBack'[t] \in saidBack[t]]_vars
+           putBack'[t] \in {"owner", "told"}]_vars
 
 (* A closed task stays closed. done and dropped come from the owner or a   *)
 (* session's done on the owner's word; only the return from the archive    *)

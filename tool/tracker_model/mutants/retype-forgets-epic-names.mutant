@@ -4,4 +4,4 @@ in: Retype
 property: RightCallsGoThrough
 world: stages_t
 -                    clicked, ghosts, seenOver, names>>
-+                    clicked, ghosts, seenOver, wordNamed>> /\ named' = IF t = T /\ spokeEpic THEN [named EXCEPT ![t] = {}] ELSE named
++                    clicked, ghosts, seenOver, wordNamed, backNames>> /\ named' = IF t = T /\ spokeEpic THEN [named EXCEPT ![t] = {}] ELSE named

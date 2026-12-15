@@ -5,4 +5,4 @@ in: Retype
 property: RightCallsGoThrough
 world: stages_t
 -                    clicked, ghosts, seenOver, names>>
-+                    clicked, ghosts, seenOver, wordNamed>> /\ named' = IF t = T /\ holder[T] # None /\ holder[E] \notin {None, holder[T]} THEN [named EXCEPT ![t] = {}] ELSE named
++                    clicked, ghosts, seenOver, wordNamed, backNames>> /\ named' = IF t = T /\ spokeEpic /\ holder[T] # None /\ holder[E] \notin {None, holder[T]} THEN [named EXCEPT ![t] = {}] ELSE named

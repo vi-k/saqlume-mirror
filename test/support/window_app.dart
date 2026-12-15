@@ -12,6 +12,7 @@ import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/launch/launch_controller.dart';
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/tracker/tracker_saving.dart';
 import 'package:saqlume/window/agent_versions.dart';
 import 'package:saqlume/window/saqlume_app.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -90,6 +91,7 @@ Future<WindowCase> openWindow(
   TodoBook? todo,
   GitWatch Function()? watchGit,
   AgentVersions? agentVersions,
+  TrackerSaving? trackerSaving,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -139,6 +141,7 @@ Future<WindowCase> openWindow(
       signsFollowView: signsFollowView,
       signsMayMove: signsMayMove,
       agentVersions: agentVersions,
+      trackerSaving: trackerSaving,
     ),
   );
   await tester.pumpAndSettle();

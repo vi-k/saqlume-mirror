@@ -398,6 +398,63 @@ printf '  /opt/homebrew/bin/claude  \n\n'
     },
   );
 
+  group("the shell's ssh agent", () {
+    Map<String, String> parent(String home) => {
+      'HOME': home,
+      'ZDOTDIR': home,
+      'PATH': '/usr/bin:/bin',
+      'SSH_AUTH_SOCK': '/agent/of/whoever/started/the/window',
+    };
+
+    test('is the one .zshrc sets', () async {
+      File(
+        '${room.path}/.zshrc',
+      ).writeAsStringSync('echo chatter\nexport SSH_AUTH_SOCK=/from/zshrc\n');
+      expect(
+        await shellSshAgent(
+          shell: '/bin/zsh',
+          launchd: '/launchd/agent',
+          parent: parent(room.path),
+        ),
+        '/from/zshrc',
+      );
+    }, tags: 'macos');
+
+    test("is launchd's when the profile leaves it", () async {
+      expect(
+        await shellSshAgent(
+          shell: '/bin/zsh',
+          launchd: '/launchd/agent',
+          parent: parent(room.path),
+        ),
+        '/launchd/agent',
+      );
+    }, tags: 'macos');
+
+    test("is none without launchd's, not the window's", () async {
+      expect(
+        await shellSshAgent(
+          shell: '/bin/zsh',
+          launchd: null,
+          parent: parent(room.path),
+        ),
+        isNull,
+      );
+    }, tags: 'macos');
+
+    test("is launchd's when the shell says nothing", () async {
+      final failing = script('silent-shell', '#!/bin/sh\nexit 1\n');
+      expect(
+        await shellSshAgent(
+          shell: failing,
+          launchd: '/launchd/agent',
+          parent: parent(room.path),
+        ),
+        '/launchd/agent',
+      );
+    });
+  });
+
   test('a login shell that fails or cannot start says nothing', () async {
     final failing = script('failing-profile', r'''
 #!/bin/sh

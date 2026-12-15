@@ -1,0 +1,8 @@
+# set_task open of a session on a deferred task nobody holds goes the way of
+# letting a task go: it is put back into the plan with no order of the
+# owner's. Task 354.
+in: GiveUp
+property: BackOnlyOnOwnersWord
+world: stages_l
+-     /\ holder[t] = s /\ status[t] \in {"working", "review", "returned"}
++     /\ (holder[t] = s /\ status[t] \in {"working", "review", "returned"}) \/ status[t] = "deferred"

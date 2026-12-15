@@ -263,13 +263,14 @@ void main() {
       // adds limits_findings, the limits with the results of review. Task
       // 250 adds ring_before and shared_before to the fast tier and the
       // holder worlds of task 179 and asleep of task 277 to the full one.
+      // Task 354 adds stages_t_back to the small worlds.
       const trackerFast =
           'worlds: claude claude_restart codex codex_rules codex_restart '
           'codex_forgetful before resume_before ring_before shared_before '
           'stages_l stages_l_trial '
-          'stages_l_gone stages_t stages_t_trial stages_e stages_broken '
-          'stages_selfclose stages_earlyword releases releases_broken waits '
-          'offers limits limits_findings';
+          'stages_l_gone stages_t stages_t_trial stages_t_back stages_e '
+          'stages_broken stages_selfclose stages_earlyword releases '
+          'releases_broken waits offers limits limits_findings';
       const leaseFast =
           'worlds: no_restart restart coverage patient late writes_fail '
           'lost_drop lost_take lost_rekey forgetful two_callers traces';

@@ -1,0 +1,8 @@
+# The owner puts the epic's task back into the plan after it skipped a stage,
+# and the order given during that deferral outlives it. Task 354's review,
+# round 3.
+in: Undefer
+property: BackOnlyOnOwnersWord
+world: stages_t_back
+-     /\ BackWordsGo(t)
++     /\ IF t = T /\ stage[t] # Last /\ skipped[t] # {} THEN UNCHANGED <<backWord, saidBack>> ELSE BackWordsGo(t)

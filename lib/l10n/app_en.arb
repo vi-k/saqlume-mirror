@@ -11229,5 +11229,97 @@
   "@conversationEditInTab": {
     "description": "A quiet line on an edit's tab under the Conversation's prompt: the edit changes what a run executes, so only the task's tab, where the owner reads it whole, accepts it.",
     "context": "conversation"
+  },
+  "statusBarTrackerSaving": "Tracker Saving",
+  "@statusBarTrackerSaving": {
+    "description": "Menu item of the window's status bar: the saving of the centre's project's tracker to its repository (task 88)."
+  },
+  "trackerSavingNever": "not saved yet",
+  "@trackerSavingNever": {
+    "description": "Status bar item, amber: the centre's project's tracker has never been saved to its repository."
+  },
+  "trackerSavingOffline": "no connection",
+  "@trackerSavingOffline": {
+    "description": "Status bar item, red: the last save failed for no connection to the server."
+  },
+  "trackerSavingLogin": "no login",
+  "@trackerSavingLogin": {
+    "description": "Status bar item, red: the last save failed, git could not log in."
+  },
+  "trackerSavingMissing": "no access",
+  "@trackerSavingMissing": {
+    "description": "Status bar item, red: the last save failed, no such repository or no access to it."
+  },
+  "trackerSavingRefused": "server refused",
+  "@trackerSavingRefused": {
+    "description": "Status bar item, red: the server would not take the last save (a hook declined it)."
+  },
+  "trackerSavingForeign": "changes elsewhere",
+  "@trackerSavingForeign": {
+    "description": "Status bar item, red: the repository holds changes the tracker's history lacks."
+  },
+  "trackerSavingSilent": "no answer",
+  "@trackerSavingSilent": {
+    "description": "Status bar item, red: the last save was stopped, the server said nothing for five minutes."
+  },
+  "trackerSavingOther": "not saved",
+  "@trackerSavingOther": {
+    "description": "Status bar item, red: the last save failed for another reason."
+  },
+  "trackerSavingCardSaved": "The tracker is saved to its repository: {time}",
+  "@trackerSavingCardSaved": {
+    "description": "Card of the tracker's saving in the status bar: everything is saved, and when.",
+    "placeholders": {"time": {"type": "String"}}
+  },
+  "trackerSavingCardFresh": "Changes since the last save: {time}",
+  "@trackerSavingCardFresh": {
+    "description": "Card of the tracker's saving: the tracker changed since it was last saved, at the time given.",
+    "placeholders": {"time": {"type": "String"}}
+  },
+  "trackerSavingCardStale": "Changes unsaved for over a day. Last saved: {time}",
+  "@trackerSavingCardStale": {
+    "description": "Card of the tracker's saving, amber: changes have waited for over a day.",
+    "placeholders": {"time": {"type": "String"}}
+  },
+  "trackerSavingCardNever": "The tracker has not been saved to its repository yet",
+  "@trackerSavingCardNever": {
+    "description": "Card of the tracker's saving: no save is known."
+  },
+  "trackerSavingCardPushing": "Saving… {percent}",
+  "@trackerSavingCardPushing": {
+    "description": "Card of the tracker's saving while a save is under way.",
+    "placeholders": {"percent": {"type": "String"}}
+  },
+  "trackerSavingCardForeign": "The repository has changes that are not here. Nothing was overwritten; git can sort them out",
+  "@trackerSavingCardForeign": {
+    "description": "Card of the tracker's saving: the server rejected the save as holding changes the history lacks."
+  },
+  "trackerSavingCardRefused": "The server did not accept it",
+  "@trackerSavingCardRefused": {
+    "description": "Card of the tracker's saving: the server's hook declined; its words follow."
+  },
+  "trackerSavingCardOffline": "No connection to the server",
+  "@trackerSavingCardOffline": {
+    "description": "Card of the tracker's saving: the save failed for no connection."
+  },
+  "trackerSavingCardLogin": "Git could not log in to the server",
+  "@trackerSavingCardLogin": {
+    "description": "Card of the tracker's saving: git could not log in."
+  },
+  "trackerSavingCardMissing": "No such repository, or no access to it",
+  "@trackerSavingCardMissing": {
+    "description": "Card of the tracker's saving: no such repository or no access."
+  },
+  "trackerSavingCardSilent": "The server did not answer. Press again",
+  "@trackerSavingCardSilent": {
+    "description": "Card of the tracker's saving: the save was stopped after five minutes of silence."
+  },
+  "trackerSavingCardOther": "Not saved",
+  "@trackerSavingCardOther": {
+    "description": "Card of the tracker's saving: the save failed for another reason; git's words follow."
+  },
+  "trackerSavingCardPress": "Press to save",
+  "@trackerSavingCardPress": {
+    "description": "Card of the tracker's saving: what a press on the item does."
   }
 }

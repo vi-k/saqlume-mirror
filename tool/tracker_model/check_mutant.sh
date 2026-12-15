@@ -29,7 +29,7 @@ mutant_model() {
 # The small worlds of the stages model (task 143): each walks one cycle with
 # the features it checks, and together they check what the worlds stages and
 # stages_trial did, which only run by name. README.md, "World and its cuts".
-SMALL_STAGES=(stages_l stages_l_trial stages_l_gone stages_t stages_t_trial stages_e)
+SMALL_STAGES=(stages_l stages_l_trial stages_l_gone stages_t stages_t_trial stages_t_back stages_e)
 
 # Whether $1 is one of the small worlds, the whole name.
 small_stages_world() {

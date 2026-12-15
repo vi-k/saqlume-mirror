@@ -975,9 +975,6 @@ final class NativeControlChannel {
         return result(Self.badArguments)
       }
       let kept = ttys.filter(Self.isTerminalName)
-      let shown = (call.arguments(named: "shown") as String?).flatMap {
-        kept.contains($0) ? $0 : nil
-      }
       // The window's terminals with no agent, said only when there are any:
       // with them a quit asks the window as with consoles.
       let windowTerminals = max(0, call.arguments(named: "terminals") as Int? ?? 0)
@@ -985,6 +982,11 @@ final class NativeControlChannel {
       // them brings that terminal forward.
       let windowTtys = (call.arguments(named: "terminal_ttys") as [String]? ?? [])
         .filter(Self.isTerminalName)
+      // The centre shows a console or one of those terminals: the owner is in
+      // either, and a codex waiting in a terminal has been seen.
+      let shown = (call.arguments(named: "shown") as String?).flatMap {
+        kept.contains($0) || windowTtys.contains($0) ? $0 : nil
+      }
       consoleTerminals(kept, shown, windowTerminals, windowTtys)
       result(nil)
     case "consoleNote":

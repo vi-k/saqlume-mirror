@@ -4217,6 +4217,8 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
               (u < kept || mdHolds(selection, mark, source, after[u]));
           if (seen && holds && chosen != null) {
             chosenText.add(place, chosen);
+            // On the selection's ground the words keep their own colour.
+            ink &= ~MdInk.foundShown;
           }
         }
         // A TLA+ operator's symbol across its cells, in their middle; the

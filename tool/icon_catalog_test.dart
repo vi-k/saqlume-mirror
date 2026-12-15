@@ -164,6 +164,7 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.robotStaring => [('', t.colorScheme.primary, null)],
     AgentSign.up ||
     AgentSign.down ||
+    AgentSign.upload ||
     AgentSign.eye ||
     AgentSign.eyeShut ||
     AgentSign.plus ||

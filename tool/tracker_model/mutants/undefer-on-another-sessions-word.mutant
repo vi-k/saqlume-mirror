@@ -1,0 +1,7 @@
+# A session puts a deferred task back into the plan on the owner's order to
+# another session. Task 354.
+in: AgentUndefer
+property: BackOnlyOnOwnersWord
+world: stages_l
+-     /\ s \in backWord[t] \cup now
++     /\ backWord[t] \cup now # {}

@@ -92,9 +92,27 @@ const _ownTones = <String, int>{
 /// colour them. A decorator is one whole, whatever is in it: TypeScript's
 /// holds a function. PHP's `null` and C's `NULL` are constants to Prism,
 /// told by their text; Swift's label is important to it, PlusCal's a
-/// function.
+/// function. A `#!` line Python's and Ruby's grammars call a comment. An
+/// attribute, C#'s `[Obsolete("x")]` or PHP's `#[Route]`, is an annotation
+/// but for its strings, numbers and comments, as Claude Code draws it.
 int codeToneOf(List<PrismToken> tokens) {
   if (tokens.any((token) => token.type == 'decorator')) return CodeTone.meta;
+  final tone = _innermostTone(tokens);
+  if (tokens.any((token) => token.type == 'attribute') &&
+      tone != CodeTone.string &&
+      tone != CodeTone.number &&
+      tone != CodeTone.comment) {
+    return CodeTone.meta;
+  }
+  if (tone == CodeTone.comment &&
+      tokens.last.type == 'comment' &&
+      '${tokens.last.content}'.startsWith('#!')) {
+    return CodeTone.meta;
+  }
+  return tone;
+}
+
+int _innermostTone(List<PrismToken> tokens) {
   for (final token in tokens.reversed) {
     if (_ownTones[token.type] case final tone?) return tone;
     if (token.type == 'label' && token.alias.contains('important')) {

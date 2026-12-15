@@ -76,6 +76,7 @@ import '../tracker/tracker_model.dart'
     show isTrackerTab, trackerPageKey, trackerPageOf, trackerTabOf;
 import '../tracker/tracker_new_view.dart' show trackerNewTabClosesAtOnce;
 import '../tracker/tracker_row_parts.dart' show trackerItemSign;
+import '../tracker/tracker_saving.dart';
 import '../tracker/tracker_task_view.dart';
 import '../world/view/chronicle_panel.dart';
 import '../world/world_runner.dart';
@@ -126,10 +127,16 @@ class SaqlumeWindow extends StatefulWidget {
     this.builtAt,
     this.showBuildMoments = true,
     this.agentVersions,
+    this.trackerSaving,
   });
 
   final AppController controller;
   final WindowController window;
+
+  /// The saving of the centre's project's tracker to its repository, on the
+  /// status bar (task 88): told the project of the console the centre shows
+  /// ([TodoBook.shownProject]); none in the tests of the rest.
+  final TrackerSaving? trackerSaving;
 
   /// The consoles of background jobs the centre shows: the window opens the
   /// one it showed last, and lets every one go at Cmd-Q.
@@ -502,6 +509,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _followCheckout();
     widget.todo.addListener(_followTodoFile);
     widget.todo.addListener(_tellTrackerMenu);
+    widget.todo.addListener(_showSaving);
+    _showSaving();
     _tracker
       ..addListener(_tellTrackerMenu)
       ..addListener(_announceStageStops)
@@ -545,6 +554,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _starting = false;
   }
 
+  /// Tells the tracker's saving the project of the console the centre
+  /// shows, whose item the status bar shows.
+  void _showSaving() => widget.trackerSaving?.show(widget.todo.shownProject);
+
   @override
   void dispose() {
     _sections.dispose();
@@ -562,6 +575,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.todo.removeListener(_followCheckout);
     widget.todo.removeListener(_followTodoFile);
     widget.todo.removeListener(_tellTrackerMenu);
+    widget.todo.removeListener(_showSaving);
     _tracker
       ..removeListener(_tellTrackerMenu)
       ..removeListener(_announceStageStops)
@@ -2644,6 +2658,13 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     };
   }
 
+  /// Whether a tab, a file's or a tracker item's, stands over the console or
+  /// the terminal in the centre.
+  bool get _tabOverCentre {
+    final key = centreTabsKey(widget.controller, widget.consoles);
+    return widget.window.layout.fileTabs[key]?.shown != null;
+  }
+
   /// The host's mirror, told on a change only: the conductor tells of every
   /// turn of every console.
   void _tellTerminals() {
@@ -2657,11 +2678,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // A terminal of the window in the centre is shown as a console is: a
     // codex in it waits for the owner on its tty, and the host takes the
     // shown tty for his. Told only a console, the owner sitting in that
-    // codex was in no terminal, and its wait went on calling him.
-    final shown = switch (widget.controller.centreTerminal) {
-      final id? => widget.consoles.terminal(id)?.shell.tty,
-      null => terminals.shown,
-    };
+    // codex was in no terminal, and its wait went on calling him. Under a
+    // file's tab he sees neither: a wait there calls him as from any other
+    // place (task 18).
+    final shown = _tabOverCentre
+        ? null
+        : switch (widget.controller.centreTerminal) {
+            final id? => widget.consoles.terminal(id)?.shell.tty,
+            null => terminals.shown,
+          };
     final told = _toldTtys;
     if (told != null &&
         listEquals(told, terminals.ttys) &&
@@ -2904,6 +2929,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   void _followWindow() {
     _noteSoon();
     _keepStops();
+    // A tab put over the centre's terminal, or taken off it.
+    _tellTerminals();
     _tellSignMotion();
     _tellSignStyle();
     _tellWorldMenu();
@@ -3253,9 +3280,19 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         // A banner of a session in a console, or the host raising the
         // owner's terminal again: its console comes into the centre. A codex
         // in a terminal of the window brings that terminal.
+        // The session itself, not a file over it: the owner asked for it by
+        // name, and the host takes him for there (the second review of task
+        // 18), as a banner shows a page itself (task 77).
         final tty = arguments['tty'];
-        return tty is String &&
-            (_host.showConsoleOn(tty) || _host.showTerminalOn(tty));
+        if (tty is! String ||
+            !(_host.showConsoleOn(tty) || _host.showTerminalOn(tty))) {
+          return false;
+        }
+        final key = centreTabsKey(widget.controller, widget.consoles);
+        if (key != null && widget.window.layout.fileTabs[key]?.shown != null) {
+          widget.window.showFileTab(key, null);
+        }
+        return true;
       case 'openSession':
         // A banner of a codex thread no window shows: what a press on its
         // row does, asking first when it is foreign.
@@ -3425,6 +3462,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 conductor: widget.consoles,
                 window: widget.window,
                 onSession: _openSessionRow,
+                saving: widget.trackerSaving,
                 // The line over it is the panels' dividers' own, as a
                 // [VerticalDivider] draws it in the window's theme: «полосу
                 // разделитель сделай цветом как разделитель у панели» (the

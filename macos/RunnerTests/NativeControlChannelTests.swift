@@ -897,6 +897,33 @@ final class NativeControlChannelTests: XCTestCase {
       ])
   }
 
+  /// The whole way from Dart's word to the terminal the owner is in: with a
+  /// terminal of the window in the centre he is in it, as in a console. The
+  /// channel dropped such a terminal between two ends that each took it, and
+  /// a codex went on calling the owner who sat in it.
+  func testTheOwnerIsInTheTerminalOfTheWindowTheCentreShows() throws {
+    let world = World()
+    let consoles = ConsoleTerminal(bundleIdentifier: "com.saqlume.Saqlume")
+    consoles.keyed(true)
+    func ownerTerminal(shown: String) throws -> String? {
+      XCTAssertNil(
+        world.call(
+          "consoleTerminals",
+          [
+            "ttys": ["ttys012"], "shown": shown, "terminals": 1, "terminal_ttys": ["ttys020"],
+          ] as [String: Any]))
+      let told = try XCTUnwrap(world.consoleTerminals.last)
+      consoles.remember(
+        ttys: told.ttys, shown: told.shown, windowTerminals: told.windowTerminals,
+        windowTtys: told.windowTtys)
+      return consoles.ownerTerminal()
+    }
+
+    XCTAssertEqual(try ownerTerminal(shown: "ttys020"), "ttys020")
+    XCTAssertEqual(try ownerTerminal(shown: "ttys012"), "ttys012")
+    XCTAssertNil(try ownerTerminal(shown: "ttys041"), "a terminal of no one's here")
+  }
+
   /// A banner and a press by tty reach a command line through the terminals,
   /// so a name of another shape is not kept, and nor is a centre that shows
   /// one.

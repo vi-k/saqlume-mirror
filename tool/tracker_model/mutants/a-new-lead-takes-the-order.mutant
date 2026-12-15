@@ -1,0 +1,9 @@
+# Whoever takes the epic gets the order its task was to be put back on, said
+# to another session: the owner told the new lead nothing (task 187). Task
+# 354's review, round 2.
+in: TakeTask
+property: BackOnlyOnOwnersWord
+world: stages_t_back
+-     /\ UNCHANGED names
++     /\ backWord' = IF i = E /\ backWord[T] # {} THEN [backWord EXCEPT ![T] = @ \cup {s}] ELSE backWord
++     /\ UNCHANGED <<named, wordNamed, saidBack, putBack>>

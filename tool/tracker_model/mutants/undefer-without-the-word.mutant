@@ -3,5 +3,5 @@
 in: AgentUndefer
 property: BackOnlyOnOwnersWord
 world: stages_l
--     /\ s \in backWord[t]
+-     /\ s \in backWord[t] \cup now
 +     /\ TRUE

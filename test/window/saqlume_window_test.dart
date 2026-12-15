@@ -59,8 +59,12 @@ import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/todo/todo_pane.dart' show TodoProjectOffer;
 import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerMode, trackerNewTabPath, trackerPageKey, trackerTabPath;
+import 'package:saqlume/tracker/tracker_push.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show trackerPeriodicColour;
+import 'package:saqlume/tracker/tracker_saving.dart';
+import 'package:saqlume/tracker/tracker_saving_git.dart';
+import 'package:saqlume/tracker/tracker_saving_note.dart';
 import 'package:saqlume/window/agent_versions.dart';
 import 'package:saqlume/window/centre.dart';
 import 'package:saqlume/window/code_editors.dart';
@@ -3756,6 +3760,180 @@ void main() {
     expect(limits, findsOneWidget);
   });
 
+  group("the status bar's tracker saving (task 88)", () {
+    const project = '/work/app';
+    late List<TrackerSavingFacts> pushed;
+    late List<String> asked;
+
+    /// The window of [openWithSession] with a saving whose git finds no
+    /// tracker, the centre's console of [project], and [view] in place of
+    /// what its tracker would say.
+    Future<(WindowCase, TrackerSaving)> openWithSaving(
+      WidgetTester tester, {
+      TrackerSavingView? view = const TrackerSavingView(
+        shape: TrackerSavedShape.never,
+      ),
+      Size size = const Size(1400, 900),
+    }) async {
+      pushed = [];
+      asked = [];
+      final todo = TodoBook();
+      addTearDown(todo.dispose);
+      final saving = TrackerSaving(
+        git: (arguments, {required folder}) async {
+          asked.add(folder);
+          return ProcessResult(0, 1, '', 'not a git repository');
+        },
+        watch: (_) => const Stream.empty(),
+        environment: () async => const {},
+        pusher: (facts, {required environment, progress}) async {
+          pushed.add(facts);
+          return const TrackerPushOutcome.saved();
+        },
+      );
+      addTearDown(saving.dispose);
+      final opened = await openWindow(
+        tester,
+        helper,
+        size: size,
+        layout: WindowLayout.initial.showing(
+          DashboardSection.alerts,
+          job: '975e0f1b',
+        ),
+        snapshot: snapshotJson(
+          agents: [
+            agentSessionJson(
+              name: 'kj',
+              vendor: 'claude',
+              jobId: '975e0f1b',
+              accountSlot: 'c1',
+            ),
+          ],
+          rateLimits: [_limitsJson('c1')],
+        ),
+        signsFollowView: true,
+        todo: todo,
+        trackerSaving: saving,
+      );
+      todo.showProject(project);
+      await tester.pumpAndSettle();
+      expect(saving.shown, project, reason: "the centre's project");
+      saving.debugView(project, view);
+      await tester.pumpAndSettle();
+      return (opened, saving);
+    }
+
+    final item = find.byKey(const ValueKey('status-bar-tracker-saving'));
+    final limits = find.byKey(const ValueKey('status-bar-limits'));
+
+    testWidgets('stands left of the limits, a dot between', (tester) async {
+      await openWithSaving(tester);
+      expect(item, findsOneWidget);
+      final at = tester.getRect(item);
+      final line = tester.getRect(
+        find.byKey(const ValueKey('session-status-line')),
+      );
+      expect(at.left, moreOrLessEquals(line.right + 12));
+      final dots = [
+        for (final dot in find.text('  ·  ').evaluate())
+          tester.getRect(find.byWidget(dot.widget)),
+      ];
+      expect(
+        dots.where(
+          (dot) =>
+              (dot.left - at.right).abs() < 0.5 &&
+              (dot.right - tester.getRect(limits).left).abs() < 0.5,
+        ),
+        // The row keeps its `lead` and its `empty` in the tree both, at
+        // one place: one of them shows.
+        isNotEmpty,
+        reason: 'a dot between it and the limits',
+      );
+    });
+
+    testWidgets('a press saves the centre\'s project', (tester) async {
+      final (_, saving) = await openWithSaving(tester);
+      asked.clear();
+      await tester.tap(item);
+      // The press reads the tracker of the centre's project to push it; the
+      // fake git finds none there, so nothing goes.
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+      expect(asked, isNotEmpty);
+      expect(asked, everyElement('$project/.tracker'));
+      expect(pushed, isEmpty);
+      expect(saving.shown, project);
+    });
+
+    testWidgets('stands not without a tracker to save', (tester) async {
+      await openWithSaving(tester, view: null);
+      expect(item, findsNothing);
+      expect(limits, findsOneWidget);
+    });
+
+    testWidgets("the menu's session group takes it off and puts it back", (
+      tester,
+    ) async {
+      final (opened, _) = await openWithSaving(tester);
+      await tester.tap(
+        find.byKey(const ValueKey('window-status-bar')),
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      final entry = find.byKey(const ValueKey('status-bar-item-trackerSaving'));
+      final at = tester.getRect(entry);
+      expect(
+        at.top,
+        greaterThanOrEqualTo(
+          tester
+              .getRect(find.byKey(const ValueKey('status-bar-exact-times')))
+              .bottom,
+        ),
+      );
+      expect(
+        at.bottom,
+        lessThanOrEqualTo(
+          tester
+              .getRect(find.byKey(const ValueKey('status-bar-group-account')))
+              .top,
+        ),
+        reason: "in the session's group",
+      );
+      expect(find.text('Tracker Saving'), findsOneWidget);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(item, findsNothing);
+      expect(opened.window.layout.sessionHeading.toJson()['hidden_items'], [
+        'trackerSaving',
+      ]);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(item, findsOneWidget);
+    });
+
+    /// It takes its room out of the limits' share: the session's line
+    /// keeps its third, as with no saving, and the logins go first.
+    testWidgets('a narrow window drops the limits before it, and it before '
+        "the session's line", (tester) async {
+      await openWithSaving(tester, size: const Size(1000, 900));
+      expect(item, findsOneWidget);
+      expect(
+        tester
+            .renderObject<RenderWholeItemsRow>(find.byType(WholeItemsRow))
+            .shownCount,
+        0,
+      );
+    });
+
+    testWidgets('a narrower window drops it too, with no overflow', (
+      tester,
+    ) async {
+      await openWithSaving(tester, size: const Size(800, 900));
+      expect(item, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   testWidgets('the status bar has no limits when the helper sends none', (
     tester,
   ) async {
@@ -5097,6 +5275,70 @@ void main() {
           'shown': null,
         },
       ],
+    );
+  });
+
+  /// A console under a file's tab is out of the owner's sight: its session
+  /// finishing there calls him, as from any other place (task 18).
+  testWidgets("a console under a file's tab is not told as shown", (
+    tester,
+  ) async {
+    final opened = await openWindow(
+      tester,
+      helper,
+      layout: WindowLayout.initial.showing(
+        DashboardSection.overview,
+        job: '975e0f1b',
+      ),
+      snapshot: snapshotJson(),
+    );
+    final tty = await ttyIn(tester, opened.consoles.conductor.shown!);
+    Object? shown() =>
+        (host.calls
+                .where((call) => call.method == 'consoleTerminals')
+                .last
+                .arguments
+            as Map)['shown'];
+    expect(shown(), tty);
+
+    final notes = '${Directory.systemTemp.path}/saqlume-task-18.md';
+    opened.window.openFileTab('job:975e0f1b', notes);
+    await tester.pump();
+    expect(shown(), isNull, reason: "under a file's tab it is out of sight");
+    opened.window.showFileTab('job:975e0f1b', null);
+    await tester.pump();
+    expect(shown(), tty);
+  });
+
+  /// A banner is the owner asking for the session by name: it shows the
+  /// session itself, not the file over it, and the host takes him for there
+  /// (the second review of task 18).
+  testWidgets("a banner shows the console itself, not the file over it", (
+    tester,
+  ) async {
+    final opened = await openWindow(
+      tester,
+      helper,
+      layout: WindowLayout.initial.showing(
+        DashboardSection.overview,
+        job: '975e0f1b',
+      ),
+      snapshot: snapshotJson(),
+    );
+    final tty = await ttyIn(tester, opened.consoles.conductor.shown!);
+    final notes = '${Directory.systemTemp.path}/saqlume-task-18.md';
+    opened.window.openFileTab('job:975e0f1b', notes);
+    await tester.pump();
+
+    expect(await hostAsks(tester, 'showConsole', {'tty': tty}), isTrue);
+    expect(opened.window.layout.fileTabs['job:975e0f1b']?.shown, isNull);
+    expect(
+      (host.calls
+              .where((call) => call.method == 'consoleTerminals')
+              .last
+              .arguments
+          as Map)['shown'],
+      tty,
     );
   });
 
@@ -10451,6 +10693,15 @@ void main() {
             as Map)['shown'];
 
     expect(opened.controller.centreTerminal, terminal.id);
+    expect(shown(), tty);
+
+    final notes = '${Directory.systemTemp.path}/saqlume-task-18.md';
+    final key = 'terminal:${terminal.id}';
+    opened.window.openFileTab(key, notes);
+    await tester.pump();
+    expect(shown(), isNull, reason: "under a file's tab it is out of sight");
+    opened.window.showFileTab(key, null);
+    await tester.pump();
     expect(shown(), tty);
 
     opened.controller.openSection(DashboardSection.overview);

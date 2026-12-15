@@ -217,6 +217,50 @@ final class TrackerArchivingTests: XCTestCase {
 
     // MARK: Cases
 
+    /// Task 88: a tracker saved to its repository comes back as a clone of
+    /// its history in place of `.tracker` — the README's recovery. The next
+    /// number goes on after the highest one, though that one is archived,
+    /// and a closed task opens again from its snapshot.
+    func testAClonedHistoryGoesOnWhereTheTrackerLeftOff() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Mini map")
+        try await addTask(desk, "Sound")
+        try await addTask(desk, "Saves")
+        _ = try await desk.apply(
+            .agentStatus(number: 3, by: agent, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(.setStatus(number: 3, status: .done))
+        XCTAssertFalse(exists("3-saves"))
+        assertClean()
+        // Closing gathers the task into a release, which takes a number too.
+        let original = await desk.listing().index
+
+        let copy = project + "/copy"
+        try fm.createDirectory(atPath: copy, withIntermediateDirectories: true)
+        let clone = Process()
+        clone.executableURL = URL(fileURLWithPath: try XCTUnwrap(TrackerHistory.git()))
+        clone.arguments = ["clone", "--quiet", tracker, copy + "/.tracker"]
+        clone.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+        try clone.run()
+        clone.waitUntilExit()
+        XCTAssertEqual(clone.terminationStatus, 0)
+
+        let now = self.now
+        let restored = TrackerDesk(project: copy, clock: { now }, zone: zone)
+        let before = await restored.listing().index
+        XCTAssertEqual(before.items.map(\.number), original.items.map(\.number))
+        XCTAssertEqual(before.lastNumber, original.lastNumber)
+        XCTAssertEqual(before.archive?.row(3)?.title, "Saves")
+        XCTAssertNil(before.item(3))
+
+        let added = try await addTask(restored, "Music")
+        XCTAssertEqual(
+            Set(added.items.map(\.number)).subtracting(original.items.map(\.number)),
+            [try XCTUnwrap(original.lastNumber) + 1])
+        let reopened = try await restored.apply(.reopen(number: 3))
+        XCTAssertEqual(reopened.item(3)?.status, .open)
+        XCTAssertEqual(reopened.item(3)?.title, "Saves")
+    }
+
     func testClosingATaskArchivesIt() async throws {
         let desk = try await createdDesk()
         try await addTask(desk, "Mini map")

@@ -1,0 +1,8 @@
+# The owner puts a task back into the plan, and an order to a session given
+# during that deferral outlives it: the session puts the task back on it
+# after the next. Task 354.
+in: Undefer
+property: BackOnlyOnOwnersWord
+world: stages_l
+-     /\ BackWordsGo(t)
++     /\ UNCHANGED <<backWord, saidBack>>

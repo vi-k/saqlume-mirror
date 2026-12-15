@@ -12,6 +12,7 @@ import '../launch/launch_controller.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../project/git_watch.dart';
 import '../todo/todo_book.dart';
+import '../tracker/tracker_saving.dart';
 import '../world/world_runner.dart';
 import 'agent_versions.dart';
 import 'saqlume_window.dart';
@@ -38,6 +39,7 @@ class SaqlumeApp extends StatelessWidget {
     this.signsFollowView = false,
     this.signsMayMove = true,
     this.agentVersions,
+    this.trackerSaving,
   });
 
   final AppController controller;
@@ -65,6 +67,10 @@ class SaqlumeApp extends StatelessWidget {
   /// The world of the «World» page: the app's, running whether the page is
   /// open or not.
   final WorldRunner world;
+
+  /// The saving of the centre's project's tracker to its repository, on the
+  /// status bar (task 88); none in the tests and without git.
+  final TrackerSaving? trackerSaving;
 
   /// What to paint in until the helper has said which theme the owner chose.
   final AppTheme? initialTheme;
@@ -112,6 +118,7 @@ class SaqlumeApp extends StatelessWidget {
         launches: launches,
         chooseFolder: chooseFolder,
         world: world,
+        trackerSaving: trackerSaving,
         builtAt: builtAt,
         showBuildMoments: showBuildMoments,
         agentVersions: agentVersions,

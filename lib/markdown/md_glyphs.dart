@@ -462,8 +462,7 @@ final class MdGlyphs {
     final toned =
         ink & MdInk.said != 0 &&
         ink & MdInk.quiet == 0 &&
-        tone != CodeTone.none &&
-        tone != CodeTone.plain;
+        tone != CodeTone.none;
     if (framed != null && !toned) {
       style = style.copyWith(
         color: ink & MdInk.quiet != 0

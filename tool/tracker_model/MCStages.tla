@@ -37,9 +37,11 @@ MCOld == {L}
 MCGone == "s2"
 
 (* The small worlds (task 143): each walks one cycle (Walk) with the       *)
-(* features it checks (Typing, Naming, Deferring); the two worlds of T     *)
-(* have every feature on the cycle without the flat s3. README.md, "World *)
-(* and its cuts", says which world checks what.                            *)
+(* features it checks (Typing, Naming, Deferring); the two whole worlds of *)
+(* T have every feature on the cycle without the flat s3. The owner's      *)
+(* order to put a task back waits (OrderWaits) in stages_l and             *)
+(* stages_t_back alone. README.md, "World and its cuts", says which world  *)
+(* checks what.                                                            *)
 (* An optional gate before the last stage: the owner's word at it, the     *)
 (* type taking it out.                                                      *)
 MCCycle2 == <<"s2", "s4">>

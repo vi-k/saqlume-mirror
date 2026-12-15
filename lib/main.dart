@@ -39,8 +39,11 @@ import 'core/native/native_control.dart';
 import 'highlight/prism.dart' show prismLicense;
 import 'launch/claude_trust.dart';
 import 'launch/launch_controller.dart';
+import 'project/worktree_facts.dart' show findGit, gitRunner;
 import 'todo/todo_book.dart';
 import 'todo/todo_ignore.dart';
+import 'tracker/tracker_push.dart';
+import 'tracker/tracker_saving.dart';
 import 'tracker/tracker_task_view.dart' show trackerFeedLog;
 import 'window/agent_versions.dart';
 import 'window/native_window_memory.dart';
@@ -220,6 +223,20 @@ Future<void> main() async {
             shell: claude.shell,
           ),
           note: note,
+        );
+  // The tracker of the centre's project saved to its repository from the
+  // status bar (task 88): with the PATH and the ssh agent of the owner's
+  // shell, asked at each press. Not in the test host, as the runs.
+  final git = findGit();
+  final trackerSaving = underTests || git == null
+      ? null
+      : TrackerSaving(
+          git: gitRunner(git),
+          pusher: TrackerPush(git: git).push,
+          environment: () => ownerPushEnvironment(
+            console: consoleVariables,
+            shell: ownerShell,
+          ),
         );
   // The pictures agents ask for under «ask», waiting for the owner on the
   // plaque the runs use. Only where the desk below answers.
@@ -417,6 +434,7 @@ Future<void> main() async {
       launches: launches,
       chooseFolder: native.chooseFolder,
       world: world,
+      trackerSaving: trackerSaving,
     ),
   );
 }

@@ -260,6 +260,27 @@ void main() {
       ),
       ('c', 'int *p = NULL;', [('NULL', CodeTone.keyword)]),
       ('markdown', '# Title\n\nwords', [('Title', CodeTone.none)]),
+      (
+        'python',
+        '#!/usr/bin/env python3\n# a note',
+        [('#!', CodeTone.meta), ('# a', CodeTone.comment)],
+      ),
+      ('ruby', '#!/usr/bin/env ruby\nputs 1', [('#!', CodeTone.meta)]),
+      (
+        'csharp',
+        '[Obsolete("old", 2)]\nclass A {}',
+        [
+          ('Obsolete', CodeTone.meta),
+          ('"old"', CodeTone.string),
+          ('2', CodeTone.number),
+          ('A ', CodeTone.type),
+        ],
+      ),
+      (
+        'php',
+        '<?php\n#[Route("/x")]\nclass A {}',
+        [('Route', CodeTone.meta), ('"/x"', CodeTone.string)],
+      ),
     ]) {
       final tones = codeTones(code, codeGrammar(language)!);
       for (final (word, tone) in words) {
@@ -270,15 +291,28 @@ void main() {
 
   test('the owner\'s words keep the tones of their code; quiet ones and '
       'another session\'s do not', () {
+    // History's orange, apart from the text's colour.
+    const orange = Color(0xFFE8833A);
+    const inks = (
+      said: orange,
+      saidGround: orange,
+      task: orange,
+      taskGround: orange,
+      step: orange,
+      stepGround: orange,
+      question: orange,
+      asking: orange,
+    );
     for (final brightness in Brightness.values) {
-      final paint = MdPaint(brightness);
+      final paint = MdPaint(brightness, frameInks: inks);
       final glyphs = MdGlyphs(paint, TextScaler.noScaling);
       addTearDown(glyphs.dispose);
       const string = MdInk.codeBlock | CodeTone.string << MdInk.toneShift;
       const plain = MdInk.codeBlock | CodeTone.plain << MdInk.toneShift;
       Color? colour(int ink) => glyphs.styleOf(ink).color;
       expect(colour(MdInk.said | string), consoleTheme(brightness).red);
-      expect(colour(MdInk.said | plain), paint.said);
+      expect(colour(MdInk.said | plain), consoleTheme(brightness).foreground);
+      expect(colour(MdInk.said | MdInk.codeBlock), paint.said);
       expect(
         colour(MdInk.said | MdInk.quiet | string),
         timeColour(brightness, paint.said),

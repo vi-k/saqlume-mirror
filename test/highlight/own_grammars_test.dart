@@ -44,6 +44,7 @@ class {:autocontracts} Counter extends Base {
 }''';
     expect(_toned(text, dafny), [
       ('class', CodeTone.keyword),
+      ('{:', CodeTone.meta),
       ('autocontracts', CodeTone.meta),
       ('Counter', CodeTone.type),
       ('extends', CodeTone.keyword),
@@ -163,6 +164,7 @@ module {:options "-functionSyntax:4"} A.B {
 }''';
     expect(_toned(text, dafny), [
       ('module', CodeTone.keyword),
+      ('{:', CodeTone.meta),
       ('options', CodeTone.meta),
       ('"-functionSyntax:4"', CodeTone.string),
       ('A.B', CodeTone.type),

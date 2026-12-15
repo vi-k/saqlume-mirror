@@ -1,0 +1,8 @@
+# The owner puts the epic's task back into the plan while the epic has a
+# lead, and the order given during that deferral outlives it. Task 354's
+# review, round 2.
+in: Undefer
+property: BackOnlyOnOwnersWord
+world: stages_t_back
+-     /\ BackWordsGo(t)
++     /\ IF t = T /\ holder[E] # None THEN UNCHANGED <<backWord, saidBack>> ELSE BackWordsGo(t)

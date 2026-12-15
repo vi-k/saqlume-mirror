@@ -3,10 +3,11 @@
 # whoever moves the epic's task, as the desk reads them since task 63. GateHeld,
 # NoForwardOnReview and GateNotSkippedInInteractive catch it first: a stranger passes the
 # task's gate on the owner's word, and since task 127 passes over the gate ahead those
-# words name.
+# words name. SessionKeepsTheWait too: a stranger's set_stage onto the gate the task waits
+# at takes the wait away.
 in: MayMove
 property: AgentDoneOnlyOnOwnersWord
-without: GateHeld NoForwardOnReview GateNotSkippedInInteractive
+without: GateHeld NoForwardOnReview GateNotSkippedInInteractive SessionKeepsTheWait
 world: stages_t
 -     \/ i = T /\ holder[E] = s /\ holder[T] = None
 +     \/ i = T /\ holder[E] # None /\ holder[T] = None

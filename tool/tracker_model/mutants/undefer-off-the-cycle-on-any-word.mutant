@@ -1,0 +1,8 @@
+# The epic's lead puts its task back into the plan on the owner's order to
+# another session, once the type has taken the task's stage out. Task 354's
+# review, round 2.
+in: AgentUndefer
+property: BackOnlyOnOwnersWord
+world: stages_t
+-     /\ s \in backWord[t] \cup now
++     /\ s \in backWord[t] \cup now \/ (Off(t) /\ MayMove(s, t) /\ backWord[t] \cup now # {})

@@ -1,0 +1,8 @@
+# A session putting back a task deferred on its trial begins the cycle anew
+# and keeps what was passed over. Task 354's review, round 2.
+in: AgentUndefer
+property: SkippedOnlyBehind
+world: stages_t_trial
+-     /\ UNCHANGED <<stage, entered, skipped, cleared, cut, accepted, holder, mode, atGate,
++     /\ stage' = [stage EXCEPT ![t] = IF @ \in OnEntry THEN CycleOf(t)[1] ELSE @]
++     /\ UNCHANGED <<entered, skipped, cleared, cut, accepted, holder, mode, atGate,

@@ -39,10 +39,12 @@ import '../shared/charts/machine_lanes.dart' show thermalFairColour;
 import '../shared/charts/metric_chart.dart';
 import '../shared/sign_beside.dart';
 import '../shared/whole_items_row.dart';
+import '../tracker/tracker_saving.dart';
 import 'centre.dart';
 import 'heat_sign.dart';
 import 'sleep_menu.dart';
 import 'status_bar_limits.dart';
+import 'status_bar_saving.dart';
 import 'window_controller.dart';
 
 /// The line under the whole window, from its left edge to its right, under
@@ -81,6 +83,7 @@ final class WindowStatusBar extends StatefulWidget {
     required this.window,
     required this.rule,
     required this.onSession,
+    this.saving,
   });
 
   /// The bar's height: its line over the session's line.
@@ -91,6 +94,12 @@ final class WindowStatusBar extends StatefulWidget {
 
   /// The side of the bar's type: the session line's.
   static const _size = 11.0;
+
+  /// [_size], for the items drawn in files of their own.
+  static const textSize = _size;
+
+  /// [_signSize], for the items drawn in files of their own.
+  static const signSize = _signSize;
 
   /// The side of the small signs, the chip and the stick of memory.
   static const _signSize = 12.0;
@@ -111,6 +120,10 @@ final class WindowStatusBar extends StatefulWidget {
 
   /// Opens the session of this id as a press on its row does.
   final void Function(String id) onSession;
+
+  /// The saving of the centre's project's tracker ([StatusBarSaving]); none
+  /// in the tests of the rest.
+  final TrackerSaving? saving;
 
   @override
   State<WindowStatusBar> createState() => _WindowStatusBarState();
@@ -187,7 +200,11 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
             top: WindowStatusBar._rule,
           ),
           child: ListenableBuilder(
-            listenable: Listenable.merge([widget.controller, widget.conductor]),
+            listenable: Listenable.merge([
+              widget.controller,
+              widget.conductor,
+              ?widget.saving,
+            ]),
             builder: (context, _) {
               final session = sessionInCentre(
                 widget.controller,
@@ -195,10 +212,11 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
               );
               final (:logins, now: limitsAt) = _limits(heading);
               final items = _items(context, heading);
+              final saving = _saving(heading);
               // A dot between each two, as between the session's facts:
               // «между cpu и термометром нужна средняя точка» (the owner,
               // 2026-11-11).
-              Widget dot() => Text(
+              Text dot() => Text(
                 '  ·  ',
                 style: TextStyle(
                   fontSize: WindowStatusBar._size,
@@ -211,64 +229,99 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
                   // machine's items leave.
                   Expanded(
                     child: LayoutBuilder(
-                      builder: (context, room) => Row(
-                        children: [
-                          Expanded(
-                            child: session == null
-                                ? const SizedBox.shrink()
-                                : SessionStatusLine(
-                                    key: const ValueKey('session-status-line'),
-                                    session: session,
-                                  ),
-                          ),
-                          if (logins.isEmpty && items.isNotEmpty)
-                            const SizedBox(width: _endGap),
-                          if (logins.isNotEmpty)
-                            ConstrainedBox(
-                              // With no session's line beside them, the
-                              // limits take the whole room.
-                              constraints: BoxConstraints(
-                                maxWidth: session == null
-                                    ? room.maxWidth
-                                    : room.maxWidth * _limitsShare,
-                              ),
-                              child: WholeItemsRow(
-                                lead: const SizedBox(width: _endGap),
-                                tail: items.isEmpty
-                                    ? const SizedBox.shrink()
-                                    : dot(),
-                                // No login fits: the machine's items keep
-                                // their room after the session's line.
-                                empty: items.isEmpty
-                                    ? const SizedBox.shrink()
-                                    : const SizedBox(width: _endGap),
-                                children: [
-                                  // Keyed by login, so that an item, its
-                                  // card open, stays its login's when the
-                                  // logins before it come and go.
-                                  for (final (index, (vendor, login))
-                                      in logins.indexed)
-                                    Row(
-                                      key: ValueKey((
-                                        'limits',
-                                        vendor,
-                                        login.accountSlot,
-                                      )),
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (index > 0) dot(),
-                                        StatusBarLimits(
-                                          login: login,
-                                          now: limitsAt,
-                                          vendor: vendor,
-                                        ),
-                                      ],
+                      builder: (context, room) {
+                        // The session's line keeps its third as ever; the
+                        // tracker's saving takes its room out of the
+                        // limits' share, first, so that a narrow window
+                        // drops logins before it.
+                        final share = session == null
+                            ? room.maxWidth
+                            : room.maxWidth * _limitsShare;
+                        // The gap before it, it, and the dot after it when
+                        // that stands outside the limits' row.
+                        final savingWidth = saving == null
+                            ? null
+                            : _endGap +
+                                  StatusBarSaving.widthOf(
+                                    context,
+                                    saving.view,
+                                  ) +
+                                  (logins.isEmpty && items.isNotEmpty
+                                      ? _dotWidth(context, dot())
+                                      : 0);
+                        final kept = savingWidth != null && savingWidth <= share
+                            ? saving
+                            : null;
+                        final left = share - (kept == null ? 0 : savingWidth!);
+                        // After the saving, a dot as between the right end's
+                        // items; else the gap after the session's line.
+                        Widget gap() => kept == null
+                            ? const SizedBox(width: _endGap)
+                            : dot();
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: session == null
+                                  ? const SizedBox.shrink()
+                                  : SessionStatusLine(
+                                      key: const ValueKey(
+                                        'session-status-line',
+                                      ),
+                                      session: session,
                                     ),
-                                ],
-                              ),
                             ),
-                        ],
-                      ),
+                            if (kept != null) ...[
+                              const SizedBox(width: _endGap),
+                              StatusBarSaving(
+                                view: kept.view,
+                                onPress: kept.press,
+                              ),
+                            ],
+                            if (logins.isEmpty && items.isNotEmpty) gap(),
+                            if (logins.isNotEmpty)
+                              ConstrainedBox(
+                                // With no session's line beside them, the
+                                // limits take the whole room, less the
+                                // saving's.
+                                constraints: BoxConstraints(maxWidth: left),
+                                child: WholeItemsRow(
+                                  lead: gap(),
+                                  tail: items.isEmpty
+                                      ? const SizedBox.shrink()
+                                      : dot(),
+                                  // No login fits: the machine's items keep
+                                  // their room after the session's line.
+                                  empty: items.isEmpty
+                                      ? const SizedBox.shrink()
+                                      : gap(),
+                                  children: [
+                                    // Keyed by login, so that an item, its
+                                    // card open, stays its login's when the
+                                    // logins before it come and go.
+                                    for (final (index, (vendor, login))
+                                        in logins.indexed)
+                                      Row(
+                                        key: ValueKey((
+                                          'limits',
+                                          vendor,
+                                          login.accountSlot,
+                                        )),
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (index > 0) dot(),
+                                          StatusBarLimits(
+                                            login: login,
+                                            now: limitsAt,
+                                            vendor: vendor,
+                                          ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                   for (final (index, item) in items.indexed) ...[
@@ -381,6 +434,38 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
   /// clock ([_limits]).
   Timer? _limitsTick;
 
+  /// How wide [dot] stands, in the style a [Text] paints it in.
+  static double _dotWidth(BuildContext context, Text dot) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: dot.data,
+        style: DefaultTextStyle.of(context).style.merge(dot.style),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  /// The tracker's saving of the centre's project, unless [heading] has it
+  /// taken off or its tracker has no repository to save to.
+  ({TrackerSavingView view, VoidCallback press})? _saving(
+    SessionHeading heading,
+  ) {
+    final saving = widget.saving;
+    final project = saving?.shown;
+    if (saving == null ||
+        project == null ||
+        !heading.shows(StatusBarItem.trackerSaving)) {
+      return null;
+    }
+    final view = saving.viewOf(project);
+    if (view == null) return null;
+    return (view: view, press: () => unawaited(saving.save(project)));
+  }
+
   /// What stands at the right end after the limits ([_limits]), in
   /// [StatusBarItem]'s order: each the owner did not take off and that has
   /// something to say.
@@ -391,7 +476,10 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
       for (final item in StatusBarItem.values)
         if (heading.shows(item))
           ?switch (item) {
-            StatusBarItem.limits || StatusBarItem.codexLimits => null,
+            // Each of these stands in a place of its own.
+            StatusBarItem.trackerSaving ||
+            StatusBarItem.limits ||
+            StatusBarItem.codexLimits => null,
             StatusBarItem.agents => _agents(context, controller.statusAgents),
             StatusBarItem.incidents => switch (controller.snapshot) {
               final snapshot? => _incidents(
@@ -505,6 +593,7 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
         then: () => heading.withExactTimes(!heading.exactTimes),
         isSwitch: true,
       ),
+      ...items(StatusBarGroup.session),
       for (final group in [StatusBarGroup.account, StatusBarGroup.machine]) ...[
         panelMenuDivider(theme),
         groupHeading(group),
@@ -835,6 +924,7 @@ String statusBarGroupLabel(AppLocalizations words, StatusBarGroup group) =>
 /// The words for an item of the bar's right end in its menu.
 String statusBarItemLabel(AppLocalizations words, StatusBarItem item) =>
     switch (item) {
+      StatusBarItem.trackerSaving => words.statusBarTrackerSaving,
       StatusBarItem.limits => words.statusBarLimits,
       StatusBarItem.codexLimits => words.statusBarCodexLimits,
       StatusBarItem.agents => words.statusBarAgents,

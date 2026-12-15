@@ -1,0 +1,7 @@
+# The owner's order to the epic's lead lets any session put the epic's task
+# back into the plan. Task 354.
+in: AgentUndefer
+property: BackOnlyOnOwnersWord
+world: stages_t
+-     /\ s \in backWord[t] \cup now
++     /\ s \in backWord[t] \cup now \/ (t = T /\ holder[E] \in backWord[t] \cup now)

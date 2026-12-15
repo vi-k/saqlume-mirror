@@ -1,7 +1,7 @@
-# The owner's deferral keeps the order heard before it: words that put the
-# task back into the plan once count again after it is deferred anew.
-# Task 187.
-in: Defer
+# The desk keeps the order heard before a deferral: words that put the task
+# back into the plan once count again after it is deferred anew. The model
+# lets them go as the task leaves the deferral, not at the next. Task 187.
+in: BackWordsGo
 property: BackOnlyOnOwnersWord
 world: stages_l
 -     /\ backWord' = [backWord EXCEPT ![t] = {}]

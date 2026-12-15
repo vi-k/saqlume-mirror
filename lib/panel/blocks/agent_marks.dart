@@ -209,6 +209,12 @@ enum AgentSign {
   up,
   down,
 
+  /// An open tray and an arrow rising out of it: a project's tracker has
+  /// something its remote lacks, and a press on the item of the status bar
+  /// under the window saves it there (task 88). As the owner saw it on the
+  /// sheet he chose the place from, 2026-12-15.
+  upload,
+
   /// An open eye: the button on the heading of a section he hid, that brings
   /// it back into sight.
   eye,
@@ -638,6 +644,9 @@ const signsBesideWords = [
   // «held» in the Runs block's heading and before a waiting run's time
   // (task 151).
   AgentSign.pause,
+  // The tracker's saving on the status bar (task 88).
+  AgentSign.upload,
+  AgentSign.tick,
 ];
 
 /// Finder's face on a button that shows a folder in Finder, as the theme of
@@ -1299,6 +1308,19 @@ class _SignPainter extends CustomPainter {
     ..moveTo(96, 100)
     ..lineTo(140, 56)
     ..lineTo(184, 100);
+
+  /// [AgentSign.upload]'s arrow and its tray, the ink about the middle of
+  /// the square.
+  static final _upload = Path()
+    ..moveTo(140, 143)
+    ..lineTo(140, 56)
+    ..moveTo(104, 92)
+    ..lineTo(140, 56)
+    ..lineTo(176, 92)
+    ..moveTo(74, 141)
+    ..lineTo(74, 186)
+    ..lineTo(206, 186)
+    ..lineTo(206, 141);
 
   /// Where the arrow down is turned over from the arrow up: the line through
   /// the middle of the square.
@@ -2384,6 +2406,8 @@ class _SignPainter extends CustomPainter {
           ..translate(0, _turnOverAt)
           ..scale(1, -1)
           ..drawPath(_arrowUp, _stroke(18));
+      case AgentSign.upload:
+        canvas.drawPath(_upload, _stroke(16));
       case AgentSign.eye:
         canvas
           ..drawPath(_eye, _stroke(12))

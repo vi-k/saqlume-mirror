@@ -108,16 +108,8 @@ void main() {
     expect(count(tester), 'Not found');
   });
 
-  // Code's red on the shown match's ground of the dark is 1.1 to 1, and its
-  // yellow on the light's 1.3: the judge of the owner's task 28.
-  testWidgets('the words of the match shown are black, as the console\'s, '
-      'the others in their own colour', (tester) async {
-    await show(tester, "```dart\nf('aaaa');\nf('aaaa');\n```");
-    await chord(tester, LogicalKeyboardKey.keyF);
-    await tester.enterText(field, 'aaaa');
-    await tester.pump();
-    await tester.pump();
-    expect(count(tester), '1 of 2');
+  /// Whether the four cells from [range]'s start hold a pixel of [colour].
+  Future<bool> drawsIn(WidgetTester tester, MdRange range, Color colour) async {
     final layer = tester.binding.renderViews.first.debugLayer! as OffsetLayer;
     final bounds = Offset.zero & tester.view.physicalSize;
     final pixels = (await tester.runAsync(() async {
@@ -128,29 +120,63 @@ void main() {
     }))!;
     final view = render(tester);
     final origin = view.localToGlobal(Offset.zero);
-    bool holds(MdRange range, Color colour) {
-      final place = view.mdLayout!.placeOf(range.start)!;
-      final column = view.mdLayout!.line(place.line).columns[place.unit];
-      final cell = view.cellSize;
-      final left = origin.dx + RenderMdGrid.inset + column * cell.width;
-      final top = origin.dy + place.line * cell.height;
-      for (var y = top; y < top + cell.height; y++) {
-        for (var x = left; x < left + 4 * cell.width; x++) {
-          final at = (y.toInt() * bounds.width.toInt() + x.toInt()) * 4;
-          if (pixels.getUint32(at) >> 8 == colour.toARGB32() & 0xFFFFFF) {
-            return true;
-          }
+    final place = view.mdLayout!.placeOf(range.start)!;
+    final column = view.mdLayout!.line(place.line).columns[place.unit];
+    final cell = view.cellSize;
+    final left = origin.dx + RenderMdGrid.inset + column * cell.width;
+    final top = origin.dy + place.line * cell.height;
+    for (var y = top; y < top + cell.height; y++) {
+      for (var x = left; x < left + 4 * cell.width; x++) {
+        final at = (y.toInt() * bounds.width.toInt() + x.toInt()) * 4;
+        if (pixels.getUint32(at) >> 8 == colour.toARGB32() & 0xFFFFFF) {
+          return true;
         }
       }
-      return false;
     }
+    return false;
+  }
 
+  // Code's red on the shown match's ground of the dark is 1.1 to 1, and its
+  // yellow on the light's 1.3: the judge of the owner's task 28.
+  testWidgets('the words of the match shown are black, as the console\'s, '
+      'the others in their own colour', (tester) async {
+    await show(tester, "```dart\nf('aaaa');\nf('aaaa');\n```");
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'aaaa');
+    await tester.pump();
+    await tester.pump();
+    expect(count(tester), '1 of 2');
     final red = consoleTheme(Brightness.light).red;
+    final view = render(tester);
+    Future<bool> holds(MdRange range, Color colour) =>
+        drawsIn(tester, range, colour);
     final [first, second] = view.found;
     expect(view.foundShown, first);
-    expect(holds(first, red), isFalse);
-    expect(holds(first, const Color(0xFF000000)), isTrue);
-    expect(holds(second, red), isTrue);
+    expect(await holds(first, red), isFalse);
+    expect(await holds(first, const Color(0xFF000000)), isTrue);
+    expect(await holds(second, red), isTrue);
+  });
+
+  // ⌘F takes a selected word, and the match shown is the selection then:
+  // black on its blue would not read (codex's review of task 28, round 1).
+  testWidgets('the match shown under the selection keeps its own colour', (
+    tester,
+  ) async {
+    const code = "```dart\nf('aaaa');\nf('aaaa');\n```";
+    await show(tester, code);
+    final start = code.indexOf('aaaa');
+    tester
+        .state<MdGridViewState>(grid)
+        .debugSelect(MdSelection(start, start + 4));
+    await tester.pump();
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.pump();
+    expect(count(tester), '1 of 2');
+    final shown = render(tester).foundShown!;
+    expect(shown.start, start);
+    final red = consoleTheme(Brightness.light).red;
+    expect(await drawsIn(tester, shown, red), isTrue);
+    expect(await drawsIn(tester, shown, const Color(0xFF000000)), isFalse);
   });
 
   // «поиска в беседе и задачах веди снизу вверх. т.е. 1-я найденная в самом

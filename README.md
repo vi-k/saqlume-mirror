@@ -184,6 +184,47 @@ notes are typed in once its prompt is up; its ▶ opens it. While the window is
 closed nothing wakes it, and on opening the window wakes every such session at
 once. One woken is not woken again until it reads the task it was woken for.
 
+**Saving the tracker.** The tracker's history stays on your Mac until you give
+it a remote. Make an empty **private** repository for it: the tracker holds
+your requests, what you and the agents wrote and the pictures you pasted. Then
+add it to the tracker's own git:
+
+```sh
+git -C <project>/.tracker remote add origin <address>
+```
+
+An item of the status bar, left of your Claude limits, then saves the tracker
+of the project the centre shows: a tick and the time when everything is saved,
+the tray and the time in grey when something new is not saved yet, amber when
+nothing has been saved yet or something new has waited more than a day; the
+date stands in place of the time for a save of another day. A press sends the
+history; a ring and the percent show how far it has gone. saqlume only sends:
+it never takes changes from the repository and never writes over them. If the
+repository holds changes this Mac has not, the item says **foreign changes**
+in red; nothing is lost, and you sort them out with git. A press that fails
+says why in red: no connection, no login, no access, the server refused. The
+card under the pointer says it in full, with git's own words. The press sends
+to the remote and branch `git push` would choose, runs none of the tracker's
+git hooks, and never asks for a password. It sends with your login shell's
+`PATH` and ssh agent (`SSH_AUTH_SOCK`), as a terminal of yours would: a login
+git keeps in its credential helper or in your ssh keys works, one that lives
+only in another variable of your shell, such as a token, does not.
+Right-click the bar to hide the item; it is under **Session**.
+
+To bring a tracker back, on this Mac or another, clone it beside the project
+and move it in place; the project must have no `.tracker` then:
+
+```sh
+git ls-remote --heads <address>
+git clone -b <branch> <address> <project>/.tracker-restored &&
+  mv <project>/.tracker-restored <project>/.tracker
+```
+
+The first command names the branch. Do not clone straight into `.tracker`:
+saqlume would see an empty folder there and start a new history before git
+fills it. The numbers go on where they stopped, and the archive opens its
+closed tasks again.
+
 **Kinds and deferred tasks.** Every task is a feature, a bug or tech debt, and
 the block shows its kind as a sign before its number: sky sparkles, a red
 beetle, a yellow wrench. An epic wears a peak in its colour there instead, and
@@ -649,7 +690,9 @@ what the task runs.
 
 A status bar runs along the bottom of the window. On its left stand the name
 and state of the session the centre shows, and last how full its context is
-before Claude Code compacts it; on its right how much of your Claude limits
+before Claude Code compacts it; then, where its project's tracker has a
+remote, whether it is saved (**Saving the tracker**, above); on its right how
+much of your Claude limits
 each of your logins has used and of your Codex limits (see below), the
 incidents, your agents, keep awake, the closed lid, the helper's link, memory,
 the processor and heat. Keep awake opens the menu that chooses when the Mac may

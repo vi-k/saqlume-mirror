@@ -49,6 +49,11 @@ enum SessionHeadingPart {
 /// Stored by name ([SessionHeading.toJson]): a store from before an item
 /// does not name it, and the item stands.
 enum StatusBarItem {
+  /// Whether the tracker of the centre's project is saved to its repository,
+  /// and a press that saves it: left of the limits, in the menu's session
+  /// group (the owner's choice of 2026-12-15, task 88).
+  trackerSaving,
+
   /// How much of the Claude subscription's limits the login of the session
   /// in the centre has used: «перемести индикатор к правой группе, также
   /// через среднюю точку» (the owner, 2026-12-04).
@@ -89,13 +94,15 @@ enum StatusBarItem {
 /// The groups the bar's menu puts its items under, in its order: «в
 /// контекстном меню панели разбей всё по группам: Сессия, Аккаунт, Машина»
 /// (the owner, 2026-12-07, task 94). The session's parts are all
-/// [session]'s, the items of the right edge are each one's [StatusBarItem.group].
+/// [session]'s, the items of the right edge are each one's [StatusBarItem.group],
+/// the tracker's saving the session's too.
 enum StatusBarGroup { session, account, machine }
 
 /// Where each item of the right edge stands in the bar's menu. Every item
 /// named, none by default: a new one has to be given its group.
 extension StatusBarItemGroup on StatusBarItem {
   StatusBarGroup get group => switch (this) {
+    StatusBarItem.trackerSaving => StatusBarGroup.session,
     StatusBarItem.limits || StatusBarItem.codexLimits => StatusBarGroup.account,
     StatusBarItem.incidents ||
     StatusBarItem.agents ||

@@ -1,0 +1,8 @@
+# A change of the type writes open over a deferred task: it is put back into
+# the plan by nobody. Task 354.
+in: Retype
+property: BackOnlyOnOwnersWord
+world: stages_l
+-     /\ UNCHANGED <<stage, entered, skipped, cleared, accepted, holder, status, mode,
++     /\ status' = [status EXCEPT ![t] = IF @ = "deferred" THEN "open" ELSE @]
++     /\ UNCHANGED <<stage, entered, skipped, cleared, accepted, holder, mode,
