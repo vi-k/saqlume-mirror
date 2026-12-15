@@ -32,6 +32,26 @@ struct FreezeWorld: Equatable, Sendable {
     /// The runs that came back holding their places, by token: after a new
     /// helper began their trees may stand from the one before.
     var back: [String: ProcessIdentity] = [:]
+
+    /// The commands of periodic runs that are to stand, and those [adopted]
+    /// from the helper before this one (task 357). [pastGrace]: the wrappers
+    /// inside have had time to come back to the desk.
+    mutating func add(_ commands: [Standing], adopted: [RunKey: AdoptedTree], pastGrace: Bool) {
+        var commands = commands
+        if pastGrace {
+            // What stands of them stands by the hand of the helper before; a
+            // request parked inside has come back and says itself that it
+            // stands.
+            for (run, tree) in adopted { back["\(run.project) \(run.run)"] = tree.root }
+        } else {
+            // Not touched either way till then: a wrapper frozen before it
+            // came back would be lost to the desk.
+            let roots = Set(adopted.values.map(\.root))
+            commands.removeAll { roots.contains($0.root) }
+        }
+        // Whole commands first: their trees stand from the root down.
+        standing = commands + standing
+    }
 }
 
 /// What a settling found.

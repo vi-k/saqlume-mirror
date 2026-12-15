@@ -58,7 +58,7 @@ struct AwayWorld: Equatable, Sendable {
 
 /// What the owner said of one run: their hand on it, the reasons they sent
 /// it on past, and their answer to the question of this return.
-struct AwayRunSay: Equatable, Sendable {
+struct AwayRunSay: Codable, Equatable, Sendable {
     /// The owner paused it.
     private(set) var paused = false
     /// The reasons «Continue» put aside: each is back in force once it has
@@ -89,7 +89,7 @@ struct AwayRunSay: Equatable, Sendable {
 }
 
 /// What a run does now (task 152, R19 and R20).
-struct AwayPlan: Equatable, Sendable {
+struct AwayPlan: Codable, Equatable, Sendable {
     /// Why it stands; empty — it goes.
     var reasons: Set<LoadPauseBy> = []
     /// Its processes have the lowered priority.

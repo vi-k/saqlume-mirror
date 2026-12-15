@@ -15271,6 +15271,88 @@ extension TrackerRouteTests {
         await desks[project]?.rescan()
     }
 
+    /// Periodic task 2 whose command says it began, waits for a file and then
+    /// ends, started by the owner: the file to make and the command's pid.
+    private static func startedCommand(
+        _ project: String, _ running: RunningDaemon
+    ) async throws -> (gate: String, pid: pid_t) {
+        // Where the helper publishes it, which a case's helper does not.
+        let bin = await running.daemon.baseDirectory.appendingPathComponent("bin/saqlume-run")
+        try FileManager.default.createDirectory(
+            at: bin.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: bin)
+        try FileManager.default.copyItem(atPath: PeriodicKeeperTests.keeper, toPath: bin.path)
+        try await trackerWithATask(project, running)
+        let gate = project + "/gate", began = project + "/began"
+        _ = try await running.daemon.handle(try change(project, [
+            "kind": .string("add_periodic"), "title": .string("Night run"),
+            "settings": .object([
+                "rule": .string("every 1h"), "runner": .string("command"),
+                "command": .string("echo $$ > '\(began)'; echo one; while [ ! -e '\(gate)' ]; do sleep 0.05; done; echo two"),
+            ]),
+        ]), context: windowCaller)
+        _ = try await running.daemon.handle(try HelperRouteRequest.decode(
+            kind: .periodicRun, payload: ["project": .string(project), "number": .number(2)]), context: windowCaller)
+        var pid: pid_t = 0
+        for _ in 0..<500 where pid == 0 {
+            pid = pid_t(((try? String(contentsOfFile: began, encoding: .utf8)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            if pid == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertGreaterThan(pid, 1, "the command did not begin")
+        return (gate, pid)
+    }
+
+    /// The helper goes and the next one comes: the command runs through both,
+    /// and its run ends as it ended (task 357).
+    func testACommandOutlivesItsHelperAndEndsUnderTheNext() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, first) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let (gate, pid) = try await Self.startedCommand(project, first)
+        defer { if pid > 1 { kill(pid, SIGKILL) } }
+        await first.runtime.shutdown()
+        XCTAssertEqual(kill(pid, 0), 0, "the command went with its helper")
+
+        let second = try await fixture.start()
+        let going = await second.daemon.trackerState.periodic?.goingRuns
+        XCTAssertEqual(going?.map(\.run), ["2-1"])
+        await second.daemon.runSamplingCycle()
+        XCTAssertEqual(kill(pid, 0), 0, "the next helper stopped it")
+        FileManager.default.createFile(atPath: gate, contents: nil)
+        let file = project + "/.tracker/2-night-run/runs.jsonl"
+        var runs: [PeriodicRunLine] = []
+        for _ in 0..<500 where runs.isEmpty {
+            runs = PeriodicFormat.runs(in: (try? String(contentsOfFile: file, encoding: .utf8)) ?? "")
+            if runs.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertEqual(runs.map(\.outcome), [.nothing])
+        XCTAssertEqual(runs.first?.report, "two")
+        let base = await second.daemon.baseDirectory
+        let log = PeriodicCommandRunner(root: LiveHelperDaemon.periodicLogs(baseDirectory: base), path: TerminalPath())
+            .log(project: project, number: 2, id: "2-1")
+        XCTAssertEqual(
+            try String(contentsOfFile: log, encoding: .utf8), "one\nsaqlume: \(PeriodicDesk.tookOver)\ntwo\n")
+        await second.runtime.shutdown()
+    }
+
+    /// saqlume is removed: its command goes with the helper, for no other
+    /// comes to end it.
+    func testRemovingSaqlumeStopsItsCommand() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let (_, pid) = try await Self.startedCommand(project, running)
+        defer { if pid > 1 { kill(pid, SIGKILL) } }
+        _ = try await running.daemon.handle(
+            try HelperRouteRequest.decode(kind: .removeIntegrations, payload: [:]), context: Self.windowCaller)
+        XCTAssertEqual(kill(pid, 0), 0)
+        await running.runtime.shutdown()
+        XCTAssertNil(ProcessIdentity.current(pid), "the command outlived saqlume")
+    }
+
     private static func sessionRefusal(_ request: HelperRouteRequest, _ running: RunningDaemon) async -> TrackerRefusal? {
         do {
             _ = try await running.daemon.handle(request, context: sessionCaller)

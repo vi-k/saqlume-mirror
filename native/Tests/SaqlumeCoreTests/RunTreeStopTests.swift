@@ -17,7 +17,7 @@ final class RunTreeStopTests: XCTestCase {
         folder = NSTemporaryDirectory() + "run-tree-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: folder + "/project", withIntermediateDirectories: true)
         let path = TerminalPath(shell: "/bin/sh", patience: 1) { _, _, _ in TerminalPath.mark + "/usr/bin:/bin" }
-        runner = PeriodicCommandRunner(root: folder + "/logs", path: path, shell: "/bin/sh")
+        runner = PeriodicCommandRunner(root: folder + "/logs", path: path, shell: "/bin/sh", keeper: { PeriodicKeeperTests.keeper })
     }
 
     override func tearDownWithError() throws {

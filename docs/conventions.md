@@ -278,7 +278,10 @@ git, Java, jar TLC или файла — мир идёт. Переменные J
   `TrackerBook._printEvents` окна, `holdTrackerEvents`,
   `tellUnseenTrackerEvents`, `tellTracker`, `trackerEventsSeen`
   и `stopTrackers` helper, передача записок на новый id
-  (`handNotices`, `LeaseNoticeBox.handOn`).
+  (`handNotices`, `LeaseNoticeBox.handOn`), перенос задач и эпиков
+  (`rekeyHolders`, `heldBy`), адресат по процессу (`TrackerDesk.live`,
+  `processUnder`), записки, которые берёт мост (`LeaseNoticeBox.take`,
+  `NoticeReader`), и консоль окна по процессу ряда (`consoleOf`, `_rowOf`).
 - **Записи стола аренды в SQLite** — `tool/lease_store_model/check.sh`:
   `commit`, `wrote`, `load` и `tick` стола, ответ маршрута на сбой записи.
 - **Удержание крышки** — `tool/sleep_model/check.sh`: `apply`, отложенное

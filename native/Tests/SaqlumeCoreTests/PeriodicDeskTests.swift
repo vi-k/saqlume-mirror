@@ -89,7 +89,41 @@ final class PeriodicDeskTests: XCTestCase {
             return started
         }
 
-        func stop(_ identity: ProcessIdentity) -> Set<ProcessIdentity> {
+        /// The runs on disk and how each is found (task 357).
+        var folders: [PeriodicRunOrder] = []
+        var found: [String: PeriodicAdoption] = [:]
+        private(set) var memories: [String: PeriodicRunMemory] = [:]
+        private(set) var forgotten: [String] = []
+
+        func kept() -> [PeriodicRunOrder] { lock.withLock { folders } }
+        func adopt(
+            _ order: PeriodicRunOrder, ended: @escaping @Sendable (PeriodicCommandResult) -> Void
+        ) -> PeriodicAdoption {
+            lock.withLock {
+                ends[order.id] = ended
+                return found[order.id]!
+            }
+        }
+        func going(_ order: PeriodicRunOrder) -> PeriodicRunStarted? {
+            lock.withLock {
+                guard case let .going(start, _)? = found[order.id] else { return nil }
+                return PeriodicRunStarted(pid: start.pid, identity: start.identity)
+            }
+        }
+        func isBusy(project: String, number: Int) -> Bool {
+            kept().contains { $0.number == number && going($0) != nil }
+        }
+        func remember(_ memory: PeriodicRunMemory, project: String, number: Int, id: String) {
+            lock.withLock { memories[id] = memory }
+        }
+        func forget(project: String, number: Int, id: String) {
+            lock.withLock {
+                forgotten.append(id)
+                folders.removeAll { $0.id == id }
+            }
+        }
+
+        func stop(_ identity: ProcessIdentity, grace: TimeInterval) -> Set<ProcessIdentity> {
             lock.withLock { killed.append(identity.pid) }
             return [identity, ProcessIdentity(pid: identity.pid + 1000, startTime: 1, uid: 501)]
         }
@@ -393,6 +427,235 @@ final class PeriodicDeskTests: XCTestCase {
         XCTAssertEqual(runs().map(\.why), ["helper restarted"])
         XCTAssertNil(header().periodicRun)
         XCTAssertTrue(commands.orders.isEmpty)
+    }
+
+    // MARK: - Runs of the helper before (task 357)
+
+    /// Task 1 with its run 1-4 in its command, as the helper before left it,
+    /// and the run's folder.
+    private func leftRun(
+        found: PeriodicAdoption, limit: String = "10m", begun: TimeInterval = -120
+    ) async throws -> (PeriodicDesk, RunKey) {
+        let begun = start.addingTimeInterval(begun)
+        commands.folders = [folder("1-4")]
+        commands.found = ["1-4": found]
+        let desk = try await makeTask([
+            "status: open", "rule: every 30m", "runner: command", "command: tool/mail.sh",
+            "next: \(stamp(start.addingTimeInterval(1800)))", "limit: \(limit)",
+            "run: 1-4 schedule \(stamp(begun)) \(stamp(begun)) command \(stamp(begun))",
+            "run_process: 4242 7 501", "runs: 4",
+        ])
+        return (desk, RunKey(project: project, run: "1-4"))
+    }
+
+    private func folder(_ id: String) -> PeriodicRunOrder {
+        PeriodicRunOrder(
+            project: project, number: 1, title: "Почта", id: id, shell: "/bin/sh", command: "tool/mail.sh",
+            log: "/dev/null", boot: nil)
+    }
+
+    private static let left = ProcessIdentity(pid: 4242, startTime: 7, uid: 501)
+    private static let leftStart = PeriodicCommandStart(pid: 4242, identity: left, log: "/dev/null")
+
+    private func memory(_ change: (inout PeriodicRunMemory) -> Void = { _ in }) -> PeriodicRunMemory {
+        var memory = PeriodicRunMemory(
+            by: .schedule, whenAway: false, say: AwayRunSay(), plan: AwayPlan(), pausedAt: nil, saidBy: nil,
+            stoodAt: nil, cannotStand: false, stopping: false, interrupting: nil, begun: false, worked: 0,
+            workedTo: 1000, counting: true)
+        change(&memory)
+        return memory
+    }
+
+    func testARunThatGoesIsTakenUpAndEndsAsItsOwn() async throws {
+        let (desk, key) = try await leftRun(found: .going(Self.leftStart, memory()))
+        await desk.adopt()
+        let going = await desk.goingRuns
+        XCTAssertEqual(going, [key])
+        XCTAssertEqual(commands.notes, [PeriodicDesk.tookOver])
+        let owner = await desk.runOwning(ancestry: [Self.left])
+        XCTAssertEqual(owner?.run, "1-4", "the wrappers inside find their run")
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(commands.killed.isEmpty)
+        XCTAssertEqual(header().periodicRun?.id, "1-4")
+        XCTAssertEqual(commands.notes.count, 1, "taken up once")
+
+        let before = commits()
+        commands.end("1-4", PeriodicCommandResult(outcome: .found, report: "2 письма", log: "1-4"))
+        await eventually { self.commits() > before }
+        await eventually { !self.commands.forgotten.isEmpty }
+        XCTAssertEqual(runs().map(\.outcome), [.found])
+        XCTAssertEqual(commands.forgotten, ["1-4"])
+    }
+
+    /// The limit counts what was worked under both helpers, the time between
+    /// them included.
+    func testTheLimitGoesOnFromWhereItWas() async throws {
+        let (desk, _) = try await leftRun(found: .going(Self.leftStart, memory {
+            $0.worked = 400
+            $0.workedTo = 900
+        }))
+        await desk.adopt()
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(commands.killed.isEmpty, "500 of 600 seconds")
+        clock.pass(60)
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertTrue(commands.killed.isEmpty)
+        clock.pass(60)
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(commands.killed, [4242])
+        XCTAssertEqual(runs().map(\.why), ["timeout"])
+    }
+
+    /// The owner's pause holds over a restart, and so do the other words.
+    func testARunPausedByTheOwnerIsStillPaused() async throws {
+        let (desk, key) = try await leftRun(found: .going(Self.leftStart, memory {
+            $0.say.pause()
+            $0.plan.reasons = [.owner]
+            $0.begun = true
+            $0.counting = false
+        }))
+        await desk.adopt()
+        let standing = await desk.standing
+        XCTAssertEqual(standing, [.init(want: .run(key), root: Self.left)])
+        let words = await desk.words
+        XCTAssertEqual(words[key]?.begun, true)
+        let adopted = await desk.adopted
+        XCTAssertEqual(adopted, [key: AdoptedTree(root: Self.left, lowered: false)])
+    }
+
+    /// A run that ended while no helper was there: its own report at its own
+    /// time, and the next run counted from now, or the time without a helper
+    /// would be missed runs.
+    func testARunThatEndedMeanwhileIsWrittenAsItEnded() async throws {
+        let ended = start.addingTimeInterval(-3600)
+        var result = PeriodicCommandResult(outcome: .found, report: "2 письма", log: "1-4")
+        result.at = ended
+        let (desk, _) = try await leftRun(found: .ended(result, memory()), limit: "1m", begun: -7200)
+        await desk.adopt()
+        XCTAssertEqual(runs().map(\.outcome), [.found], "an end is no timeout, however late it is read")
+        XCTAssertEqual(runs().first?.report, "2 письма")
+        XCTAssertEqual(runs().first?.ended, stamp(ended))
+        XCTAssertNil(header().periodicRun)
+        XCTAssertEqual(header().periodicNext, start.addingTimeInterval(1800))
+        XCTAssertEqual(commands.forgotten, ["1-4"])
+    }
+
+    /// The header has no such run: the task was closed or went on to another
+    /// while no helper was there. The command goes, then its folder.
+    func testARunNoHeaderHasIsStoppedAndThenForgotten() async throws {
+        let (desk, _) = try await leftRun(found: .going(Self.leftStart, memory()))
+        commands.folders = [folder("1-3")]
+        commands.found = ["1-3": .going(Self.leftStart, memory())]
+        await desk.adopt()
+        XCTAssertEqual(commands.killed, [4242])
+        XCTAssertEqual(commands.forgotten, [])
+        let going = await desk.goingRuns
+        XCTAssertEqual(going, [])
+        let started = await desk.startNow(project: project, number: 1, by: .owner, windowOpen: false)
+        XCTAssertFalse(started, "not beside a command still going out")
+        commands.found = ["1-3": .ended(PeriodicCommandResult(outcome: .nothing, report: "", log: "1-3"), nil)]
+        await desk.adopt()
+        XCTAssertEqual(commands.forgotten, ["1-3"])
+        XCTAssertTrue(runs().isEmpty)
+    }
+
+    /// A tracker on a disk that is away says nothing of its tasks: the
+    /// command goes on, and so does one this helper started itself.
+    func testACommandGoesOnWhileItsTrackerIsAway() async throws {
+        let (desk, key) = try await leftRun(found: .going(Self.leftStart, memory()))
+        try fm.moveItem(atPath: tracker, toPath: project + "/away")
+        await desk.adopt()
+        await desk.refresh(project: project)
+        var going = await desk.goingRuns
+        XCTAssertEqual(going, [key])
+        await desk.adopt()
+        XCTAssertTrue(commands.killed.isEmpty)
+        try fm.moveItem(atPath: project + "/away", toPath: tracker)
+        await desk.adopt()
+        going = await desk.goingRuns
+        XCTAssertEqual(going, [key])
+        XCTAssertTrue(commands.killed.isEmpty)
+    }
+
+    /// The end of a run whose tracker is away is kept in its folder and
+    /// written once the tracker is back.
+    func testAnEndWaitsForItsTracker() async throws {
+        let (desk, _) = try await leftRun(found: .going(Self.leftStart, memory()))
+        await desk.adopt()
+        try fm.moveItem(atPath: tracker, toPath: project + "/away")
+        let result = PeriodicCommandResult(outcome: .found, report: "2 письма", log: "1-4")
+        commands.end("1-4", result)
+        for _ in 0..<200 where await !desk.goingRuns.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        commands.found = ["1-4": .ended(result, memory())]
+        await desk.adopt()
+        XCTAssertEqual(commands.forgotten, [])
+        try fm.moveItem(atPath: project + "/away", toPath: tracker)
+        await desk.adopt()
+        XCTAssertEqual(runs().map(\.outcome), [.found])
+        XCTAssertEqual(commands.forgotten, ["1-4"])
+    }
+
+    /// An end the tracker refused once is still the run's: the tick that
+    /// refused it does not fail the run as one whose helper went, and the
+    /// next writes it (review round 1 of task 357).
+    func testAnEndRefusedOnceIsWrittenAtTheNextTick() async throws {
+        let result = PeriodicCommandResult(outcome: .found, report: "2 письма", log: "1-4")
+        _ = try await leftRun(found: .ended(result, memory()))
+        let once = RefuseOnce(), made = trackerDesk!, clock = clock!
+        let desk = PeriodicDesk(
+            trackers: { _ in try await once.apply(made) }, commands: commands, window: window.port,
+            prints: prints, clock: { clock.wall }, monotonic: { clock.monotonic }, zone: { [zone] in zone })
+        await desk.refresh(project: project)
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(commands.forgotten, [])
+        clock.pass(60)
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(runs().map(\.report), ["2 письма"])
+        XCTAssertEqual(commands.forgotten, ["1-4"])
+    }
+
+    private actor RefuseOnce {
+        var first = true
+        func apply(_ desk: TrackerDesk) throws -> TrackerDesk {
+            if first {
+                first = false
+                throw CocoaError(.fileWriteUnknown)
+            }
+            return desk
+        }
+    }
+
+    /// The owner stopped it, or it was being interrupted, as the helper
+    /// before went: the KILL that was to come went with it.
+    func testAStopBegunBeforeIsCarriedThrough() async throws {
+        let (desk, _) = try await leftRun(found: .going(Self.leftStart, memory { $0.interrupting = .yielded }))
+        await desk.adopt()
+        XCTAssertEqual(commands.killed, [4242])
+        let before = commits()
+        commands.end("1-4", PeriodicCommandResult(outcome: .failed, report: "", why: "signal 15", log: "1-4"))
+        await eventually { self.commits() > before }
+        XCTAssertNotEqual(runs().map(\.outcome), [.failed], "an interruption is no failure")
+    }
+
+    /// What the next helper needs is written as it changes.
+    func testTheOwnersWordIsWrittenDownAtOnce() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        XCTAssertEqual(commands.memories["1-1"]?.by, .schedule)
+        _ = await desk.pause(RunKey(project: project, run: "1-1"), true)
+        XCTAssertEqual(commands.memories["1-1"]?.say.paused, true)
+        clock.pass(60)
+        await desk.tick(PeriodicTickFacts(windowOpen: false, hadPlace: { _ in true }))
+        XCTAssertEqual(commands.memories["1-1"]?.begun, true)
+        XCTAssertEqual(commands.memories["1-1"]?.workedTo, clock.monotonic)
+    }
+
+    /// saqlume removed: nobody is left to stop a command later.
+    func testRemovingTheAppStopsEveryCommand() async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        await desk.stopAll(grace: 0)
+        XCTAssertEqual(commands.killed, [5001])
     }
 
     func testACommandPastItsLimitIsKilledAsTimeout() async throws {

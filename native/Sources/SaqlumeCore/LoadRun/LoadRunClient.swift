@@ -807,7 +807,7 @@ final class LoadRunClient {
             askAt = nil
             if client.line == nil {
                 guard let opened = try? client.openLine() else {
-                    if let until = reconnectUntil, now < until || mustWaitForHelper {
+                    if let until = reconnectUntil, now < until || keepsLooking {
                         askAt = now + settings.retryEvery
                     } else {
                         stopLooking("lost the helper")
@@ -1011,9 +1011,19 @@ final class LoadRunClient {
 
         // MARK: The helper gone
 
-        /// A periodic command is ended whole by the helper that comes next:
-        /// no one else lets it go on.
+        /// A periodic command is the helper's, this one or the next, which
+        /// takes the run up (task 357): no one else lets one that stands go
+        /// on.
         private var mustWaitForHelper: Bool { standing?.silent == true && !client.stopped }
+
+        /// With no helper there to answer, one inside a periodic command looks
+        /// for the next for as long as it takes: let go, its place would be
+        /// nobody's to pause or to give up.
+        private var keepsLooking: Bool { mustWaitForHelper || insidePeriodic && !client.stopped }
+
+        private var insidePeriodic: Bool {
+            !(settings.environment["SAQLUME_PERIODIC_RUN"] ?? "").isEmpty
+        }
 
         private func forget() {
             client.line?.close()
@@ -1041,7 +1051,7 @@ final class LoadRunClient {
             let now = loadRunNow()
             let until = reconnectUntil ?? now + settings.reconnectFor
             reconnectUntil = until
-            guard now < until || mustWaitForHelper else { return stopLooking("lost the helper") }
+            guard now < until || keepsLooking else { return stopLooking("lost the helper") }
             askAt = now + settings.retryEvery
         }
 

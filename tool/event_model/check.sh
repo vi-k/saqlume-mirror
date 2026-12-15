@@ -11,7 +11,7 @@
 # be had.
 #
 # Usage: tool/event_model/check.sh [fast | full | config ...]
-#        (fixed clear crash twice by default;
+#        (fixed shared clear crash twice between shared_before by default;
 #         fast and full run the same worlds)
 #
 # Needs Java. TLC is the one tool/lease_model/check.sh pins: it is downloaded
@@ -35,12 +35,14 @@ expected_violation() {
     clear) echo NoLoss ;;
     crash) echo NoLoss ;;
     twice) echo NeverTwice ;;
+    between) echo NoLoss ;;
+    shared_before) echo NoStranger ;;
     *) echo "" ;;
   esac
 }
 
 # Both tiers run every world: none is long (task 144).
-FAST_WORLDS=(fixed clear crash twice)
+FAST_WORLDS=(fixed shared clear crash twice between shared_before)
 FULL_WORLDS=("${FAST_WORLDS[@]}")
 model_tier_configs "$@"
 

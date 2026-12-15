@@ -60,6 +60,28 @@ final class RunTreePriorityTests: XCTestCase {
         XCTAssertEqual(world.lowered, [100, 101])
     }
 
+    /// Lowered by the helper before (task 357): given back once when the run
+    /// is not to go on so, and kept when it is.
+    func testWhatTheHelperBeforeLoweredIsGivenBackOnce() async {
+        let world = World()
+        world.add(100, parent: 1)
+        world.add(101, parent: 100)
+        world.add(200, parent: 1)
+        world.lowered = [100, 101, 200]
+        let priority = world.priority
+        let left: Set = [Self.id(100), Self.id(200)]
+        await priority.settle([Self.id(200)], left: left)
+        XCTAssertEqual(world.lowered, [200])
+        for _ in 0..<5 { await priority.settle([Self.id(200)], left: left) }
+        let looks = world.looks
+        await priority.settle([], left: left)
+        XCTAssertEqual(world.lowered, [])
+        XCTAssertEqual(world.looks, looks + 1)
+        world.lowered = [100]
+        for _ in 0..<5 { await priority.settle([], left: left) }
+        XCTAssertEqual(world.lowered, [100], "told once, not each time")
+    }
+
     /// A child born between the look and the word keeps the lower one: the
     /// next looks find it.
     func testThePriorityIsGivenBackToThoseBornMeanwhile() async {

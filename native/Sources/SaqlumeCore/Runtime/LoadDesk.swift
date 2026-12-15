@@ -495,6 +495,11 @@ actor LoadDesk {
 
     /// The periodic runs one of whose requests waits for a place: their
     /// commands' limits do not count the wait (task 152).
+    func hadPlace(_ runs: Set<RunKey>) -> Set<RunKey> { runs.filter(book.hadPlace) }
+
+    /// Whether every run of the helper before has had time to come back.
+    func isPastGrace() -> Bool { book.pastGrace(now: clock()) }
+
     func waitingRuns() -> Set<RunKey> {
         Set(book.queue.compactMap { entry in
             entry.ask.periodic.map { RunKey(project: $0.project, run: $0.run) }

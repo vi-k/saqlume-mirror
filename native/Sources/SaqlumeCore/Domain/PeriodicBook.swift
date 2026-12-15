@@ -100,13 +100,13 @@ enum PeriodicBook {
         if end.outcome == .stopped, status == .open || status == .paused {
             status = .stopped
         } else if status == .open {
-            if let shift = end.next, PeriodicRule.shiftAllowed(shift, now: end.at) {
+            if let shift = end.next, PeriodicRule.shiftAllowed(shift, now: end.now) {
                 next = shift
                 reason = end.nextReason
             } else if let report = task.runReport, let text = report.next,
                 let shift = PeriodicFormat.moment(text)
             {
-                if PeriodicRule.shiftAllowed(shift, now: end.at) {
+                if PeriodicRule.shiftAllowed(shift, now: end.now) {
                     next = shift
                     reason = report.reason
                 } else {
@@ -115,7 +115,9 @@ enum PeriodicBook {
                     lapsed = true
                 }
             }
-            if next == nil { next = task.rule?.next(after: end.at) }
+            // Asked for in time, and passed while no helper was there.
+            if let shift = end.next, next == nil, PeriodicRule.shiftAllowed(shift, now: end.at) { lapsed = true }
+            if next == nil { next = task.rule?.next(after: end.now) }
         }
         let line = PeriodicRunLine(
             id: run.id, started: PeriodicFormat.stamp(run.started, zone: zone),
@@ -411,10 +413,14 @@ struct PeriodicEnd: Equatable, Sendable {
     var next: Date? = nil
     var nextReason: String? = nil
     var at: Date
+    /// When the end is written: later than [at] for a command that ended
+    /// while no helper was there (task 357). The next run counts from here,
+    /// or the time without a helper would be missed runs.
+    var now: Date
 
     init(
         outcome: PeriodicOutcome, report: String, why: String? = nil, session: String? = nil,
-        log: String? = nil, next: Date? = nil, nextReason: String? = nil, at: Date
+        log: String? = nil, next: Date? = nil, nextReason: String? = nil, at: Date, now: Date? = nil
     ) {
         self.outcome = outcome
         self.report = report
@@ -424,6 +430,7 @@ struct PeriodicEnd: Equatable, Sendable {
         self.next = next
         self.nextReason = nextReason
         self.at = at
+        self.now = now ?? at
     }
 }
 
@@ -463,7 +470,14 @@ enum PeriodicWhy: String, Sendable, CaseIterable {
     case asleep
     case windowClosed = "window closed"
     case helperDown = "helper down"
+    /// A helper before this one, of a build without keepers, left its
+    /// command behind (task 357).
     case helperRestarted = "helper restarted"
+    /// The Mac restarted under the command.
+    case macRestarted = "mac restarted"
+    /// The command's keeper was killed from outside: how the command would
+    /// have ended nobody knows.
+    case commandGone = "command gone"
     case commandChanged = "command changed"
     case closedByOwner = "closed by owner"
     case agentLimit = "agent limit"

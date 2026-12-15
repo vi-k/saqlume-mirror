@@ -543,6 +543,18 @@ final class LoadBookTests: XCTestCase {
         XCTAssertNil(book.runs[run])
     }
 
+    /// It had its place under the helper before (task 357): the next step is
+    /// not a first one.
+    func testARunBegunUnderTheHelperBeforeHasItsNextStepsPlace() {
+        var (book, now) = readyBook(places: 1)
+        let tokens = Tokens()
+        let run = RunKey(project: "/p", run: "1-1")
+        book.setRun(run, LoadRunWord(ownerHere: true, begun: true))
+        let next = book.arrive(able("next", run: "1-1"), connection: one, now: now, token: tokens.next)
+        XCTAssertEqual(book.settle(now: now, freePlaces: [1]).map(\.token), [next])
+        XCTAssertTrue(book.hadPlace(run))
+    }
+
     func testAnIdleRunThatCanStandGivesItsPlaceUpByStanding() {
         var (book, now) = readyBook(places: 1)
         let tokens = Tokens()

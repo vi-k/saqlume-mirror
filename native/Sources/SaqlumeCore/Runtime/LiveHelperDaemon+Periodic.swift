@@ -24,8 +24,10 @@ extension LiveHelperDaemon {
         if let made = trackerState.periodic { return made }
         guard !trackerState.stopped else { return nil }
         let base = baseDirectory
+        let keeper = foundation?.hookManager.keeperURLs.map(\.path) ?? []
         let runner = PeriodicCommandRunner(
-            root: Self.periodicLogs(baseDirectory: base), path: trackerState.terminalPath)
+            root: Self.periodicLogs(baseDirectory: base), path: trackerState.terminalPath,
+            keeper: { keeper.first(where: FileManager.default.isExecutableFile) })
         let desk = PeriodicDesk(
             trackers: { [weak self] project in
                 guard let self else { throw LiveHelperDaemonError.stageUnavailable }
@@ -38,7 +40,7 @@ extension LiveHelperDaemon {
                 end: { [weak self] order in await self?.endPeriodicSession(order) ?? false }),
             prints: PeriodicPrints(url: Self.periodicPrintsURL(in: base)),
             clock: dependencies.clock, monotonic: dependencies.monotonicClock,
-            zone: dependencies.timeZone)
+            zone: dependencies.timeZone, ready: { [weak self] in await self?.initialHookSetup?.value })
         trackerState.periodic = desk
         wirePeriodicToLoadDesk(desk)
         return desk
@@ -50,10 +52,12 @@ extension LiveHelperDaemon {
     }
 
     /// Reads every project the helper knows for its periodic tasks, as the
-    /// helper starts: only a scan, no write.
+    /// helper starts, and takes up the commands the helper before left going
+    /// (task 357).
     func readPeriodicTasks() async {
         guard let desk = periodicDesk() else { return }
         await desk.refresh(projects: Set(trackerState.desks.keys).union(trackerState.projects))
+        await desk.adopt()
         await notePeriodicSummary()
     }
 
@@ -93,6 +97,7 @@ extension LiveHelperDaemon {
             uniquingKeysWith: { one, _ in one })
         let waiting = await loadDeskWiring.desk?.waitingRuns() ?? []
         let standing = await loadDeskWiring.desk?.standingRuns() ?? []
+        let had = await loadDeskWiring.desk?.hadPlace(await trackerState.periodic?.goingRuns ?? []) ?? []
         var facts = PeriodicTickFacts(
             windowOpen: await periodicWindowOpen(),
             session: { value in
@@ -102,7 +107,8 @@ extension LiveHelperDaemon {
                 let key = value.lowercased()
                 return (alive, busy.contains(key), failures[key])
             },
-            waitsForPlace: { waiting.contains($0) }, standsForPlace: { standing.contains($0) })
+            waitsForPlace: { waiting.contains($0) }, standsForPlace: { standing.contains($0) },
+            hadPlace: { had.contains($0) })
         // Not watched, they are never looked at: the run is decided as of a
         // session gone, not held for good.
         facts.sessionsSeen = registry.hasCycled || !shared.settings().monitoringEnabled
@@ -558,6 +564,7 @@ extension LiveHelperDaemon {
             words: { await desk.words },
             standing: { await desk.standing },
             lowered: { await desk.lowered },
+            adopted: { await desk.adopted },
             settled: { await desk.settled($0) }))
         Task {
             await desk.setRunsChanged { [weak self] in

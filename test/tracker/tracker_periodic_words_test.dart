@@ -139,6 +139,8 @@ void main() {
       'window closed',
       'helper down',
       'helper restarted',
+      'mac restarted',
+      'command gone',
       'command changed',
       'closed by owner',
       'agent limit',

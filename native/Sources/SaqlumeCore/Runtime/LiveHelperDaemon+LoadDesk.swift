@@ -438,14 +438,15 @@ extension LiveHelperDaemon {
                 standing = await periodic.standing()
             }
             var world = await desk.freezeWorld()
-            // Whole commands first: their trees stand from the root down.
-            world.standing = standing + world.standing
+            world.add(
+                standing, adopted: await periodic?.adopted() ?? [:], pastGrace: await desk.isPastGrace())
             if !world.standing.isEmpty { wiring.set(placeFiles: await desk.placeFileIDs()) }
             return world
         }
         await desk.settled(outcome)
         await periodic?.settled(outcome)
-        await wiring.priority?.settle(await periodic?.lowered() ?? [])
+        let left = await periodic?.adopted().values.filter(\.lowered).map(\.root) ?? []
+        await wiring.priority?.settle(await periodic?.lowered() ?? [], left: Set(left))
     }
 
     /// The signals of a stop the desk told: the line first, then TERM or
@@ -742,6 +743,8 @@ struct PeriodicOnLoadDesk: Sendable {
     var words: @Sendable () async -> [RunKey: LoadRunWord] = { [:] }
     var standing: @Sendable () async -> [FreezeWorld.Standing] = { [] }
     var lowered: @Sendable () async -> Set<ProcessIdentity> = { [] }
+    /// The commands of the helper before (task 357).
+    var adopted: @Sendable () async -> [RunKey: AdoptedTree] = { [:] }
     var settled: @Sendable (FreezeOutcome) async -> Void = { _ in }
 }
 

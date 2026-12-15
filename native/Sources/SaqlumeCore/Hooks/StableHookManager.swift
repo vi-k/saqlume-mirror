@@ -215,6 +215,13 @@ struct StableHookManager: @unchecked Sendable {
         bridgeURL.deletingLastPathComponent().appendingPathComponent("saqlume-run")
     }
 
+    /// Where the helper finds `saqlume-run` to keep a periodic command with
+    /// (task 357): published, where no update touches the file of one that
+    /// runs, else as shipped, for a helper that publishes nothing.
+    var keeperURLs: [URL] {
+        [runURL, sourceURL.deletingLastPathComponent().appendingPathComponent(runURL.lastPathComponent)]
+    }
+
     /// Publishes this build's `saqlume-run` at `runURL` when the copy there is
     /// not it, as `publishMCP` does the server: a wrapper that is running
     /// keeps the file it started from. True when something was published.

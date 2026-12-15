@@ -187,6 +187,17 @@ final class PeriodicBookTests: XCTestCase {
         XCTAssertEqual(failure?.killCommand, true)
     }
 
+    /// A command that ended while no helper was there (task 357): the run
+    /// ended then, and the next is counted from when that is read.
+    func testALateReadEndCountsTheNextRunFromNow() {
+        let end = PeriodicEnd(outcome: .nothing, report: "", at: at(1), now: at(50))
+        guard case let .finish(finish)? = PeriodicBook.commandEnded(
+            task(run: run(.command)), end, world(50))
+        else { return XCTFail("the run ends") }
+        XCTAssertEqual(finish.line.ended, PeriodicFormat.stamp(at(1), zone: zone))
+        XCTAssertGreaterThan(finish.next ?? .distantPast, at(50))
+    }
+
     func testAWaitingRunHasNoLimit() {
         XCTAssertEqual(PeriodicBook.tick(task(.agent, run: run(.waiting)), world(600, window: false)), .none)
     }

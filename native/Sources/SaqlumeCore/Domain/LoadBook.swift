@@ -139,6 +139,8 @@ struct LoadRunWord: Equatable, Sendable {
     var ownerHere = false
     /// Its requests are of the idle class.
     var idle = false
+    /// It had a place under the helper before this one.
+    var begun = false
 }
 
 /// A periodic task's run, as a request of its command names it.
@@ -588,9 +590,13 @@ struct LoadBook: Equatable, Sendable {
     mutating func setRun(_ run: RunKey, _ word: LoadRunWord) -> Bool {
         guard runs[run] != word else { return false }
         runs[run] = word
+        if word.begun { begun.insert(run) }
         for token in entries.keys where entries[token]?.run == run { dropUntold(token) }
         return true
     }
+
+    /// Whether a request of [run] ever had a place.
+    func hadPlace(_ run: RunKey) -> Bool { begun.contains(run) }
 
     /// [words] are the runs going, and no other: one not among them ended or
     /// is being stopped.

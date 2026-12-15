@@ -2555,6 +2555,7 @@ extension LiveHelperDaemon {
         trackerState.watches = [:]
         trackerState.feeds = [:]
         trackerState.desks = [:]
+        if isStoppingForUninstall, let desk = trackerState.periodic { removedDesk = desk }
         trackerState.periodic = nil
         loadDeskWiring.set(periodic: nil)
         trackerState.revisions = [:]

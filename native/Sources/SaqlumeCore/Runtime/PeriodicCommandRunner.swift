@@ -8,6 +8,10 @@ import Foundation
 /// stdin from `/dev/null`, its output into the run's log; the end read by
 /// its exit and its result file. The limit is the desk's: it stops the
 /// command's tree by `stop`.
+///
+/// Between the two stands the command's keeper (`PeriodicKeeper`, task 357):
+/// the run is in its folder, and a runner of the next helper takes it up
+/// there (`adopt`) as this one watches its own.
 final class PeriodicCommandRunner: Sendable {
     /// Where the logs of every project's periodic tasks lie:
     /// `<root>/<hash of the project>/<number>/<run id>.log`.
@@ -17,17 +21,24 @@ final class PeriodicCommandRunner: Sendable {
     private let stopper: RunTreeStop
     /// The logs a task keeps; the oldest go after each run.
     static let keptLogs = 30
-    /// The logs of the commands going, by path.
-    private let writers = OpenLogs()
+    /// Where `saqlume-run` is, whose hidden `--keep` the keeper is.
+    private let keeper: @Sendable () -> String?
+    /// The Mac's boot: a run of another is lost whole.
+    private let boot: @Sendable () -> String?
+    /// How long a keeper may take to start its command.
+    static let startPatience: TimeInterval = 10
 
     init(
         root: String, path: TerminalPath, shell: String = TerminalPath.ownersShell(),
-        stopper: RunTreeStop = .live
+        stopper: RunTreeStop = .live, keeper: @escaping @Sendable () -> String? = { nil },
+        boot: @escaping @Sendable () -> String? = { PeriodicRunOrder.currentBoot() }
     ) {
         self.root = root
         self.path = path
         self.shell = shell
         self.stopper = stopper
+        self.keeper = keeper
+        self.boot = boot
     }
 
     /// The folder of task [number]'s logs in [project].
@@ -41,29 +52,36 @@ final class PeriodicCommandRunner: Sendable {
         folder(project: project, number: number) + "/\(id).log"
     }
 
+    private func work(project: String, number: Int, id: String) -> PeriodicRunFolder {
+        PeriodicRunFolder(path: folder(project: project, number: number) + "/" + PeriodicRunFolder.prefix + id)
+    }
+
     /// Starts [order]; [ended] is called once, on a thread of the runner's,
     /// when the command has ended and its output is read. Nil when it could
-    /// not start: the desk fails the run.
+    /// not start: the desk fails the run. The run's folder stays till
+    /// `forget`: its end is there until the tracker has it.
     func start(
         _ order: PeriodicCommandOrder, ended: @escaping @Sendable (PeriodicCommandResult) -> Void
     ) -> PeriodicCommandStart? {
         let fileManager = FileManager.default
         let logs = folder(project: order.project, number: order.number)
-        let work = logs + "/.work-\(order.id)"
-        try? fileManager.removeItem(atPath: work)
-        guard (try? fileManager.createDirectory(
-            atPath: work, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
+        let work = work(project: order.project, number: order.number, id: order.id)
+        work.remove()
+        guard let keeper = keeper(), (try? fileManager.createDirectory(
+            atPath: work.path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
         else { return nil }
-        let state = work + "/" + PeriodicFormat.stateFile
-        let result = work + "/result"
-        if let data = order.state { fileManager.createFile(atPath: state, contents: data) }
+        if let data = order.state { fileManager.createFile(atPath: work.state, contents: data) }
+        let logPath = logs + "/\(order.id).log"
+        let kept = PeriodicRunOrder(
+            project: order.project, number: order.number, title: order.title, id: order.id, shell: shell,
+            command: order.command, log: logPath, boot: boot())
 
         var environment = ProcessInfo.processInfo.environment
         if let terminal = path.path() { environment["PATH"] = terminal }
         environment["SAQLUME_PERIODIC_TASK"] = String(order.number)
         environment["SAQLUME_PERIODIC_RUN"] = order.id
-        environment["SAQLUME_PERIODIC_STATE"] = state
-        environment["SAQLUME_PERIODIC_RESULT"] = result
+        environment["SAQLUME_PERIODIC_STATE"] = work.state
+        environment["SAQLUME_PERIODIC_RESULT"] = work.result
         if let folder = order.folder { environment["SAQLUME_PERIODIC_FOLDER"] = folder }
         // A run for while the owner is away asks the load desk for the idle
         // class, and so do the scripts it starts that ask for none; any
@@ -71,42 +89,138 @@ final class PeriodicCommandRunner: Sendable {
         if order.idle { environment["SAQLUME_RUN_CLASS"] = "idle" } else { environment["SAQLUME_RUN_CLASS"] = nil }
         if let bin = order.runBinary { environment["SAQLUME_RUN_BIN"] = bin }
 
-        let logPath = logs + "/\(order.id).log"
-        guard let writer = PeriodicLog(path: logPath) else { return nil }
-        var output: [Int32] = [-1, -1]
-        guard pipe(&output) == 0 else { return nil }
-        _ = fcntl(output[0], F_SETFD, FD_CLOEXEC)
-        _ = fcntl(output[1], F_SETFD, FD_CLOEXEC)
-        let pid = SpawnedProcess.spawn(
-            shell, ["-c", order.command], folder: order.project, environment: environment,
-            output: output[1], errors: output[1])
-        close(output[1])
-        guard let pid else {
-            close(output[0])
-            writer.close()
-            try? fileManager.removeItem(atPath: work)
+        guard work.write(kept), let pid = startKeeper(keeper, of: work, environment: environment) else {
+            work.remove()
             return nil
         }
-        let identity = ProcessIdentity.current(pid)
-        let reading = output[0]
-        let path = self.path
-        let writers = self.writers
-        writers.open(logPath, writer)
-        Thread.detachNewThread {
-            let tail = Self.read(reading, into: writer)
-            close(reading)
-            let code = SpawnedProcess.wait(pid) ?? -1
-            writers.close(logPath)
-            writer.close()
-            if code == 127 { path.forget() }
-            ended(Self.result(
-                code: code, lastLine: tail, resultFile: result, stateFile: state,
-                denied: writer.sawDenial, log: order.id))
-            try? FileManager.default.removeItem(atPath: work)
-            Self.prune(logs)
+        guard let started = work.started else {
+            // Its shell did not start, or it took too long to say so.
+            kill(pid, SIGKILL)
+            _ = SpawnedProcess.wait(pid)
+            if let late = work.started?.identity { stop(late) }
+            work.remove()
+            return nil
         }
-        return PeriodicCommandStart(pid: pid, identity: identity, log: logPath)
+        watch(work, kept, started, keeper: pid, ended: ended)
+        return PeriodicCommandStart(pid: started.pid, identity: started.identity, log: logPath)
     }
+
+    /// Starts the keeper of [work] and waits till it said its command runs,
+    /// ended, or took longer than [startPatience]; its pid.
+    private func startKeeper(_ keeper: String, of work: PeriodicRunFolder, environment: [String: String]) -> pid_t? {
+        var said: [Int32] = [-1, -1]
+        guard pipe(&said) == 0 else { return nil }
+        defer { close(said[0]) }
+        _ = fcntl(said[0], F_SETFD, FD_CLOEXEC)
+        _ = fcntl(said[1], F_SETFD, FD_CLOEXEC)
+        let null = open("/dev/null", O_WRONLY | O_CLOEXEC)
+        let pid = null < 0 ? nil : SpawnedProcess.spawn(
+            keeper, [SaqlumeRunMain.keep, work.path], folder: "/", environment: environment, output: said[1], errors: null)
+        close(said[1])
+        if null >= 0 { close(null) }
+        guard let pid else { return nil }
+        let until = Date().addingTimeInterval(Self.startPatience)
+        var wait = pollfd(fd: said[0], events: Int16(POLLIN), revents: 0)
+        while poll(&wait, 1, Int32(max(0, until.timeIntervalSinceNow) * 1000)) < 0, errno == EINTR {}
+        return pid
+    }
+
+    /// Calls [ended] once the run of [work] no longer goes, whichever helper
+    /// started it. [keeper] is reaped after: it may read on what the command
+    /// left behind, and the end does not wait for that.
+    private func watch(
+        _ work: PeriodicRunFolder, _ order: PeriodicRunOrder, _ started: PeriodicRunStarted, keeper: pid_t?,
+        ended: @escaping @Sendable (PeriodicCommandResult) -> Void
+    ) {
+        Thread.detachNewThread {
+            work.waitForEnd()
+            ended(self.ending(of: work, order, started, lostAt: Date()))
+            if let keeper { _ = SpawnedProcess.wait(keeper) }
+        }
+    }
+
+    /// How the run of [work], which no longer goes, ended: as its keeper
+    /// wrote, or lost — with the Mac's boot, or with a keeper killed, and
+    /// then what is left of its command is stopped.
+    private func ending(
+        of work: PeriodicRunFolder, _ order: PeriodicRunOrder, _ started: PeriodicRunStarted?, lostAt: Date
+    ) -> PeriodicCommandResult {
+        guard let end = work.end else {
+            let sameBoot = order.boot == nil || order.boot == boot()
+            if sameBoot, let identity = started?.identity { stop(identity) }
+            return PeriodicCommandResult(
+                outcome: .failed, report: "", why: (sameBoot ? PeriodicWhy.commandGone : .macRestarted).rawValue,
+                log: order.id, at: lostAt)
+        }
+        if end.code == 127 { path.forget() }
+        var result = Self.result(
+            code: end.code, lastLine: end.lastLine, resultFile: work.result, stateFile: work.state,
+            denied: end.denied, log: order.id, now: end.at)
+        result.at = end.at
+        return result
+    }
+
+    // MARK: - Runs of the helper before
+
+    /// The runs whose folders are there, of every project.
+    func kept() -> [PeriodicRunOrder] {
+        let fileManager = FileManager.default
+        func inside(_ folder: String) -> [String] {
+            ((try? fileManager.contentsOfDirectory(atPath: folder)) ?? []).sorted().map { folder + "/" + $0 }
+        }
+        return inside(root).flatMap(inside).flatMap(inside)
+            .filter { ($0 as NSString).lastPathComponent.hasPrefix(PeriodicRunFolder.prefix) }
+            .compactMap { PeriodicRunFolder(path: $0).order }
+    }
+
+    /// Takes up the run of [order], which a helper before this one started:
+    /// watched as this one's own, or ended already.
+    func adopt(
+        _ order: PeriodicRunOrder, ended: @escaping @Sendable (PeriodicCommandResult) -> Void
+    ) -> PeriodicAdoption {
+        let work = work(project: order.project, number: order.number, id: order.id)
+        // Held and not started: its keeper is at it this instant.
+        var started = work.started
+        for _ in 0..<100 where started == nil && work.isHeld {
+            usleep(10_000)
+            started = work.started
+        }
+        guard work.isHeld, let started else {
+            return .ended(
+                ending(of: work, order, work.started, lostAt: work.remembered ?? Date()), work.memory)
+        }
+        watch(work, order, started, keeper: nil, ended: ended)
+        return .going(
+            PeriodicCommandStart(pid: started.pid, identity: started.identity, log: order.log), work.memory)
+    }
+
+    /// The process of the run of [order] if it still goes, for a run no task
+    /// has.
+    func going(_ order: PeriodicRunOrder) -> PeriodicRunStarted? {
+        let work = work(project: order.project, number: order.number, id: order.id)
+        return work.isHeld ? work.started : nil
+    }
+
+    /// Whether a command of task [number] goes, the header's run or not.
+    func isBusy(project: String, number: Int) -> Bool {
+        let logs = folder(project: project, number: number)
+        return ((try? FileManager.default.contentsOfDirectory(atPath: logs)) ?? [])
+            .contains { $0.hasPrefix(PeriodicRunFolder.prefix) && PeriodicRunFolder(path: logs + "/" + $0).isHeld }
+    }
+
+    /// Keeps [memory] of run [id] for the helper after this one.
+    func remember(_ memory: PeriodicRunMemory, project: String, number: Int, id: String) {
+        work(project: project, number: number, id: id).write(memory)
+    }
+
+    /// The end of run [id] is written, or nobody's: its folder goes, and the
+    /// oldest logs of its task.
+    func forget(project: String, number: Int, id: String) {
+        work(project: project, number: number, id: id).remove()
+        Self.prune(folder(project: project, number: number))
+    }
+
+    // MARK: - A run going
 
     /// Stops the command [identity] and everything below it: TERM to the
     /// tree, KILL after [grace] (`RunTreeStop`).
@@ -115,18 +229,10 @@ final class PeriodicCommandRunner: Sendable {
         stopper.stop(identity, grace: grace)
     }
 
-    /// A line of the helper's own in [log], a command's going; nothing once
-    /// it ended. The report is read of the command's output, not of this.
-    func note(_ line: String, log: String) { writers.note(line, log: log) }
-
-    private final class OpenLogs: @unchecked Sendable {
-        private let lock = NSLock()
-        private var logs: [String: PeriodicLog] = [:]
-
-        func open(_ path: String, _ log: PeriodicLog) { lock.withLock { logs[path] = log } }
-        func close(_ path: String) { lock.withLock { logs[path] = nil } }
-        func note(_ line: String, log path: String) { lock.withLock { logs[path] }?.note(line) }
-    }
+    /// A line of the helper's own in [log], a command's going: beside what
+    /// the keeper writes there. The report is read of the command's output,
+    /// not of this.
+    func note(_ line: String, log: String) { PeriodicLog.note(line, path: log) }
 
     /// Whether [identity] is a process that still runs: its pid lives and
     /// started when it did.
@@ -165,23 +271,6 @@ final class PeriodicCommandRunner: Sendable {
             reason: said.reason, state: state, log: log)
     }
 
-    /// Reads [descriptor] to its end into [writer]; the last line with
-    /// anything on it.
-    private static func read(_ descriptor: Int32, into writer: PeriodicLog) -> String? {
-        var buffer = [UInt8](repeating: 0, count: 1 << 16)
-        var last = Data()
-        while true {
-            let got = buffer.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
-            if got < 0, errno == EINTR { continue }
-            guard got > 0 else { break }
-            let chunk = Data(buffer[0..<got])
-            writer.write(chunk)
-            last.append(chunk)
-            if last.count > 1 << 13 { last = last.suffix(1 << 12) }
-        }
-        return TerminalPath.lastLine(String(decoding: last, as: UTF8.self))
-    }
-
     /// Keeps the [keptLogs] newest logs of a task's folder.
     static func prune(_ folder: String) {
         let fileManager = FileManager.default
@@ -205,6 +294,7 @@ struct PeriodicCommandOrder: Equatable, Sendable {
     /// The run's id: its log's name.
     let id: String
     let command: String
+    var title = ""
     /// The task's memory, which the command gets a copy of.
     var state: Data? = nil
     /// The task's folder in the tracker, `SAQLUME_PERIODIC_FOLDER`: where
@@ -238,18 +328,28 @@ struct PeriodicCommandResult: Equatable, Sendable {
     /// protected folders.
     var denied = false
     var log: String
+    /// When it ended; nil for now.
+    var at: Date? = nil
+}
+
+/// A run of the helper before as the next one finds it.
+enum PeriodicAdoption: Equatable, Sendable {
+    /// It goes on, and what the desk remembered of it.
+    case going(PeriodicCommandStart, PeriodicRunMemory?)
+    case ended(PeriodicCommandResult, PeriodicRunMemory?)
 }
 
 /// A run's log with a ceiling, as `RunLog` of the window keeps one
 /// (`lib/agents/desk/run_log.dart`): the first [head] bytes as they come,
 /// then only the newest [tail] bytes, written at [close] after a line that
-/// says what fell out between.
+/// says what fell out between. Every write is at the file's end: the helper
+/// writes its own lines there while the command's keeper writes the output
+/// (`note`).
 final class PeriodicLog: @unchecked Sendable {
     static let defaultHead = 8 << 20
     static let defaultTail = 1 << 20
     private static let denial = Data("Operation not permitted".utf8)
 
-    /// The command's output and the helper's notes are written by two.
     private let lock = NSLock()
     private let handle: FileHandle
     private let head: Int
@@ -260,21 +360,20 @@ final class PeriodicLog: @unchecked Sendable {
     private var seam = Data()
     private var denied = false
     private var closed = false
-    private var midLine = false
 
     var sawDenial: Bool { lock.withLock { denied } }
 
     init?(path: String, head: Int = PeriodicLog.defaultHead, tail: Int = PeriodicLog.defaultTail) {
-        guard FileManager.default.createFile(atPath: path, contents: nil),
-            let handle = FileHandle(forWritingAtPath: path)
-        else { return nil }
-        self.handle = handle
+        let descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0o644)
+        guard descriptor >= 0 else { return nil }
+        handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         self.head = head
         self.tail = tail
     }
 
     func write(_ data: Data) {
         lock.withLock {
+            guard !closed else { return }
             if !denied {
                 let look = seam + data
                 if look.range(of: Self.denial) != nil { denied = true }
@@ -284,16 +383,20 @@ final class PeriodicLog: @unchecked Sendable {
         }
     }
 
-    /// A line of the helper's, on a line of its own.
-    func note(_ line: String) {
-        lock.withLock {
-            guard !closed else { return }
-            append(Data(((midLine ? "\n" : "") + "saqlume: " + line + "\n").utf8))
-        }
+    /// A line of the helper's in the log [path], on a line of its own;
+    /// nothing with no log there.
+    static func note(_ line: String, path: String) {
+        let descriptor = open(path, O_RDWR | O_APPEND | O_CLOEXEC)
+        guard descriptor >= 0 else { return }
+        defer { Darwin.close(descriptor) }
+        var last = UInt8(ascii: "\n")
+        let size = lseek(descriptor, 0, SEEK_END)
+        if size > 0 { _ = pread(descriptor, &last, 1, size - 1) }
+        let text = Array(((last == UInt8(ascii: "\n") ? "" : "\n") + "saqlume: " + line + "\n").utf8)
+        _ = text.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
     }
 
     private func append(_ data: Data) {
-        if let last = data.last { midLine = last != UInt8(ascii: "\n") }
         var rest = data
         if written < head {
             let part = rest.prefix(head - written)

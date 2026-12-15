@@ -8,8 +8,13 @@ public enum SaqlumeRunMain {
     /// anywhere else takes no part in the machine's queue.
     static let placesDirectoryVariable = "SAQLUME_LOAD_PLACES_DIR"
 
+    static let keep = "--keep"
+
     /// Runs the program with the arguments after its name; its exit code.
     public static func run(_ arguments: [String]) -> Int32 {
+        // The helper's own: the keeper of a periodic command (task 357). Not
+        // in the usage, and no run of the queue.
+        if arguments.count == 2, arguments[0] == keep { return PeriodicKeeper.run(arguments[1]) }
         let options: LoadRunOptions
         do {
             options = try LoadRunOptions.parse(arguments)

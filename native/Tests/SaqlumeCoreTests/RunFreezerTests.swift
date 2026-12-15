@@ -87,6 +87,40 @@ final class RunFreezerTests: XCTestCase {
 
     private static let nothing = FreezeWorld()
 
+    /// A periodic command the helper before left standing (task 357): in the
+    /// desk's grace it is touched neither way, its wrapper being on its way
+    /// back; then it stands or goes on as its desk says.
+    func testACommandTakenUpIsLeftAsItIsUntilItsWrappersAreBack() async {
+        let key = RunKey(project: "/p", run: "1-1")
+        let adopted = [key: AdoptedTree(root: id(100), lowered: false)]
+        let whole = FreezeWorld.Standing(want: .run(key), root: id(100))
+        let going = script()
+        let freezer = freezer(going)
+        var grace = FreezeWorld(keepers: [id(101)])
+        grace.add([whole], adopted: adopted, pastGrace: false)
+        _ = await settle(freezer, grace)
+        XCTAssertEqual(going.sent.count, 0, "stopped before its wrapper was back")
+        var after = FreezeWorld(keepers: [id(101)])
+        after.add([whole], adopted: adopted, pastGrace: true)
+        _ = await settle(freezer, after)
+        XCTAssertEqual(going.stopped(), [100, 102, 103])
+
+        // The other way: it stands from before and is to go on.
+        let stands = World()
+        for (pid, parent) in [(100, 1), (102, 100), (103, 102)] as [(Int32, Int32)] {
+            stands.add(pid, parent: parent, stopped: true)
+        }
+        let next = self.freezer(stands)
+        var early = FreezeWorld()
+        early.add([], adopted: adopted, pastGrace: false)
+        _ = await settle(next, early)
+        XCTAssertEqual(stands.stopped(), [100, 102, 103])
+        var late = FreezeWorld()
+        late.add([], adopted: adopted, pastGrace: true)
+        _ = await settle(next, late)
+        XCTAssertEqual(stands.stopped(), [])
+    }
+
     func testATreeStandsFromItsRootDownAndGoesOnFromItsLeavesUp() async {
         let world = script()
         let freezer = freezer(world)

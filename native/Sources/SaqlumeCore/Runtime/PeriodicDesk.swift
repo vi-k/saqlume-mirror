@@ -26,13 +26,27 @@ actor PeriodicDesk {
     /// The periodic tasks of each project, as its tracker had them when
     /// last read.
     private(set) var pointer: [String: [Int: PeriodicEntry]] = [:]
-    /// The commands this helper started and watches, by project and run.
+    /// The commands going which this helper watches, those it took up from
+    /// the one before among them, by project and run.
     private var running: [RunKey: RunningCommand] = [:]
     /// Commands started whose run is still being written: an end that
     /// comes meanwhile waits in [endedEarly] for the write, or a short
     /// command would end a run not yet there (review round 1 of task 84).
     private var beginning: Set<RunKey> = []
+    private var startingTasks: Set<TaskKey> = []
     private var endedEarly: [RunKey: PeriodicCommandResult] = [:]
+    /// Runs whose end is being written: no one else ends them meanwhile.
+    private var finishing: Set<RunKey> = []
+    /// Runs whose command ended and whose end the tracker refused: still
+    /// this desk's, written at a later tick from their folder, and no tick
+    /// meanwhile fails them as runs whose helper went (review round 1 of
+    /// task 357).
+    private var unwritten: Set<RunKey> = []
+    /// Runs taken up whose header could not be read yet: their tracker may
+    /// be away, or name another run by now.
+    private var unconfirmed: Set<RunKey> = []
+    /// What was last written of each run for the helper after this one.
+    private var remembered: [RunKey: PeriodicRunMemory] = [:]
     /// How long each session run has been busy, in seconds, since this
     /// helper began counting.
     private var busy: [RunKey: Int] = [:]
@@ -48,6 +62,10 @@ actor PeriodicDesk {
     /// lowered left out, and where the count last stood.
     private var working: [RunKey: TimeInterval] = [:]
     private var workedTo: [RunKey: TimeInterval] = [:]
+    /// Whose time counts now, and who has had a place on the load desk, as
+    /// the last count saw them.
+    private var counting: Set<RunKey> = []
+    private var begun: Set<RunKey> = []
     /// Asks the load desk to tell a run's requests why they are stopped.
     private var loadStop: @Sendable (RunKey, PeriodicInterruption) async -> Void = { _, _ in }
     /// Tells the load desk of the processes of a command stopped that this
@@ -57,6 +75,9 @@ actor PeriodicDesk {
     private var runsChanged: @Sendable () -> Void = {}
     /// Where the helper publishes `saqlume-run`: a command finds it there.
     private var runBinary: String?
+    /// Returns once this build's `saqlume-run` is published: the one before
+    /// may keep no command (task 357).
+    private let ready: @Sendable () async -> Void
     /// What the window last heard of the summary.
     private var told: [PeriodicSummary] = []
 
@@ -64,7 +85,7 @@ actor PeriodicDesk {
         trackers: @escaping @Sendable (String) async throws -> TrackerDesk,
         commands: any PeriodicCommandPort, window: PeriodicWindowPort, prints: PeriodicPrints,
         clock: @escaping @Sendable () -> Date, monotonic: @escaping @Sendable () -> TimeInterval,
-        zone: @escaping @Sendable () -> TimeZone
+        zone: @escaping @Sendable () -> TimeZone, ready: @escaping @Sendable () async -> Void = {}
     ) {
         self.trackers = trackers
         self.commands = commands
@@ -73,6 +94,7 @@ actor PeriodicDesk {
         self.clock = clock
         self.monotonic = monotonic
         self.zone = zone
+        self.ready = ready
     }
 
     // MARK: - The pointer
@@ -80,9 +102,14 @@ actor PeriodicDesk {
     /// Reads [project]'s periodic tasks anew, without a write: the helper's
     /// start reads every project it knows this way, and a change of a
     /// tracker reads its project again. A command whose task is gone is
-    /// stopped.
+    /// stopped — one whose tracker cannot be read is not: a disk taken away
+    /// takes the tracker with it, and the task is still there.
     func refresh(project: String) {
         let index = TrackerScan.scan(project: project)
+        guard index.exists else {
+            pointer[project] = nil
+            return
+        }
         var entries: [Int: PeriodicEntry] = [:]
         for item in index.items where item.isPeriodic {
             guard let periodic = item.periodic else { continue }
@@ -92,7 +119,9 @@ actor PeriodicDesk {
                 runs: history, session: item.session)
         }
         pointer[project] = entries.isEmpty ? nil : entries
-        for (key, command) in running where key.project == project && entries[command.number] == nil {
+        for (key, command) in running where key.project == project && entries[command.number] == nil
+            && !TrackerScan.holds(command.number, project: project)
+        {
             if let identity = command.identity { commands.stop(identity) }
             running[key] = nil
             runsChanged()
@@ -117,6 +146,177 @@ actor PeriodicDesk {
         return doc.headerBroken ? nil : doc
     }
 
+    // MARK: - Runs of the helper before (task 357)
+
+    /// What the header of a run's task says of the run.
+    private enum HeaderWord {
+        /// Its command goes.
+        case command
+        /// Nothing: the task is gone, its run is another, or this one is
+        /// not in its command.
+        case other
+        /// It cannot be read now.
+        case unread
+    }
+
+    private func headerWord(_ key: RunKey, number: Int) -> HeaderWord {
+        guard TrackerScan.exists(project: key.project) else { return .unread }
+        guard let entry = pointer[key.project]?[number] else {
+            return TrackerScan.holds(number, project: key.project) ? .unread : .other
+        }
+        guard let doc = header(key.project, entry) else { return .unread }
+        return doc.periodicRun?.id == key.run && doc.periodicRun?.phase == .command ? .command : .other
+    }
+
+    /// Takes up the runs whose folders are there and which this helper does
+    /// not watch: as it starts, before its socket opens — the wrappers inside
+    /// come back within a second and have to find their run — and before
+    /// every tick. A run that goes is taken up whether or not its tracker can
+    /// be read; one that ended is written once it can; one no header has is
+    /// stopped, and its folder goes once it has.
+    func adopt() async {
+        let kept = commands.kept()
+        // An end whose folder went is no one's to write any more.
+        unwritten.formIntersection(kept.map { RunKey(project: $0.project, run: $0.id) })
+        for order in kept {
+            let key = RunKey(project: order.project, run: order.id)
+            guard running[key] == nil, !beginning.contains(key), !finishing.contains(key) else { continue }
+            if pointer[key.project]?[order.number] == nil || headerWord(key, number: order.number) != .command {
+                refresh(project: key.project)
+            }
+            let word = headerWord(key, number: order.number)
+            if word == .other {
+                await dismiss(order)
+                continue
+            }
+            if word == .unread, commands.going(order) == nil { continue }
+            let adoption = commands.adopt(order, ended: { [weak self] result in
+                Task { await self?.commandEnded(key: key, number: order.number, result: result) }
+            })
+            switch adoption {
+            case let .going(start, memory):
+                await take(order, start, memory, confirmed: word == .command)
+            case let .ended(result, memory):
+                interrupting[key] = memory?.interrupting
+                await commandEnded(key: key, number: order.number, result: result)
+            }
+        }
+        for key in unconfirmed {
+            guard let command = running[key] else {
+                unconfirmed.remove(key)
+                continue
+            }
+            refresh(project: key.project)
+            switch headerWord(key, number: command.number) {
+            case .unread: continue
+            case .command: break
+            case .other:
+                // Its folder goes by `dismiss` at the next look.
+                if let identity = command.identity { await treesStopped(commands.stop(identity)) }
+                drop(key)
+                runsChanged()
+            }
+            unconfirmed.remove(key)
+        }
+    }
+
+    /// A run no header has: the helper before fell between its start and the
+    /// header, or the task was closed or removed meanwhile.
+    private func dismiss(_ order: PeriodicRunOrder) async {
+        if let going = commands.going(order) {
+            if let identity = going.identity { await treesStopped(commands.stop(identity)) }
+        } else {
+            commands.forget(project: order.project, number: order.number, id: order.id)
+        }
+    }
+
+    /// Goes on with a run as [memory] has it: the time that counted as the
+    /// helper before went went on counting without it.
+    private func take(
+        _ order: PeriodicRunOrder, _ start: PeriodicCommandStart, _ memory: PeriodicRunMemory?, confirmed: Bool
+    ) async {
+        let key = RunKey(project: order.project, run: order.id)
+        let doc = pointer[order.project]?[order.number].flatMap { header(order.project, $0) }
+        var command = RunningCommand(
+            pid: start.pid, identity: start.identity, number: order.number, title: order.title,
+            by: memory?.by ?? doc?.periodicRun?.by ?? .owner,
+            whenAway: memory?.whenAway ?? (doc?.periodicWhen == .away), log: start.log)
+        command.adopted = true
+        let now = monotonic()
+        working[key] = 0
+        workedTo[key] = now
+        if let memory {
+            command.say = memory.say
+            command.plan = memory.plan
+            command.pausedAt = memory.pausedAt
+            command.saidBy = memory.saidBy
+            command.stoodAt = memory.stoodAt
+            command.cannotStand = memory.cannotStand
+            command.stopping = memory.stopping
+            command.wasLowered = memory.plan.lowered
+            command.wasBegun = memory.begun
+            working[key] = memory.worked + (memory.counting ? max(0, now - memory.workedTo) : 0)
+            if memory.counting { counting.insert(key) }
+            if memory.begun { begun.insert(key) }
+            interrupting[key] = memory.interrupting
+        }
+        running[key] = command
+        if !confirmed { unconfirmed.insert(key) }
+        note(command, Self.tookOver)
+        // The KILL that was to follow the stop went with the helper that
+        // sent it.
+        if command.stopping || interrupting[key] != nil, let identity = command.identity {
+            await treesStopped(commands.stop(identity))
+        }
+        remember(key, whole: true)
+        runsChanged()
+    }
+
+    /// The line of a run's log where a new helper went on with it.
+    static let tookOver = "a new helper took the run over"
+
+    /// Writes what is known of run [key] for the helper after this one: when
+    /// it changed, and with [whole] for the seconds alone.
+    private func remember(_ key: RunKey, whole: Bool = false) {
+        guard let command = running[key] else { return }
+        let memory = PeriodicRunMemory(
+            by: command.by, whenAway: command.whenAway, say: command.say, plan: command.plan,
+            pausedAt: command.pausedAt, saidBy: command.saidBy, stoodAt: command.stoodAt,
+            cannotStand: command.cannotStand, stopping: command.stopping, interrupting: interrupting[key],
+            begun: begun.contains(key), worked: working[key] ?? 0, workedTo: workedTo[key] ?? monotonic(),
+            counting: counting.contains(key))
+        if !whole, var last = remembered[key] {
+            last.worked = memory.worked
+            last.workedTo = memory.workedTo
+            if last == memory { return }
+        }
+        remembered[key] = memory
+        commands.remember(memory, project: key.project, number: command.number, id: key.run)
+    }
+
+    /// Run [key] is no longer this desk's to watch.
+    private func drop(_ key: RunKey) {
+        running[key] = nil
+        working[key] = nil
+        workedTo[key] = nil
+        counting.remove(key)
+        begun.remove(key)
+        remembered[key] = nil
+        unconfirmed.remove(key)
+    }
+
+    /// saqlume is being removed: every command is stopped, and killed after
+    /// [grace]. Once the helper has gone nobody is left to stop one. Called
+    /// with the cycle and the socket closed, so that none begins after.
+    func stopAll(grace: TimeInterval = 3) async {
+        var told: Set<ProcessIdentity> = []
+        for root in running.values.compactMap(\.identity) { told.formUnion(commands.stop(root, grace: grace)) }
+        let until = Date().addingTimeInterval(grace + 1)
+        while told.contains(where: commands.running), Date() < until {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     // MARK: - The tick
 
     /// Decides every periodic task once a minute: [facts] are the window
@@ -133,6 +333,8 @@ actor PeriodicDesk {
             asleep = wall.timeIntervalSince(last.wall) - (now - last.monotonic) > Self.sleepNoticed
         }
         lastTick = (wall, now)
+        await adopt()
+        for key in running.keys { remember(key, whole: true) }
         for project in pointer.keys.sorted() {
             for number in (pointer[project] ?? [:]).keys.sorted() {
                 await decide(project: project, number: number, facts: facts, asleep: asleep)
@@ -151,7 +353,12 @@ actor PeriodicDesk {
             workedTo[key] = now
             if command.plan.reasons.isEmpty, !command.plan.lowered, !facts.waitsForPlace(key) {
                 working[key, default: 0] += max(0, now - since)
+                counting.insert(key)
+            } else {
+                counting.remove(key)
             }
+            if facts.hadPlace(key) { begun.insert(key) }
+            remember(key)
         }
     }
 
@@ -178,7 +385,7 @@ actor PeriodicDesk {
         world.sessionsSeen = facts.sessionsSeen
         if let run = task.run {
             let key = RunKey(project: project, run: run.id)
-            world.ownsCommand = running[key] != nil
+            world.ownsCommand = running[key] != nil || finishing.contains(key) || unwritten.contains(key)
             if run.phase == .command { world.commandSeconds = working[key].map { Int($0) } }
             if run.phase == .agent, let holder = doc.session {
                 let seen = facts.session(holder)
@@ -222,10 +429,19 @@ actor PeriodicDesk {
         case .command:
             guard let command = doc.periodicCommand else { return }
             let key = RunKey(project: project, run: begin.run.id)
+            // Two starts would share an id and a folder; a command no header
+            // has any more may still be going out.
+            guard !starts(project: project, number: number) else { return }
             beginning.insert(key)
-            defer { beginning.remove(key) }
+            startingTasks.insert(TaskKey(project: project, number: number))
+            defer {
+                beginning.remove(key)
+                startingTasks.remove(TaskKey(project: project, number: number))
+            }
+            await ready()
             var order = PeriodicCommandOrder(
                 project: project, number: number, id: begin.run.id, command: command,
+                title: pointer[project]?[number]?.title ?? "",
                 state: stateData(project: project, number: number),
                 folder: pointer[project]?[number].map { project + "/" + TrackerScan.folderName + "/" + $0.folder })
             order.idle = doc.periodicWhen == .away && Self.isScheduled(begin.run.by)
@@ -247,12 +463,13 @@ actor PeriodicDesk {
             working[key] = 0
             workedTo[key] = monotonic()
             await review(key)
+            remember(key)
             let written = await write(project, number, .begin(begin, process: started.identity))
             beginning.remove(key)
             let early = endedEarly.removeValue(forKey: key)
             if !written {
                 if let identity = started.identity { commands.stop(identity) }
-                running[key] = nil
+                drop(key)
                 runsChanged()
             } else if let early {
                 await commandEnded(key: key, number: number, result: early)
@@ -263,6 +480,13 @@ actor PeriodicDesk {
         case .waiting, .agent, .away:
             await write(project, number, .begin(begin, process: nil))
         }
+    }
+
+    /// Whether a command of task [number] is starting now, or one goes that
+    /// is none of its header's.
+    private func starts(project: String, number: Int) -> Bool {
+        startingTasks.contains(TaskKey(project: project, number: number))
+            || commands.isBusy(project: project, number: number)
     }
 
     private func launch(_ run: PeriodicRunState, project: String, number: Int, doc: TrackerDocument) async {
@@ -298,44 +522,61 @@ actor PeriodicDesk {
 
     // MARK: - Ending a run
 
-    /// A command this helper started ended.
+    /// A command this helper watched ended, or one that ended before it
+    /// looked. Its folder stays until its end is written: a tracker that
+    /// cannot be read or written now has it at a later tick (`adopt`).
     func commandEnded(key: RunKey, number: Int, result: PeriodicCommandResult) async {
         if beginning.contains(key) {
             endedEarly[key] = result
             return
         }
-        running[key] = nil
-        working[key] = nil
-        workedTo[key] = nil
+        guard finishing.insert(key).inserted else { return }
+        defer { finishing.remove(key) }
+        drop(key)
         runsChanged()
         let interruption = interrupting.removeValue(forKey: key)
         refresh(project: key.project)
-        guard let entry = pointer[key.project]?[number], let doc = header(key.project, entry),
-            let task = PeriodicTask(doc, number: number), task.run?.id == key.run
-        else { return }
+        guard headerWord(key, number: number) == .command, let entry = pointer[key.project]?[number],
+            let doc = header(key.project, entry), let task = PeriodicTask(doc, number: number)
+        else {
+            if headerWord(key, number: number) == .other {
+                commands.forget(project: key.project, number: number, id: key.run)
+            }
+            return
+        }
+        let world = PeriodicWorld(now: clock(), zone: zone(), windowOpen: await window.isOpen())
+        let at = min(result.at ?? world.now, world.now)
+        var launches: PeriodicRunState?
+        let written: Bool
         if let interruption {
             // A quiet `nothing` and the next run waiting; the killed
             // command's memory is not taken, it may be half written.
             guard let finish = PeriodicBook.interrupted(
-                task, why: interruption, history: entry.runs, at: clock(), zone: zone())
+                task, why: interruption, history: entry.runs, at: at, zone: zone())
             else { return }
-            await write(key.project, number, .finish(run: key.run, finish, state: nil, note: nil))
+            written = await write(key.project, number, .finish(run: key.run, finish, state: nil, note: nil))
+        } else {
+            let end = PeriodicEnd(
+                outcome: result.outcome, report: result.report, why: result.why, log: result.log,
+                next: result.next, nextReason: result.reason, at: at, now: world.now)
+            switch PeriodicBook.commandEnded(task, end, world) {
+            case nil:
+                return
+            case let .finish(finish)?:
+                written = await write(key.project, number, .finish(
+                    run: key.run, finish, state: result.state, note: Self.note(finish, denied: result.denied)))
+            case let .handOver(begin, report)?:
+                written = await write(key.project, number, .handOver(begin, report, state: result.state))
+                if begin.run.phase == .launching { launches = begin.run }
+            }
+        }
+        guard written else {
+            unwritten.insert(key)
             return
         }
-        let world = PeriodicWorld(now: clock(), zone: zone(), windowOpen: await window.isOpen())
-        let end = PeriodicEnd(
-            outcome: result.outcome, report: result.report, why: result.why, log: result.log,
-            next: result.next, nextReason: result.reason, at: world.now)
-        switch PeriodicBook.commandEnded(task, end, world) {
-        case nil:
-            return
-        case let .finish(finish)?:
-            await write(key.project, number, .finish(
-                run: key.run, finish, state: result.state, note: Self.note(finish, denied: result.denied)))
-        case let .handOver(begin, report)?:
-            guard await write(key.project, number, .handOver(begin, report, state: result.state)) else { return }
-            if begin.run.phase == .launching { await launch(begin.run, project: key.project, number: number, doc: doc) }
-        }
+        unwritten.remove(key)
+        commands.forget(project: key.project, number: number, id: key.run)
+        if let launches { await launch(launches, project: key.project, number: number, doc: doc) }
     }
 
     /// The run of a session ended by its `finish_run`: nil when no run of
@@ -368,6 +609,10 @@ actor PeriodicDesk {
     ) async {
         guard let task = PeriodicTask(doc, number: number) else { return }
         let key = RunKey(project: project, run: failure.begin.run.id)
+        // The command ends of the stop below while its end is being written
+        // here: that end is not another.
+        guard finishing.insert(key).inserted else { return }
+        defer { finishing.remove(key) }
         if failure.killCommand {
             if let identity = running[key]?.identity ?? doc.periodicRunProcess {
                 // A command this helper started, or one a helper before it
@@ -378,7 +623,7 @@ actor PeriodicDesk {
                     await treesStopped(commands.stop(identity))
                 }
             }
-            running[key] = nil
+            drop(key)
             runsChanged()
         }
         var goesOn = false
@@ -521,6 +766,7 @@ actor PeriodicDesk {
             note(command, plan.lowered ? "the owner is back: going on at a lower priority" : "back to the usual priority")
         }
         running[key] = command
+        remember(key)
         if plan != was { runsChanged() }
     }
 
@@ -549,6 +795,7 @@ actor PeriodicDesk {
             command.stoodAt = nil
         }
         running[key] = command
+        remember(key)
     }
 
     private func note(_ command: RunningCommand, _ line: String) { commands.note(line, log: command.log) }
@@ -583,6 +830,7 @@ actor PeriodicDesk {
     func stop(_ key: RunKey) -> Bool {
         guard let command = going(key), let identity = command.identity else { return false }
         running[key]?.stopping = true
+        remember(key)
         commands.stop(identity)
         runsChanged()
         return true
@@ -597,7 +845,17 @@ actor PeriodicDesk {
 
     private func word(_ command: RunningCommand) -> LoadRunWord {
         LoadRunWord(
-            reasons: command.plan.reasons, ownerHere: command.isAway && away.facts.ownerHere, idle: command.isAway)
+            reasons: command.plan.reasons, ownerHere: command.isAway && away.facts.ownerHere, idle: command.isAway,
+            begun: command.wasBegun)
+    }
+
+    /// The commands taken up from the helper before: their trees may stand by
+    /// its hand, and run lowered.
+    var adopted: [RunKey: AdoptedTree] {
+        running.compactMapValues { command in
+            guard command.adopted, let root = command.identity else { return nil }
+            return AdoptedTree(root: root, lowered: command.wasLowered)
+        }
     }
 
     /// The commands that are to stand, whole.
@@ -621,6 +879,7 @@ actor PeriodicDesk {
             guard var command = going(key), command.saidBy == nil, !command.plan.reasons.isEmpty else { continue }
             say(&command)
             running[key] = command
+            remember(key)
         }
         for case let .run(key) in outcome.refused {
             guard var command = going(key), !command.cannotStand else { continue }
@@ -644,6 +903,7 @@ actor PeriodicDesk {
         guard let command = running[key] else { return false }
         guard interrupting[key] == nil else { return true }
         interrupting[key] = why
+        remember(key)
         await loadStop(key, why)
         if let identity = command.identity { commands.stop(identity) }
         runsChanged()
@@ -653,6 +913,7 @@ actor PeriodicDesk {
     /// Whether a command of a run goes now: only then may a request on the
     /// load desk be one (`runOwning`), and only then is the table read.
     var runsCommands: Bool { !running.isEmpty }
+    var goingRuns: Set<RunKey> { Set(running.keys) }
 
     /// Whether the gate is to be read: an open task runs only while the
     /// owner is away, or a run goes — its schedule taken off midway, it would
@@ -753,7 +1014,9 @@ actor PeriodicDesk {
         else { return false }
         var world = PeriodicWorld(now: clock(), zone: zone(), windowOpen: windowOpen)
         world.printMatches = printMatches(project: project, number: number, folder: entry.folder, doc: doc)
-        guard let step = PeriodicBook.startNow(task, by: by, world) else { return false }
+        guard let step = PeriodicBook.startNow(task, by: by, world),
+            task.runner == .agent || !starts(project: project, number: number)
+        else { return false }
         await carry(step, project: project, number: number, doc: doc, world: world)
         return true
     }
@@ -761,6 +1024,7 @@ actor PeriodicDesk {
     /// Decides task [number] now, outside the minute: the owner closed it,
     /// and its run stops at once.
     func decideNow(project: String, number: Int, facts: PeriodicTickFacts) async {
+        await adopt()
         refresh(project: project)
         await decide(project: project, number: number, facts: facts, asleep: false)
     }
@@ -813,6 +1077,18 @@ struct RunKey: Hashable, Sendable {
     let run: String
 }
 
+private struct TaskKey: Hashable {
+    let project: String
+    let number: Int
+}
+
+/// The tree of a command taken up from the helper before.
+struct AdoptedTree: Equatable, Sendable {
+    let root: ProcessIdentity
+    /// It ran lowered.
+    let lowered: Bool
+}
+
 private struct RunningCommand: Sendable {
     let pid: pid_t
     let identity: ProcessIdentity?
@@ -836,6 +1112,11 @@ private struct RunningCommand: Sendable {
     var cannotStand = false
     /// The owner stopped it.
     var stopping = false
+    /// The helper before this one started it, and as that one left it: with
+    /// the lowered priority, and having had a place on the load desk.
+    var adopted = false
+    var wasLowered = false
+    var wasBegun = false
 
     /// A run for while the owner is away: its task's condition, started by
     /// the schedule.
@@ -883,6 +1164,8 @@ struct PeriodicTickFacts: Sendable {
     var waitsForPlace: @Sendable (RunKey) -> Bool = { _ in false }
     /// Whether a request of the run stands there.
     var standsForPlace: @Sendable (RunKey) -> Bool = { _ in false }
+    /// Whether one ever had a place there.
+    var hadPlace: @Sendable (RunKey) -> Bool = { _ in false }
     /// A session by its holder as the tracker writes it: whether it lives,
     /// whether it is busy now, and the kind of the error its last turn
     /// ended with.
@@ -894,12 +1177,14 @@ struct PeriodicTickFacts: Sendable {
             (false, false, nil)
         },
         waitsForPlace: @escaping @Sendable (RunKey) -> Bool = { _ in false },
-        standsForPlace: @escaping @Sendable (RunKey) -> Bool = { _ in false }
+        standsForPlace: @escaping @Sendable (RunKey) -> Bool = { _ in false },
+        hadPlace: @escaping @Sendable (RunKey) -> Bool = { _ in false }
     ) {
         self.windowOpen = windowOpen
         self.session = session
         self.waitsForPlace = waitsForPlace
         self.standsForPlace = standsForPlace
+        self.hadPlace = hadPlace
     }
 }
 
@@ -912,15 +1197,28 @@ protocol PeriodicCommandPort: Sendable {
     /// Stops the command and its tree: TERM, KILL after the grace. The
     /// processes told.
     @discardableResult
-    func stop(_ identity: ProcessIdentity) -> Set<ProcessIdentity>
+    func stop(_ identity: ProcessIdentity, grace: TimeInterval) -> Set<ProcessIdentity>
     func running(_ identity: ProcessIdentity) -> Bool
     /// A line of the helper's own in the log of a command going.
     func note(_ line: String, log: String)
+
+    /// The runs on disk, this helper's and the one before's (task 357).
+    func kept() -> [PeriodicRunOrder]
+    func adopt(
+        _ order: PeriodicRunOrder, ended: @escaping @Sendable (PeriodicCommandResult) -> Void
+    ) -> PeriodicAdoption
+    func going(_ order: PeriodicRunOrder) -> PeriodicRunStarted?
+    func isBusy(project: String, number: Int) -> Bool
+    func remember(_ memory: PeriodicRunMemory, project: String, number: Int, id: String)
+    func forget(project: String, number: Int, id: String)
+}
+
+extension PeriodicCommandPort {
+    @discardableResult
+    func stop(_ identity: ProcessIdentity) -> Set<ProcessIdentity> { stop(identity, grace: RunTreeStop.grace) }
 }
 
 extension PeriodicCommandRunner: PeriodicCommandPort {
-    @discardableResult
-    func stop(_ identity: ProcessIdentity) -> Set<ProcessIdentity> { stop(identity, grace: RunTreeStop.grace) }
     func running(_ identity: ProcessIdentity) -> Bool { Self.running(identity) }
 }
 

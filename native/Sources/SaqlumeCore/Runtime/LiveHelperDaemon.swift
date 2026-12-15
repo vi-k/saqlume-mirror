@@ -855,6 +855,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// new helper in place, which is not a removal at all. A helper that went
     /// down deliberately looked exactly like one that had disappeared.
     var isStoppingForUninstall = false
+    /// The desk whose commands go out with saqlume (task 357), kept past
+    /// `stopTrackers` for that.
+    var removedDesk: PeriodicDesk?
     var initialHookSetup: Task<Void, Never>?
     /// The bridge inside the bundle as the helper last saw it, so that a
     /// bundle rebuilt under a running helper is noticed for the price of one
@@ -1386,6 +1389,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         initialHookSetup?.cancel()
         await initialHookSetup?.value
         initialHookSetup = nil
+        // Past the cycle and the socket: no command begins after it.
+        await removedDesk?.stopAll()
+        removedDesk = nil
         if !isStoppingForUninstall {
             try? foundation?.logger.log(level: .info, event: "runtime.shutdown", fields: [
                 "component": .string("runtime"), "status": .string("stopped"),

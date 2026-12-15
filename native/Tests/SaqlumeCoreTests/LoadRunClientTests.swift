@@ -571,6 +571,22 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertEqual(run.finish(), 128 + SIGKILL)
     }
 
+    /// The command goes on under the next helper (task 357): its wrapper
+    /// holds the place and looks for that one past the time another gives up.
+    func testInsideAPeriodicCommandTheNextHelperIsLookedForWithoutEnd() throws {
+        takesAndCounts()
+        let run = start(counting, environment: ["SAQLUME_PERIODIC_RUN": "84-1"])
+        _ = try commandPID()
+        XCTAssertTrue(helper.wait { helper.requests("load_place_locked").count == 1 })
+        helper.shutdown()
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertFalse(run.lines.contains { $0.contains("lost the helper") }, "\(run.lines)")
+        XCTAssertTrue(moves())
+        XCTAssertTrue(isLocked(place: 1))
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
+    }
+
     /// The built wrapper told to end while its command stands, as an agent
     /// ends a command of its own: the command hears it and cleans up, though
     /// nobody else wakes it. Its step has a group of its own (`set -m`).
@@ -997,7 +1013,7 @@ final class LoadRunClientTests: XCTestCase {
         let placesPath = places.path
         var environment = ProcessInfo.processInfo.environment
         for name in environment.keys where name.hasPrefix("SAQLUME_RUN_") || name == "CODEX_THREAD_ID"
-            || name == "CHECK_QUEUE_DIR" || name == "CODEX_SANDBOX" {
+            || name == "CHECK_QUEUE_DIR" || name == "SAQLUME_PERIODIC_RUN" || name == "CODEX_SANDBOX" {
             environment[name] = nil
         }
         environment["TMPDIR"] = temporary.path

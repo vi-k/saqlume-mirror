@@ -19,7 +19,7 @@ final class PeriodicCommandRunnerTests: XCTestCase {
             asked.withLock { $0 += 1 }
             return TerminalPath.mark + "/usr/bin:/bin"
         }
-        runner = PeriodicCommandRunner(root: folder + "/logs", path: path, shell: "/bin/sh")
+        runner = PeriodicCommandRunner(root: folder + "/logs", path: path, shell: "/bin/sh", keeper: { PeriodicKeeperTests.keeper })
     }
 
     override func tearDownWithError() throws {
@@ -209,11 +209,13 @@ final class PeriodicCommandRunnerTests: XCTestCase {
         let path = folder + "/note.log"
         let log = try XCTUnwrap(PeriodicLog(path: path))
         log.write(Data("half".utf8))
-        log.note("paused by the owner")
-        log.note("went on after 1m00s")
+        PeriodicLog.note("paused by the owner", path: path)
+        PeriodicLog.note("went on after 1m00s", path: path)
         log.write(Data("done\n".utf8))
         log.close()
-        log.note("late")
+        log.write(Data("late\n".utf8))
+        PeriodicLog.note("no log there", path: path + ".gone")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path + ".gone"))
         XCTAssertEqual(
             try String(contentsOfFile: path, encoding: .utf8),
             "half\nsaqlume: paused by the owner\nsaqlume: went on after 1m00s\ndone\n")

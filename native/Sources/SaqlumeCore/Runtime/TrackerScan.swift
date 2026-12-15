@@ -27,6 +27,19 @@ enum TrackerScan {
         return fileManager.fileExists(atPath: project, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
+    /// Whether the tracker of [project] has a folder of item [number], read
+    /// or not: one whose file cannot be read now is not removed.
+    static func holds(_ number: Int, project: String, fileManager: FileManager = .default) -> Bool {
+        var state = State()
+        let root = (project as NSString).appendingPathComponent(folderName)
+        for entry in children(of: root, relative: "", fileManager: fileManager, state: &state) {
+            if entry.name.number == number { return true }
+            let inner = children(of: entry.path, relative: entry.relative, fileManager: fileManager, state: &state)
+            if inner.contains(where: { $0.name.number == number }) { return true }
+        }
+        return false
+    }
+
     static func scan(project: String, fileManager: FileManager = .default) -> TrackerIndex {
         let root = (project as NSString).appendingPathComponent(folderName)
         var isDirectory: ObjCBool = false

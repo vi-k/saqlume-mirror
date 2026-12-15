@@ -280,6 +280,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadPlaceFiles.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ObservedTelegramCredentialStore.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PeriodicCommandRunner.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PeriodicDesk.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PeriodicKeeper.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PeriodicRunFolder.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PickerDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetDisplaySleepCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/PmsetSleepDisableCommand.swift

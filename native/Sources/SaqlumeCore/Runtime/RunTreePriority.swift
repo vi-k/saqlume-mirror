@@ -18,6 +18,8 @@ actor RunTreePriority {
     private let lower: @Sendable (ProcessIdentity, Bool) -> Void
     /// By root, the processes of its tree told to run lowered.
     private var lowered: [ProcessIdentity: Set<ProcessIdentity>] = [:]
+    /// The roots the helper before left lowered, as they were first told.
+    private var before: Set<ProcessIdentity> = []
     private var raising: [ProcessIdentity: (looks: Int, told: Set<ProcessIdentity>)] = [:]
 
     init(
@@ -28,8 +30,12 @@ actor RunTreePriority {
         self.lower = lower
     }
 
-    /// The trees of [roots] are to run lowered, and no other.
-    func settle(_ roots: Set<ProcessIdentity>) {
+    /// The trees of [roots] are to run lowered, and no other. Those of
+    /// [left] were lowered by the helper before this one, which told nobody
+    /// but their runs' folders: given back once, unless they are to go on so.
+    func settle(_ roots: Set<ProcessIdentity>, left: Set<ProcessIdentity> = []) {
+        for root in left where before.insert(root).inserted { lowered[root] = lowered[root] ?? [] }
+        before.formIntersection(left)
         for (root, told) in lowered where !roots.contains(root) {
             raising[root] = (Self.raises, told)
             lowered[root] = nil

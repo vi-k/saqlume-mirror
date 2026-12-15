@@ -126,6 +126,8 @@ String periodicWhyWords(AppLocalizations words, String why) {
     'window closed' => 'windowClosed',
     'helper down' => 'helperDown',
     'helper restarted' => 'helperRestarted',
+    'mac restarted' => 'macRestarted',
+    'command gone' => 'commandGone',
     'command changed' => 'commandChanged',
     'closed by owner' => 'closedByOwner',
     'agent limit' => 'agentLimit',

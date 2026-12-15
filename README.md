@@ -1612,10 +1612,11 @@ and how long, and **Go on** puts one back in the queue, before runs that came
 after it. The time a run stands, or goes at a lowered priority, does not count
 towards its limit. A run meant for your absence that cannot be frozen is
 stopped instead, says "interrupted" in its last run and waits for the next time
-you are away. A periodic task's command, paused or not, does not outlive a
-restart of the helper: its run fails as "the helper restarted". Its log says
-when the run gave its place up, waited for one and went on. An agent's session
-is never paused.
+you are away. A periodic task's command, paused or not, outlives a restart of
+the helper: the new helper takes the run up, and the run's log says so. A
+restart of the Mac, or removing saqlume, stops it. The log also says when the
+run gave its place up, waited for one and went on. An agent's session is never
+paused.
 
 ## Agent requests
 
