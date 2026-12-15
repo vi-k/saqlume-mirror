@@ -57,17 +57,36 @@ final class TrackerStageLimitsTests: XCTestCase {
     func testOneMoreAddsARoundAndHalfAnHour() {
         let count = TrackerStageCount(rounds: 3, worked: 5000)
         XCTAssertEqual(
-            TrackerStageLimits.oneMore(count, over: .rounds, limit: review),
+            TrackerStageLimits.oneMore(count, over: .rounds, limit: review, worked: 5000),
             TrackerStageCount(rounds: 3, worked: 5000, extraRounds: 1, extraSeconds: 1800))
         // A stop for time alone adds only time.
         XCTAssertEqual(
-            TrackerStageLimits.oneMore(count, over: .time, limit: review),
+            TrackerStageLimits.oneMore(count, over: .time, limit: review, worked: 5000),
             TrackerStageCount(rounds: 3, worked: 5000, extraRounds: 0, extraSeconds: 1800))
         // A stage without a time limit gets no time.
         XCTAssertEqual(
             TrackerStageLimits.oneMore(
-                nil, over: .rounds, limit: TrackerStageLimit(rounds: 3, seconds: nil)),
+                nil, over: .rounds, limit: TrackerStageLimit(rounds: 3, seconds: nil), worked: 9000),
             TrackerStageCount(extraRounds: 1))
+    }
+
+    // Task 364: the time past the stage's counts from what is worked, so
+    // the half hour is whole however long the session worked on past the
+    // stop; time left of the stage stays under it.
+    func testTheHalfHourIsFromTheTimeWorkedPastTheLimit() {
+        let count = TrackerStageCount(rounds: 3, worked: 19000, extraSeconds: 1800)
+        for over in [TrackerOverReason.time, .rounds] {
+            let more = TrackerStageLimits.oneMore(count, over: over, limit: review, worked: 19080)
+            XCTAssertEqual(more.extraSeconds, 19080 - 7200 + 1800, "\(over)")
+            XCTAssertEqual(more.worked, 19000, "\(over)")
+            XCTAssertFalse(TrackerStageLimits.timeIsOut(worked: 19080 + 1799, count: more, limit: review), "\(over)")
+            XCTAssertTrue(TrackerStageLimits.timeIsOut(worked: 19080 + 1800, count: more, limit: review), "\(over)")
+        }
+        // At the limit to the second, as before it.
+        XCTAssertEqual(
+            TrackerStageLimits.oneMore(count, over: .time, limit: review, worked: 9000).extraSeconds, 3600)
+        // The session's call changes nothing, however long it worked.
+        XCTAssertEqual(TrackerStageLimits.goOn(count, over: .stuck, limit: review, worked: 19080), count)
     }
 
     func testAnewKeepsTheRoundTheSessionIsIn() {

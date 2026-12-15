@@ -144,6 +144,8 @@
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: window closed"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: helper down"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: helper restarted"},
+  {"note": "run", "on": "periodic", "text": "run 84-3 failed: mac restarted"},
+  {"note": "run", "on": "periodic", "text": "run 84-3 failed: command gone"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: command changed"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: closed by owner"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: agent limit"},

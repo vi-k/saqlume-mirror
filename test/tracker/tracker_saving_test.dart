@@ -168,6 +168,70 @@ void main() {
     );
 
     test(
+      'a push from a terminal after a refusal takes the refusal away',
+      () async {
+        await commit('a');
+        await run([
+          'init',
+          '-q',
+          '--bare',
+          '-b',
+          'main',
+          '${home.path}/server.git',
+        ]);
+        saving.show(project);
+        await settled();
+        unawaited(saving.save(project));
+        await settled();
+        pushes.single.complete(
+          const TrackerPushOutcome.failed(
+            TrackerPushFailure.rejected,
+            '! [rejected] (fetch first)',
+          ),
+        );
+        await settled();
+        expect(view()?.failure?.failure, TrackerPushFailure.rejected);
+        // The owner sorts it out in a terminal, as the README tells.
+        await run(['push', '-q', 'origin', 'main']);
+        changes.add('$tracker/.git/logs/refs/remotes/origin/main');
+        await settled();
+        expect(view()?.shape, TrackerSavedShape.saved);
+        expect(view()?.failure, isNull);
+      },
+      tags: 'macos',
+    );
+
+    test(
+      'another project shown while a change settles: changes are still read',
+      () async {
+        await commit('a');
+        await run([
+          'init',
+          '-q',
+          '--bare',
+          '-b',
+          'main',
+          '${home.path}/server.git',
+        ]);
+        saving.show(project);
+        await settled();
+        expect(view()?.shape, TrackerSavedShape.never);
+        // A change, and the owner goes to another project before it settles.
+        changes.add('$tracker/.git/HEAD');
+        // Heard, its reading not yet due.
+        await Future<void>.delayed(Duration.zero);
+        saving.show('${home.path}/other');
+        saving.show(project);
+        await settled();
+        await run(['push', '-q', 'origin', 'main']);
+        changes.add('$tracker/.git/logs/refs/remotes/origin/main');
+        await settled();
+        expect(view()?.shape, TrackerSavedShape.saved);
+      },
+      tags: 'macos',
+    );
+
+    test(
       'the address changed while the push went: nothing is written',
       () async {
         await commit('a');

@@ -54,7 +54,7 @@ struct TrackerStageOver: Equatable, Sendable {
 /// count. The design is `docs/records/2026-12-07-stage-limits-design.md`.
 enum TrackerStageLimits {
     /// What "One more round" adds to the time, when the stage has a time
-    /// limit: half an hour.
+    /// limit: half an hour, from what is worked when that is past the limit.
     static let moreTime = 30 * 60
 
     /// The rounds a stage counts for a task: what the header says, or, for
@@ -90,23 +90,29 @@ enum TrackerStageLimits {
 
     /// "One more round": a round past the limit and half an hour more, when
     /// the stage has those limits; a stop for time alone adds only the time.
+    /// The half hour is of work still ahead: a session that finished what
+    /// ran past the time has it from the [worked] seconds, not from a limit
+    /// those passed already, which would refuse the round given (task 364).
     static func oneMore(
-        _ count: TrackerStageCount?, over: TrackerOverReason, limit: TrackerStageLimit
+        _ count: TrackerStageCount?, over: TrackerOverReason, limit: TrackerStageLimit, worked: Int
     ) -> TrackerStageCount {
         var next = count ?? .zero
         if over != .time, limit.rounds != nil { next.extraRounds += 1 }
-        if limit.seconds != nil { next.extraSeconds += moreTime }
+        if let seconds = limit.seconds {
+            next.extraSeconds = max(next.extraSeconds, worked - seconds) + moreTime
+        }
         return next
     }
 
     /// The owner's go on at a stop for [over], pressed or said (task 288):
     /// the first item of Continue, "One more round" or "30 more minutes",
     /// or at the session's call its one Continue, which leaves the count as
-    /// it is. The button and the owner's «continue» both go through it.
+    /// it is. The button and the owner's «continue» both go through it, with
+    /// the seconds [worked] on the stage, the open stretch in.
     static func goOn(
-        _ count: TrackerStageCount?, over: TrackerOverReason, limit: TrackerStageLimit
+        _ count: TrackerStageCount?, over: TrackerOverReason, limit: TrackerStageLimit, worked: Int
     ) -> TrackerStageCount? {
-        over == .stuck ? count : oneMore(count, over: over, limit: limit)
+        over == .stuck ? count : oneMore(count, over: over, limit: limit, worked: worked)
     }
 
     /// "Anew": the stage's count from nothing. The round the session is in

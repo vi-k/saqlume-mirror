@@ -89,7 +89,7 @@ final class TrackerSaving extends ChangeNotifier {
 
   final _views = <String, TrackerSavingView?>{};
   final _pushing = <String, int>{};
-  final _failures = <String, TrackerPushOutcome>{};
+  final _failures = <String, _Failure>{};
   String? _shown;
   StreamSubscription<String>? _watching;
   String? _watched;
@@ -108,7 +108,7 @@ final class TrackerSaving extends ChangeNotifier {
     final view = _views[project];
     if (view == null) return null;
     final percent = _pushing[project];
-    final failure = _failures[project];
+    final failure = _failures[project]?.outcome;
     if (percent == null && failure == null) return view;
     return TrackerSavingView(
       shape: view.shape,
@@ -142,6 +142,15 @@ final class TrackerSaving extends ChangeNotifier {
     // A later reading of the same project tells what is newer.
     if (_disposed || reading != _readings[project]) return;
     _views[project] = read?.view;
+    // A refusal tells of the last press until a push by another hand, which
+    // the reflog shows, or a new address makes it no longer the last word.
+    final failure = _failures[project];
+    if (failure != null &&
+        (read == null ||
+            read.facts.push != failure.seen ||
+            read.facts.remote.target != failure.target)) {
+      _failures.remove(project);
+    }
     if (project == _shown) {
       // A history without a commit or a remote yet is followed too: its
       // first commit, or the remote added, brings the item.
@@ -194,7 +203,9 @@ final class TrackerSaving extends ChangeNotifier {
           await note.refusedAt(seen: atStart).write(facts.note);
         }
       }
-      if (!outcome.saved) _failures[project] = outcome;
+      if (!outcome.saved) {
+        _failures[project] = (outcome: outcome, seen: atStart, target: target);
+      }
     } finally {
       _pushing.remove(project);
       if (!_disposed) await refresh(project);
@@ -254,6 +265,9 @@ final class TrackerSaving extends ChangeNotifier {
     if (gitDirectory == _watched) return;
     unawaited(_watching?.cancel());
     _settling?.cancel();
+    // A cancelled timer left in place would keep `??=` from setting another:
+    // no change would be read again until the window restarts.
+    _settling = null;
     _watching = null;
     _watched = gitDirectory;
     if (gitDirectory == null) return;
@@ -276,6 +290,14 @@ final class TrackerSaving extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// A press's failure: what it came to, the last push the reflog showed when
+/// it began and where it went.
+typedef _Failure = ({
+  TrackerPushOutcome outcome,
+  TrackerPushMark? seen,
+  String target,
+});
 
 typedef _Read = ({
   TrackerSavingFacts facts,

@@ -206,7 +206,9 @@ repository holds changes this Mac has not, the item says **foreign changes**
 in red; nothing is lost, and you sort them out with git. A press that fails
 says why in red: no connection, no login, no access, the server refused. The
 card under the pointer says it in full, with git's own words. The press sends
-to the remote and branch `git push` would choose, runs none of the tracker's
+to the remote `git push` would choose, passing over a name the tracker has no
+remote for (such as a `remote.pushDefault` from your global git settings), to
+the branch of the same name or to its upstream there, runs none of the tracker's
 git hooks, and never asks for a password. It sends with your login shell's
 `PATH` and ssh agent (`SSH_AUTH_SOCK`), as a terminal of yours would: a login
 git keeps in its credential helper or in your ssh keys works, one that lives
@@ -225,7 +227,9 @@ git clone -b <branch> <address> <project>/.tracker-restored &&
 The first command names the branch. Do not clone straight into `.tracker`:
 saqlume would see an empty folder there and start a new history before git
 fills it. The numbers go on where they stopped, and the archive opens its
-closed tasks again.
+closed tasks again. A long history can break off on the way, as a large clone
+over a slow line does; the half-cloned copy then stays out of place. Delete
+`.tracker-restored` and run the clone again.
 
 **Kinds and deferred tasks.** Every task is a feature, a bug or tech debt, and
 the block shows its kind as a sign before its number: sky sparkles, a red
@@ -457,18 +461,20 @@ session finishes what it is doing but starts no new round, and the task waits
 for you while it works: **Stop** tells the session to stop and wait, and
 **Continue ▾** gives the stage **One more round** (half an hour more with it
 where the stage has a time limit), **30 more minutes** when its time ran out,
-or counts it **Anew**. A notification tells you when a stage's time runs out. A
-session that sees it will not finish within the limits calls you itself, and
-**Continue** lets it go on. Ending a line of your last words in the task's feed
-or the session's console with «continue» (in Russian «продолжай» or «продолжи»)
-works as the first item of **Continue ▾**: one more round, 30 more minutes, or,
-when the session called you itself, just going on, as the quiet line under
-**Continue** says. **Anew** is the button's alone, and **Return ▾** counts the
-stage anew too. Accepting a gate and going on past a limit are two words. When
-a session calls you at a gate, they count in either order, even in one line
-(«accept trial, continue»). Said before the stage after the gate stops,
-«continue» counts for nothing: a trial you accepted stays accepted when the
-stage after it, one not marked `findings`, is out of rounds, and you say
+or counts it **Anew**. The half hour is added to the stage's limit, or, when
+the session finishing what it was doing has already worked past that limit, to
+the time the stage has worked. A notification tells you when a stage's time
+runs out. A session that sees it will not finish within the limits calls you
+itself, and **Continue** lets it go on. Ending a line of your last words in the
+task's feed or the session's console with «continue» (in Russian «продолжай» or
+«продолжи») works as the first item of **Continue ▾**: one more round, 30 more
+minutes, or, when the session called you itself, just going on, as the quiet
+line under **Continue** says. **Anew** is the button's alone, and **Return ▾**
+counts the stage anew too. Accepting a gate and going on past a limit are two
+words. When a session calls you at a gate, they count in either order, even in
+one line («accept trial, continue»). Said before the stage after the gate
+stops, «continue» counts for nothing: a trial you accepted stays accepted when
+the stage after it, one not marked `findings`, is out of rounds, and you say
 «continue» once it stops. Out of rounds, the standard Review lets the task in
 without a stop and begins no round. When a session calls you at a gate,
 **Accept stage** stands beside **Continue**: accepting the stage answers the

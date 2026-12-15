@@ -3566,7 +3566,9 @@ actor TrackerDesk {
                 let given = Self.given(doc, stop, limits: limits, knowing: answer.knowsTheFix)
                 notes.append(
                     wordNote(number, doc: doc, stop: stop, gives: given, cycle: cycle, by: by, words: words))
-                counts[stop.stage] = TrackerStageLimits.goOn(counts[stop.stage], over: given, limit: limits)
+                counts[stop.stage] = TrackerStageLimits.goOn(
+                    counts[stop.stage], over: given, limit: limits,
+                    worked: workedSeconds(number, stage: stop.stage, counts: counts))
                 over = nil
                 changed.set("status", TrackerStatus.working.rawValue)
                 if doc.status == .review { clockStart[number] = clock() }
@@ -5810,7 +5812,9 @@ actor TrackerDesk {
                 }
                 let stopped = cycle.stage(stop.stage)?.limits ?? .none
                 given = Self.given(doc, stop, limits: stopped, knowing: answer.knowsTheFix)
-                counts[stop.stage] = TrackerStageLimits.goOn(counts[stop.stage], over: given, limit: stopped)
+                counts[stop.stage] = TrackerStageLimits.goOn(
+                    counts[stop.stage], over: given, limit: stopped,
+                    worked: workedSeconds(number, stage: stop.stage, counts: counts))
                 answered = stop
                 over = nil
                 resumed = words
@@ -5879,7 +5883,7 @@ actor TrackerDesk {
             doc.status == .working || doc.status == .review,
             limits.seconds != nil
         {
-            let worked = (counts[key]?.worked ?? 0) + pendingSeconds(number, stage: key)
+            let worked = workedSeconds(number, stage: key, counts: counts)
             if TrackerStageLimits.timeIsOut(worked: worked, count: counts[key], limit: limits) {
                 // The owner's word for a stop is taken all the same, written
                 // with the stop (the codex review of task 72, round 3).
@@ -6428,7 +6432,9 @@ actor TrackerDesk {
                 + "runs and wait for their word."
         case .oneMore:
             let given = Self.given(doc, stop, limits: limits)
-            counts[key] = TrackerStageLimits.goOn(counts[key], over: given, limit: limits)
+            counts[key] = TrackerStageLimits.goOn(
+                counts[key], over: given, limit: limits,
+                worked: workedSeconds(number, stage: key, counts: counts))
             changed.setOver(nil)
             changed.set("status", TrackerStatus.working.rawValue)
             let more = Self.goOnWords(given, limits: limits)
@@ -6438,7 +6444,7 @@ actor TrackerDesk {
                 : "gave stage \"\(name)\" of \(Self.label(item, doc)) \(more.rawValue): go on with it."
         case .anew:
             let was = Self.countBefore(
-                counts[key], worked: (counts[key]?.worked ?? 0) + pendingSeconds(number, stage: key),
+                counts[key], worked: workedSeconds(number, stage: key, counts: counts),
                 onIt: doc.stage == key, limits: limits)
             counts[key] = TrackerStageLimits.anew(
                 over: stop.reason, findings: limits.findings, count: counts[key])
@@ -6463,6 +6469,12 @@ actor TrackerDesk {
     private func pendingSeconds(_ number: Int, stage: String) -> Int {
         guard let pending = clockPending[number], pending.stage == stage else { return 0 }
         return Int(pending.seconds)
+    }
+
+    /// The seconds task [number] worked on [stage] by [counts], those the
+    /// clock has not written yet in.
+    private func workedSeconds(_ number: Int, stage: String, counts: [String: TrackerStageCount]) -> Int {
+        (counts[stage]?.worked ?? 0) + pendingSeconds(number, stage: stage)
     }
 
     /// The tasks of the index by number, epics, releases and twins aside.
@@ -6626,7 +6638,7 @@ actor TrackerDesk {
         let stage = stop.stage
         let limits = cycle.stage(stage)?.limits ?? .none
         let was = given == .stuck ? "" : Self.countBefore(
-            doc.stageCounts[stage], worked: (doc.stageCounts[stage]?.worked ?? 0) + pendingSeconds(number, stage: stage),
+            doc.stageCounts[stage], worked: workedSeconds(number, stage: stage, counts: doc.stageCounts),
             onIt: doc.stage == stage, limits: limits)
         return .goesOnOnWord(
             stage: stage, Self.goOnWords(given, limits: limits), by: by.name, was: was, said: words)

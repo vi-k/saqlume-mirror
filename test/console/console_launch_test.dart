@@ -392,7 +392,7 @@ printf '  /opt/homebrew/bin/claude  \n\n'
           '-l',
           '-c',
           'command -v claude',
-        ], patience: const Duration(seconds: 5)),
+        ], patience: shellPatience),
         '/opt/homebrew/bin/claude',
       );
     },
@@ -415,6 +415,8 @@ printf '  /opt/homebrew/bin/claude  \n\n'
           shell: '/bin/zsh',
           launchd: '/launchd/agent',
           parent: parent(room.path),
+          // A case about the profile, not the app's patience.
+          patience: shellPatience,
         ),
         '/from/zshrc',
       );
@@ -426,6 +428,8 @@ printf '  /opt/homebrew/bin/claude  \n\n'
           shell: '/bin/zsh',
           launchd: '/launchd/agent',
           parent: parent(room.path),
+          // A case about the profile, not the app's patience.
+          patience: shellPatience,
         ),
         '/launchd/agent',
       );
@@ -437,6 +441,8 @@ printf '  /opt/homebrew/bin/claude  \n\n'
           shell: '/bin/zsh',
           launchd: null,
           parent: parent(room.path),
+          // A case about the profile, not the app's patience.
+          patience: shellPatience,
         ),
         isNull,
       );

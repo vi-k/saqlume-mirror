@@ -883,21 +883,48 @@ final class TrackerStageLimitDeskTests: XCTestCase {
             "\(notes())")
     }
 
-    // Half an hour the session spent already is no more time: the step
-    // onto the stage stops for time again, the word taken with the stop
-    // (task 288), as after the button.
-    func testContinueAfterTheTimeSpentAgainStopsAgain() async throws {
-        let desk = try await reviewing(worked: 5400)
+    // Half an hour from the time worked, not from the limit passed long
+    // ago (task 364): the session finished what ran, two hours and a half
+    // past the stage's hour, and the owner's word lets the round begin.
+    func testContinueGivesHalfAnHourFromTheTimeWorked() async throws {
+        let desk = try await reviewing(worked: 12600)
         _ = await refusal(desk, step("review"))
         try await say(desk, "продолжай")
-        let refused = await refusal(desk, step("review"))
-        XCTAssertEqual(refused, .stageLimit(1, "review", .time, counted: nil, allowed: nil))
+        _ = try await desk.apply(step("review"))
+        XCTAssertNil(value("over"))
+        XCTAssertEqual(value("status"), "working")
+        XCTAssertEqual(value("rounds"), "review 2")
+        XCTAssertEqual(value("worked"), "review 12600")
+        XCTAssertEqual(value("extra"), "review 0 10800")
+        XCTAssertTrue(
+            notes().contains(
+                "stage review half an hour more by a on the owner's word (was 1 of 2 rounds, 3h30m of 1h): продолжай"),
+            "\(notes())")
+    }
+
+    // The button counts the same, the seconds the clock has not written yet
+    // in (task 364): the half hour runs whole, then the time is out again.
+    func testThirtyMoreMinutesCountFromTheTimeTheClockHolds() async throws {
+        let desk = try await reviewing(worked: 12600)
+        _ = await refusal(desk, step("review"))
+        func tick(_ minutes: Int) async throws {
+            for _ in 0..<minutes {
+                clock.advance(60)
+                _ = try await desk.apply(.stageClock(busy: [a.holder], workflow: workflow))
+            }
+        }
+        _ = try await desk.apply(.stageClock(busy: [a.holder], workflow: workflow))
+        try await tick(5)
+        XCTAssertEqual(value("worked"), "review 12600")
+        _ = try await desk.apply(answer(.oneMore))
+        XCTAssertEqual(value("worked"), "review 12900")
+        XCTAssertEqual(value("extra"), "review 0 11100")
+        XCTAssertNil(value("over"))
+        try await tick(29)
+        XCTAssertNil(value("over"))
+        try await tick(1)
         XCTAssertEqual(value("over"), "review time")
-        XCTAssertEqual(value("extra"), "review 0 1800")
-        XCTAssertEqual(value("rounds"), "review 1")
-        let last = notes().suffix(2)
-        XCTAssertEqual(last.first?.hasPrefix("stage review half an hour more by a on the owner's word"), true, "\(last)")
-        XCTAssertEqual(last.last, "stage review time limit 1h30m reached")
+        XCTAssertEqual(notes().last, "stage review time limit 4h5m reached")
     }
 
     // The session's call on the stage's last round, answered by the word:
