@@ -133,7 +133,10 @@ Uint8List tlaSymbolMarks(
     var code = true;
     for (var at = start; at < end && code; at++) {
       final tone = toneOf(at);
-      code = tone == CodeTone.none || tone == CodeTone.keyword;
+      code =
+          tone == CodeTone.none ||
+          tone == CodeTone.plain ||
+          tone == CodeTone.keyword;
     }
     if (!code) continue;
     marks[match.start] = 1;

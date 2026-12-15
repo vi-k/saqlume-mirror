@@ -256,6 +256,10 @@ final class MdPaint {
   late final foundShown = brightness == Brightness.light
       ? const Color(0xFFA8AC94)
       : const Color(0xFF9E6A03);
+
+  /// The words of the match shown: black, as the console's, whatever their
+  /// own colour, which its ground could hide.
+  late final foundShownWords = consoleTheme(brightness).searchHitForeground;
 }
 
 /// The cell of the grid and the characters drawn in it: each character
@@ -452,7 +456,15 @@ final class MdGlyphs {
       _ when ink & MdInk.otherSession != 0 => paint.otherSession,
       _ => null,
     };
-    if (framed != null) {
+    // Code keeps its tones in the owner's words, as in the summary; not in
+    // quiet ones, which did not get there yet.
+    final tone = MdInk.toneOf(ink);
+    final toned =
+        ink & MdInk.said != 0 &&
+        ink & MdInk.quiet == 0 &&
+        tone != CodeTone.none &&
+        tone != CodeTone.plain;
+    if (framed != null && !toned) {
       style = style.copyWith(
         color: ink & MdInk.quiet != 0
             ? timeColour(paint.brightness, framed)
@@ -490,6 +502,9 @@ final class MdGlyphs {
         style = style.copyWith(color: words);
       }
     }
+    if (ink & MdInk.foundShown != 0) {
+      style = style.copyWith(color: paint.foundShownWords);
+    }
     final lines = <TextDecoration>[
       if (paint.underlines(ink)) TextDecoration.underline,
       if (paint.strikes(ink)) TextDecoration.lineThrough,
@@ -523,19 +538,21 @@ final class MdGlyphs {
   void dispose() => clear();
 }
 
-/// The colour of code in [tone] ([CodeTone]), the console's own ANSI
-/// colours so that code reads as the console's does; none for code's
-/// colour. A comment is quiet, as Claude Code's grey.
+/// The colour of code in [tone] ([CodeTone]): the console's own ANSI
+/// colour Claude Code draws the same thing in, in the code of its answers
+/// (measured 2026-12-15 on 2.1.347), so that code reads here as in the
+/// console; none for [CodeTone.none]. Its blue is a link's
+/// ([ClaudeTheme.link]): bright on the dark, plain on the light.
 Color? codeToneColour(int tone, Brightness brightness) {
-  final theme = consoleTheme(brightness);
+  final console = consoleTheme(brightness);
   return switch (tone) {
-    CodeTone.comment => claudeTheme(brightness).inactive,
-    CodeTone.keyword => theme.magenta,
-    CodeTone.string => theme.green,
-    CodeTone.number => theme.yellow,
-    CodeTone.type => theme.cyan,
-    CodeTone.function => theme.blue,
-    CodeTone.tag => theme.red,
+    CodeTone.comment || CodeTone.number || CodeTone.inserted => console.green,
+    CodeTone.keyword => claudeTheme(brightness).link,
+    CodeTone.string || CodeTone.deleted => console.red,
+    CodeTone.type => console.cyan,
+    CodeTone.function => console.yellow,
+    CodeTone.meta => console.brightBlack,
+    CodeTone.plain => console.foreground,
     _ => null,
   };
 }

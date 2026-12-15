@@ -19,6 +19,7 @@ struct LoadRunWatchState: Sendable {
     var environments = RunEnvironmentReadings()
     var commands: [ProcessIdentity: (program: String?, words: [String])] = [:]
     var holdsPlace: [ProcessIdentity: Bool] = [:]
+    var buildDaemons = BuildDaemonReadings()
 }
 
 extension LoadDeskState {
@@ -42,8 +43,9 @@ extension LoadDeskState {
 extension LiveHelperDaemon {
     /// One cycle of the watch of heavy runs past the queue (task 150): the
     /// runs of the owner's sessions (`LoadRunWatch.runs`) and the trees of
-    /// the desk's holders are measured, the times read off this actor, and
-    /// what the book says is shown with the desk from now on.
+    /// the desk's holders are measured, each with the build daemons working
+    /// for it (`BuildDaemons`), the connections and times read off this
+    /// actor, and what the book says is shown with the desk from now on.
     ///
     /// [sessions] are the tracker's, [rows] as the snapshot draws them,
     /// `own` said; [shape] the tracker's, which names a command of codex's
@@ -73,8 +75,9 @@ extension LiveHelperDaemon {
         var environments = state.environments
         var commands = state.commands
         var commandsRead: [ProcessIdentity: (program: String?, words: [String])] = [:]
-        let runs = LoadRunWatch.runs(
-            processes: processes, sessions: judged, sessionRoots: Set(sessions.map(\.rootIdentity)), shape: shape,
+        let sessionRoots = Set(sessions.map(\.rootIdentity))
+        let found = LoadRunWatch.runs(
+            processes: processes, sessions: judged, sessionRoots: sessionRoots, shape: shape,
             deskRoots: Set(roots.values),
             environment: { environments.environment(of: $0, reader: invocations) },
             commandLine: { process in
@@ -98,9 +101,15 @@ extension LiveHelperDaemon {
             guard let root = roots[token] else { continue }
             trees[token] = (root, kernel.aggregate(root: root)?.identities ?? [])
         }
-        let asked = Set(runs.flatMap(\.members)).union(trees.values.flatMap(\.members))
-        let times = await Task.detached { [reader = dependencies.runTimes] in
-            reader.times(of: asked)
+        let daemons = state.buildDaemons.daemons(among: processes, commandLine: { lines.commandLine(of: $0) })
+        let excluded = sessionRoots.union(roots.values)
+        let (runs, holders, times) = await Task.detached {
+            [reader = dependencies.runTimes, sockets = dependencies.localConnections, trees] in
+            let (runs, holders) = Self.joinedByDaemons(
+                runs: found, holders: trees, daemons: daemons, processes: processes, kernel: kernel,
+                excluded: excluded, sockets: sockets)
+            let asked = Set(runs.flatMap { $0.members + $0.daemons }).union(holders.values.flatMap(\.members))
+            return (runs, holders, reader.times(of: asked))
         }.value
 
         let running = Set(processes.map(\.identity))
@@ -132,13 +141,43 @@ extension LiveHelperDaemon {
                 toldNow.insert("\(note.key.pid)-\(note.key.startTime)")
             }
         }
-        let cores = state.book.holders(trees, times: times, running: running, at: now)
+        let cores = state.book.holders(holders, times: times, running: running, at: now)
         loadRunWatch = state
         loadRunsShown = LoadRunsShown(cpus: cpus, cores: cores, rows: verdict.rows.map { row in
             var row = row
             row.told = row.told || toldNow.contains(row.key)
             return row
         })
+    }
+
+    /// The runs and the holders' trees with the build daemons working for
+    /// each. The sockets of the daemons are read first, and those of the
+    /// processes that may be their clients only while one serves somebody:
+    /// with no daemon on the Mac nothing is read.
+    private nonisolated static func joinedByDaemons(
+        runs: [LoadRunCandidate], holders: [String: (root: ProcessIdentity, members: [ProcessIdentity])],
+        daemons: [ProcessIdentity: BuildDaemonKind], processes: [ProcessSnapshot], kernel: ProcessTreeBuilder,
+        excluded: Set<ProcessIdentity>, sockets: any LocalConnectionReading
+    ) -> ([LoadRunCandidate], [String: (root: ProcessIdentity, members: [ProcessIdentity])]) {
+        guard !daemons.isEmpty, !runs.isEmpty || !holders.isEmpty else { return (runs, holders) }
+        var connections = sockets.connections(of: daemons.keys)
+        let busy = connections.filter { !$0.value.served.isEmpty }.keys
+        guard !busy.isEmpty else { return (runs, holders) }
+        let clients = Set(runs.flatMap(\.members)).union(holders.values.flatMap(\.members))
+            .union(busy.flatMap { kernel.aggregate(root: $0)?.identities ?? [] })
+        for (identity, read) in sockets.connections(of: clients.subtracting(daemons.keys)) {
+            connections[identity] = read
+        }
+        let working = BuildDaemons(
+            kinds: daemons, connections: connections, processes: processes, kernel: kernel, excluded: excluded)
+        return (
+            runs.map { run in
+                var run = run
+                run.daemons = working.serving(run.members)
+                return run
+            },
+            holders.mapValues { ($0.root, $0.members + working.serving($0.members)) }
+        )
     }
 
     /// Monitoring off or the desk gone: nothing is watched or shown.

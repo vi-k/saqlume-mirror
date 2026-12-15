@@ -15,7 +15,10 @@ import 'own_grammars.dart';
 import 'prism.dart';
 import 'prism_grammars.dart';
 
-/// A tone of code; [none] is code's own colour.
+/// A tone of code; [none] is the colour of the text around it, and
+/// [plain] a Markdown block's code of a known language with no tone of its
+/// own. [type] is a key's and an attribute's name too, [meta] an
+/// annotation's and a `#!` line's.
 abstract final class CodeTone {
   static const none = 0,
       comment = 1,
@@ -24,7 +27,10 @@ abstract final class CodeTone {
       number = 4,
       type = 5,
       function = 6,
-      tag = 7;
+      meta = 7,
+      inserted = 8,
+      deleted = 9,
+      plain = 10;
 }
 
 /// Prism's types and aliases by tone. Punctuation and operators have none
@@ -32,41 +38,72 @@ abstract final class CodeTone {
 /// is the string's, a bracket of a tag is not the tag's.
 const _tones = <String, int>{
   'comment': CodeTone.comment,
-  'prolog': CodeTone.comment,
-  'doctype': CodeTone.comment,
   'cdata': CodeTone.comment,
+  'prolog': CodeTone.meta,
+  'doctype': CodeTone.meta,
+  'important': CodeTone.meta,
   'keyword': CodeTone.keyword,
   'atrule': CodeTone.keyword,
-  'important': CodeTone.keyword,
-  'selector': CodeTone.keyword,
+  'boolean': CodeTone.keyword,
+  'tag': CodeTone.keyword,
   'string': CodeTone.string,
   'char': CodeTone.string,
   'attr-value': CodeTone.string,
   'url': CodeTone.string,
   'regex': CodeTone.string,
-  'inserted': CodeTone.string,
   'number': CodeTone.number,
-  'boolean': CodeTone.number,
-  'constant': CodeTone.number,
-  'symbol': CodeTone.number,
   'class-name': CodeTone.type,
   'builtin': CodeTone.type,
   'namespace': CodeTone.type,
+  'attr-name': CodeTone.type,
+  'property': CodeTone.type,
   'function': CodeTone.function,
   'function-name': CodeTone.function,
-  'tag': CodeTone.tag,
-  'attr-name': CodeTone.tag,
-  'property': CodeTone.tag,
-  'deleted': CodeTone.tag,
+  'inserted': CodeTone.inserted,
+  'deleted': CodeTone.deleted,
+  'selector': CodeTone.none,
+  'constant': CodeTone.none,
+  'symbol': CodeTone.none,
   'punctuation': CodeTone.none,
   'operator': CodeTone.none,
 };
 
+/// Types read before their aliases, which give them another's tone: an
+/// annotation, Dart's `@override` a function to Prism and Swift's `@State`
+/// a keyword; a `#!` line, JavaScript's a comment; YAML's keys, keywords
+/// to it, and its `true` and `null`, important; Swift's `nil`, a constant;
+/// and Markdown's headings, important too.
+const _ownTones = <String, int>{
+  'metadata': CodeTone.meta,
+  'annotation': CodeTone.meta,
+  'attribute': CodeTone.meta,
+  'shebang': CodeTone.meta,
+  'hashbang': CodeTone.meta,
+  'key': CodeTone.type,
+  'boolean': CodeTone.keyword,
+  'null': CodeTone.keyword,
+  'nil': CodeTone.keyword,
+  'title': CodeTone.none,
+  'table-header': CodeTone.none,
+};
+
 /// The tone of text in [tokens], the outermost first: the innermost
 /// token's that has one, an alias before its type, as Prism's themes
-/// colour them.
+/// colour them. A decorator is one whole, whatever is in it: TypeScript's
+/// holds a function. PHP's `null` and C's `NULL` are constants to Prism,
+/// told by their text; Swift's label is important to it, PlusCal's a
+/// function.
 int codeToneOf(List<PrismToken> tokens) {
+  if (tokens.any((token) => token.type == 'decorator')) return CodeTone.meta;
   for (final token in tokens.reversed) {
+    if (_ownTones[token.type] case final tone?) return tone;
+    if (token.type == 'label' && token.alias.contains('important')) {
+      return CodeTone.none;
+    }
+    if (token.type == 'constant' &&
+        '${token.content}'.toLowerCase() == 'null') {
+      return CodeTone.keyword;
+    }
     for (final name in token.alias) {
       if (_tones[name] case final tone?) return tone;
     }

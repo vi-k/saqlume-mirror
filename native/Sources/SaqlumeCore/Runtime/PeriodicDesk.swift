@@ -175,6 +175,7 @@ actor PeriodicDesk {
             printMatches: printMatches(project: project, number: number, folder: folder, doc: doc))
         world.awaitsAllow = prints.awaitsAllow(project: project, number: number)
         world.away = away.hold
+        world.sessionsSeen = facts.sessionsSeen
         if let run = task.run {
             let key = RunKey(project: project, run: run.id)
             world.ownsCommand = running[key] != nil
@@ -356,7 +357,7 @@ actor PeriodicDesk {
         // «Nothing»: the session is ended once its turn is over; a finding
         // or a stop leaves it for the owner.
         if end.outcome == .nothing, let holder = end.session ?? doc.session {
-            await window.end(PeriodicSessionEnd(
+            _ = await window.end(PeriodicSessionEnd(
                 project: project, number: number, run: run, holder: holder, process: doc.sessionProcess, idle: true))
         }
         return true
@@ -380,18 +381,12 @@ actor PeriodicDesk {
             running[key] = nil
             runsChanged()
         }
+        var goesOn = false
         if failure.endSession, let holder = doc.session {
-            // A Codex turn past its limit only the window stops: with none,
-            // the run waits for it, and the window opening stops the turn
-            // and ends the run (design, «Предел»; review round 1).
-            if failure.why == PeriodicWhy.timeout.rawValue, !world.windowOpen,
-                holder.hasPrefix(AgentVendor.codex.rawValue + " ")
-            {
-                return
-            }
-            await window.end(PeriodicSessionEnd(
+            let ended = await window.end(PeriodicSessionEnd(
                 project: project, number: number, run: key.run, holder: holder, process: doc.sessionProcess,
                 idle: false))
+            goesOn = !ended && holder.hasPrefix(AgentVendor.codex.rawValue + " ")
         }
         busy[key] = nil
         guard task.run != nil else {
@@ -407,17 +402,16 @@ actor PeriodicDesk {
             log: task.run?.phase == .command || handed != nil ? key.run : nil, at: world.now)
         guard let finish = PeriodicBook.finish(task, end, zone: world.zone) else { return }
         var note = Self.note(finish, denied: false)
-        // Neither the window nor the helper stops a Codex turn: closing its
-        // terminal does not, and a thread with none it cannot end. The feed
-        // says so rather than a timeout that looks like a stop (review
-        // round 2; offer 23 of task 84).
-        if failure.why == PeriodicWhy.timeout.rawValue, doc.session?.hasPrefix(AgentVendor.codex.rawValue + " ") == true {
+        // A Codex turn lives past its terminal: one its server did not stop
+        // goes on spending the limit, and the feed says so rather than a
+        // failure that looks like a stop (task 321).
+        if goesOn {
             note = [note, Self.codexGoesOn].compactMap { $0 }.joined(separator: "\n")
         }
         await write(project, number, .finish(run: key.run, finish, state: nil, note: note))
     }
 
-    /// The feed's line on a Codex turn past its limit.
+    /// The feed's line on a Codex turn that could not be stopped.
     static let codexGoesOn = "the Codex turn is not stopped: stop it in its thread's console"
 
     /// A run that fails as it begins: its counter, missed line and failed
@@ -889,6 +883,9 @@ struct PeriodicRunOwner: Equatable, Sendable {
 struct PeriodicTickFacts: Sendable {
     /// The app runs and takes snapshots.
     var windowOpen: Bool
+    /// The sessions were looked at since the helper started: before that
+    /// none lives for [session], whatever runs (task 321).
+    var sessionsSeen = true
     /// Whether a request of the run waits for a place on the load desk: its
     /// command's limit does not count it.
     var waitsForPlace: @Sendable (RunKey) -> Bool = { _ in false }
@@ -944,8 +941,9 @@ struct PeriodicWindowPort: Sendable {
     /// answer (the run waits for its session then).
     var launch: @Sendable (PeriodicLaunch) async -> PeriodicWhy?
     /// End a run's session: `app_call periodic_end` with the window, the
-    /// session's process by SIGTERM without.
-    var end: @Sendable (PeriodicSessionEnd) async -> Void
+    /// session's process by SIGTERM without, a Codex thread's turn through
+    /// Codex's server first. False when its turn may go on.
+    var end: @Sendable (PeriodicSessionEnd) async -> Bool
 }
 
 struct PeriodicLaunch: Equatable, Sendable {

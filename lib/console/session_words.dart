@@ -18,7 +18,7 @@ import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart';
 import '../markdown/md_glyphs.dart'
-    show MdFrameInks, MdGlyphs, MdPaint, timeColour;
+    show MdFrameInks, MdGlyphs, MdPaint, codeToneColour, timeColour;
 import '../markdown/md_grid_view.dart';
 import '../markdown/md_inline.dart' show MdInk, mdRuns;
 import '../markdown/md_layout.dart';
@@ -2960,6 +2960,9 @@ TextStyle _inked(TextStyle style, int ink, MdPaint paint) {
     inked = inked.copyWith(color: paint.code.color);
   } else if (ink & MdInk.quiet != 0 && ink & MdInk.heading == 0) {
     inked = inked.copyWith(color: paint.marker.color);
+  }
+  if (codeToneColour(MdInk.toneOf(ink), paint.brightness) case final tone?) {
+    inked = inked.copyWith(color: tone);
   }
   // A picker's question in the page's colour, not bold, with the page's
   // colours: «в шапке тоже крась бирюзовым» (the owner's task 100,

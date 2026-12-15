@@ -376,6 +376,18 @@ void main() {
       });
     }
 
+    testWidgets('paused before its first place, it keeps no memory to name', (
+      tester,
+    ) async {
+      await pump(tester, desk(standing: [standing(memoryMb: null)]));
+      expect(find.byKey(const Key('load-go-on-s1')), findsOneWidget);
+      await mouseOn(tester, row('run:s1'));
+      expect(
+        find.text('Места не занимает, процессор свободен'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('waiting for a place alone is paused, not let go', (
       tester,
     ) async {
@@ -1495,7 +1507,7 @@ void main() {
       expect(
         inCard(
           'Доля — сколько обёртка отдаёт команде; «ест» — замер всего дерева '
-          'прогона',
+          'прогона и демонов Gradle и Kotlin, которые на него работают',
         ),
         findsOneWidget,
       );

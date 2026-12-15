@@ -10819,7 +10819,7 @@
       }
     }
   },
-  "loadCardShareNote": "The share is what the wrapper gives the command; “uses” is a measure of the run's whole tree",
+  "loadCardShareNote": "The share is what the wrapper gives the command; “uses” is a measure of the run's whole tree and of the Gradle and Kotlin daemons working for it",
   "@loadCardShareNote": {
     "description": "Quiet line under the share on a holder's card."
   },

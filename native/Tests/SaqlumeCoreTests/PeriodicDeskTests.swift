@@ -110,6 +110,8 @@ final class PeriodicDeskTests: XCTestCase {
         var open = false
         /// What the window answers a launch with.
         var refusal: PeriodicWhy?
+        /// Whether a session ended has its turn stopped.
+        var stops = true
         private(set) var launches: [PeriodicLaunch] = []
         private(set) var ends: [PeriodicSessionEnd] = []
         var port: PeriodicWindowPort {
@@ -121,7 +123,12 @@ final class PeriodicDeskTests: XCTestCase {
                         return self.refusal
                     }
                 },
-                end: { order in self.lock.withLock { self.ends.append(order) } })
+                end: { order in
+                    self.lock.withLock {
+                        self.ends.append(order)
+                        return self.stops
+                    }
+                })
         }
     }
 
@@ -165,6 +172,16 @@ final class PeriodicDeskTests: XCTestCase {
 
     private func runs() -> [PeriodicRunLine] {
         PeriodicFormat.runs(in: (try? String(contentsOfFile: tracker + "/1-mail/runs.jsonl", encoding: .utf8)) ?? "")
+    }
+
+    /// File [name] of the task as its closing left it: the archive takes the
+    /// folder away in the commit after.
+    private func archived(_ name: String) -> String {
+        let path = "1-mail/" + name
+        let found = TrackerHistory.run(
+            ["log", "-1", "--format=%H", "--diff-filter=AM", "--", path], root: tracker).output
+        let commit = String(decoding: found, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return TrackerHistory.show(tracker, revision: commit, path: path).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
     private func commits() -> Int {
@@ -478,29 +495,77 @@ final class PeriodicDeskTests: XCTestCase {
         XCTAssertEqual(window.ends.map(\.idle), [false], "a timeout cuts the turn off")
     }
 
-    /// A Codex turn past its limit with no window waits for the window,
-    /// which alone stops it (review round 1).
-    func testACodexTurnPastItsLimitWaitsForTheWindow() async throws {
-        let begun = start.addingTimeInterval(-60)
-        let desk = try await makeTask([
-            "status: open", "rule: every 1h", "runner: agent", "agent: codex", "limit: 1m",
-            "next: \(stamp(start.addingTimeInterval(3600)))", "runs: 1",
-            "run: 1-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
-            "session: codex abc",
-        ])
+    private func codexRun(_ extra: [String] = []) -> [String] {
+        let begun = stamp(start.addingTimeInterval(-60))
+        return [
+            "rule: every 1h", "runner: agent", "agent: codex", "limit: 1m", "runs: 1",
+            "run: 1-1 schedule \(begun) \(begun) agent \(begun)", "session: codex abc",
+        ] + extra
+    }
+
+    /// A Codex turn past its limit is stopped with the window closed too,
+    /// and the feed says nothing of a turn that goes on (task 321).
+    func testACodexTurnPastItsLimitIsStoppedWithoutTheWindow() async throws {
+        let desk = try await makeTask(codexRun(["status: open"]))
         let closed = PeriodicTickFacts(windowOpen: false) { _ in (true, true, nil) }
-        for _ in 0..<3 {
-            await desk.tick(closed)
-            clock.pass(60)
-        }
-        XCTAssertTrue(runs().isEmpty, "the run waits for the window")
-        XCTAssertNotNil(header().periodicRun)
-        XCTAssertTrue(window.ends.isEmpty)
-        await desk.tick(PeriodicTickFacts(windowOpen: true) { _ in (true, true, nil) })
+        await desk.tick(closed)
+        XCTAssertTrue(window.ends.isEmpty, "a busy minute is within the limit")
+        clock.pass(60)
+        await desk.tick(closed)
         XCTAssertEqual(runs().map(\.why), ["timeout"])
+        XCTAssertNil(header().periodicRun)
         XCTAssertEqual(window.ends.map(\.holder), ["codex abc"])
-        // Nothing stops a Codex turn: the feed says so (review round 2).
+        XCTAssertEqual(window.ends.map(\.idle), [false])
+        let said = try XCTUnwrap(header().entries.last?.text)
+        XCTAssertFalse(said.contains(PeriodicDesk.codexGoesOn), said)
+    }
+
+    /// One that could not be stopped is said so, whatever ended its run: the
+    /// limit, or the owner's closing of the task.
+    func testACodexTurnNotStoppedIsSaidInTheFeed() async throws {
+        window.stops = false
+        let desk = try await makeTask(codexRun(["status: open"]))
+        let facts = PeriodicTickFacts(windowOpen: true) { _ in (true, true, nil) }
+        await desk.tick(facts)
+        clock.pass(60)
+        await desk.tick(facts)
+        XCTAssertEqual(runs().map(\.why), ["timeout"], "the run ends all the same")
         XCTAssertTrue(header().entries.last?.text.contains(PeriodicDesk.codexGoesOn) == true)
+    }
+
+    func testClosingTheTaskStopsItsCodexTurn() async throws {
+        for stops in [true, false] {
+            window = Window()
+            window.stops = stops
+            try? fm.removeItem(atPath: tracker)
+            let desk = try await makeTask(codexRun(["status: dropped"]))
+            await desk.decideNow(
+                project: project, number: 1, facts: PeriodicTickFacts(windowOpen: false) { _ in (true, true, nil) })
+            XCTAssertEqual(window.ends.map(\.holder), ["codex abc"])
+            let said = TrackerFormat.parse(archived("periodic.md")).entries.last?.text ?? ""
+            XCTAssertTrue(said.contains("closed by owner"), said)
+            XCTAssertEqual(said.contains(PeriodicDesk.codexGoesOn), !stops, said)
+        }
+    }
+
+    /// Before the helper's first look at the sessions none lives for it: a
+    /// run going is not failed for that, and one the owner closed is ended
+    /// all the same (task 321).
+    func testARunIsNotGoneBeforeTheSessionsWereSeen() async throws {
+        let desk = try await makeTask(codexRun(["status: open"]))
+        var unseen = PeriodicTickFacts(windowOpen: true)
+        unseen.sessionsSeen = false
+        await desk.tick(unseen)
+        XCTAssertTrue(runs().isEmpty)
+        XCTAssertNotNil(header().periodicRun)
+        clock.pass(60)
+        await desk.tick(PeriodicTickFacts(windowOpen: true))
+        XCTAssertEqual(runs().map(\.why), ["session gone"])
+
+        try fm.removeItem(atPath: tracker)
+        let closed = try await makeTask(codexRun(["status: done"]))
+        await closed.decideNow(project: project, number: 1, facts: unseen)
+        XCTAssertEqual(PeriodicFormat.runs(in: archived("runs.jsonl")).map(\.why), ["closed by owner"])
     }
 
     func testASessionThatEndsItsRunWritesItsLine() async throws {

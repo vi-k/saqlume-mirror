@@ -92,7 +92,7 @@ void main() {
     expect(toneOf('var'), CodeTone.keyword);
     expect(toneOf("'a'"), CodeTone.string);
     expect(toneOf('// c'), CodeTone.comment);
-    expect(toneOf('='), CodeTone.none);
+    expect(toneOf('='), CodeTone.plain);
     for (final run in runs) {
       expect(run.ink & MdInk.codeBlock, MdInk.codeBlock);
       for (var i = 0; i < run.text.length; i++) {
@@ -126,24 +126,164 @@ void main() {
       expect(toneAt('var'), CodeTone.keyword, reason: '$look');
       expect(toneAt('1'), CodeTone.number, reason: '$look');
       expect(toneAt('// y'), CodeTone.comment, reason: '$look');
-      expect(toneAt('x'), CodeTone.none, reason: '$look');
+      expect(toneAt('x'), CodeTone.plain, reason: '$look');
       if (look == MdLook.source) {
         expect(toneAt('```dart'), CodeTone.none, reason: 'the fence');
       }
     }
   });
 
-  test('the grid draws a tone in the console\'s colour', () {
+  // The owner's task 28, 2026-12-15: «как в ответах Claude». Claude Code
+  // 2.1.347 writes its answers' code in these of the console's colours.
+  test('a tone is drawn in the colour Claude Code\'s answers have it in', () {
     for (final brightness in Brightness.values) {
-      final glyphs = MdGlyphs(MdPaint(brightness), TextScaler.noScaling);
+      final paint = MdPaint(brightness);
+      final glyphs = MdGlyphs(paint, TextScaler.noScaling);
       addTearDown(glyphs.dispose);
       final theme = consoleTheme(brightness);
-      Color? colour(int tone) =>
-          glyphs.styleOf(MdInk.codeBlock | tone << MdInk.toneShift).color;
-      expect(colour(CodeTone.keyword), theme.magenta);
-      expect(colour(CodeTone.string), theme.green);
-      expect(colour(CodeTone.none), MdPaint(brightness).code.color);
-      expect(colour(CodeTone.comment), MdPaint(brightness).marker.color);
+      for (final (tone, colour) in [
+        (
+          CodeTone.keyword,
+          brightness == Brightness.dark ? theme.brightBlue : theme.blue,
+        ),
+        (CodeTone.string, theme.red),
+        (CodeTone.deleted, theme.red),
+        (CodeTone.number, theme.green),
+        (CodeTone.comment, theme.green),
+        (CodeTone.inserted, theme.green),
+        (CodeTone.type, theme.cyan),
+        (CodeTone.function, theme.yellow),
+        (CodeTone.meta, theme.brightBlack),
+        (CodeTone.plain, theme.foreground),
+        (CodeTone.none, paint.code.color),
+      ]) {
+        expect(
+          glyphs.styleOf(MdInk.codeBlock | tone << MdInk.toneShift).color,
+          colour,
+          reason: '$brightness, tone $tone',
+        );
+      }
+    }
+  });
+
+  test('a word has the tone Claude Code gives it, whatever Prism calls it', () {
+    for (final (language, code, words) in [
+      (
+        'dart',
+        '@override\nvoid f() => g(null, true);',
+        [
+          ('@override', CodeTone.meta),
+          ('void', CodeTone.keyword),
+          ('g(', CodeTone.function),
+          ('null', CodeTone.keyword),
+          ('true', CodeTone.keyword),
+        ],
+      ),
+      (
+        'json',
+        '{"a": "b", "c": null}',
+        [
+          ('"a"', CodeTone.type),
+          ('"b"', CodeTone.string),
+          ('null', CodeTone.keyword),
+        ],
+      ),
+      (
+        'yaml',
+        'on: true\nvalue: null\nsize: 6 # six',
+        [
+          ('on', CodeTone.type),
+          ('true', CodeTone.keyword),
+          ('null', CodeTone.keyword),
+          ('6', CodeTone.number),
+          ('# six', CodeTone.comment),
+        ],
+      ),
+      (
+        'html',
+        '<a href="x">',
+        [
+          ('<', CodeTone.none),
+          ('a ', CodeTone.keyword),
+          ('href', CodeTone.type),
+          ('x', CodeTone.string),
+        ],
+      ),
+      (
+        'css',
+        '@media print { .row { width: 1px !important; } }',
+        [
+          ('@media', CodeTone.keyword),
+          ('.row', CodeTone.none),
+          ('!important', CodeTone.meta),
+        ],
+      ),
+      (
+        'diff',
+        '- old\n+ new',
+        [('old', CodeTone.deleted), ('new', CodeTone.inserted)],
+      ),
+      ('bash', '#!/bin/bash\nls', [('#!', CodeTone.meta)]),
+      ('js', '#!/usr/bin/env node\nf();', [('#!', CodeTone.meta)]),
+      (
+        'ts',
+        '@Component({a: 1})\nclass A {}',
+        [
+          ('@', CodeTone.meta),
+          ('Component', CodeTone.meta),
+          ('class', CodeTone.keyword),
+        ],
+      ),
+      (
+        'python',
+        '@app.route\ndef f(): return None',
+        [
+          ('@', CodeTone.meta),
+          ('.', CodeTone.meta),
+          ('f(', CodeTone.function),
+          ('None', CodeTone.keyword),
+        ],
+      ),
+      (
+        'swift',
+        'outer: while x != nil { break outer }',
+        [
+          ('outer:', CodeTone.none),
+          ('while', CodeTone.keyword),
+          ('nil', CodeTone.keyword),
+        ],
+      ),
+      (
+        'php',
+        '<?php\nreturn null + MAX;',
+        [('null', CodeTone.keyword), ('MAX', CodeTone.none)],
+      ),
+      ('c', 'int *p = NULL;', [('NULL', CodeTone.keyword)]),
+      ('markdown', '# Title\n\nwords', [('Title', CodeTone.none)]),
+    ]) {
+      final tones = codeTones(code, codeGrammar(language)!);
+      for (final (word, tone) in words) {
+        expect(tones[code.indexOf(word)], tone, reason: '$language: $word');
+      }
+    }
+  });
+
+  test('the owner\'s words keep the tones of their code; quiet ones and '
+      'another session\'s do not', () {
+    for (final brightness in Brightness.values) {
+      final paint = MdPaint(brightness);
+      final glyphs = MdGlyphs(paint, TextScaler.noScaling);
+      addTearDown(glyphs.dispose);
+      const string = MdInk.codeBlock | CodeTone.string << MdInk.toneShift;
+      const plain = MdInk.codeBlock | CodeTone.plain << MdInk.toneShift;
+      Color? colour(int ink) => glyphs.styleOf(ink).color;
+      expect(colour(MdInk.said | string), consoleTheme(brightness).red);
+      expect(colour(MdInk.said | plain), paint.said);
+      expect(
+        colour(MdInk.said | MdInk.quiet | string),
+        timeColour(brightness, paint.said),
+      );
+      expect(colour(MdInk.otherSession | string), paint.otherSession);
     }
   });
 

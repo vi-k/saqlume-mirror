@@ -197,6 +197,9 @@ enum PeriodicBook {
             if inPhase > launchPatience { return fail(.sessionNotStarted, end: true) }
             return .none
         case .agent:
+            // A helper just started has looked at no session yet: its run's
+            // is not gone for that (task 321).
+            guard world.sessionsSeen else { return .none }
             guard let session = world.session, session.alive else { return fail(.sessionGone) }
             switch session.turnFailure {
             case .limit?: return fail(.agentLimit, end: true)
@@ -325,6 +328,8 @@ struct PeriodicWorld: Equatable, Sendable {
     var ownsCommand: Bool = false
     /// The session of a run in phase `agent`; nil when none is known.
     var session: PeriodicSessionFacts? = nil
+    /// Whether the helper has looked at the sessions since it started.
+    var sessionsSeen: Bool = true
     /// The gate of runs for while the owner is away (`AwayGate`); nil — it
     /// is open. Shut unless the desk says otherwise: a false start is worse
     /// than an idle spell missed.

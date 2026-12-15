@@ -726,7 +726,7 @@ void main() {
       return MdInk.toneOf(layout.line(place.line).inks[place.unit]);
     }
 
-    expect(toneAt('"component"'), CodeTone.tag);
+    expect(toneAt('"component"'), CodeTone.type);
     expect(toneAt('"runtime"'), CodeTone.string);
     expect(toneAt('111'), CodeTone.number);
     // A log still: its long lines wrapped, no numbers beside them.

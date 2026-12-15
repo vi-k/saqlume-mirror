@@ -4192,11 +4192,11 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         if (seen && _found.isNotEmpty && line.sources[u] >= 0) {
           final at = mdFoundAt(_found, line.sources[u]);
           if (at != null) {
+            final shown = _found[at] == _foundShown;
+            if (shown) ink |= MdInk.foundShown;
             foundGrounds.add(
               place,
-              _found[at] == _foundShown
-                  ? _glyphs.paint.foundShown
-                  : _glyphs.paint.found,
+              shown ? _glyphs.paint.foundShown : _glyphs.paint.found,
             );
           }
         }

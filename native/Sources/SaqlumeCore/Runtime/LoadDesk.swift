@@ -345,7 +345,8 @@ actor LoadDesk {
     /// is spared, and the root of the run's tree.
     func stopping(_ token: String) -> LoadStopping? {
         let before = state()
-        let stood = book.entries[token]?.stands == true
+        // A periodic run kept on pause stands whole, its own tree too.
+        let stood = book.entries[token].map { $0.stands || $0.keptAt != nil && $0.run != nil } == true
         guard let stop = book.stop(token), let entry = book.entries[token] else { return nil }
         streams[entry.connection]?.yield(.stop(kill: stop == .kill))
         published(from: before)
@@ -550,7 +551,7 @@ actor LoadDesk {
         let queue = book.queue.enumerated()
         let admitted = Set(book.admitted.map(\.token))
         let standing = queue.compactMap { index, entry -> LoadDeskStanding? in
-            guard let stoodAt = entry.stoodAt else { return nil }
+            guard let stoodAt = entry.stoodAt ?? entry.keptAt else { return nil }
             return LoadDeskStanding(
                 token: entry.token, session: entry.ask.session, cwd: entry.ask.cwd, label: entry.ask.label,
                 command: entry.ask.command, since: entry.since, stoodAt: stoodAt,
@@ -560,7 +561,7 @@ actor LoadDesk {
                 class: entry.ask.loadClass == .default ? nil : entry.ask.loadClass,
                 periodic: entry.ask.periodic, memoryMB: entry.standingMemoryMB)
         }
-        let waiting = queue.filter { $0.element.stoodAt == nil }.map { index, entry in
+        let waiting = queue.filter { $0.element.stoodAt == nil && $0.element.keptAt == nil }.map { index, entry in
             LoadDeskWaiter(
                 token: entry.token, position: index + 1, session: entry.ask.session,
                 cwd: entry.ask.cwd, label: entry.ask.label, command: entry.ask.command,

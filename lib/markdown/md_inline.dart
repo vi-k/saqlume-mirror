@@ -88,6 +88,10 @@ abstract final class MdInk {
   /// owner's task 266, 2026-12-12), «слова судьи сделай лаймовым» (task 337,
   /// 2026-12-14); yellow, as [otherSession], till then.
   static const judge = 1 << 39;
+
+  /// In the match the search shows ([MdPaint.foundShown]), in the colour of
+  /// the console's own shown match: the paint adds it, no text carries it.
+  static const foundShown = 1 << 40;
 }
 
 /// A code block's text as drawn, its lines joined by `\n`, with each
@@ -114,8 +118,9 @@ abstract final class MdInk {
 /// cutting it would hold the window (`2026-11-21-code-highlight-design.md`).
 const mdLongestToned = 64 * 1024;
 
-/// The tones of code block [node]'s text ([mdCodeText]), one a unit, and
-/// where each of its lines starts in it; none when its fence names no
+/// The tones of code block [node]'s text ([mdCodeText]), one a unit,
+/// [CodeTone.plain] where the code has none of its own, and where each of
+/// its lines starts in it; none when its fence names no
 /// language Prism knows or it is longer than [mdLongestToned]. Kept by the
 /// doc.
 ({Uint8List tones, List<int> lineStarts})? mdCodeTones(MdDoc doc, int node) {
@@ -130,7 +135,11 @@ const mdLongestToned = 64 * 1024;
       lineStarts.add(at);
       at += range.end - range.start + 1;
     }
-    return (tones: codeTones(code, grammar), lineStarts: lineStarts);
+    final tones = codeTones(code, grammar);
+    for (var i = 0; i < tones.length; i++) {
+      if (tones[i] == CodeTone.none) tones[i] = CodeTone.plain;
+    }
+    return (tones: tones, lineStarts: lineStarts);
   });
   return kept is ({Uint8List tones, List<int> lineStarts}) ? kept : null;
 }

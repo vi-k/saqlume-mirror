@@ -215,6 +215,10 @@ struct LoadEntry: Equatable, Sendable {
     var stands = false
     /// Since when it stands.
     var stoodAt: Date? = nil
+    /// Since when a waiter whose own tree does not stand has a reason not to
+    /// go: a periodic run stands whole, its wrapper waiting still. It is
+    /// shown on pause with those that stand, and stopped as they are.
+    var keptAt: Date? = nil
     /// Its tree was seen stopped: only then is its wrapper told to let the
     /// lock go, so that a tree that cannot be stopped keeps its place.
     var frozen = false
@@ -617,9 +621,13 @@ struct LoadBook: Equatable, Sendable {
 
     /// The runs that hold a place and have a reason to stand: they stand
     /// from now, each returned once. A place granted and not locked yet is
-    /// let come first.
+    /// let come first. A waiter with a reason is kept from now (`keptAt`).
     mutating func stand(now: Date) -> [String] {
         var stood: [String] = []
+        for (token, entry) in entries where entry.stops == 0 {
+            let kept = entry.isWaiting && entry.canPause && !entry.stands && !reasons(entry).isEmpty
+            entries[token]?.keptAt = kept ? entry.keptAt ?? now : nil
+        }
         for entry in entries.values.sorted(by: { $0.seq < $1.seq })
         where entry.canPause && !entry.stands && entry.stops == 0 && !reasons(entry).isEmpty {
             guard case .holding = entry.state else { continue }
@@ -705,12 +713,14 @@ struct LoadBook: Equatable, Sendable {
     }
 
     /// The owner asks the run of `token` to stop: TERM the first time, KILL
-    /// every time after. A run given a place is stopped, and one that
-    /// stands; a waiter or an unknown token is nil. The place stays the run's
-    /// until its connection goes: the wrapper waits for its command, the
-    /// holder for its owner.
+    /// every time after. A run given a place is stopped, one that stands and
+    /// one kept on pause; another waiter or an unknown token is nil. The
+    /// place stays the run's until its connection goes: the wrapper waits for
+    /// its command, the holder for its owner.
     mutating func stop(_ token: String, by: LoadStopBy = .owner) -> LoadStop? {
-        guard var entry = entries[token], !entry.isWaiting || entry.stands || entry.stops > 0 else { return nil }
+        guard var entry = entries[token],
+              !entry.isWaiting || entry.stands || entry.keptAt != nil || entry.stops > 0
+        else { return nil }
         entry.stopped(by: by)
         entries[token] = entry
         return entry.stops == 1 ? .term : .kill

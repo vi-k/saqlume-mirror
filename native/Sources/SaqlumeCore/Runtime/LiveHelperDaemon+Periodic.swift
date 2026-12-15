@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 /// The helper's side of the periodic tasks (task 84): the one
 /// `PeriodicDesk`, its tick in the cycle, its pointer kept as the trackers
@@ -34,7 +35,7 @@ extension LiveHelperDaemon {
             window: PeriodicWindowPort(
                 isOpen: { [weak self] in await self?.periodicWindowOpen() ?? false },
                 launch: { [weak self] order in await self?.askWindowToLaunch(order) },
-                end: { [weak self] order in await self?.endPeriodicSession(order) }),
+                end: { [weak self] order in await self?.endPeriodicSession(order) ?? false }),
             prints: PeriodicPrints(url: Self.periodicPrintsURL(in: base)),
             clock: dependencies.clock, monotonic: dependencies.monotonicClock,
             zone: dependencies.timeZone)
@@ -92,7 +93,7 @@ extension LiveHelperDaemon {
             uniquingKeysWith: { one, _ in one })
         let waiting = await loadDeskWiring.desk?.waitingRuns() ?? []
         let standing = await loadDeskWiring.desk?.standingRuns() ?? []
-        return PeriodicTickFacts(
+        var facts = PeriodicTickFacts(
             windowOpen: await periodicWindowOpen(),
             session: { value in
                 guard let holder = Self.trackerHolder(value) else { return (false, false, nil) }
@@ -102,6 +103,10 @@ extension LiveHelperDaemon {
                 return (alive, busy.contains(key), failures[key])
             },
             waitsForPlace: { waiting.contains($0) }, standsForPlace: { standing.contains($0) })
+        // Not watched, they are never looked at: the run is decided as of a
+        // session gone, not held for good.
+        facts.sessionsSeen = registry.hasCycled || !shared.settings().monitoringEnabled
+        return facts
     }
 
     /// The gate of runs for while the owner is away, every cycle on the heat
@@ -170,8 +175,40 @@ extension LiveHelperDaemon {
 
     /// Ends a run's session: the window's `periodic_end` while it is open;
     /// without it a Claude session's process by SIGTERM, so that it spends no
-    /// limit till morning. A Codex thread waits for the window.
-    func endPeriodicSession(_ order: PeriodicSessionEnd) async {
+    /// limit till morning. A Codex thread's turn is interrupted before it
+    /// through Codex's shared server, where it lives past any terminal, with
+    /// its subagents' turns and whether the window is there or not (task
+    /// 321).
+    ///
+    /// False when the session's turn may go on.
+    @discardableResult
+    func endPeriodicSession(_ order: PeriodicSessionEnd) async -> Bool {
+        let codex = AgentVendor.codex.rawValue + " "
+        guard order.holder.hasPrefix(codex), !order.idle else { return await endPeriodicProcess(order) }
+        let thread = String(order.holder.dropFirst(codex.count))
+        let stop = await dependencies.codexTurns?.stopTurns(ofThread: thread) ?? .failed("no one to stop it")
+        let ended = await endPeriodicProcess(order)
+        switch stop {
+        case .stopped:
+            Self.codexLog.notice("turn of run \(order.run, privacy: .public) stopped")
+            return true
+        case .absent:
+            // Not on the shared server: a codex with a server of its own in
+            // its terminal, which goes with the terminal.
+            Self.codexLog.notice(
+                "thread of run \(order.run, privacy: .public) not on the server, its terminal closed: \(ended, privacy: .public)")
+            return ended
+        case let .failed(why):
+            Self.codexLog.error("turn of run \(order.run, privacy: .public) not stopped: \(why, privacy: .public)")
+            return false
+        }
+    }
+
+    private static let codexLog = Logger(subsystem: "com.saqlume.Saqlume", category: "codex")
+
+    /// The session's console closed by the window, or its process told to go;
+    /// false when neither.
+    private func endPeriodicProcess(_ order: PeriodicSessionEnd) async -> Bool {
         if await periodicWindowOpen(), let appCalls = socket?.appCalls {
             var arguments: [String: JSONValue] = [
                 "project": .string(order.project), "number": .number(Double(order.number)),
@@ -179,13 +216,13 @@ extension LiveHelperDaemon {
             ]
             if let process = order.process { arguments["process"] = Self.processObject(process) }
             if (try? await appCalls.call("periodic_end", arguments: arguments, timeout: Self.periodicCallTimeout)) != nil {
-                return
+                return true
             }
         }
         guard order.holder.hasPrefix(AgentVendor.claude.rawValue + " "), let process = order.process,
             ProcessIdentity.current(process.pid) == process
-        else { return }
-        kill(process.pid, SIGTERM)
+        else { return false }
+        return kill(process.pid, SIGTERM) == 0
     }
 
     static let periodicCallTimeout: Duration = .seconds(30)

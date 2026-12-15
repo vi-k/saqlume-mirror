@@ -216,6 +216,9 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// Whether the owner is at the Mac (task 152); nil reads nobody away,
     /// and no run for while the owner is away ever goes.
     let presenceFacts: (any PresenceFactsReading)?
+    /// Stops the turns of codex threads on codex's shared server (task 321);
+    /// nil where no one may speak to the codex of this Mac, as in a case.
+    let codexTurns: (any CodexTurnStopping)?
     let embeddedHookURL: URL?
     let hookEditor: any HookConfigurationEditing
     let hookPrewarm: StableHookManager.Prewarm
@@ -269,6 +272,9 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// The files a process has open, by vnode: whether a run of the file
     /// queue holds a place's file (task 150).
     let openFileIDs: any OpenFileIDReading
+    /// The loopback sockets a process has: which build daemon works for which
+    /// run (task 338).
+    let localConnections: any LocalConnectionReading
     /// What the trees of paused runs are read and signalled with (task 152).
     let runHands: RunHands
     let clock: @Sendable () -> Date
@@ -401,6 +407,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         openFiles: @escaping PtyHolderCensus.OpenFiles = CodexSessionNameReader.livePaths,
         clamshellFacts: any ClamshellFactsReading = IORegistryClamshellFacts(),
         presenceFacts: (any PresenceFactsReading)? = nil,
+        codexTurns: (any CodexTurnStopping)? = nil,
         embeddedHookURL: URL? = nil,
         hookEditor: any HookConfigurationEditing = HookConfigurationEditor(),
         hookPrewarm: @escaping StableHookManager.Prewarm = {
@@ -428,6 +435,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         loadPlaceFiles: any LoadPlaceFiles = DirectoryLoadPlaceFiles(),
         runTimes: any RunTimeReading = DarwinRunTimeReader(),
         openFileIDs: any OpenFileIDReading = DarwinOpenFileIDs(),
+        localConnections: any LocalConnectionReading = DarwinLocalConnections(),
         runHands: RunHands = .live,
         clock: @escaping @Sendable () -> Date = Date.init,
         timeZone: @escaping @Sendable () -> TimeZone = {
@@ -481,6 +489,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.openFiles = openFiles
         self.clamshellFacts = clamshellFacts
         self.presenceFacts = presenceFacts
+        self.codexTurns = codexTurns
         self.embeddedHookURL = embeddedHookURL
         self.hookEditor = hookEditor
         self.hookPrewarm = hookPrewarm
@@ -498,6 +507,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.loadPlaceFiles = loadPlaceFiles
         self.runTimes = runTimes
         self.openFileIDs = openFileIDs
+        self.localConnections = localConnections
         self.runHands = runHands
         self.clock = clock
         self.timeZone = timeZone
@@ -979,6 +989,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
                 )
             },
             presenceFacts: SystemPresenceSources.reader(clamshell: IOKitClamshellState()),
+            codexTurns: CodexTurnStopper(),
             installsHooksOnFirstLaunch: HelperInstallation.isTheAccountsOwn(baseDirectory: baseDirectory),
             credentialStore: Self.installedCredentialStore(baseDirectory: baseDirectory)
         )

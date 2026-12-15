@@ -2241,7 +2241,7 @@
   "loadCardStopping": "Остановлен тобой; место держится, пока обёртка не выйдет",
   "loadCardQueued": "{position}-й в очереди · ждёт {length}, с {time}",
   "loadCardShare": "Доля места: ядер — {cpus}, памяти — {memory}",
-  "loadCardShareNote": "Доля — сколько обёртка отдаёт команде; «ест» — замер всего дерева прогона",
+  "loadCardShareNote": "Доля — сколько обёртка отдаёт команде; «ест» — замер всего дерева прогона и демонов Gradle и Kotlin, которые на него работают",
   "loadDeskBypassing": " · мимо {count}",
   "loadDeskBypassingHint": "Мимо очереди: {count} — прогоны сессий без места",
   "loadRunCores": "{percent} · {length}",

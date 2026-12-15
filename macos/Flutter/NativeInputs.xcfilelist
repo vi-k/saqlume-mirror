@@ -16,6 +16,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Control/StopValidator.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AdbFacts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AwayGate.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AwayPlan.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/BuildDaemons.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/IosFacts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AgentSample.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/AgentSession.swift
@@ -203,6 +204,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeViewerReader.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexSessionName.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexThreadMemory.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexThreadTable.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexTurnStopper.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexTokenCounts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CodexTurnFailures.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CompactionEnds.swift
@@ -215,6 +217,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/FreshScans.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/GitProject.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/KernelRunningExecutable.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/LibprocProcessProvider.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/LocalConnections.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/OrphanReaper.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/OwnerShellCommands.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/PrivacyPrompt.swift

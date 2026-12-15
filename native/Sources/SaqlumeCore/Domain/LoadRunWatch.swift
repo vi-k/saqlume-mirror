@@ -79,6 +79,9 @@ struct LoadRunCandidate: Equatable, Sendable {
     let naming: LoadRunNaming?
     let why: LoadRunWhy
     let command: [String]
+    /// The build daemons working for it now with their trees (task 338):
+    /// measured with the run, and nothing else of it.
+    var daemons: [ProcessIdentity] = []
 
     var key: ProcessIdentity { root.identity }
 }
@@ -218,7 +221,7 @@ enum LoadRunWatch {
 
     /// The root and everything under it in the kernel's tree, breadth first,
     /// less [excluded] processes with all under them.
-    private static func tree(
+    static func tree(
         of root: ProcessIdentity, in kernel: ProcessTreeBuilder, byIdentity: [ProcessIdentity: ProcessSnapshot],
         excluded: Set<ProcessIdentity>
     ) -> [ProcessSnapshot] {
@@ -416,7 +419,7 @@ struct LoadRunBook: Sendable {
             if !run.command.isEmpty { record.command = run.command }
             record.why = run.why
             var members: [ProcessIdentity: RunTimes] = [:]
-            for member in run.members { members[member] = times[member] }
+            for member in run.members + run.daemons { members[member] = times[member] }
             record.meter.look(at: now, members: members, running: { running.contains($0) })
             judge(&record, run: run, at: now, threshold: threshold, holdsPlace: holdsPlace)
             kept[run.key] = record

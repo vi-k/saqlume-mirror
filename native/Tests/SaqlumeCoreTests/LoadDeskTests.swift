@@ -543,6 +543,60 @@ final class LoadDeskTests: XCTestCase {
         XCTAssertEqual(heard, [.pause(by: .owner, silent: false), .granted(granted(1, place: 1))])
     }
 
+    /// Paused while it waits for its first place, a periodic run stands as
+    /// its whole command does: the desk shows it on pause, not as a waiter
+    /// with a number; let go on, it waits again.
+    func testAWaitersPauseIsShown() async {
+        let files = HandPlaceFiles()
+        files.take(1, label: "perl")
+        files.take(2, label: "perl")
+        let desk = await readyDesk(files: files)
+        let run = RunKey(project: "/p", run: "1-1")
+        await desk.setRun(run, LoadRunWord(reasons: [], idle: true))
+        _ = await desk.take(LoadTake(ask: night(run: "1-1")), connection: one)
+        let token = HandTokens.name(1)
+        var shown = await desk.state()
+        XCTAssertEqual(shown.waiting.map(\.token), [token])
+        let paused = clock.now
+
+        await desk.setRun(run, LoadRunWord(reasons: [.owner], idle: true))
+        clock.advance(60)
+        await desk.poll()
+
+        shown = await desk.state()
+        XCTAssertEqual(shown.waiting, [])
+        XCTAssertEqual(shown.standing.map(\.token), [token])
+        XCTAssertEqual(shown.standing.map(\.by), [[.owner]])
+        XCTAssertEqual(shown.standing.map(\.stoodAt), [paused])
+        XCTAssertNil(shown.standing.first?.position)
+        let world = await desk.freezeWorld()
+        XCTAssertEqual(world.standing, [], "its desk stands the command whole")
+
+        await desk.setRun(run, LoadRunWord(reasons: [], idle: true))
+        shown = await desk.state()
+        XCTAssertEqual(shown.standing, [])
+        XCTAssertEqual(shown.waiting.map(\.token), [token])
+    }
+
+    /// A row on pause has «Stop»: of a waiter too it is the whole run's.
+    func testAPausedWaiterIsStoppedAsAStandingRun() async {
+        let files = HandPlaceFiles()
+        files.take(1, label: "perl")
+        files.take(2, label: "perl")
+        let desk = await readyDesk(files: files)
+        _ = await desk.take(LoadTake(ask: night(run: "1-1")), connection: one)
+        let token = HandTokens.name(1)
+        await desk.setRun(RunKey(project: "/p", run: "1-1"), LoadRunWord(reasons: [.owner], idle: true))
+
+        let stopping = await desk.stopping(token)
+
+        XCTAssertEqual(stopping?.stood, true)
+        XCTAssertEqual(stopping?.periodic?.run, "1-1")
+        let shown = await desk.state()
+        XCTAssertEqual(shown.standing.map(\.stopping), [true])
+        XCTAssertEqual(shown.waiting, [])
+    }
+
     func testAWrapperIsNotToldToLetGoBeforeItsTreeIsSeenStopped() async {
         let desk = await readyDesk()
         let (_, events) = await desk.take(LoadTake(ask: night()), connection: one)

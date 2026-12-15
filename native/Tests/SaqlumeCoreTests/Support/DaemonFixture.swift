@@ -45,6 +45,10 @@ final class DaemonFixture: @unchecked Sendable {
     /// ask the CoreDevice of the machine running it.
     var coreDevice = CoreDeviceActions.absent
 
+    /// Who stops the turns of codex threads: none unless a case says, so no
+    /// case speaks to the codex of the machine running it.
+    var codexTurns: (any CodexTurnStopping)?
+
     /// What the recognizer makes of a run's arguments. The shipped reader by
     /// default, which finds nothing of these made-up processes and so calls
     /// every one of them a session; a case about a service says which is one.
@@ -111,6 +115,10 @@ final class DaemonFixture: @unchecked Sendable {
     /// The files the made-up processes have open, by vnode: none unless a
     /// case says otherwise.
     var openFileIDs: (any OpenFileIDReading)?
+
+    /// The loopback sockets of the made-up processes: none unless a case
+    /// says otherwise.
+    var localConnections: (any LocalConnectionReading)?
 
     /// The signals of paused runs (task 152), over the made-up processes.
     let runHands: FixtureRunHands
@@ -394,6 +402,7 @@ final class DaemonFixture: @unchecked Sendable {
             openFiles: { [openFiles] pid in openFiles.paths(of: pid) },
             clamshellFacts: clamshellFacts,
             presenceFacts: presence,
+            codexTurns: codexTurns,
             embeddedHookURL: embeddedHookURL,
             hookEditor: hookConfigurationEditor ?? hookEditor,
             hookPrewarm: hookPrewarm,
@@ -424,6 +433,7 @@ final class DaemonFixture: @unchecked Sendable {
                 directory: root.appendingPathComponent("check-slots").path),
             runTimes: runTimes ?? NoRunTimes(),
             openFileIDs: openFileIDs ?? NoOpenFileIDs(),
+            localConnections: localConnections ?? NoLocalConnections(),
             runHands: runHands.hands,
             clock: clock.now,
             timeZone: { [timeZone] in timeZone },
@@ -1666,6 +1676,11 @@ final class FixtureRunHands: @unchecked Sendable {
                 }
             })
     }
+}
+
+/// No process has a socket.
+struct NoLocalConnections: LocalConnectionReading {
+    func connections(of identity: ProcessIdentity) -> LocalConnections { LocalConnections() }
 }
 
 /// No process has a file open.

@@ -1502,6 +1502,9 @@ and the cores it uses, and the session is left one note about it, which it
 reads with its next command. saqlume neither stops such a run nor lowers its
 priority; it can be stopped in the Processes block or by stopping the session.
 Beside a run that holds a place, the block shows the cores its whole tree uses.
+A Gradle build often runs in a daemon left from the build before. While the
+daemon works for a command, its cores, and those of the Kotlin daemon it calls,
+count as the command's.
 
 **While you are away.** A heavy run that can wait, such as the full check of
 models at night, should neither take the Mac from under you nor keep your own

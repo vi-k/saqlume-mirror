@@ -1770,6 +1770,42 @@ void main() {
     expect(plain('overall'), isNot(contains('*')));
   });
 
+  // It was all in code's one colour: the owner's task 28, 2026-12-15.
+  testWidgets('code in the owner\'s message has its tones\' colours', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      session(
+        project,
+        summary: SessionSummary(
+          overall: 'fixing',
+          ask: "why?\n```dart\nfinal x = f('a');\n```",
+          at: now,
+        ),
+      ),
+    );
+    final ask = tester.widget<Text>(
+      find.byKey(const ValueKey('session-words-ask')),
+    );
+    Color? colour(String words) {
+      Color? found;
+      ask.textSpan!.visitChildren((child) {
+        if (child is! TextSpan || child.text?.contains(words) != true) {
+          return true;
+        }
+        found = child.style?.color;
+        return false;
+      });
+      return found;
+    }
+
+    final console = consoleTheme(Brightness.dark);
+    expect(colour('final'), console.brightBlue);
+    expect(colour("'a'"), console.red);
+    expect(colour('x ='), console.foreground);
+  });
+
   // «в сводке ссылки не работают» (the owner, 2026-11-13): a link in the
   // field's lines opens with a Command-click, as History's do. Under the
   // mouse it is underlined, as in the console, and Command puts a hand over

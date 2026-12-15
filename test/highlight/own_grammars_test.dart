@@ -44,7 +44,7 @@ class {:autocontracts} Counter extends Base {
 }''';
     expect(_toned(text, dafny), [
       ('class', CodeTone.keyword),
-      ('autocontracts', CodeTone.keyword),
+      ('autocontracts', CodeTone.meta),
       ('Counter', CodeTone.type),
       ('extends', CodeTone.keyword),
       ('Base', CodeTone.type),
@@ -64,7 +64,7 @@ class {:autocontracts} Counter extends Base {
       ('nat', CodeTone.type),
       ('nat', CodeTone.type),
       ('if', CodeTone.keyword),
-      ('true', CodeTone.number),
+      ('true', CodeTone.keyword),
       ('then', CodeTone.keyword),
       ('2', CodeTone.number),
       ('else', CodeTone.keyword),
@@ -163,7 +163,7 @@ module {:options "-functionSyntax:4"} A.B {
 }''';
     expect(_toned(text, dafny), [
       ('module', CodeTone.keyword),
-      ('options', CodeTone.keyword),
+      ('options', CodeTone.meta),
       ('"-functionSyntax:4"', CodeTone.string),
       ('A.B', CodeTone.type),
       ('import', CodeTone.keyword),
@@ -228,7 +228,7 @@ M == INSTANCE Book WITH n <- 3
       ('WF_lease', CodeTone.keyword),
       ('THEOREM', CodeTone.keyword),
       ('Safe', CodeTone.function),
-      ('TRUE', CodeTone.number),
+      ('TRUE', CodeTone.keyword),
       ('M', CodeTone.function),
       ('INSTANCE', CodeTone.keyword),
       ('Book', CodeTone.type),
@@ -270,10 +270,8 @@ z''';
 <1> QED OBVIOUS
 x == <<1>> \o <<2>>''';
     expect(_toned(text, tla), [
-      ('<1>1.', CodeTone.number),
       ('BY', CodeTone.keyword),
       ('DEF', CodeTone.keyword),
-      ('<1>', CodeTone.number),
       ('QED', CodeTone.keyword),
       ('OBVIOUS', CodeTone.keyword),
       ('x', CodeTone.function),
@@ -382,7 +380,7 @@ CHECK_DEADLOCK FALSE''';
       ('"x"', CodeTone.string),
       ('0', CodeTone.number),
       ('3', CodeTone.number),
-      ('FALSE', CodeTone.number),
+      ('FALSE', CodeTone.keyword),
       ('(* the whole spec *)', CodeTone.comment),
       ('SPECIFICATION', CodeTone.keyword),
       ('TraceSpec', CodeTone.function),
@@ -391,7 +389,7 @@ CHECK_DEADLOCK FALSE''';
       (r'\* the types', CodeTone.comment),
       ('QueueDistinct', CodeTone.function),
       ('CHECK_DEADLOCK', CodeTone.keyword),
-      ('FALSE', CodeTone.number),
+      ('FALSE', CodeTone.keyword),
     ]);
   });
 
@@ -410,7 +408,7 @@ algorithm Mutex {
       ('variables', CodeTone.keyword),
       ('1', CodeTone.number),
       ('2', CodeTone.number),
-      ('FALSE', CodeTone.number),
+      ('FALSE', CodeTone.keyword),
       ('process', CodeTone.keyword),
       ('P', CodeTone.type),
       ('1', CodeTone.number),
@@ -421,7 +419,7 @@ algorithm Mutex {
       ('1', CodeTone.number),
       ('2', CodeTone.number),
       ('self', CodeTone.keyword),
-      ('TRUE', CodeTone.number),
+      ('TRUE', CodeTone.keyword),
     ]);
   });
 

@@ -185,20 +185,98 @@ final class LoadRunDaemonTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The second build in a row (task 338): the client burns next to
+    /// nothing, the Gradle daemon left from the first one works for it from
+    /// under launchd, its test worker too. Past the queue the run is noticed
+    /// with their cores and the session told; a holder's measure has those of
+    /// the daemon working for it. What the daemons burned before is nobody's.
+    func testABuildInALivingDaemonCountsItsCores() async throws {
+        let client = Self.process(pid: 6_002, parent: 6_000, ago: 28, path: Self.javaPath, basename: "java")
+        let daemon = Self.process(pid: 7_000, parent: 1, ago: 9_000, path: Self.javaPath, basename: "java")
+        let worker = Self.process(pid: 7_001, parent: 7_000, ago: 20, path: Self.javaPath, basename: "java")
+        let held = Self.process(pid: 8_000, parent: 1, ago: 9_000, path: Self.javaPath, basename: "java")
+        let sockets = FixedConnections([
+            6_002: .init(links: [.init(local: 54_135, remote: 53_971)]),
+            7_000: .init(listening: [53_971], links: [.init(local: 53_971, remote: 54_135)]),
+            5_555: .init(links: [.init(local: 54_200, remote: 53_800)]),
+            8_000: .init(listening: [53_800], links: [.init(local: 53_800, remote: 54_200)]),
+        ])
+        let (fixture, running) = try await start(
+            extra: [client, daemon, worker, held], sockets: sockets,
+            rates: [6_001: 0.1, 7_000: 1, 7_001: Self.ncpu - 1, 5_353: 1, 5_555: 0, 8_000: 4],
+            burned: [7_000: 9_000, 8_000: 9_000],
+            lines: [7_000: Self.gradleLine, 8_000: Self.gradleLine])
+        defer { fixture.remove() }
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        let box = LeaseNoticeBox(socketURL: try await running.daemon.requireFoundation().paths.socketURL)
+        try await takePlace(running)
+
+        try await cycles(3, fixture, running)
+        let early = try await shownDesk(running)
+        XCTAssertLessThanOrEqual(early.holders.first?.cores ?? 99, 5.01, "the daemon's past is in the measure")
+
+        try await cycles(23, fixture, running)
+        let desk = try await shownDesk(running)
+        let run = try XCTUnwrap(desk.sessionRuns.first, "a build in a living daemon went unnoticed")
+        XCTAssertEqual(desk.sessionRuns.count, 1)
+        XCTAssertEqual(run.key, "6000-\(Self.shell.identity.startTime)")
+        XCTAssertEqual(run.cores, Self.ncpu + 0.1, accuracy: 0.01)
+        XCTAssertEqual(desk.holders.first?.cores ?? 0, 5, accuracy: 0.01)
+        XCTAssertNotNil(box.read(vendor: .codex, sessionID: Self.conversation))
+
+        // The build ended and the daemon lives on, at work for somebody
+        // else: the holder keeps its own tree alone.
+        sockets.set(5_555, to: .init())
+        sockets.set(8_000, to: .init(listening: [53_800], links: [.init(local: 53_800, remote: 60_000)]))
+        try await cycles(8, fixture, running)
+        let after = try await shownDesk(running)
+        XCTAssertEqual(after.holders.first?.cores ?? 0, 1, accuracy: 0.01)
+        await running.runtime.shutdown()
+    }
+
+    /// No build daemon on the Mac: no socket is read, and the runs are
+    /// measured as they are. An idle daemon: its own sockets alone.
+    func testWithoutABusyDaemonNoRunsSocketsAreRead() async throws {
+        let sockets = FixedConnections([7_000: .init(listening: [53_971])])
+        let idle = Self.process(pid: 7_000, parent: 1, ago: 9_000, path: Self.javaPath, basename: "java")
+        for (extra, read) in [([], []), ([idle], [7_000])] as [([ProcessSnapshot], Set<Int32>)] {
+            let (fixture, running) = try await start(extra: extra, sockets: sockets, lines: [7_000: Self.gradleLine])
+            defer { fixture.remove() }
+            _ = try await Self.makeTheSessionOwn(running.daemon)
+            try await takePlace(running)
+            sockets.forgetAsked()
+            try await cycles(26, fixture, running)
+            let desk = try await shownDesk(running)
+            XCTAssertEqual(desk.sessionRuns.count, 1)
+            XCTAssertEqual(desk.sessionRuns.first?.cores ?? 0, Self.ncpu, accuracy: 0.01)
+            XCTAssertEqual(desk.holders.first?.cores ?? 0, 3, accuracy: 0.01)
+            XCTAssertEqual(sockets.asked, read)
+            await running.runtime.shutdown()
+        }
+    }
+
     // MARK: - Helpers
 
-    private func start(language: AppLanguage = .en) async throws -> (DaemonFixture, RunningDaemon) {
+    private static let javaPath = "/opt/homebrew/opt/openjdk/bin/java"
+    private static let gradleLine = [javaPath, "-Xmx8g", "-cp", "/Users/me/.gradle/gradle.jar",
+                                     "org.gradle.launcher.daemon.bootstrap.GradleDaemon", "9.5.0"]
+
+    private func start(
+        language: AppLanguage = .en, extra: [ProcessSnapshot] = [], sockets: FixedConnections? = nil,
+        rates: [Int32: Double]? = nil, burned: [Int32: Double] = [:], lines: [Int32: [String]] = [:]
+    ) async throws -> (DaemonFixture, RunningDaemon) {
         let fixture = try DaemonFixture(
             clock: FixtureClock(Self.now),
             settings: Settings(sleepMode: .off, monitoringEnabled: true, language: language),
-            processes: [Self.table],
+            processes: [Self.table + extra],
             signalsRetireProcesses: false)
-        let times = BurningTimes(clock: fixture.clock, since: Self.now, rates: [
+        let times = BurningTimes(clock: fixture.clock, since: Self.now, rates: rates ?? [
             6_001: Self.ncpu, 5_353: 1, 5_555: 2,
-        ])
+        ], burned: burned)
         self.times = times
         fixture.runTimes = times
-        fixture.commandLines = [6_000: ["/bin/zsh", "-lc", "java -jar big.jar"]]
+        fixture.localConnections = sockets
+        fixture.commandLines = [6_000: ["/bin/zsh", "-lc", "java -jar big.jar"]].merging(lines) { $1 }
         // The conversation the session's hook names: where its notes go.
         fixture.sessionMetadataByPID[Self.agent.identity.pid] = AgentSessionMetadata(
             name: "load-150", reportedState: nil, sessionID: Self.conversation)
@@ -257,10 +335,11 @@ private final class BurningTimes: RunTimeReading, @unchecked Sendable {
     private let lock = NSLock()
     private let clock: FixtureClock
     private var rates: [Int32: Double]
-    private var burned: [Int32: Double] = [:]
+    private var burned: [Int32: Double]
     private var last: Date
 
-    init(clock: FixtureClock, since: Date, rates: [Int32: Double]) {
+    init(clock: FixtureClock, since: Date, rates: [Int32: Double], burned: [Int32: Double] = [:]) {
+        self.burned = burned
         self.clock = clock
         self.last = since
         self.rates = rates
@@ -285,5 +364,28 @@ private final class BurningTimes: RunTimeReading, @unchecked Sendable {
         let elapsed = now.timeIntervalSince(last)
         for (pid, rate) in rates { burned[pid, default: 0] += rate * elapsed }
         last = now
+    }
+}
+
+/// Sockets a case made up, which it may change between cycles, and whose
+/// were asked for.
+private final class FixedConnections: LocalConnectionReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var sockets: [Int32: LocalConnections]
+    private var askedPIDs: Set<Int32> = []
+
+    init(_ sockets: [Int32: LocalConnections]) { self.sockets = sockets }
+
+    var asked: Set<Int32> { lock.withLock { askedPIDs } }
+
+    func forgetAsked() { lock.withLock { askedPIDs = [] } }
+
+    func set(_ pid: Int32, to connections: LocalConnections) { lock.withLock { sockets[pid] = connections } }
+
+    func connections(of identity: ProcessIdentity) -> LocalConnections {
+        lock.withLock {
+            askedPIDs.insert(identity.pid)
+            return sockets[identity.pid] ?? LocalConnections()
+        }
     }
 }

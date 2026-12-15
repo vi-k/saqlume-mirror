@@ -1,15 +1,17 @@
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
-import 'package:flutter/rendering.dart' show RenderEditable;
+import 'package:flutter/rendering.dart' show OffsetLayer, RenderEditable;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_link.dart';
+import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/markdown/md_find_bar.dart';
 import 'package:saqlume/markdown/md_grid_selection.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
+import 'package:saqlume/markdown/md_inline.dart' show MdRange;
 import 'package:saqlume/window/edit_menu.dart';
 
 import 'md_grid_helpers.dart';
@@ -104,6 +106,51 @@ void main() {
     await tester.enterText(field, 'nothing like it');
     await tester.pump();
     expect(count(tester), 'Not found');
+  });
+
+  // Code's red on the shown match's ground of the dark is 1.1 to 1, and its
+  // yellow on the light's 1.3: the judge of the owner's task 28.
+  testWidgets('the words of the match shown are black, as the console\'s, '
+      'the others in their own colour', (tester) async {
+    await show(tester, "```dart\nf('aaaa');\nf('aaaa');\n```");
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.enterText(field, 'aaaa');
+    await tester.pump();
+    await tester.pump();
+    expect(count(tester), '1 of 2');
+    final layer = tester.binding.renderViews.first.debugLayer! as OffsetLayer;
+    final bounds = Offset.zero & tester.view.physicalSize;
+    final pixels = (await tester.runAsync(() async {
+      final image = await layer.toImage(bounds);
+      final data = await image.toByteData();
+      image.dispose();
+      return data;
+    }))!;
+    final view = render(tester);
+    final origin = view.localToGlobal(Offset.zero);
+    bool holds(MdRange range, Color colour) {
+      final place = view.mdLayout!.placeOf(range.start)!;
+      final column = view.mdLayout!.line(place.line).columns[place.unit];
+      final cell = view.cellSize;
+      final left = origin.dx + RenderMdGrid.inset + column * cell.width;
+      final top = origin.dy + place.line * cell.height;
+      for (var y = top; y < top + cell.height; y++) {
+        for (var x = left; x < left + 4 * cell.width; x++) {
+          final at = (y.toInt() * bounds.width.toInt() + x.toInt()) * 4;
+          if (pixels.getUint32(at) >> 8 == colour.toARGB32() & 0xFFFFFF) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    final red = consoleTheme(Brightness.light).red;
+    final [first, second] = view.found;
+    expect(view.foundShown, first);
+    expect(holds(first, red), isFalse);
+    expect(holds(first, const Color(0xFF000000)), isTrue);
+    expect(holds(second, red), isTrue);
   });
 
   // «поиска в беседе и задачах веди снизу вверх. т.е. 1-я найденная в самом

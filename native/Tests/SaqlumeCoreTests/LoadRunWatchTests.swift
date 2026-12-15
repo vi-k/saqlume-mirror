@@ -634,6 +634,34 @@ final class LoadRunWatchTests: XCTestCase {
         XCTAssertEqual(long.count, 20)
         XCTAssertEqual(long[1].count, 200)
     }
+
+    // MARK: - Build daemons
+
+    /// A build daemon is measured with the run (task 338) and is nothing
+    /// else of it: whether the run holds a place's file is not asked of it.
+    func testADaemonIsMeasuredAndNotAskedAboutPlaces() {
+        let root = Self.process(700, parent: 100, ago: 30, path: "/bin/zsh")
+        let daemon = Self.process(800, parent: 1, ago: 9_000, path: "/opt/jdk/bin/java")
+        var run = LoadRunCandidate(
+            root: root, members: [root.identity], naming: LoadRunNaming(session: Self.claudeRow.id, thread: nil),
+            why: .noWrapper, command: ["./gradlew", "assembleDebug"])
+        run.daemons = [daemon.identity]
+        var book = LoadRunBook()
+        var asked: [Int32] = []
+        var last = LoadRunVerdict()
+        for cycle in 0...26 {
+            let t = TimeInterval(cycle) * 5
+            last = book.cycle(
+                runs: [run],
+                times: [root.identity: RunTimes(own: 0, reaped: 0),
+                        daemon.identity: RunTimes(own: 9_000 + t * 9, reaped: 0)],
+                running: [root.identity, daemon.identity], at: Self.base.addingTimeInterval(t), placeCPUs: 7,
+                sessions: [Self.claudeRow.id: Self.claudeRow],
+                holdsPlace: { asked.append($0.pid); return $0.pid == 800 })
+        }
+        XCTAssertEqual(last.rows.first?.cores ?? 0, 9, accuracy: 0.01)
+        XCTAssertEqual(asked, [700])
+    }
 }
 
 /// Environments a case sets by pid; the rest hand over none.
