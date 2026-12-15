@@ -574,7 +574,7 @@ agent's session with the agent, login and model you pick, or a command and then
 a session with what the command found. A run longer than its limit, 2 hours
 unless you pick another, is stopped and fails; a session's time waiting for you
 does not count. The **Periodic** block lists each task with its rule, its next
-run, its last run and a pill: **RUNNING**, **WAITING FOR YOU**, **WAITING FOR
+run, its last run and a pill: **RUNNING**, **WAITING FOR YOU**, **AWAITING
 IDLE**, **PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. The
 tasks whose pill says **PAUSED** stand last, under **Paused · N**, folded until
 you press it; one paused while its run goes keeps its place and the run's pill
@@ -1508,18 +1508,18 @@ runs waiting. Two things serve any project for this. A periodic task with
 screen is locked, your user is not the one at the console, the lid is closed
 with no external display, or there has been no input for longer than the Mac's
 own idle time, the shorter of display sleep and the screen saver. It also waits
-while the Mac is on battery or hot. A run that is due shows **WAITING FOR
-IDLE** and when it came due. When you come back, the power goes or the Mac
-heats up, saqlume stops the run's whole tree quietly, says "interrupted" in its
-last run, and the run waits for the next time you are away. While such a run
-goes or waits on the mains and cool, saqlume keeps the Mac from idle sleep in
-the modes that keep it awake for agents. Second, a run can stand in the queue
-as idle: `saqlume-run --class idle -- <command>`, or `SAQLUME_RUN_CLASS=idle`.
-An idle run waits behind every other run, and when another run waits with no
-place free, the idle one is stopped to make room, killed if it is still there
-30 seconds later. The Runs block tags it "idle", lists idle runs that wait
-under their own line and says "making room" beside one that gives its place up.
-A periodic task's command stands in the queue as its task, `#N`: its away runs
+while the Mac is on battery or hot. A run that is due shows **AWAITING IDLE**
+and when it came due. When you come back, the power goes or the Mac heats up,
+saqlume stops the run's whole tree quietly, says "interrupted" in its last run,
+and the run waits for the next time you are away. While such a run goes or
+waits on the mains and cool, saqlume keeps the Mac from idle sleep in the modes
+that keep it awake for agents. Second, a run can stand in the queue as idle:
+`saqlume-run --class idle -- <command>`, or `SAQLUME_RUN_CLASS=idle`. An idle
+run waits behind every other run, and when another run waits with no place
+free, the idle one is stopped to make room, killed if it is still there 30
+seconds later. The Runs block tags it "idle", lists idle runs that wait under
+their own line and says "making room" beside one that gives its place up. A
+periodic task's command stands in the queue as its task, `#N`: its away runs
 are idle, **Run now** is not.
 
 ## Agent requests

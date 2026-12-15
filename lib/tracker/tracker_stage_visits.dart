@@ -254,7 +254,8 @@ final class TrackerStageVisit {
   /// Its leaving; none while the item stays on it.
   final DateTime? left;
 
-  /// The time the item was not in work during the stay: a holder gone.
+  /// The time its task was closed during the stay: a task closed on the
+  /// stage and reopened goes on with the same stay.
   final Duration away;
 
   /// How often the stay was handed over to the owner.

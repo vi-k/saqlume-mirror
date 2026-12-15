@@ -85,6 +85,23 @@ final class TrackerReviewTests: XCTestCase {
         XCTAssertNil(TrackerFindingSeverity(reading: "Critical"))
     }
 
+    // A title that begins with a word of the scale and «: » is the title:
+    // the fate takes no colon, and the line before severities read so.
+    func testATitleBeginningWithASeverityStaysTheTitle() {
+        let read = TrackerFormat.reviewResult(in: note(
+            "findings of round 1 at stage review by a: codex\nmodels: reviewer x\n"
+                + "- defect - fix: P1: карта исчезает\n- not_defect Н5 none: minor: обсуждение\n"
+                + "- defect - fix critical: minor: третья\n"))
+        XCTAssertEqual(read?.findings.map(\.title), ["P1: карта исчезает", "minor: обсуждение", "minor: третья"])
+        XCTAssertEqual(read?.findings.map(\.fate), [.fix, .none, .fix])
+        XCTAssertEqual(read?.findings.map(\.severity), [nil, nil, .critical])
+        // A point of the bar with a colon, as post_review takes it.
+        let pointed = TrackerFormat.reviewResult(in: note(
+            "findings of round 1 at stage review by a: codex\nmodels: reviewer x\nbar: UI:1 D1\n"
+                + "- defect UI:1 fix minor: Счёт\n- defect D1 fix: Два\n"))
+        XCTAssertEqual(pointed?.findings.map(\.rule), ["UI:1", "D1"])
+    }
+
     // A clean round with only the reviewer's model, unknown too, and no bar.
     func testACleanRoundReadsWithItsModelAlone() {
         let clean = TrackerReviewResult(

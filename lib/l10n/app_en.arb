@@ -2667,7 +2667,7 @@
   "@trackerPeriodicNone": {"description": "The Periodic block of a project with none."},
   "trackerPeriodicPausedFold": "Paused · {count}",
   "@trackerPeriodicPausedFold": {"description": "The row in the Periodic block that folds its periodic tasks on pause, those whose pill says paused, under the others (task 325): how many. A press shows or folds them; they are folded at first, as an epic's closed tasks are.", "placeholders": {"count": {"type": "int"}}},
-  "trackerPeriodicPill": "{state, select, waitingForYou{WAITING FOR YOU} running{RUNNING} paused{PAUSED} conditionMet{CONDITION MET} commandChanged{NEEDS ALLOW} overdue{OVERDUE} awaitingAway{WAITING FOR IDLE} other{}}",
+  "trackerPeriodicPill": "{state, select, waitingForYou{WAITING FOR YOU} running{RUNNING} paused{PAUSED} conditionMet{CONDITION MET} commandChanged{NEEDS ALLOW} overdue{OVERDUE} awaitingAway{AWAITING IDLE} other{}}",
   "@trackerPeriodicPill": {"description": "The pill of a periodic task's row: its session waits for the owner, a run is going, it is paused, the condition it waited for came, its command was edited outside the window and waits for the owner's Allow, or its time passed and no run went.", "placeholders": {"state": {"type": "String"}}},
   "trackerPeriodicEveryMinutes": "every {count} min",
   "trackerPeriodicEveryOne": "{unit, select, m{every minute} h{every hour} d{every day} other{?}}",
@@ -9381,6 +9381,15 @@
       }
     }
   },
+  "trackerStageCardBackBySessionAfter": "the session went back from “{stage}”; before it you wrote:",
+  "@trackerStageCardBackBySessionAfter": {
+    "description": "The card of a stage over its plate in a tab (task 322): the session stepped back onto this stage from stage {stage}; the owner's last words before the step are quoted under it, not said to be its reason.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
   "trackerStageCardBackBySession": "the session went back from “{stage}”",
   "@trackerStageCardBackBySession": {
     "description": "The card of a stage over its plate in a tab (task 322): the session stepped back onto this stage from stage {stage}.",
@@ -10651,8 +10660,10 @@
   "@loadCardWaited": {"description": "In the card of a run holding a place: how long it waited for it.", "placeholders": {"length": {"type": "String"}}},
   "loadCardIdle": "Idle: a place only when no other run waits.",
   "@loadCardIdle": {"description": "In the card of a run of the idle class: what the class means."},
-  "loadCardIdleNote": "Should another run come with no place free, this one makes room. Come back to the Mac and it stops.",
+  "loadCardIdleNote": "Should another run come with no place free, this one makes room.",
   "@loadCardIdleNote": {"description": "In the card of a run of the idle class, under what the class means."},
+  "loadCardIdleAway": "Come back to the Mac and it stops.",
+  "@loadCardIdleAway": {"description": "In the card of a periodic task's run while the owner is away, after what the idle class means: it stops as the owner comes back. A run that only asked for the idle class does not."},
   "loadRunWaitsForHold": "Waits for the hold: a place is free",
   "@loadRunWaitsForHold": {
     "description": "Hint over the pause sign of a waiting run while the owner holds the queue and a place is free."

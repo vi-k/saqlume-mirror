@@ -2779,6 +2779,44 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The lead opening the epic's gate again for rework says so, as a
+    /// task's holder does (task 269): the card of the stage counts the
+    /// rework and the words that asked it (codex review of task 322,
+    /// finding 13).
+    func testTheLeadsReworkAtTheEpicsGateIsNamed() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Auth")]),
+            context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let opened = await desk.index()
+        let epic = try XCTUnwrap(opened.items.first { $0.isEpic }?.number)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setStage, ["epic": .number(Double(epic)), "stage": .string("plan")]),
+            context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.setTask, ["epic": .number(Double(epic)), "status": .string("review")]),
+            context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(
+                .setStage, ["epic": .number(Double(epic)), "stage": .string("plan"), "rework": .bool(true)]),
+            context: Self.sessionCaller)
+        let view = try await desk.task(epic)
+        let notes = view.entries.filter { $0.author == "note" }.map {
+            $0.text.trimmingCharacters(in: .newlines)
+        }
+        XCTAssertTrue(notes.last?.hasPrefix("review withdrawn for rework by ") == true, "\(notes)")
+        await running.runtime.shutdown()
+    }
+
     /// The owner's words in the lead's console while the epic waits at its
     /// gate, and no task of it on review, are said to the epic: they land
     /// in its feed, and the lead's set_stage on passes the gate on them

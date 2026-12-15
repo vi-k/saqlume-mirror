@@ -492,6 +492,36 @@ final class TrackerStageJourneyTests: XCTestCase {
         }
     }
 
+    // The owner's Stop at the stage's time begins a wait for them that no
+    // handover began; their answer ends it (codex review of task 322,
+    // finding 11). The time running out alone begins none: the session
+    // finishes what runs and may go on without them (round 2, finding 1).
+    func testAStopAtTheStagesTimeWaitsForTheOwner() {
+        let journey = read([
+            "10:00 note stage build by a",
+            "10:30 note stage build time limit 30 min reached",
+            "10:40 note stopped at the stage limit by owner",
+            "11:00 note stage build half an hour more by owner",
+            "12:00 note stage review by a",
+        ])
+        XCTAssertEqual(
+            journey.visits[0].waits, [TrackerStageWait(from: at("10:40"), to: at("11:00"), end: .answered)])
+        XCTAssertEqual(journey.visits[0].handovers, 0)
+        let ranOut = read([
+            "10:00 note stage review by a",
+            "10:30 note stage review time limit 30 min reached",
+            "11:10 note stage verify by a",
+        ])
+        XCTAssertEqual(ranOut.visits[0].waits, [])
+        let stopped = read([
+            "10:00 note stage build by a",
+            "10:40 note stopped at the stage limit by owner",
+            "11:00 note stage build goes on by owner",
+        ])
+        XCTAssertEqual(
+            stopped.visits[0].waits, [TrackerStageWait(from: at("10:40"), to: at("11:00"), end: .answered)])
+    }
+
     // A rework at a gate is kept with its stay.
     func testAReworkIsKeptWithItsStay() {
         let journey = read([
@@ -521,5 +551,37 @@ final class TrackerStageJourneyTests: XCTestCase {
         XCTAssertEqual(journey.visits[0].waits, [TrackerStageWait(from: at("10:10"), to: at("10:30"), end: .word)])
         XCTAssertEqual(journey.visits[0].passed, .words)
         XCTAssertEqual(journey.visits[0].outcomes.map(\.text), ["Десять задач."])
+    }
+
+    // An epic's journey reads the owner's lines as its gate does: one
+    // entry accepting the epic's plan and asking a change of a task on the
+    // next line ends the wait at it, and words said to a task of it are
+    // not the epic's (codex review of task 322, finding 12).
+    func testAnEpicsJourneyReadsTheOwnersLinesAsItsGate() {
+        let order = ["plan", "work", "outcome"]
+        let entries = feed([
+            "10:00 note stage plan by a",
+            "10:10 note at gate plan by a",
+            "10:15 owner поправь заголовок",
+            "10:20 owner #7 план принимаю\n#12 поправь заголовок",
+            "10:40 note stage plan accepted by a on the owner's word: #7 план принимаю",
+            "10:40 note stage work by a",
+        ])
+        let journey = TrackerStageJourney.readEpic(
+            entries, epic: 7, order: order, zone: zone, addressed: [2: 12])
+        XCTAssertEqual(journey.visits[0].waits, [TrackerStageWait(from: at("10:10"), to: at("10:20"), end: .word)])
+        // A number left in the lines chosen, in code or beside the epic's
+        // own, does not drop them again (round 2, finding 4).
+        for said in ["#7 план принимаю\nпример: `C#12`", "#7 план принимаю, #12 потом"] {
+            let mixed = TrackerStageJourney.readEpic(feed([
+                "10:00 note stage plan by a",
+                "10:10 note at gate plan by a",
+                "10:20 owner \(said)",
+                "10:40 note stage plan accepted by a on the owner's word: #7 план принимаю",
+                "10:40 note stage work by a",
+            ]), epic: 7, order: order, zone: zone, addressed: [2: 7])
+            XCTAssertEqual(
+                mixed.visits[0].waits, [TrackerStageWait(from: at("10:10"), to: at("10:20"), end: .word)], said)
+        }
     }
 }

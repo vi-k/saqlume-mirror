@@ -376,8 +376,37 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         _ = try await desk.apply(review(1, findings: [rated], known: true))
         XCTAssertEqual(notes().last?.components(separatedBy: "\n").last, "- defect - fix important from-fix: Счёт врёт")
         XCTAssertEqual(results().map(\.findings), [[rated]])
-        _ = try await desk.apply(review(1, findings: [bare], corrected: true, known: true))
-        XCTAssertEqual(results().map(\.findings), [[bare]])
+        // A correction of a round that had severities asks them still: it
+        // stands in for the round whole, and would wipe the one written
+        // (codex review of task 322, finding 8).
+        let wiped = await refusal(desk, review(1, findings: [bare], corrected: true, known: true))
+        XCTAssertEqual(wiped, missing)
+        XCTAssertEqual(results().map(\.findings), [[rated]])
+    }
+
+    // A clean round corrected with a defect asks its severity: the
+    // exemption is for a round written before the field, with a defect
+    // without one (codex review of task 322, round 2, finding 7).
+    func testACleanRoundCorrectedWithADefectAsksItsSeverity() async throws {
+        let desk = try await working("build")
+        _ = try await desk.apply(step("review"))
+        _ = try await desk.apply(review(1, findings: [], known: true))
+        let bare = TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: nil, fate: .fix)
+        let missing = await refusal(desk, review(1, findings: [bare], corrected: true, known: true))
+        XCTAssertEqual(
+            missing, .badReview("findings[0].severity", "is missing: critical, important or minor, as the judge rated it"))
+    }
+
+    // A round written before the field is corrected without severities.
+    func testARoundWrittenBeforeSeveritiesIsCorrectedWithout() async throws {
+        let desk = try await working("build")
+        _ = try await desk.apply(step("review"))
+        let bare = TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: nil, fate: .fix)
+        _ = try await desk.apply(review(1, findings: [bare]))
+        var moved = bare
+        moved.fate = .task
+        _ = try await desk.apply(review(1, findings: [moved], corrected: true, known: true))
+        XCTAssertEqual(results().map(\.findings), [[moved]])
     }
 
     // Without the mark, a defect is written without a severity: the session

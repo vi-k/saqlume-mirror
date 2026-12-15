@@ -801,6 +801,7 @@ void main() {
       number: 152,
       title: 'Полный уровень моделей',
       run: '152-19',
+      away: true,
     );
 
     testWidgets('a periodic run is named by its task, tagged idle, and a '
@@ -849,6 +850,68 @@ void main() {
         'task /nowhere/saqlume #152',
         'task /nowhere/saqlume #152',
       ]);
+    });
+
+    testWidgets('the card of a run asking for the idle class by itself '
+        'promises no stop as the owner comes back (review of task 152, '
+        'finding 12)', (tester) async {
+      await pump(tester, desk(holders: [holder(idle: true)]));
+      await mouseOn(tester, row('run:t1'));
+      final card = find.byType(LoadRunHoverCard);
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.text(
+            'Придёт обычный прогон, а свободного места нет — этот уступит '
+            'ему своё.',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: card, matching: find.textContaining('Вернёшься')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('the card of a periodic run not for while the owner is away '
+        'promises no stop as he comes back (review of task 152, round 2)', (
+      tester,
+    ) async {
+      const scheduled = LoadRunPeriodic(
+        project: '/nowhere/saqlume',
+        number: 7,
+        title: 'Ночная сборка',
+        run: '7-3',
+      );
+      await pump(
+        tester,
+        desk(holders: [holder(session: null, idle: true, periodic: scheduled)]),
+      );
+      await mouseOn(tester, row('run:t1'));
+      final card = find.byType(LoadRunHoverCard);
+      expect(
+        find.descendant(of: card, matching: find.textContaining('Вернёшься')),
+        findsNothing,
+      );
+    });
+
+    test('a periodic run reads whether it is for while the owner is away', () {
+      expect(
+        LoadRunPeriodic.tryFromJson(const {
+          'project': '/p',
+          'number': 152,
+          'title': 'Models',
+          'run': '152-3',
+          'away': true,
+        })?.away,
+        isTrue,
+      );
+      expect(
+        LoadRunPeriodic.tryFromJson(const {'number': 152, 'title': 'Models'})
+            ?.away,
+        isFalse,
+      );
     });
 
     testWidgets('the idle class waits under its own line after the others', (
@@ -910,6 +973,8 @@ void main() {
         inCard('В простое: место — когда обычные прогоны не ждут.'),
         findsOneWidget,
       );
+      // A run for while the owner is away stops as he comes back.
+      expect(inCard('Вернёшься к Mac — прервётся.'), findsOneWidget);
       // What idle means stands before what the run uses and its share, as
       // the mock-up has it (scene 9).
       expect(

@@ -3412,7 +3412,9 @@ actor TrackerDesk {
             throw TrackerRefusal.noRound(number, accepts: nil, last: 0, corrected: review.corrected)
         }
         let results = TrackerFormat.reviewResults(in: doc)
-        let post = try Self.checked(review, lastBar: results.last?.bar ?? [])
+        let post = try Self.checked(
+            review, lastBar: results.last?.bar ?? [],
+            lastUnrated: results.last?.findings.contains { $0.verdict == .defect && $0.severity == nil } ?? false)
         var counts = doc.stageCounts
         // The stage: the one the task stands on when it asks results, else
         // the one whose round is open behind it; a correction, the stage of
@@ -3532,7 +3534,9 @@ actor TrackerDesk {
     /// [review] as `post_review` takes it, or the field that does not read.
     /// A rule outside the bar is refused, the bar the result gives or else
     /// [lastBar], the last one handed: a slip and a list forgotten alike.
-    static func checked(_ review: TrackerReviewPost, lastBar: [String]) throws -> TrackerReviewPost {
+    static func checked(
+        _ review: TrackerReviewPost, lastBar: [String], lastUnrated: Bool = false
+    ) throws -> TrackerReviewPost {
         func bad(_ field: String, _ why: String) -> TrackerRefusal { .badReview(field, why) }
         func word(_ text: String?, _ field: String, longest: Int, spaces: Bool = false) throws -> String? {
             guard let text else { return nil }
@@ -3584,12 +3588,15 @@ actor TrackerDesk {
             }
             // A defect's severity (task 322): only a defect has one, and a
             // session shown the field gives it. A corrected round may be
-            // one written before the field, and is taken without.
+            // one written before the field, with a defect without one
+            // ([lastUnrated]), and is taken without; any other keeps asking
+            // them, for the correction stands in for it whole (codex review
+            // of task 322, finding 8; round 2, a clean round corrected).
             if finding.verdict != .defect {
                 guard finding.severity == nil else {
                     throw bad(field + ".severity", "goes with defect only")
                 }
-            } else if finding.severity == nil, review.fieldsKnown, !review.corrected {
+            } else if finding.severity == nil, review.fieldsKnown, !review.corrected || !lastUnrated {
                 throw bad(field + ".severity", "is missing: critical, important or minor, as the judge rated it")
             }
             return finding
@@ -5662,6 +5669,17 @@ actor TrackerDesk {
             if ownStop, answer.accepted != nil || doc.accepted == gateAhead, doc.status == .review {
                 over = nil
             } else if let words = answer.goesOn {
+                // Their "continue" taken by the step that leaves the stage
+                // it answers: the stage went on past an outcome written
+                // when the session called them, which is a middle one; the
+                // step asks the last, as after Continue pressed (codex
+                // review of task 322, round 2, finding 5).
+                if !item.isRelease, outcome.asked, outcomeLine == nil, let left = before.stage, left != key,
+                   left == stop.stage, cycle.index(of: key) != nil,
+                   !TrackerStageRules.isBack(from: before, to: key, cycle: cycle)
+                {
+                    throw TrackerRefusal.stageOutcome(number, left, tooLong: false)
+                }
                 counts[stop.stage] = TrackerStageLimits.goOn(
                     counts[stop.stage], over: stop.reason, limit: cycle.stage(stop.stage)?.limits ?? .none)
                 answered = stop
@@ -5959,8 +5977,10 @@ actor TrackerDesk {
                 if isTask { changed.set("status", TrackerStatus.working.rawValue) }
                 // The owner asked for a change at the gate (task 269): the
                 // session says so, as their words alone do not tell it
-                // from an answer to a question.
-                let gate = isTask && rework && TrackerStageRules.isGate(key, in: cycle)
+                // from an answer to a question. An epic's lead too: the
+                // card of the stage counts the rework (codex review of task
+                // 322, finding 13).
+                let gate = rework && TrackerStageRules.isGate(key, in: cycle)
                 notes.append("review withdrawn \(gate ? "for rework " : "")by \(by.name)")
             }
             if let outcomeNote { notes.append(outcomeNote) }
@@ -6020,12 +6040,20 @@ actor TrackerDesk {
             let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.hasPrefix("review withdrawn ") { return false }
             if stepNote.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil { return false }
+            // The owner's go on, by a press or in words: the stage goes on,
+            // and an outcome before it is of the work before it (codex
+            // review of task 322, finding 7).
+            if goOnNote.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil { return false }
         }
         return false
     }
 
     /// The note of a step onto a stage: `stage <k> by <name>`.
     private static let stepNote = try! NSRegularExpression(pattern: #"^stage \S+ by "#)
+    /// The note of the owner's go on at a stop (`answerStop`, `wordNote`):
+    /// `stage <k> <what it gives> by <name>`.
+    private static let goOnNote = try! NSRegularExpression(
+        pattern: #"^stage \S+ (?:goes on|half an hour more|one more round|limits anew|counted anew) by "#)
 
     /// `stageLimit`: the owner's answer to a stop at a stage's limit.
     private func answerStop(

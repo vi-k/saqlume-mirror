@@ -65,6 +65,12 @@ const _symbolInks = MdInk.symbol | MdInk.symbolStart;
 /// offer's recommended press (task 249).
 const _brailleBlank = '⠀';
 
+/// Whether the grid draws a run of a line's cells in one paragraph where
+/// that draws what a paragraph a cell does ([MdGlyphs.fitsCell]). Off, each
+/// cell's character is drawn alone: for the cases that compare the two.
+@visibleForTesting
+bool debugMdGridRuns = true;
+
 /// The newest doc kept ([mdKeepParsed], [mdParsed]) that [test] takes,
 /// moved to the front; null when none does. Nothing is read.
 MdDoc? mdKeptWhere(bool Function(MdDoc doc) test) {
@@ -4049,6 +4055,21 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     final slack = _doc.frames.isEmpty
         ? 0.0
         : math.max(0.0, size.width - 2 * side - layout.columns * cell.width);
+    // What of the width is seen: a cell out of it, a line run on sideways
+    // past the edge or scrolled under the numbers, is not drawn. A glyph
+    // may reach a little past its own width: one a cell out of sight still
+    // is.
+    final seenLeft = offset.dx + (gutter > 0 ? side + gutter : 0);
+    final seenRight = offset.dx + size.width;
+    // The cells' grounds along a line, each kind in runs of one colour, a
+    // rect a run: a dense log drew a rect a cell (task 35). Drawn at the
+    // line's end, kind after kind in this order, the order a cell drew its
+    // own grounds in.
+    final ansiGrounds = _GroundRuns(background),
+        foundGrounds = _GroundRuns(background),
+        chosenCells = _GroundRuns(background),
+        chosenText = _GroundRuns(background);
+    final grounds = [ansiGrounds, foundGrounds, chosenCells, chosenText];
     for (var i = first; i < last; i++) {
       final line = layout.line(i);
       drawn.add(line.text);
@@ -4106,6 +4127,33 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         );
       }
       final glyphs = <(ui.Paragraph, Offset)>[];
+      // Characters side by side in one ink, each fitting its cell, drawn in
+      // one paragraph: a dense log drew a paragraph a cell, thousands a
+      // frame (task 35). Spaces between them join the run; a run of one
+      // is drawn as a cell.
+      final run = StringBuffer();
+      var runInk = 0, runLeft = 0.0, runEnd = 0, runBlanks = 0;
+      var runAside = false;
+      void endRun() {
+        if (run.isEmpty) return;
+        final text = run.toString();
+        run.clear();
+        runBlanks = 0;
+        final whole = text.length == 1 ? null : _glyphs.run(text, runInk);
+        if (whole != null) {
+          glyphs.add((whole, Offset(runLeft, y)));
+          return;
+        }
+        for (var k = 0; k < text.length; k++) {
+          final char = text[k];
+          if (char == ' ') continue;
+          glyphs.add((
+            _glyphs.of(char, runInk),
+            Offset(runLeft + k * cell.width, y),
+          ));
+        }
+      }
+
       // The end of the symbol drawn last: its operator's units after it
       // draw nothing of their own.
       var symbolTo = 0;
@@ -4127,39 +4175,36 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         }
         // What the view draws after a line's characters, past [own]: a
         // frame's time, moved by [slack] to the edge.
-        final left =
-            x +
-            column * cell.width +
-            (u >= own.to && line.sources[u] < 0 ? slack : 0);
+        final aside = u >= own.to && line.sources[u] < 0;
+        final left = x + column * cell.width + (aside ? slack : 0);
         final place = Rect.fromLTWH(
           left,
           y,
           (next - column) * cell.width,
           cell.height,
         );
+        final seen = place.right > seenLeft && place.left < seenRight;
         // A log's ground of its ANSI escape codes.
-        if (ink & MdInk.ansi != 0) {
+        if (seen && ink & MdInk.ansi != 0) {
           final ground = _glyphs.paint.ansiColours(MdInk.ansiOf(ink)).ground;
-          if (ground != null) {
-            canvas.drawRect(place, background..color = ground);
-          }
+          if (ground != null) ansiGrounds.add(place, ground);
         }
-        if (_found.isNotEmpty && line.sources[u] >= 0) {
+        if (seen && _found.isNotEmpty && line.sources[u] >= 0) {
           final at = mdFoundAt(_found, line.sources[u]);
           if (at != null) {
-            canvas.drawRect(
+            foundGrounds.add(
               place,
-              background
-                ..color = _found[at] == _foundShown
-                    ? _glyphs.paint.foundShown
-                    : _glyphs.paint.found,
+              _found[at] == _foundShown
+                  ? _glyphs.paint.foundShown
+                  : _glyphs.paint.found,
             );
           }
         }
-        if (table != null &&
+        if (seen &&
+            table != null &&
             chosen != null &&
             _chosenAt(table, column, rows: rows)) {
-          canvas.drawRect(place, background..color = chosen);
+          chosenCells.add(place, chosen);
         }
         if (selection != null && after != null) {
           final source = line.sources[u];
@@ -4170,8 +4215,8 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
               u < own.to &&
               u >= cut &&
               (u < kept || mdHolds(selection, mark, source, after[u]));
-          if (holds && chosen != null) {
-            canvas.drawRect(place, background..color = chosen);
+          if (seen && holds && chosen != null) {
+            chosenText.add(place, chosen);
           }
         }
         // A TLA+ operator's symbol across its cells, in their middle; the
@@ -4190,6 +4235,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
               w++;
             }
             if (tlaSymbols[text.substring(u, w)] case final symbol?) {
+              endRun();
               final glyph = _glyphs.of(symbol, ink & ~_symbolInks);
               final span =
                   ((w < text.length ? line.columns[w] : line.width) - column) *
@@ -4208,10 +4254,57 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         final source = line.sources[u];
         final glyph =
             (source >= 0 ? _swaps[source] : null) ?? text.substring(u, v);
+        final lined =
+            _glyphs.paint.strikes(ink) || _glyphs.paint.underlines(ink);
+        // A cell joins the run when it is the next of the line's cells,
+        // one wide, in its place along the line.
+        final joins =
+            run.isNotEmpty &&
+            column == runEnd &&
+            next == column + 1 &&
+            aside == runAside;
+        if (glyph == ' ' && !lined) {
+          // Draws nothing: within a run, a cell of it as wide as its
+          // characters'.
+          if (joins && _glyphs.fitsCell(' ', runInk)) {
+            runBlanks++;
+            runEnd = next;
+          } else {
+            endRun();
+          }
+          u = v;
+          continue;
+        }
+        if (debugMdGridRuns &&
+            !lined &&
+            glyph != _brailleBlank &&
+            next == column + 1 &&
+            _glyphs.fitsCell(glyph, ink)) {
+          // Out of sight on either side, as a glyph of its own is.
+          if (left - cell.width >= seenRight ||
+              left + 2 * cell.width <= seenLeft) {
+            endRun();
+            u = v;
+            continue;
+          }
+          if (!joins || ink != runInk) {
+            endRun();
+            runInk = ink;
+            runLeft = left;
+            runAside = aside;
+          }
+          for (; runBlanks > 0; runBlanks--) {
+            run.write(' ');
+          }
+          run.write(glyph);
+          runEnd = next;
+          u = v;
+          continue;
+        }
+        endRun();
         if (glyph != ' ' && glyph != _brailleBlank) {
           glyphs.add((_glyphs.of(glyph, ink), Offset(left, y)));
-        } else if (_glyphs.paint.strikes(ink) ||
-            _glyphs.paint.underlines(ink)) {
+        } else if (lined) {
           // A line runs on under a space between its words, but Flutter
           // draws none under a space alone: a no-break space takes it, as
           // the console's cells do. A blank braille cell is a space too.
@@ -4219,7 +4312,15 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         }
         u = v;
       }
+      endRun();
+      for (final runs in grounds) {
+        runs.end(canvas);
+      }
       for (final (paragraph, at) in glyphs) {
+        if (at.dx - cell.width >= seenRight ||
+            at.dx + paragraph.longestLine + cell.width <= seenLeft) {
+          continue;
+        }
         canvas.drawParagraph(paragraph, at);
       }
     }
@@ -4231,6 +4332,7 @@ class RenderMdGrid extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     }
     canvas.restore();
     _drawn = drawn;
+    _glyphs.letGo();
   }
 
   @override
@@ -4264,6 +4366,54 @@ String mdLinkPath(String target, {required String folder}) {
     }
   }
   return '/${parts.join('/')}';
+}
+
+/// The grounds of one kind under a line's cells, a rect a run of cells side
+/// by side in one colour: the cells' own rects, joined. Kept till the line
+/// ends and drawn then, after the kinds below it ([end]): a run of a kind
+/// below may grow past where one of this kind starts, and drawn later
+/// would cover it (the review of task 35, round 1).
+final class _GroundRuns {
+  _GroundRuns(this._paint);
+
+  /// The paint the grounds are drawn with, its colour set for each.
+  final Paint _paint;
+
+  /// The runs that ended along the line, to be drawn.
+  final _runs = <(Rect, Color)>[];
+
+  Color? _colour;
+  var _run = Rect.zero;
+
+  /// [place], a cell's, takes [colour]: the run grows when it ends where
+  /// [place] starts, in the same colour, and is kept otherwise.
+  void add(Rect place, Color colour) {
+    if (colour == _colour &&
+        place.top == _run.top &&
+        (place.left - _run.right).abs() < 1e-6) {
+      _run = Rect.fromLTRB(_run.left, _run.top, place.right, _run.bottom);
+      return;
+    }
+    _close();
+    _colour = colour;
+    _run = place;
+  }
+
+  void _close() {
+    final colour = _colour;
+    if (colour == null) return;
+    _runs.add((_run, colour));
+    _colour = null;
+  }
+
+  /// Draws the line's runs, and forgets them.
+  void end(Canvas canvas) {
+    _close();
+    for (final (rect, colour) in _runs) {
+      canvas.drawRect(rect, _paint..color = colour);
+    }
+    _runs.clear();
+  }
 }
 
 /// The fling in flight in a [MdGridView], as its physics tells it.

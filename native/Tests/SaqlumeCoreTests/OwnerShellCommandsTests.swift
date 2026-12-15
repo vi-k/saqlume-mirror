@@ -249,6 +249,25 @@ final class OwnerShellCommandsTests: XCTestCase {
         ])
     }
 
+    /// The line of the text an Esc cut and the `Interrupt` come of one Esc,
+    /// in either order: written after the event, the text is said as the
+    /// cut turn's answer at the next prompt, not taken for one a `Stop`
+    /// carried (the review of task 340, finding 8; Д11).
+    func testATextWrittenAfterTheEscIsStillTheCutTurnsAnswer() throws {
+        let file = try claudeFile(in: "-Users-owner-solo")
+        try write([claudeLine("правь", at: "2026-12-14T13:00:00Z")], to: file)
+        let reader = reader()
+        XCTAssertEqual(reader.newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .cut), [])
+
+        try append(claudeAnswer("A", [text("Начинаю правку.")], at: "2026-12-14T13:00:01Z") + "\n", to: file)
+        XCTAssertEqual(reader.newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .answered), [
+            ConversationSaid(kind: .unanswered, text: "Начинаю правку.", at: moment("2026-12-14T13:00:01Z")),
+        ])
+        // The next turn's last text is its `Stop`'s again.
+        try append(claudeAnswer("B", [text("Поправил.")], at: "2026-12-14T13:00:03Z") + "\n", to: file)
+        XCTAssertEqual(reader.newSaid(vendor: .claude, sessionID: conversation, after: nil, turn: .answered), [])
+    }
+
     /// Claude Code writes the agent's words between calls as a `thinking`
     /// block too, its signature saying `narration`: they are the turn's text
     /// as a `text` block is. A thought is not, though its words were there

@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 29
+    static let version = 30
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -268,7 +268,7 @@ few lines); a fix of a few lines is checked by a test that fails on the
 old code. Rounds after the first go on the delta: only the fix and what
 it touched. A finding of the last round the limit allows, when its fix
 does not change the design, you fix and cover with such a test, with no
-new round; a grave defect (P1) there (data lost, files spoiled, a
+new round; a critical defect there (data lost, files spoiled, a
 feature stuck) means the approach is wrong: call the owner before you
 fix it.
 
@@ -640,7 +640,7 @@ post_task; в архиве или нет её — offer_task с вердикто
 в несколько строк проверяет тест, падающий на старом коде. Круги после
 первого — по дельте: только правка и то, что она задела. Находку
 последнего разрешённого круга, если её правка не меняет устройство,
-исправь и закрой таким тестом, без нового круга; тяжёлый дефект (P1)
+исправь и закрой таким тестом, без нового круга; критичный дефект
 на нём (потеря данных, порча файлов, вставшая функция) значит, что
 подход неверен: зови владельца до правки.
 

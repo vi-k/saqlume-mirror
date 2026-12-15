@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:ansi_escape_codes/style.dart' as ansi;
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'md_inline.dart';
 
@@ -182,6 +183,12 @@ int _st(String raw, int at) =>
 
 bool _within(int unit, int low, int high) => unit >= low && unit <= high;
 
+/// The units of codes [mdAnsiRead] has handed the parser of
+/// `ansi_escape_codes` so far: for a test to see that the work grows with
+/// the log and no faster.
+@visibleForTesting
+int debugMdAnsiParsed = 0;
+
 /// What [_AnsiStyles.after] answers for `ESC 7`, which puts the style
 /// away, and for `ESC 8`, which brings it back.
 const _save = -1, _restore = -2;
@@ -197,8 +204,7 @@ final class _AnsiStyles {
   final _styles = <ansi.Style>[ansi.Style.terminalColors];
   final _numbers = <ansi.Style, int>{ansi.Style.terminalColors: 0};
 
-  /// The codes that bring the terminal's own style to each: those that
-  /// changed it, one after another.
+  /// The codes that bring the terminal's own style to each ([_recipeOf]).
   final _recipes = <String>[''];
   final _after = <Map<String, int>>[{}];
   final _looks = <int?>[null];
@@ -244,15 +250,31 @@ final class _AnsiStyles {
     }
     return _after[style][code] ??= () {
       final recipe = _recipes[style];
+      debugMdAnsiParsed += recipe.length + code.length;
       final next = ansi.Parser('$recipe$code').finalState;
       return _numbers[next] ??= () {
         _styles.add(next);
-        _recipes.add('$recipe$code');
+        _recipes.add(_recipeOf(next, '$recipe$code'));
         _after.add({});
         _looks.add(null);
         return _styles.length - 1;
       }();
     }();
+  }
+
+  /// The codes that bring the terminal's own style to [style], which
+  /// [chain] brought it to: the style's own opening ([ansi.Style.open]),
+  /// a few codes however long the chain, where the parser reads it back
+  /// as [style]. What a code does to the style hangs on the style alone,
+  /// so the opening stands for the chain; were each style's recipe its
+  /// parent's and one code more, a log of colours never reset would hand
+  /// the parser ever longer recipes, the work growing as the square of
+  /// the log (task 35).
+  static String _recipeOf(ansi.Style style, String chain) {
+    final open = style.open;
+    if (open.length >= chain.length) return chain;
+    debugMdAnsiParsed += open.length;
+    return ansi.Parser(open).finalState == style ? open : chain;
   }
 }
 

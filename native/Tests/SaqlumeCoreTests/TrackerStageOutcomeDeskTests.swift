@@ -258,4 +258,26 @@ final class TrackerStageOutcomeDeskTests: XCTestCase {
         doc.entries.append(TrackerEntry(at: "", author: "note", text: "stage verify by a"))
         XCTAssertFalse(TrackerDesk.outcomeWritten(doc, stage: "build"))
     }
+
+    // An outcome written on a handover the owner then answered with «go on»
+    // is of the work before it: the stage goes on, and its leaving asks
+    // it anew (codex review of task 322, finding 7).
+    func testAnOutcomeBeforeTheOwnersGoOnIsNotTheStagesLast() {
+        for answer in [
+            "stage build goes on by owner",
+            "stage build half an hour more by owner",
+            "stage build one more round by owner",
+            "stage build limits anew by owner (was 1 h)",
+            "stage build half an hour more by a on the owner's word (was 1 h): ещё",
+        ] {
+            var doc = TrackerFormat.parse("---\nstatus: working\n---\nBody.\n")
+            doc.entries = [
+                TrackerEntry(at: "", author: "note", text: TrackerFormat.outcomeNote(stage: "build", by: "a", text: "Половина.")),
+                TrackerEntry(at: "", author: "note", text: "ready for review by a: нужен ответ"),
+            ]
+            XCTAssertTrue(TrackerDesk.outcomeWritten(doc, stage: "build"))
+            doc.entries.append(TrackerEntry(at: "", author: "note", text: answer))
+            XCTAssertFalse(TrackerDesk.outcomeWritten(doc, stage: "build"), answer)
+        }
+    }
 }

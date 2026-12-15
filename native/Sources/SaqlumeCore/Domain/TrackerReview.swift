@@ -264,5 +264,8 @@ extension TrackerFormat {
     private static let noRoundPattern = try! NSRegularExpression(
         pattern: #"^no round at stage (\S+) by (.+?): (.+)$"#)
     private static let findingPattern = try! NSRegularExpression(
-        pattern: #"^- (\S+) (\S+) (\S+)(?: (critical|important|minor|P1|P2|Minor))?(?: (from-fix))?: (.+)$"#)
+        // No colon in the verdict or the fate: with the severity a choice,
+        // «fix:» of «- defect - fix: P1: …» would be the fate. A point of
+        // the bar may have one (`UI:1`), as `post_review` takes it.
+        pattern: #"^- ([^\s:]+) (\S+) ([^\s:]+)(?: (critical|important|minor|P1|P2|Minor))?(?: (from-fix))?: (.+)$"#)
 }

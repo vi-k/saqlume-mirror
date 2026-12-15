@@ -12,6 +12,7 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart'
     show CompactBlockKind, blockSign;
 import 'package:saqlume/panel/blocks/agent_marks.dart';
+import 'package:saqlume/panel/blocks/agents_block.dart' show markCalling;
 import 'package:saqlume/panel/blocks/tracker_periodic_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/todo/todo_book.dart';
@@ -140,6 +141,7 @@ void main() {
     TrackerBook? tracker,
     ConsoleLinks? links,
     List<PeriodicTaskSummary> tasks = const [],
+    double width = 300,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -150,7 +152,7 @@ void main() {
           child: Align(
             alignment: Alignment.topLeft,
             child: SizedBox(
-              width: 300,
+              width: width,
               child: ListView(
                 shrinkWrap: true,
                 children: [
@@ -176,11 +178,18 @@ void main() {
     WidgetTester tester,
     List<PeriodicTaskSummary> tasks, {
     ConsoleLinks? links,
+    double width = 300,
   }) async {
     Directory('$project/.tracker').createSync();
     final tracker = await trackerOf(tester, const []);
     book.showProject(project);
-    await pumpBlock(tester, tracker: tracker, links: links, tasks: tasks);
+    await pumpBlock(
+      tester,
+      tracker: tracker,
+      links: links,
+      tasks: tasks,
+      width: width,
+    );
     await tester.runAsync(pumpEventQueue);
     await tester.pumpAndSettle();
     return tracker;
@@ -349,6 +358,59 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  // The block of the narrowest panel, 260 less its sides: the pill of a
+  // task waiting for the owner to be away stands whole beside a long title
+  // in English, the longest of its languages (review of task 152, finding
+  // 11).
+  blockTest('the pill of a task waiting for the owner to be away fits the '
+      'narrowest panel', (tester) async {
+    await withClock(Clock.fixed(now), () async {
+      await shown(tester, [
+        periodic(
+          152,
+          'The full tier of the models while away',
+          when: 'away',
+          phase: PeriodicPhase.away,
+          due: now.subtract(const Duration(minutes: 40)),
+        ),
+      ], width: 244);
+    });
+    expect(tester.takeException(), isNull);
+    expect(pill(tester, 152), words.trackerPeriodicPill('awaitingAway'));
+  });
+
+  // A run that found something is red as an agent calling, as the mock-up
+  // has it (task 152, design «Окно», scene 5; review of task 152, finding
+  // 14); any other end is quiet.
+  blockTest('the line of a run that found something is red', (tester) async {
+    PeriodicRunLine ended(String id, PeriodicOutcome outcome) =>
+        PeriodicRunLine(
+          id: id,
+          started: now.subtract(const Duration(minutes: 11)),
+          ended: now.subtract(const Duration(minutes: 10)),
+          outcome: outcome,
+        );
+    await withClock(Clock.fixed(now), () async {
+      await shown(tester, [
+        periodic(1, 'Found', last: ended('1-2', PeriodicOutcome.found)),
+        periodic(2, 'Nothing', last: ended('2-2', PeriodicOutcome.nothing)),
+      ]);
+    });
+    Color? colour(int number) => tester
+        .widget<Text>(
+          find.descendant(
+            of: key('tracker-periodic-$number'),
+            matching: find.byKey(ValueKey('tracker-periodic-last-$number')),
+          ),
+        )
+        .style
+        ?.color;
+    final brightness = Theme.of(tester.element(key('tracker-periodic-1')))
+        .brightness;
+    expect(colour(1), markCalling(brightness));
+    expect(colour(2), isNot(markCalling(brightness)));
   });
 
   blockTest('a row says its rule, next time and last run', (tester) async {

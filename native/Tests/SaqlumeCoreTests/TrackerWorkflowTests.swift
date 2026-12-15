@@ -868,6 +868,11 @@ final class TrackerWorkflowTests: XCTestCase {
             for phrase in try XCTUnwrap(words[language]) {
                 XCTAssertTrue(flat.contains(phrase), "\(language): \(phrase)")
             }
+            // The scale before «бери critical/important/minor» (the
+            // owner, 2026-12-14) is gone from the stage's words.
+            for old in ["P1", "P2", "Minor"] {
+                XCTAssertFalse(flat.contains(old), "\(language): \(old)")
+            }
             // The old table, findings above and below the bar alone, is gone.
             let old = language == .en ? "findings above and below the bar" : "находки выше и ниже планки"
             XCTAssertFalse(flat.contains(old), "\(language): \(old)")

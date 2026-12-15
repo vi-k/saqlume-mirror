@@ -89,7 +89,7 @@ typedef _Hay = ({String folded, List<int>? sources});
 /// [doc]'s texts to look in for [look], kept by the doc: a query typed a
 /// letter at a time looks in the same ones.
 List<_Hay> _haysOf(MdDoc doc, MdLook look) =>
-    doc.cache.putIfAbsent((#find, look), () {
+    doc.cache.whole((#find, look), () {
       if (look == MdLook.source) {
         return <_Hay>[(folded: _folded(doc.text), sources: null)];
       }

@@ -832,7 +832,7 @@ enum SaqlumeTools {
             "rework": .object([
                 "type": .string("boolean"),
                 "description": .string(
-                    "true on the step onto the gate the task waits at when the owner asks to change the "
+                    "true on the step onto the gate the task or epic waits at when the owner asks to change the "
                         + "work there; not for an answer to a question of yours."),
             ]),
             "outcome": outcomeField(

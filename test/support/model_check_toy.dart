@@ -246,6 +246,12 @@ check_world() {
   [[ -f "${HERE}/../.say-${1//\//-}" ]] && cat "${HERE}/../.say-${1//\//-}"
   [[ -f "${HERE}/../.tlc-${1//\//-}" ]] &&
     cp "${HERE}/../.tlc-${1//\//-}" "${BUILD}/${1//\//-}.out"
+  # .tlc2-<world>: what a second TLC of the world wrote after the first, as
+  # the lease's coverage runs two.
+  if [[ -f "${HERE}/../.tlc2-${1//\//-}" ]]; then
+    touch -t 202001010000 "${BUILD}/${1//\//-}.out"
+    cp "${HERE}/../.tlc2-${1//\//-}" "${BUILD}/${1//\//-}-second.out"
+  fi
   [[ -f "${JAR}" ]] || return 1
   cat ./*.tla >/dev/null || return 1
   if [[ "$1" == fixed ]]; then

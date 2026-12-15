@@ -223,6 +223,67 @@ void main() {
     expect(_says('STAY 2 · '), findsOneWidget);
   });
 
+  // The session stepped back: the card quotes the owner's last words
+  // before it (codex review of task 322, finding 4), not calling them its
+  // reason, for a question may come before a step of its own (round 2).
+  testWidgets('a step back of the session quotes the owner\'s last words', (
+    tester,
+  ) async {
+    final item = _item();
+    await _pump(
+      tester,
+      _card(
+        'build',
+        task: _task(
+          item,
+          visits: [
+            TrackerStageVisit(
+              stage: 'build',
+              entered: _at('13:05:00'),
+              cameBack: TrackerStageBack(
+                at: _at('13:02:00'),
+                from: 'review',
+                byOwner: false,
+                words: const ['what is it?', 'go back and fix the card'],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(
+      _says('the session went back from “Review”; before it you wrote:'),
+      findsOneWidget,
+    );
+    expect(_says('«go back and fix the card»'), findsOneWidget);
+    expect(_says('what is it?'), findsNothing);
+  });
+
+  // A task closed on a stage and reopened goes on with the stay: the time
+  // closed is not the stage's (codex review of task 322, finding 10).
+  testWidgets('a stay leaves out the time its task was closed', (tester) async {
+    final item = _item();
+    await _pump(
+      tester,
+      _card(
+        'build',
+        task: _task(
+          item,
+          visits: [
+            TrackerStageVisit(
+              stage: 'build',
+              entered: _at('10:00:00'),
+              left: _at('12:00:00'),
+              away: const Duration(hours: 1),
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(_says('took 1 h'), findsOneWidget);
+    expect(_says('took 2 h'), findsNothing);
+  });
+
   // A trial handed over five times and sent back for rework four (task
   // 322's own): the last outcome alone, and for each step back the owner's
   // last words before it, not the questions on the way («у пробы в #322
@@ -276,11 +337,53 @@ void main() {
     expect(_says('what is it?'), findsNothing);
   });
 
+  testWidgets('two stays of review with rounds have a table each', (
+    tester,
+  ) async {
+    // Two tables under one key in one Column were the red screen the
+    // owner saw over the plates of review, 2026-12-14.
+    final earlier = TrackerStageVisit(
+      stage: 'review',
+      entered: _at('12:00:00'),
+      left: _at('12:40:00'),
+      rounds: [
+        TrackerVisitRound(
+          at: _at('12:30:00'),
+          round: 1,
+          reviewer: 'codex',
+          findings: const [
+            TrackerRoundFinding(
+              title: 'the first stay',
+              verdict: TrackerFindingVerdict.defect,
+              fate: 'fix',
+              severity: TrackerFindingSeverity.critical,
+            ),
+          ],
+        ),
+      ],
+    );
+    final item = _item();
+    await _pump(
+      tester,
+      _card('review', task: _task(item, visits: [earlier, _review])),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('tracker-stage-rounds-1')), findsOne);
+    expect(find.byKey(const ValueKey('tracker-stage-rounds-2')), findsOne);
+    // Taller than the window, the card scrolls rather than run past it.
+    final scroll = find.byKey(const ValueKey('tracker-stage-card-scroll'));
+    final body = find.byKey(const ValueKey('tracker-stage-card-body'));
+    expect(
+      tester.getSize(body).height,
+      greaterThan(tester.getSize(scroll).height),
+    );
+  });
+
   testWidgets('the rounds of review in a framed table', (tester) async {
     final item = _item();
     await _pump(tester, _card('review', task: _task(item, visits: [_review])));
     expect(_says('Review  now · 2 rounds'), findsOneWidget);
-    final table = find.byKey(const ValueKey('tracker-stage-rounds'));
+    final table = find.byKey(const ValueKey('tracker-stage-rounds-1'));
     expect(table, findsOneWidget);
     // A defect written before severities has its column.
     expect(
@@ -416,6 +519,7 @@ void main() {
                 archived: n == 1,
                 rounds: n,
                 important: n == 2 ? 1 : 0,
+                unrated: n == 3 ? 2 : 0,
               ),
           ],
         ),
@@ -423,6 +527,15 @@ void main() {
     );
     final table = find.byKey(const ValueKey('tracker-stage-epic-tasks'));
     expect(table, findsOneWidget);
+    // Defects of rounds before severities have their column, as in the
+    // rounds table: three naughts would read as clean rounds.
+    expect(
+      find.descendant(
+        of: table,
+        matching: find.text(words.trackerStageCardUnrated),
+      ),
+      findsOneWidget,
+    );
     expect(_says('Work  passed · 8 tasks, 2 closed'), findsOneWidget);
     expect(
       find.descendant(of: table, matching: find.text('#302')),
@@ -550,7 +663,7 @@ void main() {
         _card('review', task: _task(item, visits: [_review])),
         locale: const Locale('ru'),
       );
-      final table = find.byKey(const ValueKey('tracker-stage-rounds'));
+      final table = find.byKey(const ValueKey('tracker-stage-rounds-1'));
       for (final head in [
         ru.trackerStageCardRound,
         ru.trackerStageCardCritical,

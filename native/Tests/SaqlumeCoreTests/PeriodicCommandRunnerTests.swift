@@ -59,6 +59,11 @@ final class PeriodicCommandRunnerTests: XCTestCase {
         XCTAssertEqual(box.withLock { $0 }?.report, "[idle] /opt/saqlume-run")
         setenv("SAQLUME_RUN_CLASS", "idle", 1)
         defer { unsetenv("SAQLUME_RUN_CLASS") }
+        // A session the window started is told SAQLUME_RUN_BIN itself; the
+        // helper, which launchd starts, is not, and neither is this case.
+        let inherited = ProcessInfo.processInfo.environment["SAQLUME_RUN_BIN"]
+        unsetenv("SAQLUME_RUN_BIN")
+        defer { if let inherited { setenv("SAQLUME_RUN_BIN", inherited, 1) } }
         let (_, plain) = try run(command, id: "84-2")
         XCTAssertEqual(plain.report, "[none] none", "the owner's run asks for no class, whatever the helper had")
     }

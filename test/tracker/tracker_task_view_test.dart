@@ -3281,6 +3281,41 @@ void main() {
     expect(feedText(tester), contains('Fixed'));
   });
 
+  // An epic's answer carries its tasks' rows (task 322): a round of a task
+  // changes the task's stamp, not the epic's, and the epic's tab read it
+  // again no more (codex review of task 322, finding 5).
+  testWidgets('a change of an epic\'s task reads the epic\'s tab again', (
+    tester,
+  ) async {
+    Map<String, Object?> child(String stamp) => {
+      ..._item(stamp: stamp),
+      'number': 14,
+      'folder': '14-child',
+      'epic': 13,
+    };
+    await pumpTab(
+      tester,
+      list: _list(
+        items: [
+          _item(stamp: 'a', isEpic: true),
+          child('x'),
+        ],
+      ),
+    );
+    expect(taskReads(), 1);
+
+    await listAgain(
+      tester,
+      5,
+      items: [
+        _item(stamp: 'a', isEpic: true),
+        child('y'),
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(taskReads(), 2, reason: 'its task\'s change left the epic as read');
+  });
+
   testWidgets('a folder renamed or a twin number reads the task again', (
     tester,
   ) async {

@@ -2736,12 +2736,15 @@ class LoadRunHoverCard extends StatelessWidget {
       ),
       style: plain,
     );
-    // What the idle class means (task 152).
+    // What the idle class means (task 152). Only a periodic task's run for
+    // while the owner is away stops as he comes back; a run that asked for
+    // the class by itself reads no presence.
     final idle = switch (row) {
-      LoadRun(idle: true) => [
+      LoadRun(idle: true, :final periodic) => [
         gap,
         line(words.loadCardIdle),
         line(words.loadCardIdleNote, style: quiet),
+        if (periodic?.away == true) line(words.loadCardIdleAway, style: quiet),
       ],
       _ => const <Widget>[],
     };

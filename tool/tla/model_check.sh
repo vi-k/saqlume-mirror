@@ -781,17 +781,44 @@ _model_property() {
   printf '%s\n' "${name:--}"
 }
 
-# The result line of a world checked into MODEL_LOG: ran, or failed with the
-# property from `said`, what it printed, and the files of its output.
+# Whether TLC gave a verdict in its output `file`: an error of a property, or
+# its closing line — `Model checking completed`, or `Finished in`, which a
+# walk at random (`-simulate`, the lease's traces) ends with too. A world
+# that failed without one did not fail its properties: TLC did not run or
+# broke off (a JVM that would not start, no memory, no disk), and the world
+# died (review of task 152, finding 1). An end said after such a break is no
+# verdict.
+_model_verdict() {
+  [[ -f "$1" ]] || return 1
+  grep -q -E '^Error: (Invariant|Action property|Temporal)' "$1" 2>/dev/null && return 0
+  grep -q -E 'OutOfMemoryError|No space left on device|TLC threw an unexpected exception' "$1" 2>/dev/null &&
+    return 1
+  grep -q -E '^Model checking completed|^Finished in' "$1" 2>/dev/null
+}
+
+# The output of the last TLC a world ran, in MODEL_LOG: the newest `.out`.
+# A world may run two, as the lease's coverage does, and only the last
+# says how the world ended (review of task 152, round 2).
+_model_last_out() {
+  local newest
+  # shellcheck disable=SC2012 # TLC's outputs are the model's own names.
+  newest="$(ls -t "${MODEL_LOG}"/*.out 2>/dev/null | head -1)"
+  printf '%s\n' "${newest}"
+}
+
+# The result line of a world checked into MODEL_LOG: ran; failed, with the
+# property from `said`, what it printed, and its last TLC output, when that
+# output gives a verdict; died when it gives none.
 _model_result_of() {
-  local world="$1" passed="$2" said="$3" out=- property=-
-  [[ -d "${MODEL_LOG}" ]] && out="${MODEL_LOG}"
+  local world="$1" passed="$2" said="$3" out=- property=- last=""
+  [[ -d "${MODEL_LOG}" ]] && out="${MODEL_LOG}" && last="$(_model_last_out)"
   if ((passed)); then
     _model_result "${world}" ran "${out}" -
-  else
-    [[ "${out}" != - ]] && property="$(_model_property "${said}" "${out}"/*)" ||
-      property="$(_model_property "${said}")"
+  elif [[ -n "${last}" ]] && _model_verdict "${last}"; then
+    property="$(_model_property "${said}" "${last}")"
     _model_result "${world}" failed "${out}" "${property}"
+  else
+    _model_result "${world}" died "${out}" -
   fi
 }
 
@@ -1169,8 +1196,10 @@ _model_job_result() {
   [[ -s "${base}.result" ]] && line="$(head -1 "${base}.result")"
   IFS=$'\t' read -r name status out property <<<"${line}"
   if [[ "${name}" != "${world}" || -z "${status}" ]]; then
-    status=failed
+    # No line of its own: what it printed says whether TLC gave a verdict.
+    status=died
     ((code == 0)) && status=ran
+    [[ "${code}" != 0 ]] && _model_verdict "${base}.log" && status=failed
     out=-
     property=-
   fi

@@ -339,7 +339,15 @@ final class TrackerStageCard extends StatelessWidget {
         children.add(ink.label(words.trackerStageCardVisit(number, span)));
       }
       children.addAll(
-        _visit(words, ink, visit, nameOf, now, current: visit.left == null),
+        _visit(
+          words,
+          ink,
+          visit,
+          nameOf,
+          now,
+          stay: number,
+          current: visit.left == null,
+        ),
       );
     }
     if (epicRows.isNotEmpty) {
@@ -351,15 +359,23 @@ final class TrackerStageCard extends StatelessWidget {
       container: true,
       child: HoverCardSurface(
         children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: math.max(width - 24, ink.tables),
-            ),
-            child: Column(
-              key: const ValueKey('tracker-stage-card-body'),
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: children,
+          // Taller than the window, the card scrolls: the card is cut to
+          // the window's height, and a stay with many defects and rounds
+          // ran past its bottom with the counts and files out of reach.
+          Flexible(
+            child: SingleChildScrollView(
+              key: const ValueKey('tracker-stage-card-scroll'),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: math.max(width - 24, ink.tables),
+                ),
+                child: Column(
+                  key: const ValueKey('tracker-stage-card-body'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: children,
+                ),
+              ),
             ),
           ),
         ],
@@ -373,6 +389,7 @@ final class TrackerStageCard extends StatelessWidget {
     TrackerStageVisit visit,
     String Function(String? key) nameOf,
     DateTime now, {
+    required int stay,
     required bool current,
   }) {
     final lines = <Widget>[];
@@ -385,7 +402,7 @@ final class TrackerStageCard extends StatelessWidget {
     if (visit.rounds.isNotEmpty) {
       lines
         ..add(const SizedBox(height: 4))
-        ..add(_roundsTable(words, ink, visit.rounds));
+        ..add(_roundsTable(words, ink, visit.rounds, stay: stay));
       final defects = [
         for (final round in visit.rounds)
           for (final finding in round.findings)
@@ -414,13 +431,15 @@ final class TrackerStageCard extends StatelessWidget {
       }
       lines.add(ink.rule());
     }
+    // The time its task was closed is not the stage's: a task reopened
+    // goes on with the stay it closed on.
     final took = switch (visit.left) {
       final left? => words.trackerStageCardTook(
-        formatDuration(words, left.difference(visit.entered)),
+        formatDuration(words, left.difference(visit.entered) - visit.away),
       ),
       null => words.trackerStageCardSince(
         formatClockTime(words, visit.entered),
-        formatDuration(words, now.difference(visit.entered)),
+        formatDuration(words, now.difference(visit.entered) - visit.away),
       ),
     };
     lines.add(
@@ -452,6 +471,17 @@ final class TrackerStageCard extends StatelessWidget {
         if (back.words case [..., final said]) {
           lines.add(ink.quoted(formatClockTime(words, back.at), said));
         }
+      } else if (back.words case [..., final said]) {
+        // The session stepped back: the owner's last words before it are
+        // quoted, not called its reason, as the session may have gone on
+        // its own after a question (codex review of task 322, round 2).
+        lines
+          ..add(
+            ink.fact(
+              words.trackerStageCardBackBySessionAfter(nameOf(back.from)),
+            ),
+          )
+          ..add(ink.quoted(formatClockTime(words, back.at), said));
       } else {
         lines.add(
           ink.fact(words.trackerStageCardBackBySession(nameOf(back.from))),
@@ -496,8 +526,9 @@ final class TrackerStageCard extends StatelessWidget {
   Widget _roundsTable(
     AppLocalizations words,
     _CardInk ink,
-    List<TrackerVisitRound> rounds,
-  ) {
+    List<TrackerVisitRound> rounds, {
+    required int stay,
+  }) {
     final unrated = rounds.any((round) => round.defects(null) > 0);
     final heads = [
       words.trackerStageCardRound,
@@ -520,7 +551,9 @@ final class TrackerStageCard extends StatelessWidget {
       words.trackerStageCardFromFixTip,
     ];
     return ink.framed(
-      key: const ValueKey('tracker-stage-rounds'),
+      // A key a stay: two stays of review with rounds put two tables in
+      // one Column, and one key for both was a red screen (2026-12-14).
+      key: ValueKey('tracker-stage-rounds-$stay'),
       rest: heads.length - 1,
       heads: heads,
       tips: tips,
@@ -572,44 +605,62 @@ final class TrackerStageCard extends StatelessWidget {
   }
 
   /// An epic's tasks in a framed table, scrolled within the card past six
-  /// rows: number, title, rounds, defects by severity, steps back.
+  /// rows: number, title, rounds, defects by severity, those without one
+  /// when any task has them, as in the rounds table, steps back.
   Widget _epicTable(
     AppLocalizations words,
     _CardInk ink,
     List<TrackerEpicTaskRow> rows,
-  ) => ink.framed(
-    key: const ValueKey('tracker-stage-epic-tasks'),
-    rest: 1,
-    restUpTo: 200,
-    heads: [
-      '',
-      words.trackerStageCardTask,
-      words.trackerStageCardTaskRounds,
-      words.trackerStageCardCritical,
-      words.trackerStageCardImportant,
-      words.trackerStageCardMinor,
-      words.trackerStageCardReturns,
-    ],
-    leftColumns: const {0, 1},
-    maxRows: 6,
-    quietFirst: true,
-    rows: [
-      for (final row in rows)
-        (
-          cells: [
-            '#${row.number}',
-            row.title,
-            '${row.rounds}',
-            '${row.critical}',
-            '${row.important}',
-            '${row.minor}',
-            '${row.returns}',
-          ],
-          loud: const {3, 4},
-          note: null,
-        ),
-    ],
-  );
+  ) {
+    // Defects of rounds before severities would read as clean rounds in
+    // the three columns alone (codex review of task 322, finding 14).
+    final unrated = rows.any((row) => row.unrated > 0);
+    return ink.framed(
+      key: const ValueKey('tracker-stage-epic-tasks'),
+      rest: 1,
+      restUpTo: 200,
+      heads: [
+        '',
+        words.trackerStageCardTask,
+        words.trackerStageCardTaskRounds,
+        words.trackerStageCardCritical,
+        words.trackerStageCardImportant,
+        words.trackerStageCardMinor,
+        if (unrated) words.trackerStageCardUnrated,
+        words.trackerStageCardReturns,
+      ],
+      tips: [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        if (unrated) words.trackerStageCardUnratedTip,
+        null,
+      ],
+      leftColumns: const {0, 1},
+      maxRows: 6,
+      quietFirst: true,
+      rows: [
+        for (final row in rows)
+          (
+            cells: [
+              '#${row.number}',
+              row.title,
+              '${row.rounds}',
+              '${row.critical}',
+              '${row.important}',
+              '${row.minor}',
+              if (unrated) '${row.unrated}',
+              '${row.returns}',
+            ],
+            loud: const {3, 4},
+            note: null,
+          ),
+      ],
+    );
+  }
 }
 
 String? _severityWord(

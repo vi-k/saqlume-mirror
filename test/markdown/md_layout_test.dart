@@ -965,4 +965,79 @@ void main() {
       expect(texts(lazy), texts(whole));
     });
   });
+
+  // Task 35: dragging the thumb down a log of 140 thousand lines grew the
+  // window by 800 MB, the doc keeping every line it had drawn.
+  group('the doc keeps what it drew of a long text', () {
+    String lineOf(int i) => 'line $i ${'word ' * (i % 40)}';
+
+    test('no more of it once the lines run past what it keeps', () {
+      const count = 120000;
+      final doc = MdDoc.plain(
+        [for (var i = 0; i < count; i++) lineOf(i)].join('\n'),
+      );
+      final layout = MdLayout(doc, look: MdLook.source, columns: 80);
+      layout.countAll();
+      final half = layout.lineCount ~/ 2;
+      for (var i = 0; i < half; i++) {
+        layout.line(i);
+      }
+      final halfway = doc.cache.length;
+      for (var i = half; i < layout.lineCount; i++) {
+        layout.line(i);
+      }
+      expect(doc.cache.length, halfway, reason: 'grew with the lines drawn');
+      expect(doc.cache.length, lessThan(count ~/ 10));
+    });
+
+    test('a line it let go is laid out again as it was', () {
+      const count = 10000;
+      final doc = MdDoc.plain(
+        [for (var i = 0; i < count; i++) lineOf(i)].join('\n'),
+      );
+      final layout = MdLayout(doc, look: MdLook.source, columns: 80);
+      layout.countAll();
+      Object drawn(MdScreenLine line) => (
+        line.node,
+        line.text,
+        line.columns,
+        line.sources,
+        line.inks,
+        line.width,
+        line.continues,
+        line.ground,
+      ).toString();
+      final first = [for (var i = 0; i < 60; i++) drawn(layout.line(i))];
+      for (var i = 60; i < layout.lineCount; i++) {
+        layout.line(i);
+      }
+      expect(doc.cache.length, lessThan(count), reason: 'none let go');
+      expect([for (var i = 0; i < 60; i++) drawn(layout.line(i))], first);
+      final again = MdLayout(doc, look: MdLook.source, columns: 80)..countAll();
+      expect([for (var i = 0; i < 60; i++) drawn(again.line(i))], first);
+    });
+
+    test('a table it let go is drawn again as it was', () {
+      const count = 5000;
+      final doc = MdDoc.parse(
+        [
+          for (var i = 0; i < count; i++)
+            '| a $i | b |\n|---|---|\n| **${'x' * (i % 9)}** | $i |\n',
+        ].join('\n'),
+      );
+      final layout = MdLayout(doc, look: MdLook.text, columns: 40);
+      layout.countAll();
+      String drawn(int i) {
+        final line = layout.line(i);
+        return '${line.text} ${line.columns} ${line.sources} ${line.inks}';
+      }
+
+      final first = [for (var i = 0; i < 12; i++) drawn(i)];
+      for (var i = 12; i < layout.lineCount; i++) {
+        layout.line(i);
+      }
+      expect(doc.cache.length, lessThan(count), reason: 'none let go');
+      expect([for (var i = 0; i < 12; i++) drawn(i)], first);
+    });
+  });
 }

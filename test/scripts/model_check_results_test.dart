@@ -99,12 +99,39 @@ void main() {
           [for (final line in got) (line[0], line[1], line[3])],
           [
             ('fixed', 'failed', 'Safe'),
-            ('other', 'failed', '-'),
+            // Its TLC gave no verdict: it died, as a JVM that would not
+            // start or ran out of memory or disk (review of task 152,
+            // finding 1).
+            ('other', 'died', '-'),
             ('mutants/flip', 'failed', 'Flip'),
           ],
         );
         // The output of a world is its folder, with what TLC wrote.
         expect(File('${got[0][2]}/fixed.out').existsSync(), isTrue);
+      });
+
+      test('TLC\'s last run is what says: a second that broke off after a '
+          'first that finished died, a walk at random that finished failed, '
+          'one out of memory died (review of task 152, round 2)', () async {
+        for (final world in all) {
+          File('${root.path}/.fail-${world.replaceAll('/', '-')}').createSync();
+        }
+        tlc('fixed', 'Model checking completed. No error has been found.\n');
+        File('${root.path}/.tlc2-fixed').writeAsStringSync('');
+        tlc(
+          'other',
+          'The number of states generated: 9\nFinished in 01s at (x)\n',
+        );
+        tlc(
+          'mutants/flip',
+          'Exception in thread "main" java.lang.OutOfMemoryError: Java heap '
+              'space\nFinished in 01s at (x)\n',
+        );
+        await run(all, knobs);
+        expect(
+          [for (final line in lines()) (line[0], line[1])],
+          [('fixed', 'died'), ('other', 'failed'), ('mutants/flip', 'died')],
+        );
       });
 
       test('a temporal property and an action property are said too', () async {
@@ -197,7 +224,8 @@ void main() {
         [for (final line in lines()) line.take(2).toList()],
         [
           ['fixed', 'cached'],
-          ['other', 'failed'],
+          // Its TLC said nothing: died, not red.
+          ['other', 'died'],
         ],
       );
     });

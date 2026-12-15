@@ -29,6 +29,10 @@ extension LiveHelperDaemon {
         of view: TrackerTaskView, index: TrackerIndex, order: [String]?, zone: TimeZone
     ) -> TrackerStageJourney {
         if view.item.isEpic {
+            if let doc = view.doc {
+                return TrackerStageJourney.readEpic(
+                    doc.entries, epic: view.item.number, order: order, zone: zone, addressed: doc.addressed)
+            }
             return TrackerStageJourney.readEpic(view.entries, epic: view.item.number, order: order, zone: zone)
         }
         let own = view.doc.map { ownEntries(of: view.item.number, feed: $0) } ?? view.entries

@@ -112,6 +112,12 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
         /// The texts of Claude Code's last answer read with no call after
         /// them yet.
         var turn = ClaudeTurnTexts()
+        /// The turn was cut, `Interrupt` or `StopFailure`, and no answer
+        /// came since: a text of it Claude Code writes after the event is
+        /// read later and said as its answer too, not taken for one a `Stop`
+        /// carried (the review of task 340, finding 8: the line and the hook
+        /// come of one Esc, in either order).
+        var cut = false
     }
 
     init(
@@ -139,8 +145,13 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
             }
             switch turn {
             case .going: break
+            case .answered where place.cut:
+                read.said += Self.said(place.turn.end(answered: false))
+                place.cut = false
             case .answered: _ = place.turn.end(answered: true)
-            case .cut: read.said += Self.said(place.turn.end(answered: false))
+            case .cut:
+                read.said += Self.said(place.turn.end(answered: false))
+                place.cut = true
             }
             place.offset = read.next
             if places.count >= DarwinAgentSessionMetadataReader.cacheCapacity, places[key] == nil {

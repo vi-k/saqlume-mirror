@@ -66,11 +66,14 @@ final class PeriodicDeskTests: XCTestCase {
         var refuse = false
         /// A command that ends as it starts, before its run is written.
         var endAtOnce: PeriodicCommandResult?
+        /// Told of each start once the process is up, before the run is
+        /// written: what its first child asks then.
+        var onStart: (@Sendable (PeriodicCommandStart) -> Void)?
 
         func start(
             _ order: PeriodicCommandOrder, ended: @escaping @Sendable (PeriodicCommandResult) -> Void
         ) -> PeriodicCommandStart? {
-            lock.withLock {
+            let started: PeriodicCommandStart? = lock.withLock {
                 guard !refuse else { return nil }
                 orders.append(order)
                 if let endAtOnce {
@@ -82,6 +85,8 @@ final class PeriodicDeskTests: XCTestCase {
                 return PeriodicCommandStart(
                     pid: pid, identity: ProcessIdentity(pid: pid, startTime: 1, uid: 501), log: "/dev/null")
             }
+            if let started, let onStart = lock.withLock({ self.onStart }) { onStart(started) }
+            return started
         }
 
         func stop(_ identity: ProcessIdentity) { lock.withLock { killed.append(identity.pid) } }
@@ -678,6 +683,24 @@ extension PeriodicDeskTests {
         XCTAssertNil(none)
     }
 
+    /// A command's first request on the load desk comes while its run is
+    /// still being written (review of task 152, finding 3): the desk knows
+    /// the run and how it began from its start, not from the header.
+    func testARequestWhileTheRunIsWrittenIsTheRunsAsItBegan() async throws {
+        let desk = try await makeTask(awayTask(next: start.addingTimeInterval(-30)))
+        let asked = RunBox<PeriodicRunOwner?>()
+        let done = RunBox<Task<Void, Never>?>()
+        commands.onStart = { started in
+            let identity = started.identity!
+            done.set(Task { asked.set(await desk.runOwning(ancestry: [identity])) })
+        }
+        await desk.gate(nil, mayHold: true, facts: PeriodicTickFacts(windowOpen: false))
+        await desk.tick(PeriodicTickFacts(windowOpen: false))
+        await done.get()??.value
+        XCTAssertEqual(asked.get() ?? nil, PeriodicRunOwner(
+            project: project, number: 1, title: "Почта", run: "1-1", by: .schedule, whenAway: true))
+    }
+
     func testAWaitingRunIsNoRunGoingForTheGuards() {
         let doc = TrackerFormat.parse("""
             ---
@@ -696,4 +719,12 @@ extension PeriodicDeskTests {
         XCTAssertEqual(TrackerItemPeriodic(going)?.isRunning, true)
         XCTAssertNil(TrackerItemPeriodic(going)?.due)
     }
+}
+
+/// A value one task sets and another reads.
+private final class RunBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value?
+    func set(_ new: Value) { lock.withLock { value = new } }
+    func get() -> Value? { lock.withLock { value } }
 }

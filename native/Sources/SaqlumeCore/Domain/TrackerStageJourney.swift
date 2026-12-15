@@ -182,13 +182,33 @@ struct TrackerStageJourney: Equatable, Sendable {
     }
 
     /// The journey of epic [epic] from its feed (task 322): its handing over
-    /// at a gate is `at gate <g> by …`, and of the owner's entries only
-    /// those that name no other item end a wait or give a return its words.
-    static func readEpic(_ entries: [TrackerEntry], epic: Int, order: [String]?, zone: TimeZone)
-        -> TrackerStageJourney
-    {
+    /// at a gate is `at gate <g> by …`. Of the owner's entries, with the
+    /// feed's [addressed] the lines the epic's gate reads as said to it
+    /// (`TrackerDesk.gateAcceptance`): a line naming the epic, or naming
+    /// none in an entry said to the epic; an entry with none of them is not
+    /// the epic's (codex review of task 322, finding 12). Without it, those
+    /// that name no other item.
+    static func readEpic(
+        _ entries: [TrackerEntry], epic: Int, order: [String]?, zone: TimeZone, addressed: [Int: Int]? = nil
+    ) -> TrackerStageJourney {
         var reader = Reader(order: order, zone: zone, epic: epic)
-        for entry in entries { reader.take(entry) }
+        // The lines chosen as the gate reads them are the epic's: a number
+        // left in them (`C#12` in code, a line naming the epic and a task)
+        // does not drop them again (codex review of task 322, round 2).
+        reader.chosen = addressed != nil
+        for (place, entry) in entries.enumerated() {
+            guard let addressed, entry.author == "owner" else {
+                reader.take(entry)
+                continue
+            }
+            let words = TrackerFormat.withoutPictures(TrackerDesk.unquoted(entry.text))
+            let unnamed = addressed[place] == epic
+            let lines = TrackerDesk.ownersLines(words).filter { line in
+                line.named.isEmpty ? unnamed : line.named.contains(epic)
+            }
+            guard lines.contains(where: { !$0.blank }) else { continue }
+            reader.take(TrackerEntry(at: entry.at, author: entry.author, text: lines.map(\.text).joined(separator: "\n")))
+        }
         return reader.journey
     }
 
@@ -197,6 +217,9 @@ struct TrackerStageJourney: Equatable, Sendable {
         let zone: TimeZone
         /// The epic's number when the feed is an epic's.
         var epic: Int?
+        /// Whether the owner's entries of an epic's feed come as the lines
+        /// said to it (`readEpic` with the feed's addressing).
+        var chosen = false
         var journey = TrackerStageJourney()
         /// The owner's entries since the last handing over, or since the
         /// stage was entered.
@@ -229,7 +252,7 @@ struct TrackerStageJourney: Equatable, Sendable {
             moment = TrackerFormat.hasOffset(entry.at) ? own : at
             if entry.author == "owner" {
                 let said = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let epic, Self.namesAnother(said, than: epic) { return }
+                if let epic, !chosen, Self.namesAnother(said, than: epic) { return }
                 if !said.isEmpty { words.append(said) }
                 endWait(at, .word)
                 return
@@ -281,12 +304,20 @@ struct TrackerStageJourney: Equatable, Sendable {
                     // (task 322): the wait for it is over.
                     endWait(at, .answered)
                 }
+                // The stage's time running out (`time limit … reached`)
+                // begins no wait: the session finishes what runs and may
+                // go on to the next stage without the owner; their Stop
+                // does (codex review of task 322, round 2, finding 1).
             } else if let key = Self.between(text, "gate ", " passed: mode auto") {
                 pass(key, at: at, how: .auto)
             } else if let key = Self.between(text, "returned to stage ", " by owner") {
                 enter(key, at: at, byOwner: true)
             } else if text.hasPrefix("ready for review by ") {
                 handOver(at)
+            } else if text.hasPrefix("stopped at the stage limit by owner") {
+                // The owner's Stop at the stage's time (`ownersStopNote`):
+                // the task waits for their word on review.
+                waitFrom(at)
             } else if epic != nil, Self.between(text, "at gate ", " by ") != nil {
                 // An epic's lead hands it over at a gate (task 322).
                 handOver(at)
@@ -382,6 +413,16 @@ struct TrackerStageJourney: Equatable, Sendable {
                 journey.visits[last].waits.append(TrackerStageWait(from: at))
             }
             words = []
+            journey.lastEvent = at
+        }
+
+        /// A wait for the owner that no handover began: their Stop at the
+        /// stage's time. One open goes on.
+        mutating func waitFrom(_ at: Date) {
+            guard let last = journey.visits.indices.last, journey.visits[last].left == nil else { return }
+            if journey.visits[last].waits.last.map({ $0.to == nil }) != true {
+                journey.visits[last].waits.append(TrackerStageWait(from: at))
+            }
             journey.lastEvent = at
         }
 

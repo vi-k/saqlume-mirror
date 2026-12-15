@@ -347,6 +347,7 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
                         ),
                       ),
                     Text(
+                      key: Key('tracker-periodic-last-${task.number}'),
                       switch (last) {
                         final last? => periodicRunWords(words, last, now: now),
                         // The first run going is no run «not yet» (the
@@ -356,7 +357,13 @@ class _TrackerPeriodicBlockState extends State<TrackerPeriodicBlock> {
                       },
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: quiet,
+                      // A run that found something is red, as an agent
+                      // calling (task 152, scene 5).
+                      style: last?.outcome == PeriodicOutcome.found
+                          ? quiet?.copyWith(
+                              color: markCalling(theme.brightness),
+                            )
+                          : quiet,
                     ),
                   ],
                 ),

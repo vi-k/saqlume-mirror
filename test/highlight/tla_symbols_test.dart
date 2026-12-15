@@ -179,11 +179,18 @@ void main() {
       ];
     }
 
-    expect(await glyphs(symbols: false), hasLength(8), reason: 'a/\\b\\inc');
-    final drawn = await glyphs(symbols: true);
-    expect(drawn, hasLength(5), reason: 'a∧b∈c');
+    // As written, the line's characters are one run in one paragraph
+    // (task 35); its operators' symbols are drawn each on its own.
+    final written = await glyphs(symbols: false);
     final render = mdGridUnder(tester, find.byType(MdGridView));
     final cell = render.cellSize;
+    expect(written, hasLength(1), reason: r'a /\ b \in c');
+    expect(
+      written.single.$1.maxIntrinsicWidth,
+      moreOrLessEquals(code.length * cell.width),
+    );
+    final drawn = await glyphs(symbols: true);
+    expect(drawn, hasLength(5), reason: 'a∧b∈c');
     double middleOf((ui.Paragraph, Offset) glyph) =>
         (glyph.$2.dx + glyph.$1.longestLine / 2 - drawn.first.$2.dx) /
         cell.width;

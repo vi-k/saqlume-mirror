@@ -557,6 +557,36 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         XCTAssertEqual(last.last, "stage review time limit 1h reached")
     }
 
+    // The owner's "continue" in words, taken by the very step that leaves
+    // the stage, makes an outcome written when the session called them a
+    // middle one: the step asks the stage's last (codex review of task 322,
+    // round 2, finding 5), as after their Continue pressed.
+    func testAContinueInWordsAsksTheOutcomeOfTheStageItLeaves() async throws {
+        let desk = try await taskDesk([
+            "status": "working", "session": a.holder, "mode": "interactive", "workflow": "1",
+            "stage": "review", "entered": "build, review", "rounds": "review 1", "reviewed": "review 1",
+            "worked": "review 3600",
+        ])
+        _ = try await desk.apply(tick())
+        clock.advance(60)
+        _ = try await desk.apply(tick())
+        XCTAssertEqual(value("over"), "review time")
+        _ = try await desk.apply(
+            .agentStatus(
+                number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: workflow,
+                reason: "нужен ответ", outcome: TrackerStageOutcome(text: "Половина.", asked: true)))
+        try await say(desk, "продолжай")
+        func verify(_ outcome: String?) -> TrackerChange {
+            .agentStage(
+                number: 1, by: a, stage: "verify", skip: nil, workflow: workflow, expecting: nil,
+                outcome: TrackerStageOutcome(text: outcome, asked: true))
+        }
+        let refused = await refusal(desk, verify(nil))
+        XCTAssertEqual(refused, .stageOutcome(1, "review", tooLong: false))
+        _ = try await desk.apply(verify("Ревью закончено."))
+        XCTAssertEqual(value("stage"), "verify")
+    }
+
     func testATickWithNothingDueReadsNothing() async throws {
         let desk = try await reviewing(worked: 0)
         let scans = await desk.scans

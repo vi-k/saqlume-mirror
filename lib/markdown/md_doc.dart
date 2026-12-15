@@ -280,9 +280,42 @@ final class MdDoc {
   /// of a text file's [text] is drawn in; none when it had no code.
   final Uint16List? looks;
 
-  /// What a node's later readers keep for it, by its index: work its
-  /// width does not change, done once.
-  final Map<Object, Object> cache = {};
+  /// What its later readers keep for it: work its width does not change.
+  final cache = MdDocCache();
+}
+
+/// What a doc's readers keep for it ([MdDoc.cache]): work over the whole
+/// doc ([whole]), done once, and a part's, a line's or a node's
+/// ([putIfAbsent]), the last [most] used of them. A part's work let go is
+/// done again when asked for, the same: dragging the thumb down a log of
+/// 140 thousand lines kept every line drawn and grew the window by 800 MB
+/// (task 35).
+final class MdDocCache {
+  /// How many parts' works are kept: a screen's lines and a margin many
+  /// times over.
+  static const most = 4096;
+
+  final _whole = <Object, Object>{};
+  final _parts = <Object, Object>{};
+
+  /// How many works are kept.
+  int get length => _whole.length + _parts.length;
+
+  /// The work over the whole doc under [key], made by [make] once and kept
+  /// while the doc lives.
+  Object whole(Object key, Object Function() make) =>
+      _whole.putIfAbsent(key, make);
+
+  /// A part's work under [key], made by [make] when not kept; the one kept
+  /// longest unused is let go past [most].
+  Object putIfAbsent(Object key, Object Function() make) {
+    final kept = _parts.remove(key);
+    if (kept != null) return _parts[key] = kept;
+    final made = make();
+    _parts[key] = made;
+    if (_parts.length > most) _parts.remove(_parts.keys.first);
+    return made;
+  }
 }
 
 /// A part of a doc drawn in a frame of its own, from [start] to the next

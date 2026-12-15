@@ -67,7 +67,7 @@ final class MdScreenLine {
 ///
 /// How many lines a node takes is counted on construction from the node's
 /// runs, without building its lines; [at] recounts for another width and
-/// keeps the runs, which the doc holds.
+/// keeps the runs the doc holds, its last used ones ([MdDocCache]).
 ///
 /// The [MdLook.source] look draws the source line for line, every mark in
 /// it and quiet: a line of text wraps at the width, a table is aligned
@@ -764,11 +764,18 @@ final class MdLayout {
     line.pad(math.max(0, node.indent - (line.column - from) + 2 * node.quotes));
   }
 
-  _TableShape _shape(int index) => _tables[index] ??= _TableShape(
-    _cellsOf(index),
-    doc.nodes[index].table!.aligns,
-    _across(index),
-  );
+  /// The table [index]'s shape, kept for the last tables asked for, as
+  /// their lines are: it holds their cells' flows.
+  _TableShape _shape(int index) {
+    final kept = _tables[index];
+    if (kept != null) return kept;
+    if (_tables.length >= 512) _tables.clear();
+    return _tables[index] = _TableShape(
+      _cellsOf(index),
+      doc.nodes[index].table!.aligns,
+      _across(index),
+    );
+  }
 
   /// Each table row's cells as flows, the header first and bold.
   List<List<_Flow>> _cellsOf(int index) => doc.cache.putIfAbsent(
@@ -1124,7 +1131,7 @@ extension on MdLayout {
   }
 
   /// The code node source line [at] is in, if any.
-  int? _codeNodeAt(int at) => (doc.cache.putIfAbsent(#codeNodes, () {
+  int? _codeNodeAt(int at) => (doc.cache.whole(#codeNodes, () {
     final nodes = List<int?>.filled(doc.sourceLines.length, null);
     for (final (index, node) in doc.nodes.indexed) {
       if (node.kind != MdNodeKind.code) continue;
@@ -1136,7 +1143,7 @@ extension on MdLayout {
   }) as List<int?>)[at];
 
   /// The block of [readMarkdown] each source line is in.
-  MdBlock _blockAt(int at) => (doc.cache.putIfAbsent(#sourceBlocks, () {
+  MdBlock _blockAt(int at) => (doc.cache.whole(#sourceBlocks, () {
     final blocks = List<MdBlock?>.filled(doc.sourceLines.length, null);
     for (final block in doc.blocks) {
       switch (block) {

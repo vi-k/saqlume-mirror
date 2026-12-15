@@ -248,6 +248,7 @@ final class LoadRunPeriodic {
     required this.number,
     required this.title,
     this.run,
+    this.away = false,
   });
 
   /// None for a field this build cannot read.
@@ -258,6 +259,7 @@ final class LoadRunPeriodic {
         number: number.toInt(),
         title: title,
         run: json['run'] as String?,
+        away: json['away'] == true,
       ),
     _ => null,
   };
@@ -269,16 +271,21 @@ final class LoadRunPeriodic {
   /// The run's id, `152-19`.
   final String? run;
 
+  /// A run for while the owner is away, which stops as he comes back; a
+  /// periodic run of another kind that asked for the idle class does not.
+  final bool away;
+
   @override
   bool operator ==(Object other) =>
       other is LoadRunPeriodic &&
       other.project == project &&
       other.number == number &&
       other.title == title &&
-      other.run == run;
+      other.run == run &&
+      other.away == away;
 
   @override
-  int get hashCode => Object.hash(project, number, title, run);
+  int get hashCode => Object.hash(project, number, title, run, away);
 }
 
 /// Whether the wire's `class` is the idle one; a class this build does not

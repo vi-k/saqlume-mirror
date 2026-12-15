@@ -224,7 +224,12 @@ actor PeriodicDesk {
                 await failAtOnce(begin, why: PeriodicWhy.exit(127), project: project, number: number, doc: doc)
                 return
             }
-            running[key] = RunningCommand(pid: started.pid, identity: started.identity, number: number)
+            // How it began is kept from now: its first request on the load
+            // desk may come while the run is still being written.
+            running[key] = RunningCommand(
+                pid: started.pid, identity: started.identity, number: number,
+                title: pointer[project]?[number]?.title ?? "", by: begin.run.by,
+                whenAway: doc.periodicWhen == .away)
             working[key] = 0
             workedTo[key] = monotonic()
             let written = await write(project, number, .begin(begin, process: started.identity))
@@ -503,17 +508,15 @@ actor PeriodicDesk {
     }
 
     /// The run whose command is among [ancestry], the caller's ancestors:
-    /// a run of a periodic command on the load desk.
+    /// a run of a periodic command on the load desk, as it began — not as
+    /// the header says, which may not hold the run yet.
     func runOwning(ancestry: [ProcessIdentity]) -> PeriodicRunOwner? {
         let chain = Set(ancestry)
         for (key, command) in running {
-            guard let identity = command.identity, chain.contains(identity),
-                let entry = pointer[key.project]?[command.number], let doc = header(key.project, entry),
-                let run = doc.periodicRun, run.id == key.run
-            else { continue }
+            guard let identity = command.identity, chain.contains(identity) else { continue }
             return PeriodicRunOwner(
-                project: key.project, number: command.number, title: entry.title, run: key.run, by: run.by,
-                whenAway: doc.periodicWhen == .away)
+                project: key.project, number: command.number, title: command.title, run: key.run, by: command.by,
+                whenAway: command.whenAway)
         }
         return nil
     }
@@ -637,6 +640,11 @@ private struct RunningCommand: Sendable {
     let pid: pid_t
     let identity: ProcessIdentity?
     let number: Int
+    /// The task's title, who started the run and whether the task waited
+    /// for the owner to be away, as they were at its start.
+    let title: String
+    let by: PeriodicTrigger
+    let whenAway: Bool
 }
 
 /// A periodic task in the pointer: its header and its history, as last

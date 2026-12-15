@@ -316,9 +316,96 @@ final class MdGlyphs {
     final paragraph = builder.build()
       ..layout(const ui.ParagraphConstraints(width: double.infinity));
     _kept[key] = paragraph;
-    if (_kept.length > keep) _kept.remove(_kept.keys.first)?.dispose();
+    if (_kept.length > keep) _spent.add(_kept.remove(_kept.keys.first)!);
     return paragraph;
   }
+
+  /// Whether [glyph] in [ink] may be drawn in one paragraph with its
+  /// neighbours on the line ([run]) and land where a paragraph of its own
+  /// puts it: one UTF-16 unit, in [ink]'s own style (no symbol fonts), its
+  /// advance the cell's width and its line the cell's height, its baseline
+  /// that of the cell's `m`. Measured once per character and ink, as
+  /// [of] lays it out: a character of a fallback font of another advance
+  /// or another ascent, a combining mark of none, a wide one, do not fit.
+  /// Nor does one written right to left, or a mark of the way: a paragraph
+  /// would put its letters in their order on screen, not the text's, and a
+  /// selection and a match take the text's columns (the review of task 35,
+  /// round 1).
+  bool fitsCell(String glyph, int ink) => _fits[(glyph, ink)] ??= () {
+    if (_fits.length > 16 * keep) _fits.clear();
+    if (glyph.length != 1 || _turns(glyph.codeUnitAt(0))) return false;
+    if (!identical(styleOfGlyph(glyph, ink), styleOf(ink))) return false;
+    final probe = of('m', ink);
+    final (height, baseline) = (probe.height, probe.alphabeticBaseline);
+    final own = of(glyph, ink);
+    return (own.maxIntrinsicWidth - cell.width).abs() <= _fitSlack &&
+        own.height == height &&
+        own.alphabeticBaseline == baseline;
+  }();
+
+  /// How far a character's advance may be from the cell's width and still
+  /// fit it: float rounding of the same advance, measured alone and as a
+  /// tenth of ten.
+  static const _fitSlack = 1e-4;
+
+  /// Whether [unit], one UTF-16 unit, is of a script written right to left
+  /// — Hebrew, Arabic, Syriac, Thaana, N'Ko and their kin, their forms of
+  /// presentation — or a mark that sets the way of the text around it.
+  /// Such letters beyond the Basic Multilingual Plane are two units and
+  /// never fit a cell.
+  static bool _turns(int unit) =>
+      (unit >= 0x0590 && unit <= 0x08FF) ||
+      (unit >= 0xFB1D && unit <= 0xFDFF) ||
+      (unit >= 0xFE70 && unit <= 0xFEFF) ||
+      unit == 0x200E ||
+      unit == 0x200F ||
+      (unit >= 0x202A && unit <= 0x202E) ||
+      (unit >= 0x2066 && unit <= 0x2069);
+
+  /// [text], a run of characters each [fitsCell] in [ink], laid out in one
+  /// paragraph and kept, the last used [keep] of them; none when it is not
+  /// as wide as its cells, and its characters are to be drawn one by one.
+  ui.Paragraph? run(String text, int ink) {
+    final key = (text, ink);
+    if (_runs.containsKey(key)) {
+      final kept = _runs.remove(key);
+      return _runs[key] = kept;
+    }
+    final style = styleOf(ink);
+    final builder = ui.ParagraphBuilder(style.getParagraphStyle())
+      ..pushStyle(style.getTextStyle(textScaler: scaler))
+      ..addText(text);
+    final laid = builder.build()
+      ..layout(const ui.ParagraphConstraints(width: double.infinity));
+    final wide =
+        (laid.maxIntrinsicWidth - text.length * cell.width).abs() <=
+        _fitSlack * text.length;
+    if (!wide) laid.dispose();
+    final paragraph = wide ? laid : null;
+    _runs[key] = paragraph;
+    if (_runs.length > keep) {
+      if (_runs.remove(_runs.keys.first) case final spent?) _spent.add(spent);
+    }
+    return paragraph;
+  }
+
+  final _runs = <(String, int), ui.Paragraph?>{};
+
+  /// The paragraphs [of] and [run] no longer keep, not yet let go: a paint
+  /// may still hold them, laid out earlier on its line than the ones that
+  /// pushed them out, and draws them after (the codex review of task 35,
+  /// round 2). [letGo] lets them go once the paint is done.
+  final _spent = <ui.Paragraph>[];
+
+  /// Lets go the paragraphs no longer kept: for the end of a paint.
+  void letGo() {
+    for (final paragraph in _spent) {
+      paragraph.dispose();
+    }
+    _spent.clear();
+  }
+
+  final _fits = <(String, int), bool>{};
 
   /// The text style of [glyph] in [ink]: [styleOf] it, a symbol Unicode
   /// gives both a text and an emoji form in its text form, as the console
@@ -425,6 +512,12 @@ final class MdGlyphs {
       paragraph.dispose();
     }
     _kept.clear();
+    for (final paragraph in _runs.values) {
+      paragraph?.dispose();
+    }
+    _runs.clear();
+    _fits.clear();
+    letGo();
   }
 
   void dispose() => clear();

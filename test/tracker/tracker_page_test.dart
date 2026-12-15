@@ -623,6 +623,27 @@ void main() {
         '- дефект, в задачу, внесла правка: Старая запись\n'
         '- дефект, критичный, чинится здесь: Прежняя шкала',
       );
+      // A title that begins with a word of the scale and «: » is the
+      // title: the fate takes no colon.
+      expect(
+        trackerNoted(
+          ru,
+          'findings of round 1 at stage review by a: codex\n'
+          '- defect - fix: P1: карта исчезает\n',
+          epic: false,
+        ).split('\n\n').last,
+        '- дефект, чинится здесь: P1: карта исчезает',
+      );
+      // A point of the bar with a colon, as post_review takes it.
+      expect(
+        trackerNoted(
+          ru,
+          'findings of round 1 at stage review by a: codex\n'
+          '- defect UI:1 fix minor: Счёт\n',
+          epic: false,
+        ).split('\n\n').last,
+        '- дефект, мелкий, UI:1, чинится здесь: Счёт',
+      );
       expect(
         trackerNoted(
           ru,

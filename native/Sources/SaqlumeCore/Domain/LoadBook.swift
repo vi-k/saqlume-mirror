@@ -110,6 +110,9 @@ struct LoadPeriodic: Equatable, Sendable, Codable {
     let number: Int
     let title: String
     let run: String
+    /// A run for while the owner is away, which stops as he comes back; a
+    /// periodic run of another kind that asked for the idle class does not.
+    var away: Bool = false
 }
 
 /// Why a run is told to stop, as the `stop` event's `by` says it: the

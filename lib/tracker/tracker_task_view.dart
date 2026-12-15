@@ -1695,8 +1695,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// What the tab's answer is read from, as the book's list says it, at
   /// [where]. A live task's: its stamp ([TrackerItem.stamp]), its folder
   /// (renamed, or moved with its epic's, which keeps its file), whether
-  /// another folder has its number, and the mode of its epic, which its
-  /// answer carries as its own. An archived one's: the archive's version,
+  /// another folder has its number, the mode of its epic, which its
+  /// answer carries as its own, and an epic's tasks' stamps, for its
+  /// answer carries their rows (task 322). An archived one's: the archive's version,
   /// for an archived epic's answer lists its tasks as the archive has them
   /// now, and a row's cycle is filled in later (codex's review of task
   /// 159's backlog, findings 1 and 2). Another one reads the task again; a
@@ -1711,7 +1712,20 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         list.items.where((item) => item.number == number).firstOrNull;
     final own = item(widget.number);
     if (own != null && own.stamp.isNotEmpty) {
-      return (own.stamp, own.folder, own.duplicate, item(own.epic)?.mode);
+      return (
+        own.stamp,
+        own.folder,
+        own.duplicate,
+        item(own.epic)?.mode,
+        // An epic's answer carries its tasks' rows (task 322): a round of
+        // a task changes the task's stamp, not the epic's.
+        own.isEpic
+            ? [
+                for (final task in list.items)
+                  if (task.epic == own.number) '${task.number}:${task.stamp}',
+              ].join(' ')
+            : null,
+      );
     }
     if (where == _Where.archived) return (_Where.archived, list.archiveVersion);
     return list.revision;

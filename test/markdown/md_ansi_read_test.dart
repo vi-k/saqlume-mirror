@@ -58,6 +58,58 @@ void main() {
     readsAsWalked('$log');
   });
 
+  /// [lines] of a picture in 24-bit colour, as chafa or catimg draw one:
+  /// [width] half blocks a line, each its own foreground and background,
+  /// none of them met before; reset at each line's end when [reset].
+  String truecolour(int lines, {int width = 8, bool reset = false}) {
+    final out = StringBuffer();
+    var n = 0;
+    for (var line = 0; line < lines; line++) {
+      for (var x = 0; x < width; x++, n++) {
+        out.write(
+          '$esc[38;2;${n & 255};${n >> 8 & 255};${n >> 16 & 255}m'
+          '$esc[48;2;${n >> 16 & 255};${n & 255};${n >> 8 & 255}m▀',
+        );
+      }
+      out.write(reset ? '$esc[0m\n' : '\n');
+    }
+    return '$out';
+  }
+
+  test('a picture in 24-bit colour reads as the parser walks it', () {
+    readsAsWalked(truecolour(64));
+    readsAsWalked(truecolour(40, width: 80, reset: true));
+    final random = Random(3535);
+    final log = StringBuffer();
+    for (var i = 0; i < 2000; i++) {
+      final rgb = '${random.nextInt(256)};${random.nextInt(256)};$i';
+      log.write(switch (i % 6) {
+        0 => '$esc[38;5;${random.nextInt(256)}m$i',
+        1 => '$esc[48;5;${random.nextInt(256)};38;2;${rgb}m$i',
+        2 => '$esc[1m$esc[38;2;${rgb}mb$i',
+        3 => '$esc[3;4m$esc[48;2;${rgb}mi$i',
+        4 => '$esc[22;23m$esc[58;2;${rgb}mu$i',
+        _ => '$esc[24m$esc[38;2;$rgb;1m$esc[7m$esc[27mx$i\n',
+      });
+    }
+    readsAsWalked('$log');
+  });
+
+  test('the parser is handed work as the log grows, and no faster', () {
+    int work(String raw) {
+      final known = mdAnsiKnown();
+      final before = debugMdAnsiParsed;
+      mdAnsiRead(raw);
+      mdAnsiLearn(known);
+      return debugMdAnsiParsed - before;
+    }
+
+    // Each style a new one, none ever reset: what one line costs must not
+    // grow with the lines read before it (task 35).
+    final short = work(truecolour(32)), long = work(truecolour(128));
+    expect(long / short, lessThan(5), reason: '$short units, then $long');
+  });
+
   test('every code of a terminal reads as the parser walks it', () {
     for (final raw in [
       'plain\nlines\n',

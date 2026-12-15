@@ -669,7 +669,12 @@ final class LoadDeskRouteTests: XCTestCase {
         XCTAssertEqual(drawn.first?["class"], .string("idle"))
         XCTAssertEqual(drawn.first?["periodic"], .object([
             "project": .string("/p"), "number": .number(152), "title": .string("Models"), "run": .string("152-3"),
+            "away": .bool(true),
         ]))
+        // The owner's run of the same task stops not as he comes back: the
+        // window is told (review of task 152, round 2).
+        guard case let .object(owners)? = drawn.last?["periodic"] else { return XCTFail("no periodic") }
+        XCTAssertEqual(owners["away"], .bool(false))
         XCTAssertEqual(try Snapshot(payload: payload), published)
         await running.runtime.shutdown()
     }

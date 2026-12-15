@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -10,9 +12,11 @@ import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/project_files.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/markdown/md_ansi.dart';
 import 'package:saqlume/markdown/md_copy.dart';
 import 'package:saqlume/markdown/md_diff.dart';
 import 'package:saqlume/markdown/md_doc.dart';
+import 'package:saqlume/markdown/md_glyphs.dart' show MdGlyphs;
 import 'package:saqlume/markdown/md_grid_selection.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk, MdRange;
@@ -50,6 +54,7 @@ void main() {
     String? language,
     bool plain = false,
     MdDiff? diff,
+    Uint16List? looks,
     Duration? after,
   }) async {
     tester.view
@@ -74,6 +79,7 @@ void main() {
       plain: plain || language != null,
       language: language,
       diff: diff,
+      looks: looks,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -708,18 +714,22 @@ void main() {
     final render = mdGridUnder(tester, grid);
     final cell = render.cellSize.width;
     expect(303 % cell, greaterThan(1), reason: 'a part of a cell left over');
-    final lefts = <double>[];
+    final spans = <(double, double)>[];
     expect(
       render,
       paints..everything((method, arguments) {
-        if (method == #drawParagraph) lefts.add((arguments[1]! as Offset).dx);
+        if (method == #drawParagraph) {
+          final left = (arguments[1]! as Offset).dx;
+          final paragraph = arguments[0]! as ui.Paragraph;
+          spans.add((left, left + paragraph.maxIntrinsicWidth));
+        }
         return true;
       }),
     );
-    lefts.sort();
-    expect(lefts.last, moreOrLessEquals(303 - cell, epsilon: 0.001));
-    expect(lefts.first, 0, reason: 'its mark at the left edge');
-    expect(lefts[1], moreOrLessEquals(2 * cell, epsilon: 0.001));
+    spans.sort((a, b) => a.$1.compareTo(b.$1));
+    expect(spans.last.$2, moreOrLessEquals(303, epsilon: 0.001));
+    expect(spans.first.$1, 0, reason: 'its mark at the left edge');
+    expect(spans[1].$1, moreOrLessEquals(2 * cell, epsilon: 0.001));
   });
 
   // Task 249, «что это за значок под звездочкой»: the blank a tracker's
@@ -765,6 +775,235 @@ void main() {
     await show(tester, '~~a⠀b~~');
     expect(space, hasLength(3), reason: 'a, the space\'s line, b');
     expect(drawnLefts(), space);
+  });
+
+  // Task 35: a dense log took the raster 10 to 24 ms a frame, a paragraph
+  // and a ground's rect drawn for each cell, out of sight too.
+  group('a screen draws', () {
+    /// The rects and the paragraphs the grid drew last, the paragraphs'
+    /// lefts in order, and the stretch of the line each covers.
+    ({int rects, List<double> lefts, List<(double, double)> spans}) drawnOps(
+      WidgetTester tester,
+    ) {
+      var rects = 0;
+      final spans = <(double, double)>[];
+      expect(
+        mdGridUnder(tester, grid),
+        paints..everything((method, arguments) {
+          if (method == #drawRect) rects++;
+          if (method == #drawParagraph) {
+            final left = (arguments[1]! as Offset).dx;
+            final paragraph = arguments[0]! as ui.Paragraph;
+            spans.add((left, left + paragraph.maxIntrinsicWidth));
+          }
+          return true;
+        }),
+      );
+      spans.sort((a, b) => a.$1.compareTo(b.$1));
+      return (
+        rects: rects,
+        lefts: [for (final (left, _) in spans) left],
+        spans: spans,
+      );
+    }
+
+    testWidgets('a rect for a run of cells in one ground', (tester) async {
+      final read = mdAnsiRead(
+        '\x1b[41mred ground\x1b[0m plain \x1b[42mgreen\x1b[0m\n'
+        '\x1b[41mred\x1b[0m',
+      )!;
+      await show(
+        tester,
+        read.text,
+        look: MdLook.source,
+        plain: true,
+        looks: read.looks,
+      );
+      expect(drawnOps(tester).rects, 3, reason: 'two on the first line');
+    });
+
+    testWidgets('a rect for a line\'s run of the selection', (tester) async {
+      await show(tester, 'one two three\n\nfour five');
+      await chord(tester, LogicalKeyboardKey.keyA);
+      expect(mdGridUnder(tester, grid).selection?.isEmpty, isFalse);
+      expect(drawnOps(tester).rects, 2, reason: 'one a line, none between');
+    });
+
+    testWidgets('a rect for a run of a match found', (tester) async {
+      await show(tester, 'one two three two one');
+      final render = mdGridUnder(tester, grid);
+      render.found = const [(start: 4, end: 7), (start: 14, end: 17)];
+      await tester.pump();
+      expect(drawnOps(tester).rects, 2);
+    });
+
+    // The review of task 35, round 1: the ANSI ground's run across the
+    // line was drawn at its end, over the first match drawn before it.
+    testWidgets('the runs of grounds keep the order of a cell\'s grounds', (
+      tester,
+    ) async {
+      final read = mdAnsiRead('\x1b[44mfoo xx foo\x1b[0m')!;
+      await show(
+        tester,
+        read.text,
+        look: MdLook.source,
+        plain: true,
+        looks: read.looks,
+      );
+      final render = mdGridUnder(tester, grid);
+      render
+        ..found = const [(start: 0, end: 3), (start: 7, end: 10)]
+        ..foundShown = const (start: 7, end: 10)
+        ..selection = const MdSelection(2, 8);
+      await tester.pump();
+      final drawn = <(Rect, Color)>[];
+      expect(
+        render,
+        paints..everything((method, arguments) {
+          if (method == #drawRect) {
+            drawn.add((arguments[0]! as Rect, (arguments[1]! as Paint).color));
+          }
+          return true;
+        }),
+      );
+      // The colours over each cell of the line, its only one, in the order
+      // drawn.
+      final cell = render.cellSize.width;
+      final over = [
+        for (var u = 0; u < 10; u++)
+          [
+            for (final (rect, colour) in drawn)
+              if (rect.left < render.left + (u + 0.5) * cell &&
+                  rect.right > render.left + (u + 0.5) * cell)
+                colour,
+          ],
+      ];
+      final ansi = over[4].first;
+      final chosen = over[4].last;
+      final found = over[0].firstWhere((colour) => colour != ansi);
+      final shown = over[9].firstWhere((colour) => colour != ansi);
+      expect({ansi, found, shown, chosen}, hasLength(4), reason: '$over');
+      expect(over, [
+        [ansi, found],
+        [ansi, found],
+        [ansi, found, chosen],
+        [ansi, chosen],
+        [ansi, chosen],
+        [ansi, chosen],
+        [ansi, chosen],
+        [ansi, shown, chosen],
+        [ansi, shown],
+        [ansi, shown],
+      ]);
+    });
+
+    // Task 35, step c: the owner's log, its lines wrapped and with no
+    // grounds, still drew a paragraph a cell, thousands a frame.
+    testWidgets('a paragraph for a run of a line\'s characters in one ink', (
+      tester,
+    ) async {
+      final words = [for (var i = 0; i < 120; i++) 'w${i * 7919 % 1000}x']
+          .join(' ');
+      final read = mdAnsiRead(
+        '$words\n'
+        '\x1b[31mred words\x1b[0m plain \x1b[1;32mbold green\x1b[0m',
+      )!;
+      await show(
+        tester,
+        read.text,
+        look: MdLook.source,
+        plain: true,
+        looks: read.looks,
+      );
+      final render = mdGridUnder(tester, grid);
+      final lines = render.drawn.length;
+      final cells = render.drawn.join().replaceAll(' ', '').length;
+      expect(lines, greaterThan(10), reason: 'the words wrapped');
+      expect(cells, greaterThan(500));
+      expect(
+        drawnOps(tester).lefts,
+        hasLength(lines - 1 + 3),
+        reason:
+            'of $cells characters, a paragraph a line of the words; '
+            'red words, plain, bold green',
+      );
+    });
+
+    // A line of more characters drawn a cell each than the glyphs keep: the
+    // ones it laid out first, in sight, are still to be drawn when the last
+    // push them out (the codex review of task 35, round 2).
+    testWidgets('a line of more glyphs than are kept draws them all', (
+      tester,
+    ) async {
+      final line = String.fromCharCodes([
+        for (var i = 0; i < MdGlyphs.keep + 104; i++) 0x4E00 + i,
+      ]);
+      await show(
+        tester,
+        line,
+        size: const Size(420, 300),
+        look: MdLook.source,
+        language: 'json',
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('no glyph of a code line out of sight on either side', (
+      tester,
+    ) async {
+      final line = [for (var i = 0; i < 40; i++) 'word$i'].join(' ');
+      await show(
+        tester,
+        line,
+        size: const Size(300, 200),
+        look: MdLook.source,
+        language: 'json',
+      );
+      final render = mdGridUnder(tester, grid);
+      final cell = render.cellSize.width;
+      expect(render.mdLayout!.sideways(0), isTrue);
+      final seen = (300 / cell).ceil();
+      void cellsInSight() {
+        final spans = drawnOps(tester).spans;
+        var drawnCells = 0.0;
+        for (final (left, right) in spans) {
+          drawnCells += (right - left) / cell;
+        }
+        expect(
+          drawnCells,
+          lessThanOrEqualTo(seen + 2.001),
+          reason: 'of ${line.length} cells, $seen are seen',
+        );
+        // Each glyph in sight is drawn: a word's every cell there, in
+        // a paragraph of its own or of its run.
+        final x = render.left - render.sidewaysOf(0);
+        for (var u = 0; u < line.length; u++) {
+          final left = x + u * cell;
+          if (line[u] == ' ' || left + cell <= render.left || left >= 300) {
+            continue;
+          }
+          expect(
+            spans.any(
+              (drawn) => drawn.$1 < left + 0.001 && drawn.$2 > left + 0.001,
+            ),
+            isTrue,
+            reason: 'the cell of ${line[u]} at $left',
+          );
+        }
+      }
+
+      cellsInSight();
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(
+        pointer.hover(tester.getTopLeft(grid) + const Offset(40, 8)),
+      );
+      await tester.sendEventToBinding(pointer.scroll(const Offset(500, 0)));
+      await tester.pump();
+      expect(render.sidewaysOf(0), 500);
+      cellsInSight();
+    });
   });
 
   // The owner's TODO.md, 2026-11-15: «в истории выделение сейчас выделяет
@@ -1196,6 +1435,107 @@ void main() {
       expect(scrolled(tester).pixels, 0);
       expect(render.selection?.isEmpty, isFalse);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // Task 35: on a log of 20 and 140 thousand lines the view stood while
+    // the thumb was still held and moved, «лагает тяга ползунка». A drag
+    // of the thumb down a long text moves the view at each step till its
+    // end, whatever the view is told on the way.
+    group('down a long log', () {
+      String log(int count, {int from = 0}) => [
+        for (var i = from; i < from + count; i++)
+          '2026-12-14 10:00:00 [info] line $i of the log, a few words more',
+      ].join('\n');
+
+      /// Drags the thumb down from the view's top in steps of [step], [dx]
+      /// sideways at each, calling [midway] at step [at]: the view moves
+      /// at each step till its end, and gets there.
+      Future<void> dragDown(
+        WidgetTester tester, {
+        double step = 2,
+        double dx = 0,
+        int at = -1,
+        Future<void> Function()? midway,
+      }) async {
+        final (mouse, thumb) = await overThumb(tester);
+        await mouse.down(thumb);
+        await tester.pump();
+        final position = scrolled(tester);
+        var last = position.pixels;
+        var reached = false;
+        final steps = (tester.getSize(grid).height / step).ceil() + 20;
+        for (var i = 1; i <= steps && !reached; i++) {
+          if (i == at) await midway!();
+          await mouse.moveTo(thumb + Offset(i.isOdd ? dx : 0, step * i));
+          await tester.pump();
+          final pixels = scrolled(tester).pixels;
+          final most = scrolled(tester).maxScrollExtent;
+          expect(
+            pixels,
+            greaterThan(last),
+            reason: 'the view moves at step $i, at $last of $most',
+          );
+          last = pixels;
+          reached = pixels >= most;
+        }
+        expect(reached, isTrue, reason: 'the drag takes the view to its end');
+        await mouse.up();
+        await tester.pump();
+        await mouse.removePointer();
+      }
+
+      testWidgets('moves the view at each step', (tester) async {
+        await show(tester, log(20000), plain: true);
+        await dragDown(tester);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('moves it with the mouse a little sideways too', (
+        tester,
+      ) async {
+        await show(tester, log(20000), plain: true);
+        await dragDown(tester, dx: 3);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('moves it on when the view above is built again', (
+        tester,
+      ) async {
+        final text = log(20000);
+        await show(tester, text, plain: true);
+        await dragDown(
+          tester,
+          at: 40,
+          midway: () => show(tester, text, plain: true),
+        );
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('moves it on when the log is written on', (tester) async {
+        final text = log(20000);
+        await show(tester, text, plain: true);
+        await dragDown(
+          tester,
+          at: 40,
+          midway: () =>
+              show(tester, '$text\n${log(5000, from: 20000)}', plain: true),
+        );
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('moves it on when a followed log is written on', (
+        tester,
+      ) async {
+        final text = log(20000);
+        await show(tester, text, plain: true, followEnd: true, place: 0);
+        await dragDown(
+          tester,
+          at: 40,
+          midway: () => show(
+            tester,
+            '$text\n${log(5000, from: 20000)}',
+            plain: true,
+            followEnd: true,
+            place: 0,
+          ),
+        );
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    });
   });
 
   testWidgets('Esc lets a selection go, then dismisses', (tester) async {
