@@ -1,3 +1,7 @@
+// The SF font is read from macOS's own fonts: a Linux runner has none.
+@Tags(['macos'])
+library;
+
 import 'dart:io';
 
 import 'package:flutter/rendering.dart' show RenderParagraph;

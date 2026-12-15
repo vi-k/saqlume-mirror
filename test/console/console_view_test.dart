@@ -65,6 +65,7 @@ import 'package:saqlume/window/window_controller.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../markdown/md_grid_helpers.dart';
+import '../support/claude_screens.dart';
 import '../support/fake_bottom_store.dart';
 import '../support/fake_console_pty.dart';
 import '../support/list_memory.dart';
@@ -1428,7 +1429,7 @@ void main() {
       final rig = _Rig();
       await rig.pump(tester);
       final pty = await rig.open(tester, 'aaaaaaaa');
-      pty.say('\x1b[?2004h');
+      pty.say(claudePrompt);
       await tester.pump();
       pty.written.clear();
 
@@ -1471,7 +1472,7 @@ void main() {
       final rig = _Rig();
       await rig.pump(tester);
       final pty = await rig.open(tester, 'aaaaaaaa');
-      pty.say('\x1b[?2004h');
+      pty.say(claudePrompt);
       await tester.pump();
       pty.written.clear();
 
@@ -2023,7 +2024,7 @@ void main() {
     addTearDown(() => sentPrompts.forget(key));
     await rig.pump(tester);
     final pty = await rig.open(tester, 'aaaaaaaa');
-    pty.say('\x1b[?2004h> ');
+    pty.say(claudePrompt);
     await tester.pump(const Duration(seconds: 1));
     pty.written.clear();
 
@@ -3122,7 +3123,7 @@ void main() {
         });
       await rig.pump(tester, size: centre);
       final pty = await rig.open(tester, 'aaaaaaaa');
-      pty.say('\x1b[?2004h> ');
+      pty.say(claudePrompt);
       await tester.pump();
       pty.written.clear();
 
@@ -3159,7 +3160,7 @@ void main() {
         );
       await rig.pump(tester, size: centre);
       final pty = await rig.open(tester, 'aaaaaaaa');
-      pty.say('\x1b[?2004h> ');
+      pty.say(claudePrompt);
       await tester.pump();
       pty.written.clear();
 
@@ -3191,7 +3192,7 @@ void main() {
         );
       await rig.pump(tester, size: centre);
       final pty = await rig.open(tester, 'aaaaaaaa');
-      pty.say('\x1b[?2004h> ');
+      pty.say(claudePrompt);
       await tester.pump();
       pty.written.clear();
       final send = chosenWays.bindPrompt(rig.session!.id)!;
@@ -3207,6 +3208,41 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(pty.written, ['\x1b[200~почини\x1b[201~', '\r']);
       expect(dropped, isFalse);
+    }, variant: _macOS);
+
+    // Task 346.
+    testWidgets("a prompt from History's field goes to no question of Claude "
+        'Code, and the console says it asks', (tester) async {
+      final rig = _Rig()
+        ..history = true
+        ..session = AgentSession.fromJson(
+          agentSessionJson(vendor: 'claude', name: 'panel', jobId: 'aaaaaaaa'),
+        );
+      await rig.pump(tester, size: centre);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(claudePrompt);
+      await tester.pump(const Duration(seconds: 2));
+      pty.say(claudeAsks);
+      await tester.pump(const Duration(seconds: 1));
+      pty.written.clear();
+      final id = rig.session!.id;
+      final asks = chosenWays.bindAsks(id)!;
+
+      final dropped = <bool>[];
+      expect(
+        chosenWays.sendPrompt(
+          id,
+          'почини',
+          onDropped: () => dropped.add(asks()),
+        ),
+        isTrue,
+      );
+      await tester.pump(const Duration(seconds: 11));
+      expect(dropped, [true]);
+      expect(pty.written, isEmpty);
+      pty.say(claudePrompt);
+      await tester.pump();
+      expect(asks(), isFalse);
     }, variant: _macOS);
 
     // «Отклик на нажатие» in docs/conventions.md: a prompt from History's
@@ -3268,7 +3304,7 @@ void main() {
         });
       await rig.pump(tester, size: centre);
       final pty = await rig.open(tester, 'aaaaaaaa');
-      pty.say('\x1b[?2004h> ');
+      pty.say(claudePrompt);
       await tester.pump();
       pty.written.clear();
 
@@ -3326,7 +3362,7 @@ void main() {
           });
         await rig.pump(tester, size: centre);
         final pty = await rig.open(tester, 'aaaaaaaa');
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         await tester.pump();
         pty.written.clear();
 
@@ -3386,7 +3422,7 @@ void main() {
           });
         await rig.pump(tester, size: centre);
         final pty = await rig.open(tester, 'aaaaaaaa');
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         await tester.pump();
         pty.written.clear();
 
@@ -3458,7 +3494,7 @@ void main() {
         });
       await rig.pump(tester, size: centre);
       final pty = await rig.open(tester, 'aaaaaaaa');
-      pty.say('\x1b[?2004h> ');
+      pty.say(claudePrompt);
       await tester.pump();
       pty.written.clear();
 
@@ -5148,7 +5184,7 @@ void main() {
     ) async {
       await open(tester, rig);
       final pty = rig.world.ptys.single;
-      pty.say('\x1b[?2004h> ');
+      pty.say(claudePrompt);
       await tester.pump(const Duration(seconds: 1));
       pty.written.clear();
 

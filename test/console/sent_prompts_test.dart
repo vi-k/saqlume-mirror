@@ -456,6 +456,69 @@ void main() {
     });
 
     // The fourth review of 2026-12-06, its mutant M4.
+    // Task 347: «продолжи», queued by Claude Code at its limit long
+    // before, came after a prompt with a picture that never got there, and
+    // brought it: it showed sent, its words lost.
+    test('a prompt of other words that cannot be the one sent brings none: '
+        'it stays to be said lost', () {
+      final sent = book();
+      final shot = sent.add(
+        key,
+        withImageLabels('при этом кнопка неактивная, смотри снимок', 1),
+        images: 1,
+      )!;
+      sent.confirm(key, [prompt('продолжи', seconds: 81)]);
+      expect(sent.of(key), [shot]);
+      expect(sent.cameAs(shot.entry), isNull);
+
+      now = start.add(const Duration(seconds: 120));
+      sent.seen(key, atWork: false);
+      expect(sent.lost(key, shot), isTrue);
+    });
+
+    test('a prompt of other words that holds the words sent brings it: a '
+        'draft stood before them or after, its spaces its own', () {
+      final sent = book();
+      final first = sent.add(key, 'look at\nthe button')!;
+      sent.confirm(key, [
+        prompt('as I said:  look at the   button', seconds: 1),
+      ]);
+      expect(sent.of(key), isEmpty);
+      expect(sent.cameAs(first.entry), isNotNull);
+
+      final second = sent.add(key, withImageLabels('this one', 1), images: 1)!;
+      sent.confirm(key, [prompt('[Image #2] this one, and more', seconds: 2)]);
+      expect(sent.of(key), isEmpty);
+      expect(sent.cameAs(second.entry), isNotNull);
+    });
+
+    // The first review of task 347: a short answer is found inside
+    // another's word, «да» in «задача».
+    test('a prompt of other words holds the words sent only as words, not '
+        'inside its own', () {
+      final sent = book();
+      final yes = sent.add(key, 'да')!;
+      sent.confirm(key, [prompt('проверь, что задача закрыта', seconds: 1)]);
+      expect(sent.of(key), [yes]);
+
+      sent.confirm(key, [prompt('ну, да.', seconds: 2)]);
+      expect(sent.of(key), isEmpty);
+    });
+
+    test('a prompt dropped gives its prompt of other words only to one it '
+        'can be', () {
+      final sent = book();
+      final first = sent.add(key, 'first words')!;
+      now = start.add(const Duration(seconds: 10));
+      final second = sent.add(key, 'second words')!;
+      final came = prompt('a draft, second words', seconds: 11);
+      sent.confirm(key, [came]);
+      expect(sent.cameAs(second.entry), same(came));
+      sent.drop(key, second);
+      expect(sent.cameAs(first.entry), isNull);
+      expect(sent.of(key), [first]);
+    });
+
     test('a prompt of other words that brings a sent one is told as what '
         'it came as', () {
       final sent = book();

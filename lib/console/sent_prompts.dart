@@ -233,7 +233,11 @@ final class SentPrompts extends ChangeNotifier {
       (each) => _brings(entry.text, each.text, pictures: each.images > 0),
     );
     if (index < 0 && !_isCommand(entry.text)) {
-      index = _nearest(left, entry, (each) => !each.command);
+      index = _nearest(
+        left,
+        entry,
+        (each) => !each.command && _mayBe(entry.text, each.text),
+      );
     }
     if (index < 0) return;
     final brought = left.removeAt(index);
@@ -254,11 +258,14 @@ final class SentPrompts extends ChangeNotifier {
   /// Takes off [key]'s prompts that [entries], its conversation as the
   /// helper keeps it, has brought. A prompt of the same text, dated no
   /// earlier than one was sent ([slack]), brings it, each one; a prompt
-  /// that brings none of them then brings one sent before it: Claude
-  /// Code may keep a paste otherwise than the window typed it, and codex
-  /// sends with it what stood in its composer. Without it the page would
-  /// show the prompt twice, the helper's and the one that «did not get
-  /// there». A command is brought by its own words alone, and brings
+  /// that brings none of them then brings one sent before it that it may
+  /// be ([_mayBe]): Claude Code may keep a paste as its mark, and a draft
+  /// in the console or in codex's composer goes with the words. Without it
+  /// the page would show the prompt twice, the helper's and the one that
+  /// «did not get there». One it cannot be it does not bring: a prompt
+  /// Claude Code kept queued at its limit came after one with other words
+  /// that never got there, and showed that one sent (task 347). A command
+  /// is brought by its own words alone, and brings
   /// nothing else: the owner may have typed it in the console. A picker's
   /// answer brings none: the owner gave it elsewhere.
   ///
@@ -330,7 +337,11 @@ final class SentPrompts extends ChangeNotifier {
     }
     for (final entry in unmatched) {
       if (_isCommand(entry.text)) continue;
-      final index = _nearest(left, entry, (sent) => !sent.command);
+      final index = _nearest(
+        left,
+        entry,
+        (sent) => !sent.command && _mayBe(entry.text, sent.text),
+      );
       if (index >= 0) came(left.removeAt(index), entry);
     }
     if (left.length == waiting.length) return;
@@ -560,6 +571,55 @@ bool _brings(String kept, String sent, {bool pictures = false}) {
     said.substring(0, said.length - 1).trimRight(),
   );
 }
+
+/// Whether [kept], the helper's text of a prompt that is not [sent]'s
+/// words ([_brings]), may yet be what the window sent as [sent]:
+///
+/// - it holds a paste's mark (`[Pasted text #1 +12 lines]`, codex's
+///   `[Pasted Content 1234 chars]`): what stands under it is not seen;
+/// - it is cut, a long prompt the helper ends with «…» ([sentLongest]);
+/// - it holds [sent]'s words whole and as words ([_wordsIn]), a draft
+///   before them or after, the marks of pictures taken off both and a run
+///   of spaces or new lines one space; [sent] of pictures alone, a mark of
+///   a picture.
+///
+/// Any other prompt is another's — one Claude Code kept queued, one typed
+/// in the terminal — and [sent] waits on, to be said lost (task 347).
+bool _mayBe(String kept, String sent) {
+  final said = sentText(unmarkPasted(kept)) ?? '';
+  if (_pasteMarks.hasMatch(said)) return true;
+  if (said.endsWith('…') &&
+      said.characters.length >= sentLongest - _marksLongest) {
+    return true;
+  }
+  final words = _spaced(_unlabelled(sent));
+  if (words.isEmpty) return _imageLabels.hasMatch(said);
+  return _wordsIn(words).hasMatch(_spaced(_unlabelled(said)));
+}
+
+/// [words] as words in a text: not inside another word, «да» not in
+/// «задача» (the first review of task 347). An end of them that is not a
+/// letter or a digit needs nothing beside it.
+RegExp _wordsIn(String words) {
+  final start = _wordy.hasMatch(words.characters.first)
+      ? r'(?<![\p{L}\p{N}])'
+      : '';
+  final end = _wordy.hasMatch(words.characters.last) ? r'(?![\p{L}\p{N}])' : '';
+  return RegExp('$start${RegExp.escape(words)}$end', unicode: true);
+}
+
+final _wordy = RegExp(r'^[\p{L}\p{N}]', unicode: true);
+
+/// The marks Claude Code and codex keep a paste as in a prompt, in place
+/// of its words.
+final _pasteMarks = RegExp(
+  r'\[Pasted (?:text #\d+[^\]\n]*|Content \d+ chars)\]',
+);
+
+/// [text] trimmed, each run of spaces and new lines in it one space.
+String _spaced(String text) => text.trim().replaceAll(_spaces, ' ');
+
+final _spaces = RegExp(r'\s+');
 
 /// The mark the window gives a picture sent before a prompt's words, as
 /// Claude Code shows one pasted, the number it gives unknown.

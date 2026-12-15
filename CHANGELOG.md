@@ -801,6 +801,19 @@ and this project uses
 
 ### Fixed
 
+- **A prompt sent from the window no longer answers Claude Code's own
+  question.** When Claude Code shows a question or a menu where its input line
+  was — a limit reached, another account, a tool's permission, the agent's
+  question — a prompt, a task or a suggestion sent from the window was lost
+  there or became the answer, and its Enter took the first way, which could
+  be «exit». Now nothing is typed there: the prompt comes back into the
+  Conversation's field with its pictures and says the session is waiting for
+  an answer in the terminal.
+
+- **«Not sent» goes once a picture without words is sent again.** It stayed
+  over the empty field after the second, successful send, and after the
+  picture was let go.
+
 - **The warning of a folder Claude Code does not trust says what happens.**
   Claude Code 2.1.341 asks in the console whether to trust the folder when
   the session is launched, and the session does not start without that

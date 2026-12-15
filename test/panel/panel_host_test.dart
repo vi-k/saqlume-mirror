@@ -11,6 +11,7 @@ import 'package:saqlume/launch/launch_login.dart';
 import 'package:saqlume/launch/new_session_rules.dart';
 import 'package:saqlume/panel/panel_host.dart';
 
+import '../support/claude_screens.dart';
 import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
@@ -405,7 +406,7 @@ void main() {
     expect(await side.openConsole('975e0f1b', typing: '/rename ooo'), isTrue);
     await ttyOf(consoles.conductor.shown!);
     final pty = world.ptys.single;
-    pty.say('\x1b[?2004h> ');
+    pty.say(claudePrompt);
     await settleConsole(() => pty.written.isNotEmpty, 'the typing');
 
     expect(pty.written, ['\x1b[200~/rename ooo\x1b[201~']);
@@ -423,7 +424,7 @@ void main() {
     await side.openConsole('975e0f1b');
     final tty = await ttyOf(consoles.conductor.shown!);
     final pty = world.ptys.single;
-    pty.say('\x1b[?2004h> ');
+    pty.say(claudePrompt);
 
     expect(
       await side.activateTerminal(
@@ -465,7 +466,7 @@ void main() {
     );
     await ttyOf(consoles.conductor.shown!);
     final own = world.ptys.last;
-    own.say('\x1b[?2004h> ');
+    own.say(claudePrompt);
     await settleConsole(() => own.written.isNotEmpty, 'the typing');
 
     expect(controller.centreJob, 'aaaaaaaa');

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:xterm2/xterm.dart';
 
 import 'bottom_terminal.dart';
+import 'claude_prompt.dart';
 import 'console_launch.dart';
 import 'console_palette.dart';
 import 'console_pty.dart';
@@ -242,8 +243,21 @@ final class ConsoleSession extends ChangeNotifier {
     unawaited(_readFolder());
   }
 
-  /// Whether Claude Code's prompt stands: the viewer takes pastes.
-  bool get promptStands => terminal.bracketedPasteMode;
+  /// Whether Claude Code's prompt stands: the viewer takes pastes and shows
+  /// its input line ([showsClaudePrompt]). Its menus and questions take
+  /// pastes too, and an Enter there answers them (task 346).
+  bool get promptStands =>
+      terminal.bracketedPasteMode && showsClaudePrompt(terminal);
+
+  /// Whether Claude Code asks something where its input line was: the
+  /// viewer takes pastes and shows no input line. A text dropped then was
+  /// dropped for it, and the owner is to answer in the terminal.
+  bool get asksInstead =>
+      !_disposed &&
+      !_leaving &&
+      _state is ConsoleLive &&
+      terminal.bracketedPasteMode &&
+      !showsClaudePrompt(terminal);
 
   /// What waits to go, given before a launch knew its job, is for [job]:
   /// the one it learned or, for a text given before, the first shown.
@@ -684,7 +698,7 @@ final class ConsoleSession extends ChangeNotifier {
   /// paste edits it ([_lineEdited]): the bytes say a key, not what it did
   /// there (the fourth and fifth reviews of 2026-12-06).
   ///
-  /// An Enter while no prompt stands (a dialog of permission, the list of
+  /// An Enter while no prompt stands (a question, a menu, the list of
   /// conversations) answers what stands there and sends no line. A press of
   /// the owner's pointer may pick another conversation before the helper
   /// says so ([follow] comes with its next snapshot): a text given `alone`
@@ -693,15 +707,20 @@ final class ConsoleSession extends ChangeNotifier {
     if (_pasting) {
     } else if (_reports.hasMatch(data)) {
       if (!_pressed(data)) {
-      } else if (terminal.bracketedPasteMode) {
+      } else if (_promptAbout) {
         _ending("the owner's press in the viewer", _aloneLetGo);
       } else {
         _ending("the owner's press outside the prompt", _ownerTookOver);
       }
-    } else if (!terminal.bracketedPasteMode) {
+    } else if (!_promptAbout) {
       // The list of conversations or a dialog: no line is edited, and the
       // owner may be picking another conversation or answering for it.
       _ending("the owner's key outside the prompt", _ownerTookOver);
+      // But for a paste: over a tool's permission Claude Code opens its
+      // input line with it.
+      if (terminal.bracketedPasteMode && data.startsWith('\x1b[200~')) {
+        _hasDraft = true;
+      }
     } else if (data == '\r') {
       _ending("the owner's Enter", _lineSent);
     } else if (data == '\x03' || _kittyCtrlC.hasMatch(data)) {
@@ -918,9 +937,26 @@ final class ConsoleSession extends ChangeNotifier {
   Timer? _givingUp;
   Timer? _busy;
 
-  /// When the viewer first drew with bracketed paste on, since it last drew
-  /// without: Claude Code's prompt up, see [type].
+  /// When the viewer first drew Claude Code's prompt, since it last drew
+  /// without one: see [type]. A frame that came in two reads, the prompt
+  /// gone for less than [_promptFlicker], does not count as without.
   DateTime? _promptSince;
+
+  /// When the viewer drew the prompt gone, bracketed paste still on; null
+  /// while it stands.
+  DateTime? _promptLost;
+
+  /// Whether the prompt stands, or is gone for no longer than between two
+  /// reads of one frame.
+  bool get _promptAbout =>
+      promptStands ||
+      (terminal.bracketedPasteMode && _promptSince != null && !_lostLong);
+
+  /// Whether the prompt has been gone for longer than [_promptFlicker].
+  bool get _lostLong => switch (_promptLost) {
+    final lost? => _runtime.clock().isAfter(lost.add(_promptFlicker)),
+    null => false,
+  };
 
   /// Whether Claude Code's prompt has been up for [_promptSettles].
   bool get _promptUp => switch (_promptSince) {
@@ -941,9 +977,11 @@ final class ConsoleSession extends ChangeNotifier {
   ///
   /// Not while the viewer is still drawing: `claude attach` takes input only
   /// once Claude Code's prompt is up, and what reached it before was lost.
-  /// The prompt says it is up by asking for bracketed paste; the text goes
-  /// [_typingQuiet] after the last thing the viewer drew. One that never asks
-  /// within [_typingPatience] is given nothing. A second text takes the place
+  /// The prompt is up once the viewer asks for bracketed paste and shows its
+  /// input line ([promptStands]); the text goes [_typingQuiet] after the last
+  /// thing the viewer drew. One that shows none within [_typingPatience], or
+  /// a question of Claude Code's in its place, is given nothing
+  /// ([asksInstead]). A second text takes the place
   /// of one still waiting; with [after] it joins one waiting to be put in
   /// without Enter, as the session's suggestions gather: «чтобы можно было
   /// за раз выбрать несколько вариантов» (the owner's TODO.md, 2026-11-13).
@@ -1061,7 +1099,7 @@ final class ConsoleSession extends ChangeNotifier {
     _givingUp = Timer(
       _typingPatience,
       () => _ending(
-        'no prompt to paste into in ${_typingPatience.inSeconds} s',
+        'no prompt to paste into in ${_typingPatience.inSeconds} s$_askedNote',
         _giveUp,
       ),
     );
@@ -1084,6 +1122,9 @@ final class ConsoleSession extends ChangeNotifier {
       _why = was;
     }
   }
+
+  /// What the journal adds of a text given up on under a question.
+  String get _askedNote => asksInstead ? ', a question in its place' : '';
 
   /// One line of the console's journal about it.
   void _note(String what) => _runtime.note('console $name: $what');
@@ -1136,7 +1177,7 @@ final class ConsoleSession extends ChangeNotifier {
   /// a word alone is not kept waiting for it, its note goes now (task 178).
   void _promptWent() {
     _promptGone = null;
-    if (!_disposed && !terminal.bracketedPasteMode) {
+    if (!_disposed && !promptStands) {
       _ending('the prompt gone for a dialog or the list', _aloneLetGo);
     }
   }
@@ -1145,11 +1186,19 @@ final class ConsoleSession extends ChangeNotifier {
     terminal.write(text);
     if (!terminal.bracketedPasteMode) {
       _promptSince = null;
+      _promptLost = null;
       if (_aloneWaits) _promptGone ??= Timer(_promptFlicker, _promptWent);
-    } else {
+    } else if (promptStands) {
+      if (_lostLong) _promptSince = null;
       _promptSince ??= _runtime.clock();
+      _promptLost = null;
       _promptGone?.cancel();
       _promptGone = null;
+    } else if (_promptSince != null) {
+      // Gone for a question, or for the rest of a frame. Before the prompt
+      // was first drawn it is only not up yet, and a word waits for it.
+      _promptLost ??= _runtime.clock();
+      if (_aloneWaits) _promptGone ??= Timer(_promptFlicker, _promptWent);
     }
     if (_typing == null && !_entering) return;
     _quietAgain();
@@ -1182,7 +1231,7 @@ final class ConsoleSession extends ChangeNotifier {
     if (_disposed) return;
     if (_entering) {
       // A dialog stands where the prompt was: an Enter would answer it.
-      if (!terminal.bracketedPasteMode) return;
+      if (!promptStands) return;
       final sent = _onSent;
       _dropTyping();
       _hasDraft = false;
@@ -1194,7 +1243,7 @@ final class ConsoleSession extends ChangeNotifier {
       return;
     }
     final text = _typing;
-    if (text == null || !terminal.bracketedPasteMode) return;
+    if (text == null || !promptStands) return;
     final images = _images;
     final send = _sending;
     final told = _told;
@@ -1247,7 +1296,7 @@ final class ConsoleSession extends ChangeNotifier {
     _givingUp = Timer(
       _typingPatience,
       () => _ending(
-        'no prompt for its Enter in ${_typingPatience.inSeconds} s',
+        'no prompt for its Enter in ${_typingPatience.inSeconds} s$_askedNote',
         _enterGivenUp,
       ),
     );

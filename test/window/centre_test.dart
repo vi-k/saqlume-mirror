@@ -63,6 +63,7 @@ import 'package:saqlume/window/window_layout.dart';
 
 import '../markdown/md_grid_helpers.dart';
 import '../support/centre_app.dart';
+import '../support/claude_screens.dart';
 import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
@@ -4851,7 +4852,7 @@ void main() {
         );
         await show(tester, controller, consoles, '975e0f1b');
         final pty = consoles.world.ptys.last;
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         await tester.pump();
         pty.written.clear();
         return pty;

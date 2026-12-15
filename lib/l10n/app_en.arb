@@ -7924,6 +7924,10 @@
   "@conversationPromptRefused": {
     "description": "Over History's own prompt, in the console's red, once the session refused what was sent from it or never typed it: the text stays in the field, or comes back into it, until it is written again."
   },
+  "conversationPromptAsks": "Not sent: the session is waiting for an answer in the terminal",
+  "@conversationPromptAsks": {
+    "description": "Over History's own prompt, in the console's red, in place of conversationPromptRefused when Claude Code shows a question or a menu where its input line was: the text comes back into the field, and the owner is to answer in the session's terminal first."
+  },
   "conversationPromptImageTooLarge": "The picture is larger than 20 MB: it cannot go into a prompt",
   "@conversationPromptImageTooLarge": {
     "description": "Over History's own prompt, in the console's red, when a picture pasted or dropped there is larger than 20 MB; «Make it smaller» (todoTrackerImageShrink) stands beside it."

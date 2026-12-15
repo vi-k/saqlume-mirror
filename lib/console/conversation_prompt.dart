@@ -38,7 +38,12 @@ final conversationPromptDrafts = PromptDraftBook();
 /// draft's key ([promptDraftKey]), while no field showed that
 /// conversation: the field built again for it says the refusal, as long as
 /// it holds the same words.
-final _refusedAway = <String, String>{};
+final _refusedAway = <String, _Refusal>{};
+
+/// A prompt refused: the [words] it left in the field, and whether the
+/// session [asks] something in its terminal instead of taking them (task
+/// 346).
+typedef _Refusal = ({String words, bool asks});
 
 /// What [session]'s draft goes by: its conversation, as its agent names it,
 /// where the helper says — the window's restart ends the process of an agent
@@ -246,7 +251,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
 
   /// What the field held as its prompt was refused or came back: the
   /// refusal is said while it holds the same.
-  String? _refused;
+  _Refusal? _refused;
 
   @override
   void initState() {
@@ -261,11 +266,11 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// A refusal of the conversation shown that came while no field showed
   /// it, said while the field holds its words; taken out of [_refusedAway]
   /// once said.
-  String? _refusalAway() {
-    final words = _refusedAway[_draftKey];
-    if (words == null || words != _text.text) return null;
+  _Refusal? _refusalAway() {
+    final refusal = _refusedAway[_draftKey];
+    if (refusal == null || refusal.words != _text.text) return null;
     _refusedAway.remove(_draftKey);
-    return words;
+    return refusal;
   }
 
   /// The draft of the key shown changed, put by another: a prompt come
@@ -276,7 +281,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final draft = conversationPromptDrafts[_draftKey];
     setState(() => _images = draft?.images ?? const []);
     _put(_valueOf(draft));
-    if (_refusalAway() case final words?) setState(() => _refused = words);
+    if (_refusalAway() case final refusal?) {
+      setState(() => _refused = refusal);
+    }
   }
 
   /// Whether the field has words chosen, as it last told.
@@ -340,11 +347,15 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   }
 
   /// Keeps what is written with its conversation, and where the cursor
-  /// stands; written again, the refusal goes.
+  /// stands; written again, or the field left with no words and no
+  /// pictures, the refusal goes.
   void _keep() {
     final text = _text.text;
     conversationPromptDrafts.put(_draftKey, _held, by: this);
-    if (_refused != null && _refused != text) setState(() => _refused = null);
+    final empty = text.isEmpty && _images.isEmpty;
+    if (_refused case final refused? when refused.words != text || empty) {
+      setState(() => _refused = null);
+    }
     if (_tooLarge && text != _tooLargeAt) setState(() => _tooLarge = false);
     final selection = _text.selection;
     final chose = selection.isValid && !selection.isCollapsed;
@@ -587,9 +598,10 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final id = widget.session.id;
     final deliver = chosenWays.bindPrompt(id);
     if (deliver == null) {
-      setState(() => _refused = _text.text);
+      setState(() => _refused = (words: _text.text, asks: false));
       return;
     }
+    final asks = chosenWays.bindAsks(id);
     final key = _draftKey;
     final was = _held;
     setState(() {
@@ -606,7 +618,8 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
         images: images,
         busy: chosenWays.bindBusy(id),
         go: () {
-          void refused() => _back(key, was, refused: true);
+          void refused() =>
+              _back(key, was, refused: true, asks: asks?.call() ?? false);
           if (deliver(text, images: images, onDropped: refused)) {
             // Kept a day from now: codex reads the file as it sends its
             // turn.
@@ -629,8 +642,14 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   ///
   /// [refused]: the console refused it or never typed it, said over the
   /// field until it is written again — by a field built again for [key]
-  /// too ([_refusedAway]). Taken back by Esc, it says nothing.
-  void _back(String key, PromptDraft sent, {bool refused = false}) {
+  /// too ([_refusedAway]). Taken back by Esc, it says nothing. [asks]: it
+  /// refused for a question standing in its terminal, and that is said.
+  void _back(
+    String key,
+    PromptDraft sent, {
+    bool refused = false,
+    bool asks = false,
+  }) {
     final text = sent.text.trim();
     String before(String? written) => switch (written?.trim()) {
       null || '' => text,
@@ -649,7 +668,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
               images: with_(draft?.images),
             )
           : PromptDraft.atEnd(before(draft.text), images: with_(draft.images));
-      if (refused) _refusedAway[key] = back.text;
+      if (refused) _refusedAway[key] = (words: back.text, asks: asks);
       book.put(key, back);
       return;
     }
@@ -666,7 +685,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     );
     _keep();
     if (refused) {
-      setState(() => _refused = back);
+      setState(() => _refused = (words: back, asks: asks));
     } else {
       widget.focusNode.requestFocus();
     }
@@ -755,11 +774,13 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
               unwritten: _unwritten ? words.pictureUnwritten : null,
             ),
           ),
-        if (_refused != null)
+        if (_refused case final refused?)
           Padding(
             padding: EdgeInsets.only(left: lead),
             child: Text(
-              words.conversationPromptRefused,
+              refused.asks
+                  ? words.conversationPromptAsks
+                  : words.conversationPromptRefused,
               key: const ValueKey('conversation-prompt-refused'),
               style: type.copyWith(color: console.red),
               strutStyle: grid.strut,

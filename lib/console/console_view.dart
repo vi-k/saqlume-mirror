@@ -368,7 +368,9 @@ final class _ConsoleViewState extends State<ConsoleView> {
       chosenWays.withdrawPrompt(was, _bind);
     }
     _offeredFor = id;
-    if (id != null) chosenWays.offerPrompt(id, _bind, busy: _bindBusy);
+    if (id != null) {
+      chosenWays.offerPrompt(id, _bind, busy: _bindBusy, asks: _bindAsks);
+    }
   }
 
   /// A prompt written in History's own field over the whole console, sent
@@ -384,6 +386,13 @@ final class _ConsoleViewState extends State<ConsoleView> {
   bool Function() _bindBusy() {
     final console = widget.console;
     return () => console.typingWaits;
+  }
+
+  /// Whether the console shown as it is asked has a question where its
+  /// input line was ([BindAsks]).
+  bool Function() _bindAsks() {
+    final console = widget.console;
+    return () => console.asksInstead;
   }
 
   TakePrompt _bind() {

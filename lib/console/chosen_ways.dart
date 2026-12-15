@@ -55,6 +55,11 @@ typedef BindPrompt = TakePrompt Function();
 /// given now refused or joined to it ([HeldSend.busy]).
 typedef BindBusy = bool Function() Function();
 
+/// Whether the console bound as it is asked shows a question of its agent's
+/// where the input line was (`ConsoleSession.asksInstead`): what a prompt
+/// it gave back was given back for.
+typedef BindAsks = bool Function() Function();
+
 /// The key [ChosenWays] keeps the ways chosen of [list] by when it is
 /// spent, its ways chosen no longer shown: a list of a turn before, or the
 /// window's under an error before. Kept apart from the lists shown, a few
@@ -98,9 +103,20 @@ final class ChosenWays extends ChangeNotifier {
 
   /// Says the console of [session] sends the prompts written in History's
   /// own field by what [bind] gives.
-  /// [busy] says whether it still types one ([bindBusy]).
-  void offerPrompt(String session, BindPrompt bind, {BindBusy? busy}) {
+  /// [busy] says whether it still types one ([bindBusy]), [asks] whether a
+  /// question stands where its input line was ([bindAsks]).
+  void offerPrompt(
+    String session,
+    BindPrompt bind, {
+    BindBusy? busy,
+    BindAsks? asks,
+  }) {
     _prompts[session] = bind;
+    if (asks == null) {
+      _asks.remove(session);
+    } else {
+      _asks[session] = asks;
+    }
     if (busy == null) {
       _busy.remove(session);
     } else {
@@ -113,10 +129,17 @@ final class ChosenWays extends ChangeNotifier {
     if (_prompts[session] != bind) return;
     _prompts.remove(session);
     _busy.remove(session);
+    _asks.remove(session);
   }
 
   /// What [offerPrompt] was told, by session.
   final _busy = <String, BindBusy>{};
+  final _asks = <String, BindAsks>{};
+
+  /// Whether the console of [session] shown now asks something where its
+  /// input line was, bound to that console as [bindPrompt] is. None where
+  /// it did not say.
+  bool Function()? bindAsks(String session) => _asks[session]?.call();
 
   /// Whether the console of [session] shown now still types a prompt,
   /// bound to that console as [bindPrompt] is. None where it did not say.

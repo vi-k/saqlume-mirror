@@ -12,6 +12,7 @@ import 'package:saqlume/console/sent_prompts.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:xterm2/xterm.dart' show MouseMode, TerminalKey;
 
+import '../support/claude_screens.dart';
 import '../support/fake_console_pty.dart';
 
 final _start = DateTime.utc(2026, 10, 17, 9);
@@ -264,7 +265,7 @@ void main() {
           ..sent = SentPrompts(clock: () => _start.add(async.elapsed));
         final console = _console(async, world);
         final pty = _started(async, world, console);
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
 
         console.type(
           'look at both',
@@ -303,7 +304,7 @@ void main() {
         async.elapse(const Duration(seconds: 1));
         expect(pty.written, isEmpty);
 
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         async.elapse(const Duration(milliseconds: 100));
         expect(pty.written, isEmpty);
         async.elapse(const Duration(milliseconds: 300));
@@ -318,7 +319,7 @@ void main() {
         final world = FakeConsoleWorld();
         final console = _console(async, world);
         final pty = _started(async, world, console);
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
 
         console.type('/rename ooo', send: true);
         async.elapse(const Duration(milliseconds: 300));
@@ -346,7 +347,7 @@ void main() {
         final pty = _started(async, world, console);
 
         console.type('/rename ooo');
-        pty.say('\x1b[?2004h');
+        pty.say(claudePrompt);
         for (var i = 0; i < 4; i++) {
           async.elapse(const Duration(milliseconds: 200));
           pty.say('drawing $i');
@@ -363,7 +364,7 @@ void main() {
         final world = FakeConsoleWorld();
         final console = _console(async, world);
         final pty = _started(async, world, console);
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         async.elapse(const Duration(seconds: 5));
 
         console.type('/rename ooo');
@@ -387,7 +388,7 @@ void main() {
         final world = FakeConsoleWorld();
         final console = _console(async, world);
         final pty = _started(async, world, console);
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         async.elapse(const Duration(seconds: 2));
 
         // The spinner, ten frames a second, for longer than any patience.
@@ -416,7 +417,7 @@ void main() {
         final world = FakeConsoleWorld();
         final console = _console(async, world);
         final pty = _started(async, world, console);
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         final spinner = Timer.periodic(
           const Duration(milliseconds: 100),
           (_) => pty.say('✻'),
@@ -444,7 +445,7 @@ void main() {
         final world = FakeConsoleWorld();
         final console = _console(async, world);
         final pty = _started(async, world, console);
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
 
         console.type('/rename ooo', send: true);
         async.elapse(const Duration(milliseconds: 300));
@@ -469,7 +470,7 @@ void main() {
         final world = FakeConsoleWorld();
         final console = _console(async, world);
         final pty = _started(async, world, console);
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         async.elapse(const Duration(seconds: 2));
         final spinner = Timer.periodic(
           const Duration(milliseconds: 100),
@@ -495,7 +496,7 @@ void main() {
         final pty = _started(async, world, console);
 
         console.type('/rename ooo');
-        pty.say('\x1b[?2004h');
+        pty.say(claudePrompt);
         for (var i = 0; i < 8; i++) {
           async.elapse(const Duration(milliseconds: 100));
           pty.say('the conversation drawn again $i');
@@ -516,7 +517,7 @@ void main() {
         console.type('/rename ooo');
         pty.say('plain text');
         async.elapse(const Duration(seconds: 11));
-        pty.say('\x1b[?2004h');
+        pty.say(claudePrompt);
         async.elapse(const Duration(seconds: 1));
         expect(pty.written, isEmpty);
         console.dispose();
@@ -565,7 +566,7 @@ void main() {
         expect(world.sent!.of(key).map((sent) => sent.text), ['two']);
 
         // A pasted one stays for the hook to bring.
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         async.elapse(const Duration(seconds: 2));
         expect(pty.written, ['\x1b[200~two\x1b[201~', '\r']);
         expect(world.sent!.of(key).map((sent) => sent.text), ['two']);
@@ -597,7 +598,7 @@ void main() {
         expect(world.sent!.of(b), isEmpty);
         expect(dropped, 1);
 
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         async.elapse(const Duration(seconds: 11));
         expect(pty.written, isEmpty);
         expect((dropped, sent), (1, 0));
@@ -618,7 +619,7 @@ void main() {
         final key = sentKeyOfJob('aaaaaaaa');
 
         console.type('one', send: true);
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         async.elapse(const Duration(milliseconds: 260));
         expect(pty.written, ['\x1b[200~one\x1b[201~']);
         console.type('two', send: true);
@@ -647,7 +648,7 @@ void main() {
         final dropped = <String>[];
 
         console.type('A', send: true, onDropped: () => dropped.add('A'));
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         async.elapse(const Duration(milliseconds: 260));
         console.type('B', send: true, onDropped: () => dropped.add('B'));
         async.elapse(const Duration(milliseconds: 50));
@@ -681,7 +682,7 @@ void main() {
         ];
 
         console.type('A', send: true);
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         async.elapse(const Duration(milliseconds: 260));
         console.type('b');
         async.elapse(const Duration(seconds: 2));
@@ -854,7 +855,7 @@ void main() {
           onDropped: () => dropped++,
           onSent: () => sent++,
         );
-        pty.say('\x1b[?2004h> ');
+        pty.say(claudePrompt);
         async.elapse(const Duration(milliseconds: 260));
         expect(pty.written, ['\x1b[200~A\x1b[201~']);
         expect((dropped, sent), (0, 0), reason: 'pasted, its Enter waits');
@@ -905,7 +906,7 @@ void main() {
         expect(dropped, 0, reason: 'still waited for');
         async.elapse(const Duration(seconds: 2));
         expect(dropped, 1);
-        pty.say('\x1b[?2004h');
+        pty.say(claudePrompt);
         async.elapse(const Duration(seconds: 12));
         expect(pty.written, isEmpty);
         expect(dropped, 1, reason: 'once');
@@ -932,7 +933,7 @@ void main() {
         console.type('/rename ooo', send: true, onDropped: () => dropped++);
         unawaited(console.release());
         expect(dropped, 1);
-        pty.say('\x1b[?2004h');
+        pty.say(claudePrompt);
         async.elapse(const Duration(seconds: 12));
         expect(pty.written, isNot(contains(pasted)));
         console.dispose();
@@ -963,11 +964,236 @@ void main() {
         console.type('/rename first', send: true, onDropped: () => dropped++);
         console.type('/rename ooo');
         expect(dropped, 1);
-        pty.say('\x1b[?2004h');
+        pty.say(claudePrompt);
         async.elapse(const Duration(seconds: 1));
         expect(pty.written, [pasted]);
         expect(dropped, 1);
         console.dispose();
+      });
+    });
+
+    // Task 346: three words sent from the window to a session asking about
+    // its account were lost, and the Enter of each chose «exit». Claude Code
+    // keeps bracketed paste on in its menus.
+    group('a question of Claude Code where its input line was', () {
+      const pastedA = '\x1b[200~A\x1b[201~';
+
+      for (final MapEntry(key: what, value: screen) in claudeDialogs.entries) {
+        test('takes no words and no Enter, and the word says it never went: '
+            '$what', () {
+          fakeAsync((async) {
+            final world = FakeConsoleWorld();
+            final console = _console(async, world);
+            final pty = _started(async, world, console);
+            pty.say(claudePrompt);
+            async.elapse(const Duration(seconds: 2));
+            pty.say(screen);
+            async.elapse(const Duration(seconds: 2));
+
+            var (dropped, sent) = (0, 0);
+            console.type(
+              'A',
+              send: true,
+              onDropped: () => dropped++,
+              onSent: () => sent++,
+            );
+            async.elapse(const Duration(seconds: 12));
+            expect(pty.written, isEmpty);
+            expect((dropped, sent), (1, 0));
+            console.dispose();
+          });
+        });
+
+        test('come up after the paste, takes no Enter: $what', () {
+          fakeAsync((async) {
+            final world = FakeConsoleWorld();
+            final console = _console(async, world);
+            final pty = _started(async, world, console);
+            pty.say(claudePrompt);
+            async.elapse(const Duration(seconds: 2));
+
+            var (dropped, sent) = (0, 0);
+            console.type(
+              'A',
+              send: true,
+              onDropped: () => dropped++,
+              onSent: () => sent++,
+            );
+            async.elapse(const Duration(milliseconds: 300));
+            expect(pty.written, [pastedA]);
+            pty.say(screen);
+            async.elapse(const Duration(seconds: 12));
+            expect(pty.written, [pastedA]);
+            expect((dropped, sent), (1, 0));
+            console.dispose();
+          });
+        });
+      }
+
+      for (final MapEntry(key: what, value: screen) in claudePrompts.entries) {
+        test('is told from an input line, which takes words: $what', () {
+          fakeAsync((async) {
+            final world = FakeConsoleWorld();
+            final console = _console(async, world);
+            final pty = _started(async, world, console);
+            pty.say(screen);
+            console.type('A', send: true);
+            async.elapse(const Duration(seconds: 2));
+            expect(pty.written, [pastedA, '\r']);
+            console.dispose();
+          });
+        });
+      }
+
+      test('says it asks while it stands, and the prompt does not', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          expect(console.asksInstead, isFalse, reason: 'not started');
+          final pty = _started(async, world, console);
+          for (final (screen, prompt, asks) in [
+            ('drawing', false, false),
+            (claudePrompt, true, false),
+            (claudeLimitMenu, false, true),
+            (claudePrompt, true, false),
+            // A permission that takes pastes no more than the rest.
+            ('\x1b[?2004l Allow?', false, false),
+          ]) {
+            pty.say(screen);
+            async.flushMicrotasks();
+            expect((console.promptStands, console.asksInstead), (prompt, asks));
+          }
+          console.dispose();
+          expect(console.asksInstead, isFalse);
+        });
+      });
+
+      test('the text waiting says at its end that it asks, and the journal '
+          'says so too', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudeLimitMenu);
+          final asked = <bool>[];
+          console.type(
+            'A',
+            send: true,
+            onDropped: () => asked.add(console.asksInstead),
+          );
+          async.elapse(const Duration(seconds: 11));
+          expect(asked, [true]);
+          expect(world.journal.last, endsWith('a question in its place'));
+          console.dispose();
+        });
+      });
+
+      // The spinner's frames may come in two reads, the input line only in
+      // the second: a word waiting loses nothing to it.
+      test('is not seen in a frame that comes in two reads', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 2));
+          console.type('A', send: true, alone: true);
+          for (var i = 0; i < 30; i++) {
+            pty.say('\x1b[2J\x1b[H✻ Pontificating…');
+            async.elapse(const Duration(milliseconds: 50));
+            pty.say(claudePrompt);
+            async.elapse(const Duration(milliseconds: 70));
+          }
+          expect(pty.written, [pastedA, '\r'], reason: 'it never goes quiet');
+          // The owner's key between the reads is a key in the line.
+          pty.say('\x1b[2J\x1b[H✻ Pontificating…');
+          async.flushMicrotasks();
+          console.terminal.textInput('x');
+          expect(console.hasDraft, isTrue);
+          console.dispose();
+        });
+      });
+
+      test("the owner's keys answer it: the word waiting goes no further, "
+          'and no draft is told of but for a paste', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 2));
+          pty.say(claudeLimitMenu);
+          async.elapse(const Duration(seconds: 1));
+
+          var (dropped, sent) = (0, 0);
+          console.type(
+            'A',
+            send: true,
+            onDropped: () => dropped++,
+            onSent: () => sent++,
+          );
+          console.terminal.keyInput(TerminalKey.arrowDown);
+          expect((dropped, sent), (1, 0));
+          console.terminal.keyInput(TerminalKey.enter);
+          expect(console.hasDraft, isFalse);
+          console.terminal.paste('words');
+          expect(console.hasDraft, isTrue);
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 12));
+          expect(pty.written, isNot(contains(pastedA)));
+          console.dispose();
+        });
+      });
+
+      test('drops a word alone at once, not one the prompt is not up for '
+          'yet', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          // «Attaching…», bracketed paste on before the input line.
+          pty.say('\x1b[?2004hAttaching…');
+          var dropped = 0;
+          console.type(
+            'A',
+            send: true,
+            alone: true,
+            onDropped: () => dropped++,
+          );
+          pty.say('.');
+          async.elapse(const Duration(seconds: 3));
+          expect(dropped, 0);
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 1));
+          expect(pty.written, [pastedA, '\r']);
+
+          console.type(
+            'B',
+            send: true,
+            alone: true,
+            onDropped: () => dropped++,
+          );
+          pty.say(claudeAsks);
+          async.elapse(const Duration(milliseconds: 400));
+          expect(dropped, 1);
+          console.dispose();
+        });
+      });
+
+      test('answered in time, lets the word go to the input line', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudeLimitMenu);
+          console.type('A', send: true);
+          async.elapse(const Duration(seconds: 5));
+          expect(pty.written, isEmpty);
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 2));
+          expect(pty.written, [pastedA, '\r']);
+          console.dispose();
+        });
       });
     });
 
@@ -1003,7 +1229,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
           final before = world.journal.length;
           final (a, b, c) = (wordPrint('A'), wordPrint('B'), wordPrint('C'));
 
@@ -1045,7 +1271,7 @@ void main() {
             final book = world.sent = SentPrompts(clock: clock);
             final console = _console(async, world);
             final pty = _started(async, world, console);
-            pty.say('\x1b[?2004h> ');
+            pty.say(claudePrompt);
             final key = sentKeyOfJob('aaaaaaaa');
             int enters() => pty.written.where((bytes) => bytes == '\r').length;
 
@@ -1092,7 +1318,7 @@ void main() {
             final book = world.sent = SentPrompts(clock: clock);
             final console = _console(async, world);
             final pty = _started(async, world, console);
-            pty.say('\x1b[?2004h> ');
+            pty.say(claudePrompt);
             final key = sentKeyOfJob('aaaaaaaa');
             int enters() => pty.written.where((bytes) => bytes == '\r').length;
 
@@ -1117,7 +1343,7 @@ void main() {
               at: second.at.add(const Duration(milliseconds: 150)),
             );
             book.confirm(key, [came]);
-            pty.say('\x1b[?2004h');
+            pty.say(claudePrompt);
             console.terminal.onOutput!('\x03');
             expect(enters(), 1);
             async.elapse(const Duration(seconds: 31));
@@ -1136,7 +1362,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final outcome = given(console);
           async.elapse(const Duration(milliseconds: 260));
@@ -1155,7 +1381,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final outcome = given(console);
           async.elapse(const Duration(milliseconds: 260));
@@ -1173,7 +1399,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final outcome = given(console, send: false);
           expect(console.hasDraft, isFalse);
@@ -1190,7 +1416,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           async.elapse(const Duration(seconds: 2));
           final spinner = Timer.periodic(
@@ -1220,7 +1446,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final outcome = given(console);
           async.elapse(const Duration(milliseconds: 260));
@@ -1238,7 +1464,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final outcome = given(console);
           async.elapse(const Duration(milliseconds: 260));
@@ -1256,7 +1482,7 @@ void main() {
             final world = FakeConsoleWorld();
             final console = _console(async, world);
             final pty = _started(async, world, console);
-            pty.say('\x1b[?2004h> ');
+            pty.say(claudePrompt);
 
             final first = given(console);
             async.elapse(const Duration(milliseconds: 260));
@@ -1286,7 +1512,7 @@ void main() {
           final pty = _started(async, world, console);
 
           // Before the paste: never pasted.
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
           async.flushMicrotasks();
           final waiting = given(console, alone: true);
           console.terminal.onOutput!('x');
@@ -1314,7 +1540,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           async.flushMicrotasks();
           final outcome = given(console);
@@ -1331,7 +1557,7 @@ void main() {
         fakeAsync((async) {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
-          _started(async, world, console).say('\x1b[?2004h> ');
+          _started(async, world, console).say(claudePrompt);
           async.flushMicrotasks();
 
           expect(console.hasDraft, isFalse);
@@ -1357,7 +1583,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final outcome = given(console, alone: true);
           async.elapse(const Duration(milliseconds: 260));
@@ -1380,7 +1606,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final outcome = given(console);
           async.elapse(const Duration(milliseconds: 260));
@@ -1391,7 +1617,7 @@ void main() {
           expect(outcome(), (0, 0));
 
           // The prompt back, its Enter goes.
-          pty.say('\x1b[?2004h> A');
+          pty.say('${claudePrompt}A');
           async.elapse(const Duration(seconds: 2));
           expect(pty.written, [pastedA, '\r']);
           expect(outcome(), (0, 1));
@@ -1405,7 +1631,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final outcome = given(console);
           async.elapse(const Duration(milliseconds: 260));
@@ -1415,7 +1641,7 @@ void main() {
           expect(pty.written, [pastedA, '\r']);
           expect(outcome(), (1, 0));
           expect(console.hasDraft, isTrue, reason: 'pasted, never sent');
-          pty.say('\x1b[?2004h> A');
+          pty.say('${claudePrompt}A');
           async.elapse(const Duration(seconds: 2));
           expect(pty.written, [
             pastedA,
@@ -1438,7 +1664,7 @@ void main() {
           console.terminal.keyInput(TerminalKey.enter);
           expect(outcome(), (1, 0));
           expect(console.hasDraft, isFalse, reason: 'nothing pasted');
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
           async.elapse(const Duration(seconds: 2));
           expect(pty.written, ['\r']);
           console.dispose();
@@ -1451,7 +1677,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final outcome = given(console, alone: true);
           async.elapse(const Duration(milliseconds: 260));
@@ -1471,7 +1697,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final outcome = given(console, alone: true);
           // A move and the wheel are no press.
@@ -1481,7 +1707,7 @@ void main() {
           pty.say('\x1b[?2004l List of conversations');
           async.elapse(const Duration(milliseconds: 100));
           console.terminal.onOutput!('\x1b[<0;4;3M');
-          pty.say('\x1b[?2004h B> ');
+          pty.say(claudePromptWith('B'));
           async.elapse(const Duration(milliseconds: 600));
           console.follow('bbbbbbbb');
           expect(pty.written, [
@@ -1499,7 +1725,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final word = given(console, alone: true);
           async.elapse(const Duration(milliseconds: 260));
@@ -1518,7 +1744,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final word = given(console, alone: true);
           async.elapse(const Duration(milliseconds: 260));
@@ -1536,7 +1762,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> \x1b[>5u');
+          pty.say('$claudePrompt\x1b[>5u');
           async.flushMicrotasks();
 
           final outcome = given(console, alone: true);
@@ -1564,7 +1790,7 @@ void main() {
             expect(console.showing, 'ab12cd34');
 
             console.follow('bbbbbbbb');
-            world.ptys.last.say('\x1b[?2004h> ');
+            world.ptys.last.say(claudePrompt);
             async.elapse(const Duration(seconds: 1));
             expect(outcome(), (1, 0));
             expect(world.ptys.last.written, isEmpty);
@@ -1578,7 +1804,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
 
           final outcome = given(console, alone: true);
           async.elapse(const Duration(milliseconds: 260));
@@ -1604,7 +1830,7 @@ void main() {
           async.flushMicrotasks();
           console.terminal.keyInput(TerminalKey.arrowDown);
           console.terminal.keyInput(TerminalKey.enter);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
           async.flushMicrotasks();
           expect(console.hasDraft, isFalse);
           console.dispose();
@@ -1617,7 +1843,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
           async.flushMicrotasks();
 
           // The To Do sends while the owner goes to the list and picks
@@ -1632,7 +1858,7 @@ void main() {
           console.terminal.keyInput(TerminalKey.arrowDown);
           expect(outcome(), (1, 0));
           console.terminal.keyInput(TerminalKey.enter);
-          pty.say('\x1b[?2004h B> ');
+          pty.say(claudePromptWith('B'));
           async.elapse(const Duration(seconds: 2));
           expect(pty.written, ['\x1b[D', '\x1b[D', '\x1b[B', '\r']);
           console.follow('bbbbbbbb');
@@ -1654,7 +1880,7 @@ void main() {
           final outcome = given(console, alone: true);
           console.terminal.keyInput(TerminalKey.enter);
           expect(outcome(), (1, 0));
-          pty.say('\x1b[?2004h B> ');
+          pty.say(claudePromptWith('B'));
           async.elapse(const Duration(seconds: 2));
           expect(pty.written, ['\r']);
           console.dispose();
@@ -1683,7 +1909,7 @@ void main() {
           final world = FakeConsoleWorld();
           final console = _console(async, world);
           final pty = _started(async, world, console);
-          pty.say('\x1b[?2004h> ');
+          pty.say(claudePrompt);
           async.flushMicrotasks();
 
           final outcome = given(console);
@@ -1702,13 +1928,13 @@ void main() {
             final world = FakeConsoleWorld();
             final console = _console(async, world);
             final pty = _started(async, world, console);
-            pty.say('\x1b[?2004h> ');
+            pty.say(claudePrompt);
             async.flushMicrotasks();
 
             final outcome = given(console, alone: true);
             pty.say('\x1b[?2004l');
             async.flushMicrotasks();
-            pty.say('\x1b[?2004h> ');
+            pty.say(claudePrompt);
             async.elapse(const Duration(seconds: 2));
             expect(pty.written, [pastedA, '\r']);
             expect(outcome(), (0, 1));
@@ -1740,7 +1966,7 @@ void main() {
 
         console.type('/rename first');
         console.type('/rename ooo');
-        pty.say('\x1b[?2004h');
+        pty.say(claudePrompt);
         async.elapse(const Duration(seconds: 1));
         expect(pty.written, [pasted]);
         console.dispose();

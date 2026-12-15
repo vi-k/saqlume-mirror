@@ -1744,6 +1744,7 @@
   "conversationAcceptStage": "Принять этап «{stage}»?",
   "conversationAcceptTask": "Принять задачу?",
   "conversationPromptRefused": "Не отправлено: сессия не приняла промпт",
+  "conversationPromptAsks": "Не отправлено: сессия ждёт ответа в терминале",
   "conversationPromptImageTooLarge": "Картинка больше 20 МБ, в промпт её не вложить",
   "conversationPromptTooManyPictures": "В промпт входит не больше {count} картинок, остальные не добавлены",
   "conversationPromptRemoveImage": "Убрать картинку",

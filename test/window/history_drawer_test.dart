@@ -825,6 +825,49 @@ void main() {
       expect(refused, findsOneWidget);
     });
 
+    // Task 346: a question of Claude Code stood where its input line was,
+    // and the owner is told where to answer it.
+    testWidgets('a prompt dropped for a question in the terminal says so, its '
+        'field gone meanwhile too', (tester) async {
+      var asks = true;
+      chosenWays.offerPrompt(
+        session.id,
+        bound,
+        asks: () =>
+            () => asks,
+      );
+      final asked = find.text(words.conversationPromptAsks);
+
+      await show(tester, place: over, consoleKeys: keys);
+      await tester.pump();
+      await tester.enterText(field, 'почини');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(heldSendDelay);
+      drops.last();
+      await tester.pump();
+      expect(written(tester), 'почини');
+      expect(asked, findsOneWidget);
+      expect(refused, findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(heldSendDelay);
+      expect(asked, findsNothing);
+      await show(tester, place: under, consoleKeys: keys);
+      drops.last();
+      await show(tester, place: over, consoleKeys: keys);
+      await tester.pump();
+      expect(written(tester), 'почини');
+      expect(asked, findsOneWidget, reason: 'said by the field anew');
+
+      asks = false;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(heldSendDelay);
+      drops.last();
+      await tester.pump();
+      expect(asked, findsNothing);
+      expect(refused, findsOneWidget);
+    });
+
     // «можем мы убрать фокус с беседы, но при этом оставить возможность
     // выделять и копировать текст в беседе и сводке через Cmd+C?» (the
     // owner, 2026-11-27): one choice at a time, Command-C copying it.
@@ -2213,6 +2256,55 @@ void main() {
         expect(second, findsNothing);
         expect(thumb, findsOneWidget);
         expect(conversationPromptDrafts[session.id]?.images, [kept]);
+      });
+
+      // The review of task 346: no words to change, and the line stood over
+      // the empty field for good.
+      testWidgets('a picture alone, dropped for a question and sent again or '
+          'let go, leaves no refusal', (tester) async {
+        chosenWays.offerPrompt(
+          session.id,
+          bound,
+          asks: () =>
+              () => true,
+        );
+        final asked = find.text(words.conversationPromptAsks);
+        await show(
+          tester,
+          place: over,
+          consoleKeys: keys,
+          promptDrafts: drafts,
+        );
+        await tester.pump();
+        final path = clipboard(tester);
+        await commandV(tester);
+        Future<void> refuse() async {
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pump(heldSendDelay);
+          drops.last();
+          await tester.pump();
+          expect(sentImages.last, [path]);
+          expect(thumb, findsOneWidget);
+          expect(asked, findsOneWidget);
+        }
+
+        await refuse();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(heldSendDelay);
+        await tester.pump();
+        expect(sentImages, hasLength(2));
+        expect(thumb, findsNothing);
+        expect(asked, findsNothing);
+
+        drops.last();
+        await tester.pump();
+        expect(asked, findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey('conversation-prompt-pictures-remove-0')),
+        );
+        await tester.pump();
+        expect(thumb, findsNothing);
+        expect(asked, findsNothing);
       });
 
       testWidgets('a picture the disk refused is said, and no text goes in', (

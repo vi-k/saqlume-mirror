@@ -5,6 +5,7 @@ import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/snapshot.dart';
 import 'package:saqlume/window/sleeper_waker.dart';
 
+import '../support/claude_screens.dart';
 import '../support/codex_editor.dart';
 import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
@@ -458,7 +459,7 @@ void main() {
       ),
     );
     await tester.pump();
-    world.ptys.single.say('\x1b[?2004h> ');
+    world.ptys.single.say(claudePrompt);
     for (var turn = 0; turn < 30; turn++) {
       await tester.pump(const Duration(milliseconds: 100));
     }

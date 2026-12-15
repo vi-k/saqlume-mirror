@@ -8,6 +8,7 @@ import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/window/centre.dart';
 import 'package:saqlume/window/window_tracker_sessions.dart';
 
+import '../support/claude_screens.dart';
 import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
@@ -100,7 +101,7 @@ void main() {
     // On its Conversation (task 157).
     expect(conversations, ['job:$job']);
     expect(lead.ready, isFalse, reason: 'no prompt drawn yet');
-    world.ptys.last.say('\x1b[?2004h> ');
+    world.ptys.last.say(claudePrompt);
     await tester.pump();
     expect(lead.ready, isTrue);
 
@@ -124,7 +125,7 @@ void main() {
     expect(lead.typing, isFalse);
     expect(dropped, 1);
     expect(lead.ready, isFalse, reason: 'no prompt');
-    world.ptys.last.say('\x1b[?2004h> ');
+    world.ptys.last.say(claudePrompt);
     await tester.pump(const Duration(seconds: 11));
     expect(lead.ready, isTrue);
     expect(dropped, 1);
