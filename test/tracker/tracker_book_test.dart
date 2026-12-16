@@ -4664,25 +4664,64 @@ void main() {
   // `periodic_end` of the helper: by the session alone, its project open
   // in the window or not (task 84).
   group("a periodic run's session", () {
-    test('that found nothing is ended once its turn is over', () async {
+    // A run that found nothing leaves nothing for the owner: its row is
+    // removed, not left grey in the list run after run (task 391).
+    test('that found nothing is removed once its turn is over', () async {
       final (_, book) = await connected();
       final session = FakeSessionInput(atWork: true);
       book.sessions = fakeSessions(inputs: {'claude r1': session});
 
       expect(book.endRunSession('claude r1', null, idle: true), isTrue);
-      expect(session.ended, 0, reason: 'its turn goes on');
+      expect(session.removed, 0, reason: 'its turn goes on');
       helper.publish(snapshotJson());
       await pumpEventQueue();
-      expect(session.ended, 0);
+      expect(session.removed, 0);
 
       session.atWork = false;
       helper.publish(snapshotJson());
       await pumpEventQueue();
-      expect(session.ended, 1);
-      expect(session.removed, 0, reason: 'its conversation kept');
+      expect(session.removed, 1);
+      expect(session.ended, 0, reason: 'removed, not unloaded');
       helper.publish(snapshotJson());
       await pumpEventQueue();
-      expect(session.ended, 1, reason: 'once');
+      expect(session.removed, 1, reason: 'once');
+    });
+
+    // Its words seen once, it is the owner's: an Enter clears the prompt
+    // before the helper's next snapshot shows the turn it began (the first
+    // review of task 391).
+    test("that found nothing is the owner's once their words were seen in "
+        'its prompt', () async {
+      final (_, book) = await connected();
+      final session = FakeSessionInput()..drafting = true;
+      book.sessions = fakeSessions(inputs: {'claude r1': session});
+
+      expect(book.endRunSession('claude r1', null, idle: true), isTrue);
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      expect(session.removed, 0, reason: "the owner's words would go");
+
+      session.drafting = false;
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      expect(session.removed, 0, reason: 'sent, its row not yet at work');
+      expect(session.ended, 0);
+    });
+
+    test("that found nothing is the owner's once their words stand in its "
+        'History', () async {
+      final (_, book) = await connected();
+      final session = FakeSessionInput()..historyWords = true;
+      book.sessions = fakeSessions(inputs: {'claude r1': session});
+
+      expect(book.endRunSession('claude r1', null, idle: true), isTrue);
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      session.historyWords = false;
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      expect(session.removed, 0);
+      expect(session.ended, 0);
     });
 
     test('that failed is ended at once, a turn cut off', () async {
@@ -4713,6 +4752,7 @@ void main() {
       book.sessions = fakeSessions(inputs: inputs);
       helper.publish(snapshotJson());
       await pumpEventQueue();
+      expect(going.removed, 0);
       expect(going.ended, 0);
       expect(away.ended, 0);
     });

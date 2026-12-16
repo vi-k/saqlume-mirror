@@ -514,18 +514,33 @@ bool codexComposerReads(Terminal terminal, String text) {
 bool codexShellLineReads(Terminal terminal, String text) {
   if (!text.startsWith('!')) return false;
   final command = text.substring(1).trim();
-  if (command.isEmpty || showsCodexAgentList(terminal)) return false;
+  if (command.isEmpty) return false;
+  final words = _shellLineWords(terminal);
+  return words != null && words.isNotEmpty && command.startsWith(words);
+}
+
+/// Whether [terminal] shows codex's composer in its shell mode holding a
+/// command, as [codexShellLineReads] finds its line: words the owner typed
+/// after `!` and has not sent, which go with the terminal when it closes
+/// (the second review of task 391).
+bool showsCodexShellDraft(Terminal terminal) =>
+    _shellLineWords(terminal)?.isNotEmpty ?? false;
+
+/// The words after `!` on codex's composer in shell mode: the last line on
+/// the screen that opens with `!` in its first column, under any that opens
+/// with `›`; null when there is none, or codex shows its list of agents.
+String? _shellLineWords(Terminal terminal) {
+  if (showsCodexAgentList(terminal)) return null;
   final buffer = terminal.buffer;
   final first = (buffer.height - terminal.viewHeight).clamp(0, buffer.height);
   for (var y = buffer.height - 1; y >= first; y--) {
     final line = buffer.lines[y];
     final text = line.getText();
-    if (text.trim().startsWith('›')) return false;
+    if (text.trim().startsWith('›')) return null;
     if (line.length == 0 || line.getCodePoint(0) != _shellMark) continue;
-    final words = text.substring(1).trim();
-    return words.isNotEmpty && command.startsWith(words);
+    return text.substring(1).trim();
   }
-  return false;
+  return null;
 }
 
 /// `!`, codex's mark of its composer in shell mode.

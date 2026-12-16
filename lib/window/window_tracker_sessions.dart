@@ -6,6 +6,9 @@ import 'package:flutter/services.dart';
 import '../app/app_controller.dart';
 import '../console/console_conductor.dart';
 import '../console/console_session.dart';
+import '../console/conversation_prompt.dart'
+    show conversationPromptDrafts, promptDraftKey;
+import '../console/held_sends.dart' show heldSends;
 import '../console/job_removal.dart';
 import '../console/shell_terminal.dart';
 import '../core/model/agent_session.dart';
@@ -284,6 +287,9 @@ final class _ClaudeInput implements TrackerSessionInput {
   bool get drafting => _consoles.consoleShowing(_job)?.hasDraft ?? false;
 
   @override
+  bool get ownerWords => drafting || _historyWords(_row);
+
+  @override
   void open() {
     _conversation();
     unawaited(_host.openConsole(_job));
@@ -365,11 +371,18 @@ final class _ClaudeInput implements TrackerSessionInput {
       JobRemoved() => '',
     };
     _alert(
-      'tracker: Claude Code kept job $_job of a lead that wrapped up, '
+      'tracker: Claude Code kept job $_job the tracker removed, '
       'and it was unloaded instead: $why',
     );
   }
 }
+
+/// Whether the owner's words for [row] stand in the field of its History
+/// or in a send of History's still held, as the window keeps them by the
+/// session (task 391).
+bool _historyWords(AgentSession row) =>
+    !(conversationPromptDrafts[promptDraftKey(row)]?.isEmpty ?? true) ||
+    heldSends.of(row.id).isNotEmpty;
 
 /// A row whose session an end would cut short: anything but a turn over
 /// with nothing under it.
@@ -407,6 +420,15 @@ final class _CodexInput implements TrackerSessionInput {
     final screen = _terminal.shell.terminal;
     return showsCodexComposer(screen) && showsCodexDraft(screen);
   }
+
+  /// A command typed in codex's shell mode counts too: its line is no
+  /// composer for [drafting] (task 367), and closing the terminal would
+  /// take it (the second review of task 391).
+  @override
+  bool get ownerWords =>
+      drafting ||
+      showsCodexShellDraft(_terminal.shell.terminal) ||
+      _historyWords(_row);
 
   @override
   void open() {
@@ -486,6 +508,9 @@ final class _ClaudeTerminal implements TrackerSessionInput {
   bool get drafting => false;
 
   @override
+  bool get ownerWords => false;
+
+  @override
   void open() => _host.showTerminal(_terminal.id);
 
   @override
@@ -541,6 +566,9 @@ final class _ResumedThread implements TrackerSessionInput {
 
   @override
   bool get drafting => false;
+
+  @override
+  bool get ownerWords => false;
 
   @override
   void open() {

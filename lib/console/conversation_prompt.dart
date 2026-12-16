@@ -287,9 +287,21 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// press in it. «при перевлючении между Беседами по Ctrl-Tab теряется
   /// фокус и надо заново в поле промпта» (the owner, task 380). After the
   /// frame, the field before it gone.
+  ///
+  /// Nor does it place the cursor, as a field taking the keys does: a field
+  /// without a draft has no place for the letters, and the caret is drawn
+  /// at none. «фокус сораняется, но курсора в поле промпта нет» (the owner,
+  /// task 380). At the end of its words, as a field taking the keys puts it.
+  /// And shown: the field begins at its first lines, and a draft longer
+  /// than it had its cursor below them, as [_put] shows it.
   void _takeTyping() {
     if (!mounted || !widget.focusNode.hasFocus) return;
-    _editable?.requestKeyboard();
+    if (!_text.selection.isValid) {
+      _text.selection = TextSelection.collapsed(offset: _text.text.length);
+    }
+    final editable = _editable;
+    editable?.requestKeyboard();
+    editable?.bringIntoView(_text.selection.extent);
   }
 
   /// A refusal of the conversation shown that came while no field showed

@@ -1520,14 +1520,15 @@ final class TrackerBook extends ChangeNotifier {
   }
 
   /// The sessions of periodic runs that ended «nothing», by holder, with
-  /// their process when the helper knew it: each is ended once its turn is
-  /// over ([_endIdleRuns]). By the session alone: its project need not be
+  /// their process when the helper knew it: each is removed once its turn
+  /// is over ([_endIdleRuns]). By the session alone: its project need not be
   /// open in the window, nor its task in a list.
   final Map<String, TrackerProcess?> _endingRuns = {};
 
   /// `periodic_end` of the helper (task 84): the session [holder] of a
-  /// periodic run is ended — once its turn is over when [idle], its run
-  /// having ended «nothing», at once, a turn going cut off, when not.
+  /// periodic run is removed once its turn is over when [idle], its run
+  /// having ended «nothing» and left the owner nothing to read (task 391);
+  /// ended at once, a turn going cut off, its conversation kept, when not.
   /// False when the window cannot end it: no console of the window's, or
   /// one it cannot end; the helper ends its process then.
   bool endRunSession(
@@ -1547,9 +1548,12 @@ final class TrackerBook extends ChangeNotifier {
     return true;
   }
 
-  /// Ends each session of [_endingRuns] whose turn is over, as a lead
-  /// without words is ended ([_endIdleLeads]); forgets one gone, or one
-  /// the window can no longer end.
+  /// Removes each session of [_endingRuns] whose turn is over, as a lead
+  /// that wrapped up is removed ([_endIdleLeads]): a run that found nothing
+  /// leaves no grey row behind, run after run (the owner's word of
+  /// 2026-12-16, «так эти сессии и будут копиться?»). Forgets one gone, one
+  /// the window can no longer end, and one the owner's words were seen for
+  /// ([TrackerSessionInput.ownerWords]): that one stays theirs.
   void _endIdleRuns() {
     if (_endingRuns.isEmpty) return;
     final sessions = this.sessions;
@@ -1564,9 +1568,18 @@ final class TrackerBook extends ChangeNotifier {
         _endingRuns.remove(holder);
         continue;
       }
+      // The owner's words for it, typed, written in its History or sent
+      // from there and still held: it is the owner's now, and stays as it
+      // is, whatever they do with the words after (the first review of
+      // task 391). Seen once is enough: an Enter clears the prompt before
+      // the helper's next snapshot shows the turn it began.
+      if (input.ownerWords) {
+        _endingRuns.remove(holder);
+        continue;
+      }
       if (input.atWork) continue;
       _endingRuns.remove(holder);
-      input.end();
+      input.remove();
     }
   }
 

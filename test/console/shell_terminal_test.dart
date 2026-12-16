@@ -266,6 +266,26 @@ void main() {
       );
     });
 
+    // A command typed in shell mode is the owner's words: a periodic run's
+    // terminal is not closed over it (the second review of task 391).
+    test('a command typed in shell mode is a draft of its own', () {
+      const top = ['  >_ OpenAI Codex (v0.178.0)', '', '  Local  ⌃x b cycle'];
+      expect(
+        showsCodexShellDraft(drawn([...top, '!  echo probe', '', '  GPT'])),
+        isTrue,
+      );
+      expect(
+        showsCodexShellDraft(drawn([...top, '!  ', '', '  GPT'])),
+        isFalse,
+      );
+      expect(
+        showsCodexShellDraft(drawn([...top, '!  date', '› '])),
+        isFalse,
+        reason: 'a composer of `›` under it',
+      );
+      expect(showsCodexShellDraft(drawn(['› hello', '', '  GPT'])), isFalse);
+    });
+
     test('not a shell, nor a composer gone above the screen', () {
       expect(showsCodexComposer(drawn(['owner@mac panel % codex'])), isFalse);
       expect(

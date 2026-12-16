@@ -12,6 +12,7 @@ import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/app/formatting.dart';
 import 'package:saqlume/console/bottom_terminal.dart';
 import 'package:saqlume/console/codex_draft.dart';
+import 'package:saqlume/console/console_caret.dart' show ConsoleCaretPainter;
 import 'package:saqlume/console/console_metrics.dart';
 import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/console_pty.dart';
@@ -9903,10 +9904,36 @@ void main() {
       );
       String? keys() => FocusManager.instance.primaryFocus?.debugLabel;
       final field = find.byKey(const ValueKey('conversation-prompt-field'));
+      // The block the field draws where the letters go: none without a
+      // place for them, though the field holds the keys. «фокус сораняется,
+      // но курсора в поле промпта нет» (the owner, task 380).
+      // And within the field: a draft longer than the field is shown at
+      // its cursor, not at its first lines.
+      bool caretShown() {
+        final editable = tester
+            .state<EditableTextState>(
+              find.descendant(of: field, matching: find.byType(EditableText)),
+            )
+            .renderEditable;
+        final painter = editable.foregroundPainter;
+        if (painter is! ConsoleCaretPainter) return false;
+        final block = painter.blockOf(editable);
+        return block != null &&
+            block.rect.top >= 0 &&
+            block.rect.bottom <= editable.size.height + 0.5;
+      }
+
+      TextEditingController controller() => tester
+          .widget<EditableText>(
+            find.descendant(of: field, matching: find.byType(EditableText)),
+          )
+          .controller;
+
       // Typed as the Mac types: through the system's text input, which the
       // field holds only while it is connected to it.
       Future<void> typed(String words) async {
         expect(keys(), 'conversation-prompt');
+        expect(caretShown(), isTrue);
         expect(tester.testTextInput.hasAnyClients, isTrue);
         tester.testTextInput.enterText(words);
         await tester.pump();
@@ -9935,6 +9962,24 @@ void main() {
       expect(opened.controller.centreJob, 'aaaa0001');
       expect(opened.window.layout.historyDrawerOf(a).full, isTrue);
       await typed('to a');
+      // The cursor left inside the words stays where it was.
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'to a',
+          selection: TextSelection.collapsed(offset: 2),
+        ),
+      );
+      await tester.pump();
+      await controlTab(tester);
+      expect(opened.controller.centreJob, 'bbbb0002');
+      // A draft longer than the field, its cursor at its last line.
+      await typed(
+        [for (var line = 1; line <= 30; line++) 'line $line'].join('\n'),
+      );
+      await controlTab(tester);
+      expect(opened.controller.centreJob, 'aaaa0001');
+      expect(controller().selection, const TextSelection.collapsed(offset: 2));
+      expect(caretShown(), isTrue);
       await controlTab(tester);
       expect(opened.controller.centreJob, 'bbbb0002');
       await typed('to b again');

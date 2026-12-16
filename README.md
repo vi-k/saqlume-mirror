@@ -676,7 +676,9 @@ with `finish_run`: nothing, found or the condition met, a one-line report, its
 full report for the log, the task's memory and, if it says so, the next run.
 Tasks it finds it adds with `add_task`, marked with the periodic task's number,
 after looking among those its runs added before. A session that found nothing
-is ended; one that found something or met the condition stays for you. Claude
+is removed once its turn is over, its row gone from the list, so empty runs do
+not pile up; once you write to it, in its prompt or its Conversation, it stays
+yours. One that found something or met the condition stays for you. Claude
 Code runs in the background and only in a folder it already trusts: start a
 session there once from the window. With no login picked for the task, its
 session takes the one the project's sessions use; when they use different ones,

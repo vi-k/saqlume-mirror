@@ -44,6 +44,13 @@ final class FakeSessionInput implements TrackerSessionInput {
   @override
   var drafting = false;
 
+  /// Whether the owner's words for it stand anywhere the window keeps
+  /// them; its prompt's ([drafting]) count too.
+  var historyWords = false;
+
+  @override
+  bool get ownerWords => drafting || historyWords;
+
   @override
   bool ready;
 

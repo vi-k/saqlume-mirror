@@ -1,4 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/console/conversation_prompt.dart'
+    show conversationPromptDrafts;
+import 'package:saqlume/console/prompt_drafts.dart' show PromptDraft;
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/panel/blocks/agent_sections.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
@@ -278,6 +281,48 @@ void main() {
     sessions.consoleOf('claude conv-a', null)!.open();
     await settle(tester);
     expect(conductor.shown?.job, resumedJob, reason: 'no process: by the id');
+    await hostAsks(tester, 'beforeQuit');
+  });
+
+  // A periodic run's session is not removed over words of the owner's
+  // that stand in its History's own field (the first review of task 391).
+  testWidgets("a holder's words of the owner count those in its History's "
+      'field', (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(
+      tester,
+      helper,
+      world: world,
+      snapshot: snapshotJson(
+        agents: [
+          agentSessionJson(
+            id: 'run',
+            vendor: 'claude',
+            name: 'run',
+            conversationId: 'conv-r',
+            jobId: job,
+          ),
+        ],
+      ),
+    );
+    final host = tester
+        .widget<CompactPanel>(find.byType(CompactPanel).first)
+        .host;
+    final sessions = windowTrackerSessions(
+      opened.controller,
+      opened.consoles.conductor,
+      host,
+      const NativeControl(),
+    );
+    addTearDown(() => conversationPromptDrafts.put('conv-r', null));
+    final input = sessions.consoleOf('claude conv-r', null)!;
+    expect(input.ownerWords, isFalse);
+
+    conversationPromptDrafts.put('conv-r', PromptDraft.atEnd('wait'));
+    expect(input.ownerWords, isTrue);
+    conversationPromptDrafts.put('conv-r', PromptDraft.atEnd('  '));
+    expect(input.ownerWords, isFalse, reason: 'blank is no words');
     await hostAsks(tester, 'beforeQuit');
   });
 
@@ -579,6 +624,52 @@ void main() {
         .toList();
     await hostAsks(tester, 'beforeQuit');
     expect(terminals, [other.id]);
+  });
+
+  // Codex's terminal closes with a command the owner typed in its shell
+  // mode: those are the owner's words too (the second review of task 391).
+  testWidgets("a codex holder's words of the owner count a command typed in "
+      'its shell mode', (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(tester, helper, world: world);
+    final host = tester
+        .widget<CompactPanel>(find.byType(CompactPanel).first)
+        .host;
+    final conductor = opened.consoles.conductor;
+    host.resumeThread('~', thread);
+    await settle(tester);
+    final terminal = conductor.shellTerminals.single;
+    for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    helper.publish(
+      snapshotJson(
+        capturedAt: '2026-08-24T08:01:00.000Z',
+        agents: [
+          agentSessionJson(
+            id: 'run',
+            pid: 222,
+            tty: terminal.shell.tty,
+            threadId: thread,
+            own: true,
+          ),
+        ],
+      ),
+    );
+    await settle(tester);
+    final sessions = windowTrackerSessions(
+      opened.controller,
+      conductor,
+      host,
+      const NativeControl(),
+    );
+    final input = sessions.consoleOf('codex $thread', null)!;
+    expect(input.ownerWords, isFalse);
+
+    terminal.shell.terminal.write('\x1b[2J\x1b[H!  echo probe\r\n');
+    expect(input.ownerWords, isTrue);
+    await hostAsks(tester, 'beforeQuit');
   });
 
   // The holder's process runs codex in a terminal outside the window, on

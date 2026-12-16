@@ -38,6 +38,13 @@ abstract interface class TrackerSessionInput {
   /// at once (task 180).
   bool get drafting;
 
+  /// Whether the owner's words for the session stand anywhere the window
+  /// keeps them: its prompt ([drafting]), the field of its History
+  /// (`conversationPromptDrafts`), a send of History's still held
+  /// (`heldSends`). A periodic run's session that has them is the owner's,
+  /// and is not removed (task 391).
+  bool get ownerWords;
+
   /// Shows the session in the centre, on its Conversation where it has one
   /// (task 157).
   void open();
