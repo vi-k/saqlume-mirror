@@ -1590,7 +1590,8 @@ run waits behind every other run, and when another run waits with no place
 free, the idle one is paused and gives its place up. The Runs block tags it
 "idle", lists idle runs that wait under their own line and says "making room"
 beside one that cannot be paused and is stopped instead. A periodic task's
-command stands in the queue as its task, `#N`: its away runs are idle, **Run
+command stands in the queue only when its heavy steps call `saqlume-run`
+themselves; then it stands as its task, `#N`, its away runs are idle and **Run
 now** is not.
 
 What a run does when you come back while it goes is your choice, in
@@ -1610,7 +1611,9 @@ and chose that it goes on. It goes on by itself once the reason is gone.
 
 **Pausing a run.** A paused run stands where it was: its processes are frozen,
 its place goes to the next run, and it goes on from the same point, so no work
-is lost. Its memory stays taken, and the run's card says how much. You can
+is lost. Its memory stays taken, and the run's card says how much. A daemon
+that lives apart from the run, such as Gradle's or Kotlin's, is not frozen and
+finishes the build it began. You can
 pause an idle run and a periodic task's command by hand, with the button on its
 row in the **Runs** block or on its card, and a task's run in its tab as well;
 other runs have only **Stop**. Paused runs stand under "paused" with the reason
@@ -1618,7 +1621,8 @@ and how long, and **Go on** puts one back in the queue, before runs that came
 after it. The time a run stands, or goes at a lowered priority, does not count
 towards its limit. A run meant for your absence that cannot be frozen is
 stopped instead, says "interrupted" in its last run and waits for the next time
-you are away. A periodic task's command, paused or not, outlives a restart of
+you are away. A periodic task's run you stop, whole or a step it then fails
+with, says "you stopped it" and calls nobody. A periodic task's command, paused or not, outlives a restart of
 the helper: the new helper takes the run up, and the run's log says so. A
 restart of the Mac, or removing saqlume, stops it. The log also says when the
 run gave its place up, waited for one and went on. An agent's session is never

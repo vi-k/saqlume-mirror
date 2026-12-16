@@ -329,7 +329,7 @@ void main() {
       );
       expect(
         find.text(
-          'Места не занимает, процессор свободен, в памяти 4.2\u00a0ГБ',
+          'Места не занимает, процессы заморожены, в памяти 4.2\u00a0ГБ',
         ),
         findsOneWidget,
       );
@@ -383,7 +383,7 @@ void main() {
       expect(find.byKey(const Key('load-go-on-s1')), findsOneWidget);
       await mouseOn(tester, row('run:s1'));
       expect(
-        find.text('Места не занимает, процессор свободен'),
+        find.text('Места не занимает, процессы заморожены'),
         findsOneWidget,
       );
     });

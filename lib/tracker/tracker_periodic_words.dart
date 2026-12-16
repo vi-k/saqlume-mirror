@@ -130,6 +130,7 @@ String periodicWhyWords(AppLocalizations words, String why) {
     'command gone' => 'commandGone',
     'command changed' => 'commandChanged',
     'closed by owner' => 'closedByOwner',
+    'stopped by owner' => 'stoppedByOwner',
     'agent limit' => 'agentLimit',
     'turn failed' => 'turnFailed',
     'bad result' => 'badResult',
@@ -171,6 +172,9 @@ String periodicOutcomeWords(AppLocalizations words, PeriodicRunLine run) =>
       }),
       PeriodicOutcome.missed when run.why != null =>
         words.trackerPeriodicMissed(periodicWhyWords(words, run.why!)),
+      // The owner pressed Stop on it (task 152).
+      PeriodicOutcome.nothing when run.why == 'stopped by owner' =>
+        words.trackerPeriodicStoppedByOwner,
       // Interrupted while the owner was away (task 152): why, and how many
       // runs in a row were.
       PeriodicOutcome.nothing when run.interrupted != null && run.why != null =>
@@ -193,6 +197,8 @@ String periodicRunOutcomeWords(AppLocalizations words, PeriodicRunLine run) =>
     switch (run.outcome) {
       PeriodicOutcome.failed ||
       PeriodicOutcome.missed => periodicOutcomeWords(words, run),
+      PeriodicOutcome.nothing when run.why == 'stopped by owner' =>
+        periodicOutcomeWords(words, run),
       PeriodicOutcome.nothing when run.interrupted != null && run.why != null =>
         periodicOutcomeWords(words, run),
       final outcome when run.report.isNotEmpty => words.trackerPeriodicSaid(

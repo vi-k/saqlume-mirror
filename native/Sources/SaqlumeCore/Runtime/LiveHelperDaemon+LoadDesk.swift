@@ -468,6 +468,9 @@ extension LiveHelperDaemon {
             // wrapper is there to be asked of again.
             return (told, dependencies.runHands.treeStop.stop(root, sparing: spared.map { [$0] } ?? []).count)
         }
+        if let run = stopping.periodic, let periodic = loadDeskWiring.periodic {
+            await periodic.stoppedStep(RunKey(project: run.project, run: run.run))
+        }
         let signal: StopSignal = stopping.stop == .kill ? .kill : .terminate
         var signalled = 0
         if let root = stopping.root {
@@ -739,6 +742,8 @@ struct PeriodicOnLoadDesk: Sendable {
     /// The owner stops a run that stands, whole; false when its command is
     /// not the helper's.
     var stop: @Sendable (RunKey) async -> Bool = { _ in false }
+    /// The owner stopped a step of a run that goes on.
+    var stoppedStep: @Sendable (RunKey) async -> Void = { _ in }
     /// Every run going and what it is to do.
     var words: @Sendable () async -> [RunKey: LoadRunWord] = { [:] }
     var standing: @Sendable () async -> [FreezeWorld.Standing] = { [] }

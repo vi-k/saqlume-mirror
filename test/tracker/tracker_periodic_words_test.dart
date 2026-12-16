@@ -258,6 +258,23 @@ void main() {
     );
   });
 
+  test('a run the owner stopped says so on both lists, not a failure '
+      '(task 152)', () {
+    final stopped = PeriodicRunLine(
+      id: '7-5',
+      started: at,
+      ended: at,
+      outcome: PeriodicOutcome.nothing,
+      why: 'stopped by owner',
+    );
+    expect(periodicOutcomeWords(words, stopped), 'you stopped it');
+    expect(periodicRunOutcomeWords(words, stopped), 'you stopped it');
+    expect(
+      periodicWhyWords(words, 'stopped by owner'),
+      words.trackerPeriodicWhy('stoppedByOwner'),
+    );
+  });
+
   test('a run interrupted says why and how many in a row; a task for while '
       'the owner is away says so, its due time or why it does not go '
       '(task 152)', () {

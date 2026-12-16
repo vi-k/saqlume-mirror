@@ -29,6 +29,34 @@ and this project uses
   amber when something new has waited more than a day, and a press sends the
   history. saqlume only sends: changes it has not seen are left alone and
   named in red. The README says how to restore a tracker from its repository.
+- **Heavy runs take turns.** Two sessions that each start a full test suite or
+  a full build no longer fight over the Mac: the helper keeps a queue of heavy
+  runs with two places, for the sessions of every project saqlume runs. A run
+  takes a place through the wrapper `saqlume-run`, waits while both are taken
+  and is told its share of cores and memory. saqlume's own sessions, Claude
+  Code and Codex, are told to start their heavy runs this way, see the queue
+  with `describe_load`, and find the wrapper in `SAQLUME_RUN_BIN`; your own
+  runs from a terminal go at once. The new **Runs** block shows who holds the
+  places, who waits and how many cores each run uses, holds the queue and
+  stops a run. The cores of a Gradle or Kotlin daemon left from an earlier
+  build count as the cores of the command it works for. A heavy run of a
+  session that went past the queue stands there under **outside the queue**
+  with its reason, and the session is told once.
+- **Runs for when you're away.** A periodic task with **Only when you're away
+  from the Mac** ticked waits until you leave: the screen is locked, the lid is
+  closed with no external display, or there has been no input for the Mac's own
+  idle time. Its heavy steps that run through `saqlume-run` wait behind every
+  other run and give their place to them. What it does when you come back is
+  yours to choose in **Settings**, and for one task in its own settings: lower
+  its priority, which it does until you choose, go on, pause or ask you.
+  `saqlume-run --class idle` puts any run in this class.
+- **Pausing a run.** An idle run and a periodic task's command can be paused
+  from the **Runs** block, and a task's run from its tab: its processes are
+  frozen, its place goes to the next run, and **Go on** takes it up where it
+  stood. Instead of being stopped, a run meant for your absence is paused on
+  battery and when the Mac is hot, and an idle run when another run needs its
+  place. A daemon that lives apart from the run, such as Gradle's or Kotlin's,
+  is not frozen and finishes the build it began.
 - **The whole turn in the Conversation.** A text the agent wrote before
   calling a tool no longer disappears: it stands in the Conversation in quiet
   ink, with its time. The turn's last text is white, and so is the one right

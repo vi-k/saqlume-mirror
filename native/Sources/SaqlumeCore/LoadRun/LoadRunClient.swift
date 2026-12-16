@@ -36,7 +36,7 @@ struct LoadRunSettings {
     var parentPID: () -> pid_t = { getppid() }
     /// Lets a run that stands go on when no helper is there to do it (task
     /// 152): CONT to every stopped process of the tree under the pid.
-    var wakeTree: (pid_t) -> Void = LoadRunCommand.wakeTree
+    var wakeTree: (pid_t) -> Void = { LoadRunCommand.wakeTree($0) }
     /// A line for whoever started the wrapper: its stderr.
     var say: (String) -> Void
 }

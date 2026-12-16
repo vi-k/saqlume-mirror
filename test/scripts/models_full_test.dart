@@ -316,15 +316,69 @@ echo 'openjdk version "21.0.5" 2024-10-15' >&2
     expect(calls(), isEmpty);
   });
 
-  for (final sick in ['died', 'refused', 'nofile', 'silent', 'code2']) {
-    test('a model that $sick fails the run, not red: no result, the memory '
-        'as it was', () async {
-      mode('b', sick);
+  for (final sick in ['nofile', 'silent', 'code2']) {
+    test(
+      'a model that $sick fails the run, not red: no result, the memory '
+      'as it was; the same commit fails twice, then waits for a new one',
+      () async {
+        mode('b', sick);
+        final done = await run();
+        expect(done.exitCode, 1, reason: '${done.stdout}${done.stderr}');
+        expect(File(path('result')).existsSync(), isFalse);
+        expect(state(), isEmpty);
+        expect(report(done)['failure'], startsWith('b'));
+        await leftNothing();
+
+        final again = await run();
+        expect(again.exitCode, 1, reason: '${again.stdout}${again.stderr}');
+        final runs = calls().length;
+        final third = await run();
+        expect(third.exitCode, 0, reason: '${third.stdout}${third.stderr}');
+        expect(result()['outcome'], 'nothing');
+        expect(
+          result()['report'],
+          allOf(contains('could not be told twice'), contains('b')),
+        );
+        expect(calls(), hasLength(runs), reason: 'no model runs a third time');
+        expect(state(), isEmpty);
+
+        await git(['commit', '--allow-empty', '-q', '-m', 'next']);
+        mode('b', 'ran');
+        final next = await run();
+        expect(next.exitCode, 0, reason: '${next.stdout}${next.stderr}');
+        expect(result()['outcome'], 'nothing');
+        await leftNothing();
+      },
+    );
+  }
+
+  for (final broken in ['died', 'refused']) {
+    test('a world that $broken is red with that word, and the other worlds '
+        'red with it reach the task (the night of 2026-12-16)', () async {
+      mode('a', 'failed');
+      mode('b', broken);
       final done = await run();
-      expect(done.exitCode, 1, reason: '${done.stdout}${done.stderr}');
-      expect(File(path('result')).existsSync(), isFalse);
-      expect(state(), isEmpty);
-      expect(report(done)['failure'], startsWith('b'));
+      expect(done.exitCode, 0, reason: '${done.stdout}${done.stderr}');
+      expect(result()['outcome'], 'found');
+      expect(
+        result()['report'],
+        'red: a/mutants/two (NoStranded), b/one ($broken); 1 run, 0 cached',
+      );
+      final read = report(done);
+      expect(read.containsKey('failure'), isFalse);
+      expect((read['red']! as List).map((each) => (each as Map)['key']), [
+        'a/mutants/two',
+        'b/one',
+      ]);
+      expect(
+        state()['red'],
+        containsPair('b/one', containsPair('property', broken)),
+      );
+
+      final again = await run();
+      expect(again.exitCode, 0);
+      expect(result()['outcome'], 'nothing', reason: 'told once per commit');
+      expect(result()['report'], contains('still red: a/mutants/two, b/one'));
       await leftNothing();
     });
   }

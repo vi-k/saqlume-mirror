@@ -532,6 +532,7 @@ actor PeriodicDesk {
         }
         guard finishing.insert(key).inserted else { return }
         defer { finishing.remove(key) }
+        let stopped = running[key].map { $0.stopping || ($0.stepStopped && result.outcome == .failed) } ?? false
         drop(key)
         runsChanged()
         let interruption = interrupting.removeValue(forKey: key)
@@ -554,6 +555,15 @@ actor PeriodicDesk {
             guard let finish = PeriodicBook.interrupted(
                 task, why: interruption, history: entry.runs, at: at, zone: zone())
             else { return }
+            written = await write(key.project, number, .finish(run: key.run, finish, state: nil, note: nil))
+        } else if stopped {
+            // The owner's stop: a quiet end that says so, not the signal it
+            // was killed with, and no banner of a failure. The killed
+            // command's memory is not taken, it may be half written.
+            let end = PeriodicEnd(
+                outcome: .nothing, report: "", why: PeriodicWhy.stoppedByOwner.rawValue, log: result.log,
+                at: at, now: world.now)
+            guard case let .finish(finish)? = PeriodicBook.commandEnded(task, end, world) else { return }
             written = await write(key.project, number, .finish(run: key.run, finish, state: nil, note: nil))
         } else {
             let end = PeriodicEnd(
@@ -836,6 +846,12 @@ actor PeriodicDesk {
         return true
     }
 
+    /// The owner stopped a step of run [key] that went on: if the command
+    /// fails after it, the failure is the owner's stop.
+    func stoppedStep(_ key: RunKey) {
+        running[key]?.stepStopped = true
+    }
+
     /// What the load desk is to know of every run going.
     var words: [RunKey: LoadRunWord] {
         var words: [RunKey: LoadRunWord] = [:]
@@ -1112,6 +1128,9 @@ private struct RunningCommand: Sendable {
     var cannotStand = false
     /// The owner stopped it.
     var stopping = false
+    /// The owner stopped one of its steps: a failure it ends with is the
+    /// owner's stop, not the command's.
+    var stepStopped = false
     /// The helper before this one started it, and as that one left it: with
     /// the lowered priority, and having had a place on the load desk.
     var adopted = false

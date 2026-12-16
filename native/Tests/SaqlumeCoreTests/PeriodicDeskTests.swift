@@ -1223,7 +1223,36 @@ extension PeriodicDeskTests {
         XCTAssertEqual(standing, [])
         commands.end("1-1", PeriodicCommandResult(outcome: .failed, report: "", why: "signal 15", log: "1-1"))
         await eventually { !self.runs().isEmpty }
-        XCTAssertEqual(runs().last?.outcome, .failed)
+        let line = try XCTUnwrap(runs().last)
+        XCTAssertEqual(line.outcome, .nothing, "the owner's stop is no failure of the command")
+        XCTAssertEqual(line.why, "stopped by owner")
+        XCTAssertNil(line.interrupted)
+        XCTAssertFalse(header().entries.contains { $0.text.contains("run 1-1") }, "no feed, no banner")
+        XCTAssertNotEqual(header().periodicRun?.phase, .away, "the next run waits for its time, not at once")
+    }
+
+    /// The owner stops a step of a run that goes: a failure the command
+    /// ends with after it is their stop, and a command that goes on to
+    /// its end says what it found.
+    func testAFailureAfterTheOwnerStoppedAStepIsTheirStop() async throws {
+        let (desk, key) = try await awayRun()
+        await desk.stoppedStep(key)
+        commands.end("1-1", PeriodicCommandResult(outcome: .failed, report: "", why: "exit 143", log: "1-1"))
+        await eventually { !self.runs().isEmpty }
+        let line = try XCTUnwrap(runs().last)
+        XCTAssertEqual(line.outcome, .nothing)
+        XCTAssertEqual(line.why, "stopped by owner")
+    }
+
+    func testACommandThatGoesOnPastAStoppedStepSaysWhatItFound() async throws {
+        let (desk, key) = try await awayRun()
+        await desk.stoppedStep(key)
+        commands.end("1-1", PeriodicCommandResult(outcome: .nothing, report: "all green", log: "1-1"))
+        await eventually { !self.runs().isEmpty }
+        let line = try XCTUnwrap(runs().last)
+        XCTAssertEqual(line.outcome, .nothing)
+        XCTAssertNil(line.why)
+        XCTAssertEqual(line.report, "all green")
     }
 
     /// The condition taken off midway: the gate is read while the run goes.

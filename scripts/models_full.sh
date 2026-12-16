@@ -17,7 +17,8 @@
 #
 # A periodic task's command gets SAQLUME_PERIODIC_STATE, the task's memory,
 # and SAQLUME_PERIODIC_RESULT, its result file (README.md, "Periodic tasks").
-# Run by hand without them, it remembers nothing and prints its result.
+# Run by hand without them, it keeps no memory of the task and prints its
+# result; a run that cannot tell still counts in models-full/cannot.json.
 #
 # Each model writes the result of each world to a file (MODEL_RESULTS,
 # tool/tla/model_check.sh); the script reads those, not the models' words.
@@ -26,10 +27,16 @@
 # commits between, those touching each model, and Java and the place's share
 # now and at the last green. The last line of its output names the report.
 #
+# A world that died or was refused is red too, with that word for its
+# property: a model changed and not run breaks so, and its other worlds
+# still say what they found (the night of 2026-12-16, task 152).
+#
 # Exit codes: 0 green, red or nothing to do (the result file says which);
-# 1 the run could not tell (no git, python3 or Java, a model that died or
-# refused or wrote no results): the task's run fails and its memory stays;
-# 128+n killed by signal n.
+# 1 the run could not tell (no git, python3 or Java, a model that wrote no
+# results or exited with no world failed): the task's run fails and its
+# memory stays. A commit that could not be told twice with the same Java is
+# not run again: the next runs say nothing until a new commit (models-full/
+# cannot.json). 128+n killed by signal n.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -113,25 +120,37 @@ short="${commit:0:7}"
 memory="${SAQLUME_PERIODIC_STATE:-}"
 # What the memory says of this commit: "same" when it was checked with this
 # Java, then the keys still red.
-known="$(python3 - "${memory}" "${commit}" "${java_now}" <<'PY'
+known="$(python3 - "${memory}" "${commit}" "${java_now}" "${home}/cannot.json" <<'PY'
 import json, sys
-path, commit, java = sys.argv[1:4]
-try:
-    state = json.load(open(path)) if path else {}
-except (OSError, ValueError):
-    state = {}
-if not isinstance(state, dict):
-    state = {}
+path, commit, java, cannot = sys.argv[1:5]
+def read(path):
+    try:
+        found = json.load(open(path)) if path else {}
+    except (OSError, ValueError):
+        found = {}
+    return found if isinstance(found, dict) else {}
+state = read(path)
 if state.get("checked") == commit and state.get("checked_java") == java:
     print("same")
     print(", ".join(sorted((state.get("red") or {}).keys())))
+else:
+    told = read(cannot)
+    if told.get("commit") == commit and told.get("java") == java and told.get("times", 0) >= 2:
+        print("cannot")
+        print(told.get("failure") or "?")
 PY
 )"
-if [[ "$(printf '%s\n' "${known}" | sed -n 1p)" == same ]]; then
-  red="$(printf '%s\n' "${known}" | sed -n 2p)"
-  result nothing "unchanged since ${short}${red:+; still red: ${red}}"
-  exit 0
-fi
+case "$(printf '%s\n' "${known}" | sed -n 1p)" in
+  same)
+    red="$(printf '%s\n' "${known}" | sed -n 2p)"
+    result nothing "unchanged since ${short}${red:+; still red: ${red}}"
+    exit 0
+    ;;
+  cannot)
+    result nothing "${short} could not be told twice ($(printf '%s\n' "${known}" | sed -n 2p)); waits for a new commit"
+    exit 0
+    ;;
+esac
 
 id="${SAQLUME_PERIODIC_RUN:-$(date +%Y%m%d-%H%M%S)}.$$"
 run="${home}/runs/${id}"
@@ -253,8 +272,9 @@ for model, code in codes.items():
             continue
         world, status, out, prop = fields
         if status in ("died", "refused"):
-            failure = failure or f"{model}/{world}: {status}"
-        elif status in worlds:
+            # Red with no verdict: the world could not be checked.
+            status, prop = "failed", status
+        if status in worlds:
             worlds[status].append(world)
             if status == "failed":
                 key = f"{model}/{world}"
@@ -304,10 +324,23 @@ def length(seconds):
     return f"{seconds // 60} min"
 
 
+cannot = os.path.join(os.path.dirname(os.path.dirname(run)), "cannot.json")
 if failure:
+    # The same commit twice is enough: a third run would only fail again.
+    try:
+        told = json.load(open(cannot))
+    except (OSError, ValueError):
+        told = {}
+    if not isinstance(told, dict) or told.get("commit") != commit or told.get("java") != java:
+        told = {}
+    with open(cannot, "w") as f:
+        json.dump({"commit": commit, "java": java, "failure": failure,
+                   "times": told.get("times", 0) + 1}, f, ensure_ascii=False)
     print(f"models_full: {failure}")
     print(f"report.json: {path}")
     sys.exit(1)
+if os.path.exists(cannot):
+    os.remove(cannot)
 
 state.update({"version": 1, "checked": commit, "checked_at": now, "checked_java": java})
 if red:

@@ -480,6 +480,8 @@ enum PeriodicWhy: String, Sendable, CaseIterable {
     case commandGone = "command gone"
     case commandChanged = "command changed"
     case closedByOwner = "closed by owner"
+    /// The owner pressed Stop on its run (task 152): a quiet end.
+    case stoppedByOwner = "stopped by owner"
     case agentLimit = "agent limit"
     case turnFailed = "turn failed"
     case badResult = "bad result"

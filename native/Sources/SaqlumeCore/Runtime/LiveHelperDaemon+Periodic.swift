@@ -561,6 +561,7 @@ extension LiveHelperDaemon {
             canPause: { await desk.canPause($0) },
             answer: { await desk.answer($0, $1) },
             stop: { await desk.stop($0) },
+            stoppedStep: { await desk.stoppedStep($0) },
             words: { await desk.words },
             standing: { await desk.standing },
             lowered: { await desk.lowered },

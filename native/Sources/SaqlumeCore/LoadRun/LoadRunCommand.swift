@@ -66,9 +66,19 @@ enum LoadRunCommand {
 
     /// CONT to `root` and every stopped process of its tree, the leaves
     /// first; to `root` alone where the table cannot be read, as in a
-    /// sandbox.
-    static func wakeTree(_ root: pid_t) {
-        let processes = (try? LibprocProcessProvider().snapshot()) ?? []
+    /// sandbox. The table is of the whole machine, and one process of it
+    /// failing to be read fails it: it is read again, for a step left
+    /// stopped would stand for good.
+    static func wakeTree(
+        _ root: pid_t, table: () throws -> [ProcessSnapshot] = { try LibprocProcessProvider().snapshot() }
+    ) {
+        var processes: [ProcessSnapshot] = []
+        for _ in 0..<wakeReads {
+            if let read = try? table() {
+                processes = read
+                break
+            }
+        }
         let standing = Set(processes.filter(\.stopped).map(\.identity))
         if let top = processes.first(where: { $0.identity.pid == root }) {
             for process in RunTreeStop.tree(of: top.identity, in: processes) where standing.contains(process) {
@@ -77,6 +87,9 @@ enum LoadRunCommand {
         }
         kill(root, SIGCONT)
     }
+
+    /// How many times the table is read before `root` alone is woken.
+    static let wakeReads = 3
 
     /// `WIFEXITED`, `WEXITSTATUS` and `WTERMSIG`, which Swift does not see.
     static func code(_ status: Int32) -> Int32 {

@@ -906,8 +906,10 @@ final class LoadDeskRouteTests: XCTestCase {
         private var quiet = false
         private var can = true
         private var stops = 0
+        private var steps = 0
 
         var stopped: Int { lock.withLock { stops } }
+        var stoppedSteps: Int { lock.withLock { steps } }
         func say(_ reasons: Set<LoadPauseBy>, lowered: Bool = false) {
             lock.withLock {
                 word.reasons = reasons
@@ -940,6 +942,10 @@ final class LoadDeskRouteTests: XCTestCase {
                     lock.withLock { stops += 1 }
                     say([])
                     return true
+                },
+                stoppedStep: { [self] key in
+                    guard key == Self.key else { return }
+                    lock.withLock { steps += 1 }
                 },
                 words: { [self] in [Self.key: lock.withLock { word }] },
                 standing: { [self] in
@@ -1075,7 +1081,22 @@ final class LoadDeskRouteTests: XCTestCase {
         _ = try await running.daemon.handle(.stopLoadRun(token: token), context: caller(Self.window, running))
 
         XCTAssertEqual(periodic.stopped, 1)
+        XCTAssertEqual(periodic.stoppedSteps, 0)
         XCTAssertEqual(fixture.runHands.sent(SIGTERM), [], "the desk's own stop signals the tree")
+        await running.runtime.shutdown()
+    }
+
+    /// Stopped while it goes, a periodic run's step hears TERM, and its desk
+    /// is told: a failure the command ends with is the owner's stop.
+    func testTheStopOfAGoingPeriodicStepIsToldItsDesk() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let (periodic, token, _) = try await periodicNight(running)
+
+        _ = try await running.daemon.handle(.stopLoadRun(token: token), context: caller(Self.window, running))
+
+        XCTAssertEqual(periodic.stoppedSteps, 1)
+        XCTAssertEqual(periodic.stopped, 0, "a step's stop is no stop of the whole command")
         await running.runtime.shutdown()
     }
 
