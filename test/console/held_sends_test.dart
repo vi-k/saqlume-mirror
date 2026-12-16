@@ -39,6 +39,33 @@ void main() {
     });
   });
 
+  // A launch's row became the helper's row of it (task 384): its sends
+  // go on held for the row, due at their time, and Esc there takes them.
+  test('rename holds the sends for the new key, due as they were', () {
+    fakeAsync((time) {
+      final book = HeldSends()..hold('launch:1', send('a'));
+      time.elapse(const Duration(seconds: 1));
+      book
+        ..hold('row', send('own'))
+        ..rename('launch:1', 'row');
+      expect(book.holds('launch:1'), isFalse);
+      expect(book.of('row').map((send) => send.text), ['own', 'a']);
+      time.elapse(heldSendDelay - const Duration(seconds: 1));
+      expect(said, ['go a'], reason: 'at its own time, not anew');
+      expect(book.holds('row'), isTrue);
+      expect(book.undoAll('row'), isTrue);
+      expect(said, ['go a', 'back own']);
+
+      said.clear();
+      book
+        ..hold('launch:2', send('b'))
+        ..rename('launch:2', 'row');
+      expect(book.undoAll('row'), isTrue);
+      time.elapse(const Duration(seconds: 10));
+      expect(said, ['back b'], reason: 'taken back by the new key');
+    });
+  });
+
   test('undoLast puts back the last of the session alone', () {
     fakeAsync((time) {
       final book = HeldSends()

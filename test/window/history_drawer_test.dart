@@ -32,6 +32,7 @@ import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/launch/launching_row.dart';
 import 'package:saqlume/markdown/md_find_bar.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/tracker/tracker_answer.dart' show TrackerAnswerTyped;
@@ -474,6 +475,66 @@ void main() {
     // возвращает назад: промпт в поле» (the owner's task 258).
     group('held a few seconds', () {
       final mark = find.byKey(const ValueKey('prompt-rule-label'));
+
+      // The first review of task 384, finding 4: sent from a launch's
+      // row and still held as the helper's row of it comes, Esc there
+      // takes it back, and a refusal at its time comes back to the row.
+      for (final refusing in [false, true]) {
+        testWidgets(
+          refusing
+              ? "a launch's refused after the helper's row of it came, it "
+                    'comes back there and says so'
+              : "a launch's taken back on the helper's row of it",
+          (tester) async {
+            final launching = const LaunchingSession(
+              id: 'launch:1',
+              folder: '/tmp/panel',
+              name: 'kj',
+              job: 'ab12cd34',
+            ).asRow(home: '/tmp');
+            final row = AgentSession.fromJson({
+              ...agentSessionJson(
+                id: 'process-claude-1',
+                state: 'idleInferred',
+                jobId: 'ab12cd34',
+                conversationId: 'c9',
+              ),
+              'conversation': {'key': 'claude:c9', 'length': 1},
+            });
+            bool refuse(
+              String text, {
+              required List<String> images,
+              required void Function() onDropped,
+            }) => false;
+            TakePrompt bindRefuse() => refuse;
+            final TakePrompt Function() take = refusing ? bindRefuse : bound;
+            chosenWays.offerPrompt(launching.id, take);
+            addTearDown(() => chosenWays.withdrawPrompt(launching.id, take));
+
+            await show(tester, place: over, consoleKeys: keys, row: launching);
+            await tester.pump();
+            await tester.enterText(field, 'почини тесты');
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+            await tester.pump();
+            expect(written(tester), isEmpty);
+
+            carryLaunchPrompt(launching.id, row);
+            await show(tester, place: over, consoleKeys: keys, row: row);
+            await tester.pump();
+            if (refusing) {
+              await tester.pump(heldSendDelay);
+              expect(written(tester), 'почини тесты');
+              expect(refused, findsOneWidget);
+            } else {
+              await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+              await tester.pump();
+              expect(written(tester), 'почини тесты');
+              await tester.pump(const Duration(seconds: 10));
+              expect(sent, isEmpty);
+            }
+          },
+        );
+      }
 
       testWidgets('taken back, it is in the field as it was, unsaid, and '
           'never goes', (tester) async {

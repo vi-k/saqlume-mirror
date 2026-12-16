@@ -8185,6 +8185,89 @@ void main() {
     );
   });
 
+  /// «я только что создал сессию, начал писать промпт в Беседе, через
+  /// несколько секунд экран моргнул и мой введённый текст исчез» (the owner,
+  /// 2026-12-16, task 384): what is written in the Conversation of a launch
+  /// goes on in it once the helper's row of its job takes the launch's
+  /// place — shown all along, shut meanwhile, or left for a page and back
+  /// (the first review of task 384, findings 1 and 2).
+  for (final meanwhile in ['shown', 'shut', 'away']) {
+    testWidgets("what is written in a launch's Conversation stays as the "
+        "helper's row of its job comes, the Conversation $meanwhile", (
+      tester,
+    ) async {
+      // The drafts are the window's run's: none from the case before.
+      conversationPromptDrafts.clear();
+      addTearDown(conversationPromptDrafts.clear);
+      final world = FakeConsoleWorld();
+      final opened = await openWindow(
+        tester,
+        helper,
+        snapshot: snapshotJson(),
+        world: world,
+        launches: await oneLogin(),
+        chooseFolder: picks('/Users/owner/work/panel'),
+      );
+      await hostSays(tester, 'newSession', {});
+      await start(tester);
+      world.ptys.single
+        ..say('backgrounded · ab12cd34')
+        ..leave();
+      await tester.pumpAndSettle();
+      final tty = await ttyIn(tester, opened.consoles.conductor.shown!);
+
+      await tester.tap(find.byKey(const ValueKey('file-tab-history')));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('conversation-prompt-field'));
+      await tester.enterText(field, 'half a prompt');
+      await tester.pump();
+      const key = 'job:ab12cd34';
+      void drawer({required bool full}) => opened.window.setHistoryDrawerOf(
+        key,
+        opened.window.layout.historyDrawerOf(key).copyWith(full: full),
+      );
+      switch (meanwhile) {
+        case 'shut':
+          drawer(full: false);
+        case 'away':
+          opened.controller.showProject('/Users/owner/work/panel');
+      }
+      await tester.pumpAndSettle();
+      if (meanwhile != 'shown') expect(field, findsNothing);
+
+      helper.publish(
+        snapshotJson(
+          agents: [
+            agentSessionJson(
+              name: 'kj',
+              vendor: 'claude',
+              tty: tty,
+              jobId: 'ab12cd34',
+              conversationId: 'ab12cd34-0000-4000-8000-000000000001',
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      switch (meanwhile) {
+        case 'shut':
+          drawer(full: true);
+        case 'away':
+          await tester.tap(inside('window-left', find.text('kj')));
+      }
+      await tester.pumpAndSettle();
+      if (meanwhile == 'away' && field.evaluate().isEmpty) {
+        await tester.tap(find.byKey(const ValueKey('file-tab-history')));
+        await tester.pumpAndSettle();
+      }
+
+      expect(field, findsOneWidget);
+      final text = tester.widget<TextField>(field).controller!;
+      expect(text.text, 'half a prompt');
+      expect(text.selection, const TextSelection.collapsed(offset: 13));
+    });
+  }
+
   /// The window hides a console no page holds, and a failed launch out of
   /// sight goes like a closed console: nothing leads back to it.
   testWidgets('a failed launch closed is let go', (tester) async {
@@ -8697,6 +8780,69 @@ void main() {
       expect(find.byKey(Key('launching-$id')), findsNothing);
       await it.opened.consoles.conductor.releaseAll();
     });
+
+    /// What is written in the Conversation of a codex launch stays there,
+    /// open, as the helper's row of codex's window comes naming its
+    /// conversation at once, the centre's key going from the terminal's to
+    /// the thread's: the first review of task 384, finding 3.
+    for (final (thread, shut) in [
+      (false, false),
+      (true, false),
+      (true, true),
+    ]) {
+      testWidgets("keeps what is written in its Conversation as the helper's "
+          "row of codex comes${thread ? ' with its thread' : ''}"
+          "${shut ? ', the Conversation shut meanwhile' : ''}", (tester) async {
+        conversationPromptDrafts.clear();
+        addTearDown(conversationPromptDrafts.clear);
+        final it = await launchCodex(tester);
+        final tty = it.terminal.shell.tty!;
+        await tester.tap(find.byKey(const ValueKey('file-tab-history')));
+        await tester.pumpAndSettle();
+        final field = find.byKey(const ValueKey('conversation-prompt-field'));
+        await tester.enterText(field, 'half a prompt');
+        await tester.pump();
+        final tab = find.byKey(const ValueKey('file-tab-history'));
+        if (shut) {
+          final key = 'terminal:${it.terminal.id}';
+          it.opened.window.setHistoryDrawerOf(
+            key,
+            it.opened.window.layout.historyDrawerOf(key).copyWith(full: false),
+          );
+          await tester.pumpAndSettle();
+          expect(field, findsNothing);
+        }
+
+        helper.publish(
+          snapshotJson(
+            agents: [
+              agentSessionJson(
+                id: 'process-codex-502-61-1',
+                vendor: 'codex',
+                cwd: '~/work/panel',
+                tty: tty,
+                own: false,
+                threadId: thread
+                    ? '01a164ad-82ff-7c60-b8ab-944bee4e5801'
+                    : null,
+              ),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (shut) {
+          await tester.tap(tab);
+          await tester.pumpAndSettle();
+        }
+
+        expect(field, findsOneWidget, reason: 'the Conversation stays open');
+        expect(
+          tester.widget<TextField>(field).controller!.text,
+          'half a prompt',
+        );
+        await it.opened.consoles.conductor.releaseAll();
+      });
+    }
 
     /// Under the pointer the helper's row of codex takes the launch's place
     /// too, with no ghost of it left. The owner's word of 2026-10-26, 02:16,

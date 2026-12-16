@@ -96,6 +96,11 @@ final class WindowController extends ChangeNotifier {
   void setHistoryDrawerOf(String? key, HistoryDrawerPlace drawer) =>
       _change(_layout.withHistoryDrawerOf(key, drawer));
 
+  /// The panes of the row [from] go on as [to]'s
+  /// ([WindowLayout.withPanesCarried]).
+  void carryPanes(String from, String to) =>
+      _change(_layout.withPanesCarried(from, to));
+
   /// The view of the tasks the session of the row [key] holds, at the top
   /// of its Conversation, turned by its button (task 237).
   void setHeldViewOf(String key, HeldView view) =>

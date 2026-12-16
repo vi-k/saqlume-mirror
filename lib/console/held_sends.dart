@@ -317,6 +317,28 @@ final class HeldSends extends ChangeNotifier {
     return true;
   }
 
+  /// The sends held for [from] held for [to] from now on, each still due
+  /// at its time, after [to]'s own: a launch's row became the helper's row
+  /// of it, and Esc there takes them back (task 384).
+  void rename(String from, String to) {
+    if (from == to) return;
+    final held = _held.remove(from);
+    if (held == null) return;
+    (_held[to] ??= []).addAll(held);
+    final now = clock();
+    for (final send in held) {
+      if (_timers.remove(send) case final timer?) {
+        timer.cancel();
+        final left = send.due.difference(now);
+        _timers[send] = Timer(
+          left.isNegative ? Duration.zero : left,
+          () => _due(to, send),
+        );
+      }
+    }
+    notifyListeners();
+  }
+
   /// Returns everything still held for [session]. Each prompt goes in
   /// front of the field's words, so the last goes back first (task 330).
   bool undoAll(String session) {

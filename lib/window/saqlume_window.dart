@@ -26,7 +26,8 @@ import '../console/console_link.dart';
 import '../console/console_metrics.dart';
 import '../console/console_palette.dart';
 import '../console/console_session.dart';
-import '../console/conversation_prompt.dart' show conversationPromptDrafts;
+import '../console/conversation_prompt.dart'
+    show carryLaunchPrompt, conversationPromptDrafts;
 import '../console/held_sends.dart' show heldSends;
 import '../console/other_copy.dart' show shellWord;
 import '../console/picker_card.dart' show PickerCard;
@@ -1855,6 +1856,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 .firstOrNull;
       if (row != null && !launch.marked) {
         launch.marked = true;
+        carryLaunchPrompt(_codexLaunchId(terminal), row);
         if (row.own != true) {
           unawaited(
             widget.controller.setSessionOwn(sessionId: row.id, own: true),
@@ -2257,13 +2259,24 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final shown = widget.consoles.shown;
     final rows = widget.controller.snapshot?.agentRows ?? const [];
     for (final console in widget.consoles.consoles) {
-      if (console.job case final job? when launchedRow(rows, job) != null) {
-        _seenLaunches[console] = true;
+      final id = switch (console.job) {
+        final job? => launchedRow(rows, job),
+        null => null,
+      };
+      if (id == null) continue;
+      // What the owner wrote in the launch's Conversation goes on in its
+      // row (task 384).
+      if (_seenLaunches[console] != true) {
+        if (_launchIds[console] case final launch?) {
+          carryLaunchPrompt(launch, rows.firstWhere((row) => row.id == id));
+        }
       }
+      _seenLaunches[console] = true;
     }
     _markLaunchesOwn();
     _markResumedOwn();
     _settleCodexLaunches();
+    _carryCodexPanes();
     _closeForeignConsoles();
     widget.controller.reportLaunches([
       for (final console in widget.consoles.consoles)
@@ -2289,7 +2302,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       for (final terminal in widget.consoles.shellTerminals)
         if (terminal.launching case final launch?)
           LaunchingSession(
-            id: 'launch:${terminal.id}',
+            id: _codexLaunchId(terminal),
             folder: terminal.folder,
             name: launch.name,
             vendor: AgentVendor.codex,
@@ -2301,6 +2314,23 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           ),
     ], home: widget.launches.home);
   }
+
+  /// A codex window's History, open as it ran in its terminal, stays open
+  /// once the helper names its conversation: the centre's key for it goes
+  /// from its terminal's to its thread's ([centreTabsKey]), and the new key
+  /// had none of the panes the owner opened (task 384).
+  void _carryCodexPanes() {
+    final rows = widget.controller.agentRows;
+    for (final terminal in widget.consoles.shellTerminals) {
+      if (codexThreadOn(terminal, rows) case final thread?) {
+        widget.window.carryPanes('terminal:${terminal.id}', 'thread:$thread');
+      }
+    }
+  }
+
+  /// The id of the launch of codex in [terminal] ([LaunchingSession.id]).
+  static String _codexLaunchId(ShellTerminal terminal) =>
+      'launch:${terminal.id}';
 
   /// A launch closed with «Закрыть» whose `claude --bg` had started its job
   /// all the same: the job is Saqlume's, and goes into the section asked

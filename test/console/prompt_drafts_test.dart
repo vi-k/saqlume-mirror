@@ -144,6 +144,34 @@ void main() {
       expect(drafts.of(id)?.base, 0);
     });
 
+    // A launch's Conversation going on in the helper's row of it (task
+    // 384): the row's listeners hear it, the launch's do not, and the key
+    // the launch's words are by now is the row's.
+    test('carry tells the new key alone, and keyNow follows it', () {
+      const launch = 'launch:1';
+      final heard = <String>[];
+      book
+        ..put(launch, draft)
+        ..listen(launch, (_) => heard.add(launch))
+        ..listen(id, (_) => heard.add(id))
+        ..carry(launch, id, draft);
+      expect(heard, [id]);
+      expect(book[launch], isNull);
+      expect(book[id], draft);
+      expect(book.keyNow(launch), id);
+      expect(book.keyNow(id), id);
+      expect(book.keyNow('other'), 'other');
+      book.saveTo(drafts);
+      expect(drafts.of(id), draft);
+    });
+
+    test('carry with no draft leaves the new key as it is, unknown, and '
+        'keyNow follows it all the same', () {
+      book.carry('launch:2', id, null);
+      expect(book.knows(id), isFalse, reason: 'the disk still asked');
+      expect(book.keyNow('launch:2'), id);
+    });
+
     test('saved, it hands over only what changed since', () {
       book.put(id, draft);
       book.saveTo(drafts);

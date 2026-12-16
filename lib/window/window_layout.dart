@@ -1003,6 +1003,25 @@ final class WindowLayout {
     );
   }
 
+  /// The panes of the row [from] — its History open or shut, its filter,
+  /// its offers — as those of [to], one row by a key of another shape now:
+  /// a codex window's terminal named by its conversation once the helper
+  /// says it (task 384). Nothing where [from] has none, or [to] has its
+  /// own.
+  WindowLayout withPanesCarried(String from, String to) {
+    final panes = sessionPanes[from];
+    if (panes == null || from == to || sessionPanes.containsKey(to)) {
+      return this;
+    }
+    return copyWith(
+      sessionPanes: Map.unmodifiable({
+        for (final MapEntry(:key, :value) in sessionPanes.entries)
+          if (key != from) key: value,
+        to: panes,
+      }),
+    );
+  }
+
   /// [drawer] as History of the row [key], or of the centre with no row's
   /// console for null. Its tab shown and its filter are the row's; «Всё»
   /// written as none, as it is read, and a row at the defaults so not kept.

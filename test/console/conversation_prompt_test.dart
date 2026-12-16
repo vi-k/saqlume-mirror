@@ -12,6 +12,7 @@ import 'package:saqlume/console/prompt_drafts.dart';
 import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/launch/launching_row.dart';
 import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
 import 'package:saqlume/window/edit_menu.dart';
 
@@ -179,6 +180,108 @@ void main() {
         reason: through ? 'by way of no conversation' : 'straight on',
       );
     }
+  });
+
+  // «начал писать промпт в Беседе, через несколько секунд экран моргнул
+  // и мой введённый текст исчез» (the owner, 2026-12-16).
+  group("a launch's draft", () {
+    const launch = LaunchingSession(
+      id: 'launch:1',
+      folder: '/Users/owner/work/panel',
+      name: 'kj',
+      job: 'ab12cd34',
+    );
+    const codexLaunch = LaunchingSession(
+      id: 'launch:2',
+      folder: '/Users/owner/work/panel',
+      name: 'cx',
+      vendor: AgentVendor.codex,
+      tty: '/dev/ttys004',
+    );
+    AgentSession row(String id, {String? job, String? tty, String? vendor}) =>
+        AgentSession.fromJson(
+          agentSessionJson(
+            id: id,
+            vendor: vendor ?? 'claude',
+            jobId: job,
+            tty: tty,
+            conversationId: 'talk-$id',
+          ),
+        );
+    Future<void> show(WidgetTester tester, AgentSession shown) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: ConversationPrompt(session: shown, focusNode: keys),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    String written(WidgetTester tester) =>
+        tester.widget<TextField>(field).controller!.text;
+
+    for (final (name, from, to) in [
+      ('claude', launch, row('p1', job: 'ab12cd34')),
+      ('codex', codexLaunch, row('x1', tty: '/dev/ttys004', vendor: 'codex')),
+    ]) {
+      testWidgets('goes on in the helper\'s row of the launch, $name', (
+        tester,
+      ) async {
+        await show(tester, from.asRow(home: '/Users/owner'));
+        await tester.enterText(field, 'half a prompt');
+        await tester.pump();
+        await show(tester, to);
+        expect(written(tester), 'half a prompt');
+      });
+    }
+
+    // The second review of task 384, finding 1: the window carries the
+    // launch's words as the snapshot comes, and the field, still showing
+    // the launch until the next frame, takes a letter meanwhile.
+    for (final (name, from, to) in [
+      ('claude', launch, row('p1', job: 'ab12cd34')),
+      ('codex', codexLaunch, row('x1', tty: '/dev/ttys004', vendor: 'codex')),
+    ]) {
+      testWidgets('a letter typed as the window carries it goes on once, '
+          '$name', (tester) async {
+        final standing = from.asRow(home: '/Users/owner');
+        await show(tester, standing);
+        await tester.enterText(field, 'my draft');
+        await tester.pump();
+        carryLaunchPrompt(standing.id, to);
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: 'my draft!',
+            selection: TextSelection(baseOffset: 3, extentOffset: 9),
+          ),
+        );
+        await show(tester, to);
+        final text = tester.widget<TextField>(field).controller!;
+        expect(text.text, 'my draft!');
+        expect(
+          text.selection,
+          const TextSelection(baseOffset: 3, extentOffset: 9),
+        );
+      });
+    }
+
+    testWidgets('stays with the launch when another session is shown', (
+      tester,
+    ) async {
+      final standing = launch.asRow(home: '/Users/owner');
+      await show(tester, standing);
+      await tester.enterText(field, 'half a prompt');
+      await tester.pump();
+      await show(tester, row('p2', job: 'ef56ab78'));
+      expect(written(tester), isEmpty);
+      await show(tester, standing);
+      expect(written(tester), 'half a prompt');
+    });
   });
 
   testWidgets('a narrow page wraps the hint, a line of words stands one '

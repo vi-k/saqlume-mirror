@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/action_log.dart';
 import '../core/model/agent_session.dart';
 import '../l10n/app_localizations.dart';
+import '../launch/new_session_rules.dart' show launchedCodexRow, launchedRow;
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import '../shared/picture_intake.dart';
@@ -54,6 +55,48 @@ typedef _Refusal = ({String words, bool asks});
 /// the same conversation; its process else.
 String promptDraftKey(AgentSession session) =>
     session.conversationId ?? session.id;
+
+/// What was written in the Conversation of the window's launch [launch]
+/// ([LaunchingSession.id]) and not sent goes on in the helper's row of it,
+/// [row], as the window learns it is that row: its draft, after the row's
+/// own, a refusal no field has said yet, and the sends still held, which
+/// Esc on the row takes back. A field showing neither hears it as it shows
+/// the row: «начал писать промпт в Беседе, через несколько секунд экран
+/// моргнул и мой введённый текст исчез» (the owner's task 384).
+void carryLaunchPrompt(String launch, AgentSession row) {
+  final to = promptDraftKey(row);
+  final book = conversationPromptDrafts;
+  final early = book[launch];
+  book.carry(launch, to, early == null ? null : _joinedDrafts(book[to], early));
+  if (_refusedAway.remove(launch) case final refusal?) {
+    _refusedAway[to] = refusal;
+  }
+  heldSends.rename(launch, row.id);
+}
+
+/// [first]'s words, then [then]'s, the cursor after them; either alone
+/// where the other is none or the same words, with its own cursor. The
+/// pictures of both, [first]'s first, each once, whatever the words: two
+/// drafts of the same words, or of none, keep the pictures of both.
+PromptDraft? _joinedDrafts(PromptDraft? first, PromptDraft? then) {
+  if (first == null) return then;
+  if (then == null) return first;
+  final images = List<String>.unmodifiable({...first.images, ...then.images});
+  if (then.text == first.text) {
+    return PromptDraft(
+      then.text,
+      base: then.base,
+      extent: then.extent,
+      images: images,
+    );
+  }
+  final text = switch ((first.text.trim(), then.text.trim())) {
+    ('', _) => then.text,
+    (_, '') => first.text,
+    _ => '${first.text.trimRight()}\n${then.text}',
+  };
+  return PromptDraft.atEnd(text, images: images);
+}
 
 /// The pictures a prompt of History's takes at most: as many as a comment
 /// of a task (task 282).
@@ -189,33 +232,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final book = conversationPromptDrafts;
     final early = book[earlier];
     if (early == null) return own;
-    final joined = _joined(own, early);
+    final joined = _joinedDrafts(own, early);
     book.move(earlier, key, joined, by: this);
     return joined;
-  }
-
-  /// [first]'s words, then [then]'s, the cursor after them; either alone
-  /// where the other is none or the same words, with its own cursor. The
-  /// pictures of both, [first]'s first, each once, whatever the words: two
-  /// drafts of the same words, or of none, keep the pictures of both.
-  static PromptDraft? _joined(PromptDraft? first, PromptDraft? then) {
-    if (first == null) return then;
-    if (then == null) return first;
-    final images = List<String>.unmodifiable({...first.images, ...then.images});
-    if (then.text == first.text) {
-      return PromptDraft(
-        then.text,
-        base: then.base,
-        extent: then.extent,
-        images: images,
-      );
-    }
-    final text = switch ((first.text.trim(), then.text.trim())) {
-      ('', _) => then.text,
-      (_, '') => first.text,
-      _ => '${first.text.trimRight()}\n${then.text}',
-    };
-    return PromptDraft.atEnd(text, images: images);
   }
 
   /// What the field shows of [draft]: its text, and the cursor where it
@@ -340,9 +359,12 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
         ..unlisten(was, _heard)
         ..listen(_draftKey, _heard);
     }
-    if (old.session.id == id) {
-      // The same session, its conversation named now or anew: what is
-      // written goes with it, after the conversation's own.
+    if (old.session.id == id || _launchBecame(old.session, widget.session)) {
+      // The same session, its conversation named now or anew, or the
+      // helper's row of the launch that stood in its place: what is
+      // written goes with it, after the conversation's own. «начал писать
+      // промпт в Беседе, через несколько секунд экран моргнул и мой
+      // введённый текст исчез» (the owner, 2026-12-16).
       if (was != _draftKey) {
         _restore(_took(_draftFor(widget.session, from: was)));
       }
@@ -354,6 +376,20 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     if (was != _draftKey) _history++;
     _restore(_took(_draftFor(widget.session)));
     _refused = _refusalAway();
+  }
+
+  /// Whether [row] is the helper's row of the window's launch [launch]
+  /// stood for ([LaunchingSession.asRow]), found as the window finds it:
+  /// claude's by its job, codex's by its terminal.
+  static bool _launchBecame(AgentSession launch, AgentSession row) {
+    if (launch.state != AgentSessionState.launching) return false;
+    final rows = [row];
+    return switch ((launch.jobId, launch.tty)) {
+      (final job?, _) => launchedRow(rows, job) != null,
+      (null, final tty?) when launch.vendor == AgentVendor.codex =>
+        launchedCodexRow(rows, tty) != null,
+      _ => false,
+    };
   }
 
   /// What is said of pictures not taken goes.
@@ -379,7 +415,15 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// pictures, the refusal goes.
   void _keep() {
     final text = _text.text;
-    conversationPromptDrafts.put(_draftKey, _held, by: this);
+    // A launch's row the window has carried on to the helper's row of it
+    // ([carryLaunchPrompt]) and the field not yet shown it: what is typed
+    // meanwhile goes on there, not twice (the second review of task 384,
+    // finding 1). A launch's key is never moved by a field, so the way is
+    // the window's alone.
+    final key = widget.session.state == AgentSessionState.launching
+        ? conversationPromptDrafts.keyNow(_draftKey)
+        : _draftKey;
+    conversationPromptDrafts.put(key, _held, by: this);
     final empty = text.isEmpty && _images.isEmpty;
     if (_refused case final refused? when refused.words != text || empty) {
       setState(() => _refused = null);
@@ -714,6 +758,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     };
     List<String> with_(List<String>? waiting) =>
         List.unmodifiable({...sent.images, ...?waiting});
+    // Sent from a launch's row, it comes back to the helper's row of it
+    // ([carryLaunchPrompt]).
+    key = conversationPromptDrafts.keyNow(key);
     if (!mounted || _draftKey != key) {
       final book = conversationPromptDrafts;
       final draft = book[key];

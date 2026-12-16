@@ -160,6 +160,37 @@ final class PromptDraftBook {
     _movedTo[from] = to;
   }
 
+  /// The words of [from] going on in [to] from now on, as [move] has
+  /// them: [to]'s draft is [draft] now, told to [to]'s listeners alone, so
+  /// a field still showing [from] keeps its words until it shows [to] — a
+  /// launch's Conversation as the helper's row of it comes (task 384). With
+  /// no [draft], [to]'s stays as it is, and only [keyNow] knows of it: a
+  /// prompt sent from [from] and coming back finds [to].
+  void carry(String from, String to, PromptDraft? draft) {
+    if (from == to) return;
+    if (draft != null) {
+      _drafts[from] = null;
+      _changed.add(from);
+      put(to, draft);
+    }
+    _movedTo[from] = to;
+  }
+
+  /// The key [key]'s draft is by now: the one it went on into ([move],
+  /// [carry]), and so on; [key] itself where it went nowhere.
+  String keyNow(String key) {
+    final seen = {key};
+    var now = key;
+    for (
+      var to = _movedTo[now];
+      to != null && seen.add(to);
+      to = _movedTo[now]
+    ) {
+      now = to;
+    }
+    return now;
+  }
+
   /// The draft by [key] as the disk had it, [draft] being null for none:
   /// known now, and nothing for the disk to follow.
   void read(String key, PromptDraft? draft) => _drafts[key] = draft;
