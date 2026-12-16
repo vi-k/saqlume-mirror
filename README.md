@@ -678,8 +678,14 @@ Tasks it finds it adds with `add_task`, marked with the periodic task's number,
 after looking among those its runs added before. A session that found nothing
 is ended; one that found something or met the condition stays for you. Claude
 Code runs in the background and only in a folder it already trusts: start a
-session there once from the window. A Codex session whose turn broke off looks
-like one whose turn ended, and the run waits for you.
+session there once from the window. With no login picked for the task, its
+session takes the one the project's sessions use; when they use different ones,
+the one you last started Claude Code with there from saqlume, or else the
+latest session's. A session that cannot sign in, or whose first turn breaks
+off, is ended and its run fails within about a minute, saying why; for a login,
+pick another in the task's settings or sign in to that one again. A Codex
+session whose turn broke off looks like one whose turn ended, and the run waits
+for you.
 
 A run that found something, met its condition or failed says so in a banner,
 and so does a task overdue for half an hour; a press opens the task's tab,
@@ -894,7 +900,10 @@ click sends one as it is, and a Command-click puts it into the console's prompt
 for you to finish. In the Conversation they stand under the agent's answer: a
 click sends one at once, after what you have written in the Conversation's
 prompt, and a Command-click puts it into that prompt. A draft the session left
-for you to finish (marked ✎ in the Conversation) a click only puts in. The
+for you to finish (marked ✎ in the Conversation) a click only puts in. A
+session may suggest a command for you to run, written `! command`: a click runs
+it in the agent's console as if you had typed it there, and one that cannot be
+undone the session leaves as a draft. The
 earlier ones go grey there and take only a Command-click, and one you chose
 goes grey in both places. When a turn ended on an error and the agent left no
 suggestions after it, the window offers its own, **★ continue** and **try

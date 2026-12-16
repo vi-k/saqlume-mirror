@@ -183,8 +183,11 @@ void main() {
       logins: [work, LaunchLogin.shared],
     );
 
-    LaunchLogin of(String? typed, {LaunchMemory memory = memory}) =>
-        periodicLogin(memory, project, typed, const [], home: '/Users/owner');
+    LaunchLogin of(
+      String? typed, {
+      LaunchMemory memory = memory,
+      List<AgentSession> sessions = const [],
+    }) => periodicLogin(memory, project, typed, sessions, home: '/Users/owner');
 
     test('is the one its folder names, `~` the home', () {
       expect(of('~/.claude-work'), same(work));
@@ -209,5 +212,117 @@ void main() {
       final launched = memory.launched(project, work, DateTime.utc(2026));
       expect(of(periodicSharedLogin, memory: launched), LaunchLogin.shared);
     });
+
+    group(
+      'none typed, the sessions there under several logins (task 366),',
+      () {
+        const other = LaunchLogin(directory: '/Users/owner/.claude-home');
+        const three = LaunchMemory(
+          seeded: true,
+          logins: [work, other, LaunchLogin.shared],
+        );
+
+        AgentSession session(String slot, {required int minute}) =>
+            AgentSession.fromJson({
+              ...agentSessionJson(
+                id: 'claude-$slot-$minute',
+                vendor: 'claude',
+                cwd: project,
+                accountSlot: slot,
+              ),
+              'last_hook_event_at': DateTime.utc(
+                2026,
+                12,
+                16,
+                10,
+                minute,
+              ).toIso8601String(),
+            });
+
+        final mixed = [session('work', minute: 1), session('home', minute: 2)];
+
+        test('is the one the owner launched with there last', () {
+          final launched = three
+              .launched(project, other, DateTime.utc(2026))
+              .launched(project, work, DateTime.utc(2026, 2));
+          expect(of(null, memory: launched, sessions: mixed), same(work));
+        });
+
+        test('is that one after a launch of codex there too', () {
+          final launched = three
+              .launched(project, work, DateTime.utc(2026))
+              .launchedCodex(project, DateTime.utc(2026, 2));
+          expect(of(null, memory: launched, sessions: mixed), same(work));
+        });
+
+        test("without such a launch, is the latest session's", () {
+          expect(of(null, memory: three, sessions: mixed), same(other));
+          expect(
+            of(null, memory: three, sessions: mixed.reversed.toList()),
+            same(other),
+            reason: 'by its time, not by its place among the rows',
+          );
+          final elsewhere = three.launched(
+            '/Users/owner/work/other',
+            work,
+            DateTime.utc(2026),
+          );
+          expect(of(null, memory: elsewhere, sessions: mixed), same(other));
+        });
+
+        test('passes over a login hidden or gone from the list', () {
+          final hidden = LaunchMemory(
+            seeded: true,
+            logins: [work, other.hiding(true), LaunchLogin.shared],
+            launches: [
+              LaunchRecord(
+                folder: project,
+                at: DateTime.utc(2026),
+                login: other.key,
+              ),
+            ],
+          );
+          expect(
+            of(null, memory: hidden, sessions: mixed),
+            same(work),
+            reason: 'neither the launch nor the latest session is shown',
+          );
+          expect(
+            of(
+              null,
+              memory: three,
+              sessions: [...mixed, session('gone', minute: 3)],
+            ),
+            same(other),
+          );
+        });
+
+        test('is the shared one when nothing else is left', () {
+          expect(
+            of(
+              null,
+              memory: three,
+              sessions: [
+                session('gone', minute: 1),
+                session('lost', minute: 2),
+              ],
+            ),
+            LaunchLogin.shared,
+          );
+        });
+
+        test('a login typed stays the one', () {
+          final launched = three.launched(project, work, DateTime.utc(2026));
+          expect(
+            of(periodicSharedLogin, memory: launched, sessions: mixed),
+            LaunchLogin.shared,
+          );
+          expect(
+            of('~/.claude-home', memory: launched, sessions: mixed),
+            same(other),
+          );
+        });
+      },
+    );
   });
 }

@@ -354,6 +354,11 @@ void main() {
         'run 84-3 failed: 2 письма (session gone)',
         'запуск 84-3 не удался: 2 письма (сессия пропала)',
       ),
+      (
+        'run 84-3 failed: 2 письма (login failed)',
+        'запуск 84-3 не удался: 2 письма (сессия не вошла в аккаунт; '
+            'проверь вход в настройках задачи)',
+      ),
       // A report that ends in brackets of its own.
       (
         'run 84-3 found: 2 письма (timeout)',

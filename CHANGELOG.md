@@ -10,6 +10,12 @@ and this project uses
 
 ### Added
 
+- **Commands in suggestions.** A session can suggest a command for you to
+  run, written `! command`: a click runs it in the agent's console as if you
+  had typed it there. In Codex too: before, the window did not know its
+  prompt in shell mode and gave the click up after a minute and a half. A
+  command that cannot be undone the session leaves as a draft, for you to
+  look at and run yourself.
 - **Runs of a closed periodic task.** A periodic task closed into the archive
   shows the same **Runs** list over its conversation as it did while open,
   read only: when each run ended, how long it took, its end and report. A
@@ -92,13 +98,16 @@ and this project uses
   not, and its conversation stays. The block lists each task with its rule, its
   next and last run and a pill such as **RUNNING**, **WAITING FOR YOU** or
   **OVERDUE**; a task's tab holds **Run now**, **Pause**, **Resume** and
-  **Close**, and **Runs** with each run's report and log. saqlume's helper keeps the schedule, so commands
-  run while the window is closed, and runs missed while the Mac slept make one
-  **missed** line and one run that catches up. A command a session set waits
-  for your **Allow**, and a run that found something, met its condition or
-  failed says so in a banner. A session ends a run with `finish_run` and asks
-  for one with `run_periodic`. A periodic task wears a violet alarm clock
-  wherever a task wears its kind.
+  **Close**, and **Runs** with each run's report and log. saqlume's helper
+  keeps the schedule, so commands run while the window is closed, and runs
+  missed while the Mac slept make one **missed** line and one run that catches
+  up. A command a session set waits for your **Allow**. A session with no login
+  picked for its task starts under the one the project's sessions use, or, when
+  they use different ones, the one you last started Claude Code with there; one
+  that cannot sign in fails its run, which says so. A run that found something,
+  met its condition or failed says so in a banner. A session ends a run with
+  `finish_run` and asks for one with `run_periodic`. A periodic task wears a
+  violet alarm clock wherever a task wears its kind.
 - **The session's model as the session names it.** A session's card shows the
   model its hooks last named, marked reported: Claude Code 2.1.345 and later
   names it on its tool calls and the end of a turn, codex on nearly every

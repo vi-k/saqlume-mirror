@@ -686,6 +686,15 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(suggestions?["type"] as? String, "array")
         XCTAssertEqual(suggestions?["maxItems"] as? Double, Double(SessionSummary.mostSuggestions))
         XCTAssertEqual((suggestions?["items"] as? [String: Any])?["type"] as? String, "string")
+        // Task 367: a command the owner is to run goes as a suggestion
+        // `! <command>`, one that cannot be undone alone in drafts.
+        let ways = suggestions?["description"] as? String ?? ""
+        XCTAssertTrue(ways.contains("\"! <command>\": a click runs it in this console"), ways)
+        XCTAssertTrue(ways.contains("goes in drafts as the call's only suggestion"), ways)
+        XCTAssertTrue(ways.contains("None with sudo"), ways)
+        XCTAssertTrue(ways.contains("Codex tells you nothing until the owner's next message"), ways)
+        XCTAssertTrue(
+            (drafts?["description"] as? String)?.contains("a command that cannot be undone") == true)
         let capture = tools.first { $0["name"] as? String == "capture_screen" }
         let properties = (capture?["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
         XCTAssertEqual(Set(properties?.keys.map { $0 } ?? []), ["app", "title", "scale"])

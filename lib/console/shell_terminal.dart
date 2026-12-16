@@ -186,6 +186,15 @@ final class ShellTerminal {
   void _returnDue() {
     final screen = shell.terminal;
     if (!showsCodexComposer(screen)) {
+      // A command pasted (`!…`), a session's suggestion say, puts the
+      // composer into codex's shell mode, which marks it `!` for `›`: due as
+      // pasted, the words read there, its Return runs it (task 367). Only
+      // so: the window types nothing else into a line in shell mode, where
+      // its words would run as the owner's command.
+      if (_taskWaited == Duration.zero &&
+          codexShellLineReads(screen, _taskText)) {
+        return _pressReturn();
+      }
       if (_taskWaited >= _taskPatience) {
         _dropTask();
         return;
@@ -492,6 +501,35 @@ bool codexComposerReads(Terminal terminal, String text) {
   final next = composer + 1;
   return next >= buffer.height || buffer.lines[next].getText().trim().isEmpty;
 }
+
+/// Whether [terminal] shows codex's composer in its shell mode reading the
+/// command [text] pasted into it: [text] opens with `!`, and the last line
+/// on the screen that opens with `!` in its first column or with `›` is a
+/// `!` one, its words the command's or, wrapped, their start. Codex 0.178.0
+/// marks its composer `!` for `›` once its words open with `!`, and runs
+/// them as a command on Return: the owner's word of 2026-12-16, «команды ты
+/// можешь предлагать подсказкой» (task 367). Such a line is no composer for
+/// [showsCodexComposer]: the window's own words, a note of the tracker's,
+/// typed there would run as a command.
+bool codexShellLineReads(Terminal terminal, String text) {
+  if (!text.startsWith('!')) return false;
+  final command = text.substring(1).trim();
+  if (command.isEmpty || showsCodexAgentList(terminal)) return false;
+  final buffer = terminal.buffer;
+  final first = (buffer.height - terminal.viewHeight).clamp(0, buffer.height);
+  for (var y = buffer.height - 1; y >= first; y--) {
+    final line = buffer.lines[y];
+    final text = line.getText();
+    if (text.trim().startsWith('›')) return false;
+    if (line.length == 0 || line.getCodePoint(0) != _shellMark) continue;
+    final words = text.substring(1).trim();
+    return words.isNotEmpty && command.startsWith(words);
+  }
+  return false;
+}
+
+/// `!`, codex's mark of its composer in shell mode.
+const _shellMark = 0x21;
 
 /// Whether codex's composer on [terminal]'s screen holds words of the
 /// owner's: its line, see [showsCodexComposer], and the lines under it up to the blank one over the footer, have a cell

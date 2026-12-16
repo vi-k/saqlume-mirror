@@ -1180,7 +1180,7 @@ final class TrackerSleepingHolderTests: XCTestCase {
     }
 
     static func start(
-        agentCwd: String, eventPatience: Duration = .zero
+        agentCwd: String, name: String = "tracker", eventPatience: Duration = .zero
     ) async throws -> (DaemonFixture, RunningDaemon) {
         let agent = process(
             pid: 4_141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300",
@@ -1190,7 +1190,7 @@ final class TrackerSleepingHolderTests: XCTestCase {
             processes: [[window, agent, script]],
             preferredLanguages: ["en-US"])
         fixture.sessionMetadataByPID = [
-            agent.identity.pid: AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: claudeSession),
+            agent.identity.pid: AgentSessionMetadata(name: name, reportedState: nil, sessionID: claudeSession),
         ]
         fixture.trackerEventPatience = eventPatience
         return (fixture, try await fixture.start())

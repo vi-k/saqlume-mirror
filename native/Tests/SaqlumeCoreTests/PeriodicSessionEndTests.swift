@@ -143,6 +143,64 @@ final class PeriodicSessionEndTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The session the window started cannot sign in and never takes its run
+    /// (task 366): the helper knows it by its name among the live ones, and
+    /// the run ends with that word, told to end the same session.
+    func testARunWhoseSessionCannotSignInEndsWithThatThroughTheHelper() async throws {
+        typealias World = TrackerSleepingHolderTests
+        let project = try World.projectPath()
+        defer { World.removeProject(project) }
+        let (fixture, running) = try await World.start(agentCwd: project, name: "app#1·1")
+        defer { fixture.remove() }
+        _ = try await running.daemon.handle(
+            try World.change(project, ["kind": .string("create")]), context: World.windowCaller)
+        let folder = project + "/.tracker/1-mail"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let begun = PeriodicFormat.stamp(World.now, zone: .current)
+        try """
+            ---
+            title: Mail
+            order: 4096
+            status: open
+            rule: every 1h
+            runner: agent
+            agent: claude
+            limit: 2h
+            runs: 1
+            run: 1-1 schedule \(begun) \(begun) launching \(begun)
+            ---
+            Look at the mail.
+
+            """.write(toFile: folder + "/periodic.md", atomically: false, encoding: .utf8)
+        let history = folder + "/runs.jsonl"
+        try "".write(toFile: history, atomically: false, encoding: .utf8)
+        await running.daemon.notePeriodicChange(project: project)
+        await running.daemon.runSamplingCycle()
+        XCTAssertEqual(try String(contentsOfFile: history, encoding: .utf8), "", "it is on its way")
+
+        let launch = PeriodicLaunch(
+            project: project, number: 1, run: "1-1", agent: "claude", login: nil, model: nil, prompt: "")
+        let found = await running.daemon.periodicTickFacts().started(launch)
+        XCTAssertEqual(found?.holder, "claude \(World.claudeSession)")
+        XCTAssertEqual(found?.process?.pid, 4_141)
+        XCTAssertNil(found?.turnFailure)
+
+        fixture.clock.advance(by: 5)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "StopFailure", sessionID: World.claudeSession, cwdBasename: "app",
+            timestamp: fixture.clock.now(), failure: "authentication_failed",
+            failureText: "Login reached its time limit · Please run /login")), context: .unknown)
+        await running.daemon.runSamplingCycle()
+        fixture.clock.advance(by: 61)
+        await running.daemon.runSamplingCycle()
+
+        let line = try XCTUnwrap(
+            PeriodicFormat.runs(in: try String(contentsOfFile: history, encoding: .utf8)).first)
+        XCTAssertEqual(line.why, "login failed")
+        XCTAssertEqual(line.session, "claude \(World.claudeSession)")
+        await running.runtime.shutdown()
+    }
+
     /// With the sessions not watched they are never looked at: the tick does
     /// not wait for it, or a run would hold its task for good.
     func testARunIsDecidedWithTheSessionsNotWatched() async throws {

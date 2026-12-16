@@ -394,17 +394,30 @@ actor PeriodicDesk {
                     alive: seen.alive, busySeconds: busy[key] ?? 0,
                     turnFailure: seen.turnFailure.flatMap(Self.turnFailure))
             }
+            if run.phase == .launching, let order = Self.launch(run.id, project: project, number: number, doc: doc),
+                let started = facts.started(order)
+            {
+                world.session = PeriodicSessionFacts(
+                    alive: true, busySeconds: 0, turnFailure: started.turnFailure.flatMap(Self.turnFailure),
+                    started: started)
+            }
         }
         return world
     }
 
     /// A Claude turn's `StopFailure` kind as the book reads it: the account's
-    /// limit, or any other error. A turn cut by Claude Code or another
-    /// session (`HookEvent.cutKind`) is none: the run waits after it, as
-    /// after any interrupt (task 189).
+    /// limit, a login it does not take, or any other error. A turn cut by
+    /// Claude Code or another session (`HookEvent.cutKind`) is none: the run
+    /// waits after it, as after any interrupt (task 189).
     static func turnFailure(_ kind: String) -> PeriodicTurnFailure? {
         if kind.hasPrefix(HookEvent.cutPrefix) { return nil }
-        return ["rate_limit", "billing_error"].contains(kind) ? .limit : .failed
+        return switch kind {
+        case "rate_limit", "billing_error": .limit
+        case "authentication_failed", "oauth_org_not_allowed", "verification_required", "cloud_credential_error",
+            "account_on_hold":
+            .login
+        default: .failed
+        }
     }
 
     private func carry(
@@ -489,11 +502,20 @@ actor PeriodicDesk {
             || commands.isBusy(project: project, number: number)
     }
 
+    /// What the window is asked to start for [run]; nil without an agent.
+    private static func launch(
+        _ run: String, project: String, number: Int, doc: TrackerDocument
+    ) -> PeriodicLaunch? {
+        doc.periodicAgent.map {
+            PeriodicLaunch(
+                project: project, number: number, run: run, agent: $0, login: doc.periodicLogin,
+                model: doc.periodicModel, prompt: prompt(run: run, number: number))
+        }
+    }
+
     private func launch(_ run: PeriodicRunState, project: String, number: Int, doc: TrackerDocument) async {
-        guard let agent = doc.periodicAgent else { return }
-        let refused = await window.launch(PeriodicLaunch(
-            project: project, number: number, run: run.id, agent: agent, login: doc.periodicLogin,
-            model: doc.periodicModel, prompt: Self.prompt(run: run.id, number: number)))
+        guard let order = Self.launch(run.id, project: project, number: number, doc: doc) else { return }
+        let refused = await window.launch(order)
         guard let why = refused else { return }
         // The window would not start it: the run fails now, and not at the
         // end of its patience.
@@ -637,10 +659,14 @@ actor PeriodicDesk {
             runsChanged()
         }
         var goesOn = false
-        if failure.endSession, let holder = doc.session {
+        // A run no session took has no holder written: its session is the
+        // one found by its name, when there is one.
+        let started = world.session?.started
+        let holder = doc.session ?? started?.holder
+        if failure.endSession, let holder {
             let ended = await window.end(PeriodicSessionEnd(
-                project: project, number: number, run: key.run, holder: holder, process: doc.sessionProcess,
-                idle: false))
+                project: project, number: number, run: key.run, holder: holder,
+                process: doc.session == nil ? started?.process : doc.sessionProcess, idle: false))
             goesOn = !ended && holder.hasPrefix(AgentVendor.codex.rawValue + " ")
         }
         busy[key] = nil
@@ -653,7 +679,7 @@ actor PeriodicDesk {
         // written, and it will not find it again (review round 2).
         let handed = doc.periodicRunReport
         let end = PeriodicEnd(
-            outcome: .failed, report: handed?.report ?? "", why: failure.why, session: doc.session,
+            outcome: .failed, report: handed?.report ?? "", why: failure.why, session: holder,
             log: task.run?.phase == .command || handed != nil ? key.run : nil, at: world.now)
         guard let finish = PeriodicBook.finish(task, end, zone: world.zone) else { return }
         var note = Self.note(finish, denied: false)
@@ -1189,6 +1215,9 @@ struct PeriodicTickFacts: Sendable {
     /// whether it is busy now, and the kind of the error its last turn
     /// ended with.
     var session: @Sendable (String) -> (alive: Bool, busy: Bool, turnFailure: String?)
+    /// The session the window started for a launch and that has not taken
+    /// its run yet; nil while none is seen.
+    var started: @Sendable (PeriodicLaunch) -> PeriodicStartedSession? = { _ in nil }
 
     init(
         windowOpen: Bool,
@@ -1263,6 +1292,15 @@ struct PeriodicLaunch: Equatable, Sendable {
     let login: String?
     let model: String?
     let prompt: String
+
+    /// The name the window gives the session: `<project>#<number>·<count>`,
+    /// the run's count after the dash. The same word as
+    /// `PeriodicLaunchOrder.name` of the window.
+    var sessionName: String {
+        let folder = project.split(separator: "/").last.map(String.init) ?? project
+        let count = run.lastIndex(of: "-").map { String(run[run.index(after: $0)...]) } ?? run
+        return "\(folder)#\(number)·\(count)"
+    }
 }
 
 struct PeriodicSessionEnd: Equatable, Sendable {

@@ -210,6 +210,25 @@ final class PeriodicBookTests: XCTestCase {
         XCTAssertEqual(failure?.endSession, true)
     }
 
+    /// The session is there and its first turn ended with an error: the run
+    /// says which at once, not `session not started` two minutes later (task
+    /// 366).
+    func testAFirstTurnThatFailedEndsTheRunBeforeItIsTaken() {
+        let launching = task(.agent, run: run(.launching, phaseStarted: 10))
+        func tick(_ turn: PeriodicTurnFailure?, _ minutes: Double) -> PeriodicStep {
+            PeriodicBook.tick(
+                launching,
+                world(minutes, session: PeriodicSessionFacts(alive: true, busySeconds: 0, turnFailure: turn)))
+        }
+        func why(_ turn: PeriodicTurnFailure?, _ minutes: Double) -> String? { failed(tick(turn, minutes))?.why }
+        XCTAssertEqual(why(.login, 11), "login failed")
+        XCTAssertEqual(why(.limit, 11), "agent limit")
+        XCTAssertEqual(why(.failed, 11), "turn failed")
+        XCTAssertEqual(tick(nil, 11), .none, "it is still on its way")
+        XCTAssertEqual(why(nil, 12.1), "session not started", "silent, it did not start")
+        XCTAssertEqual(why(.failed, 12.1), "turn failed", "a late tick says the same")
+    }
+
     func testASessionSpendsItsLimitOnlyBusy() {
         let agent = task(.agent, run: run(.agent))
         // Nine hours waiting for the owner, fifty busy minutes: it goes on.
@@ -236,6 +255,8 @@ final class PeriodicBookTests: XCTestCase {
         let other = world(5, session: PeriodicSessionFacts(alive: true, busySeconds: 10, turnFailure: .failed))
         XCTAssertEqual(failed(PeriodicBook.tick(agent, other))?.why, "turn failed")
         XCTAssertEqual(failed(PeriodicBook.tick(agent, other))?.endSession, true)
+        let login = world(5, session: PeriodicSessionFacts(alive: true, busySeconds: 10, turnFailure: .login))
+        XCTAssertEqual(failed(PeriodicBook.tick(agent, login))?.why, "login failed")
     }
 
     func testATurnEndedWithoutFinishingWaitsForTheOwner() {

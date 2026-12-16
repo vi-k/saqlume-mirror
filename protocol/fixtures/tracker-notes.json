@@ -150,6 +150,7 @@
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: closed by owner"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: stopped by owner"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: agent limit"},
+  {"note": "run", "on": "periodic", "text": "run 84-3 failed: login failed"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: turn failed"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: bad result"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: exit 2"},

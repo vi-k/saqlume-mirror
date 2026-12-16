@@ -229,6 +229,43 @@ void main() {
       );
     });
 
+    // Task 367: codex 0.178.0 marks its composer `!` for `›` in shell mode.
+    test('a composer in shell mode reads the command pasted, and is no '
+        'composer for the window\'s own words', () {
+      const top = ['  >_ OpenAI Codex (v0.178.0)', '', '  Local  ⌃x b cycle'];
+      final shellMode = drawn([...top, '!  echo probe && pwd', '', '  GPT']);
+      expect(codexShellLineReads(shellMode, '! echo probe && pwd'), isTrue);
+      expect(codexShellLineReads(shellMode, '!echo probe && pwd'), isTrue);
+      expect(codexShellLineReads(shellMode, '! echo other'), isFalse);
+      expect(codexShellLineReads(shellMode, 'echo probe && pwd'), isFalse);
+      expect(showsCodexComposer(shellMode), isFalse);
+      expect(showsCodexDraft(shellMode), isFalse);
+
+      // Wrapped, its first line is the command's start.
+      final long = 'echo ${'x' * 90}';
+      final wrapped = drawn([
+        ...top,
+        '!  ${long.substring(0, 70)}',
+        '   ${long.substring(70)}',
+      ]);
+      expect(codexShellLineReads(wrapped, '! $long'), isTrue);
+
+      // A message sent above with its `›`, a line of output indented
+      // (`git push`'s ` ! [rejected]`), and a composer of `›` below a `!`
+      // line read nothing.
+      expect(
+        codexShellLineReads(
+          drawn(['› ! date', '', ' ! [rejected] date']),
+          '! date',
+        ),
+        isFalse,
+      );
+      expect(
+        codexShellLineReads(drawn([...top, '!  date', '› ']), '! date'),
+        isFalse,
+      );
+    });
+
     test('not a shell, nor a composer gone above the screen', () {
       expect(showsCodexComposer(drawn(['owner@mac panel % codex'])), isFalse);
       expect(

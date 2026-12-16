@@ -109,10 +109,31 @@ extension LiveHelperDaemon {
             },
             waitsForPlace: { waiting.contains($0) }, standsForPlace: { standing.contains($0) },
             hadPlace: { had.contains($0) })
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        facts.started = { Self.startedSession(of: $0, sessions: sessions, rows: rows, home: home) }
         // Not watched, they are never looked at: the run is decided as of a
         // session gone, not held for good.
         facts.sessionsSeen = registry.hasCycled || !shared.settings().monitoringEnabled
         return facts
+    }
+
+    /// The session the window started for [launch], before it took its run
+    /// (task 366): of the run's agent, in its project, under the name the
+    /// window gave it. Two under one name are none: one of them is somebody
+    /// else's, and a failed run ends its session.
+    nonisolated static func startedSession(
+        of launch: PeriodicLaunch, sessions: [TrackedAgentSession], rows: [AgentSession], home: String
+    ) -> PeriodicStartedSession? {
+        let folder = homeRelative(launch.project, home: home)
+        let named = rows.filter {
+            $0.vendor.rawValue == launch.agent && $0.name == launch.sessionName
+                && ($0.cwd == folder || $0.project == folder)
+        }
+        guard named.count == 1, let row = named.first, let id = row.threadId ?? row.conversationId else { return nil }
+        let tracked = sessions.first { $0.id == row.id }
+        return PeriodicStartedSession(
+            holder: "\(launch.agent) \(id)", process: tracked?.ownProcess,
+            turnFailure: tracked.map { $0.turnFailure } ?? row.turnFailure)
     }
 
     /// The gate of runs for while the owner is away, every cycle on the heat

@@ -81,8 +81,13 @@ final class WindowPeriodicSessions implements PeriodicCalls {
 /// The login a periodic run's Claude Code session in [folder] starts
 /// under: the shared one for [periodicSharedLogin]; the one whose folder
 /// [typed] names, `~` for the home, as the owner keeps it, or that folder
-/// itself when the list has it not; with none typed, the one a new session
-/// there is offered first ([preselectedLogin]), else the shared one while
+/// itself when the list has it not.
+///
+/// With none typed, the one a new session there is offered first
+/// ([preselectedLogin]). The dialog of a new session asks when the sessions
+/// there sign in with several, and a run has no one to ask (task 366): it
+/// takes the login the owner launched with there last, else the one of the
+/// latest of [sessions], each while it is shown; then the shared one while
 /// it is shown, else the first shown.
 LaunchLogin periodicLogin(
   LaunchMemory memory,
@@ -112,7 +117,47 @@ LaunchLogin periodicLogin(
       if (!login.hidden) login,
   ];
   return preselectedLogin(memory, folder, sessions) ??
+      _lastLaunched(memory, folder, shown) ??
+      _latestSessions(memory, sessions) ??
       shown.where((login) => login.isShared).firstOrNull ??
       shown.firstOrNull ??
       LaunchLogin.shared;
 }
+
+/// The login of the owner's last launch of Claude Code in [folder], while
+/// it is among the [shown].
+LaunchLogin? _lastLaunched(
+  LaunchMemory memory,
+  String folder,
+  List<LaunchLogin> shown,
+) {
+  final last = memory.launches
+      .where((launch) => launch.folder == folder)
+      .firstOrNull
+      ?.login;
+  return shown.where((login) => login.key == last).firstOrNull;
+}
+
+/// The login of the latest of [sessions] whose login is shown.
+LaunchLogin? _latestSessions(LaunchMemory memory, List<AgentSession> sessions) {
+  LaunchLogin? latest;
+  DateTime? at;
+  for (final session in sessions) {
+    final login = loginOfRow(memory, session);
+    if (login == null || login.hidden) continue;
+    final heard = _lastHeard(session);
+    if (latest == null ||
+        (heard != null && (at == null || heard.isAfter(at)))) {
+      latest = login;
+      at = heard;
+    }
+  }
+  return latest;
+}
+
+/// When [session] last said anything: unloaded, its last word is the file
+/// it was unloaded with.
+DateTime? _lastHeard(AgentSession session) =>
+    session.unloaded?.unloadedAt ??
+    session.lastHookEventAt ??
+    session.startedAt;

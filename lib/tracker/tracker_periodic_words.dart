@@ -132,6 +132,7 @@ String periodicWhyWords(AppLocalizations words, String why) {
     'closed by owner' => 'closedByOwner',
     'stopped by owner' => 'stoppedByOwner',
     'agent limit' => 'agentLimit',
+    'login failed' => 'loginFailed',
     'turn failed' => 'turnFailed',
     'bad result' => 'badResult',
     'owner back' => 'ownerBack',

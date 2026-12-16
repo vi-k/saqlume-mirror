@@ -196,6 +196,9 @@ enum PeriodicBook {
             }
             return .begin(PeriodicBegin(run: entered, runs: runs, missed: missed))
         case .launching:
+            // Its session is there and its first turn ended with an error:
+            // it will not take the run (task 366).
+            if let turn = world.session?.turnFailure { return fail(turn.why, end: true) }
             if inPhase > launchPatience { return fail(.sessionNotStarted, end: true) }
             return .none
         case .agent:
@@ -203,11 +206,7 @@ enum PeriodicBook {
             // is not gone for that (task 321).
             guard world.sessionsSeen else { return .none }
             guard let session = world.session, session.alive else { return fail(.sessionGone) }
-            switch session.turnFailure {
-            case .limit?: return fail(.agentLimit, end: true)
-            case .failed?: return fail(.turnFailed, end: true)
-            case nil: break
-            }
+            if let turn = session.turnFailure { return fail(turn.why, end: true) }
             if session.busySeconds > task.limit { return fail(.timeout, end: true) }
             return .none
         case .away:
@@ -328,7 +327,8 @@ struct PeriodicWorld: Equatable, Sendable {
     var awaitsAllow: Bool = false
     /// This helper started the command going on and watches it.
     var ownsCommand: Bool = false
-    /// The session of a run in phase `agent`; nil when none is known.
+    /// The session of a run in phase `agent`, or in `launching` the one
+    /// started for it that has not taken it yet; nil when none is known.
     var session: PeriodicSessionFacts? = nil
     /// Whether the helper has looked at the sessions since it started.
     var sessionsSeen: Bool = true
@@ -363,13 +363,38 @@ struct PeriodicSessionFacts: Equatable, Sendable {
     /// Its last turn ended with an error (Claude's `StopFailure`); Codex
     /// sends none.
     var turnFailure: PeriodicTurnFailure? = nil
+    /// Who it is, for a session that has not taken its run: the tracker
+    /// names no holder yet.
+    var started: PeriodicStartedSession? = nil
+}
+
+/// The session the window started for a run, found by its name before it
+/// takes the run (task 366).
+struct PeriodicStartedSession: Equatable, Sendable {
+    /// As the tracker writes a holder: `claude <id>`, `codex <thread>`.
+    var holder: String
+    var process: ProcessIdentity?
+    /// The kind of the error its last turn ended with.
+    var turnFailure: String?
 }
 
 enum PeriodicTurnFailure: Equatable, Sendable {
     /// The agent's usage limit.
     case limit
+    /// The account does not let the session in: its login ran out, or is
+    /// not there.
+    case login
     /// Any other error of the turn.
     case failed
+
+    /// Why the run failed with it.
+    var why: PeriodicWhy {
+        switch self {
+        case .limit: .agentLimit
+        case .login: .loginFailed
+        case .failed: .turnFailed
+        }
+    }
 }
 
 /// What a tick tells the desk to do.
@@ -483,6 +508,8 @@ enum PeriodicWhy: String, Sendable, CaseIterable {
     /// The owner pressed Stop on its run (task 152): a quiet end.
     case stoppedByOwner = "stopped by owner"
     case agentLimit = "agent limit"
+    /// The session could not sign in to its account (task 366).
+    case loginFailed = "login failed"
     case turnFailed = "turn failed"
     case badResult = "bad result"
 

@@ -1588,7 +1588,16 @@ enum SaqlumeTools {
                         + "click sends it to you as it is, a Command-click puts it into your prompt "
                         + "for the owner to finish, followed by a new line, so several gathered come "
                         + "to you as one message, a line each: write each so it still reads right beside "
-                        + "the others. Replaces the ones before; an empty list takes them away; the owner's next message clears them."
+                        + "the others. A command the owner is to run themselves goes as a suggestion "
+                        + "of its own, \"! <command>\": a click runs it in this console as if they "
+                        + "typed it. Say in your answer what it does. Write it on one line with "
+                        + "absolute paths and no runs of spaces, which become one. One that cannot "
+                        + "be undone goes in drafts as the call's only suggestion: a click on "
+                        + "another would send it too. None with sudo: it asks for a password in a "
+                        + "terminal. After a command Claude Code gives you the turn with its "
+                        + "output; Codex tells you nothing until the owner's next message. "
+                        + "Replaces the ones before; an empty list takes them away; the owner's next message "
+                        + "clears them, a command of theirs does not."
                 ),
             ]),
             "recommended": .object([
@@ -1617,7 +1626,8 @@ enum SaqlumeTools {
                 ]),
                 "description": .string(
                     "The suggestions the owner has to correct or fill in before sending, such as one "
-                        + "with a placeholder to replace, by their numbers in suggestions of the same "
+                        + "with a placeholder to replace, or to look at before they run it, such as a "
+                        + "command that cannot be undone, by their numbers in suggestions of the same "
                         + "call, the first being 1. A click on one puts it into your prompt for the owner to edit "
                         + "and never sends it; left out, every suggestion is sent as it is."
                 ),

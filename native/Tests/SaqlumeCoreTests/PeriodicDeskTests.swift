@@ -236,6 +236,12 @@ final class PeriodicDeskTests: XCTestCase {
     /// it waiting as it did (task 189).
     func testOnlyAnAPIErrorIsATurnFailureOfTheRun() {
         XCTAssertEqual(PeriodicDesk.turnFailure("rate_limit"), .limit)
+        for kind in [
+            "authentication_failed", "oauth_org_not_allowed", "verification_required", "cloud_credential_error",
+            "account_on_hold",
+        ] {
+            XCTAssertEqual(PeriodicDesk.turnFailure(kind), .login, kind)
+        }
         XCTAssertEqual(PeriodicDesk.turnFailure("server_error"), .failed)
         XCTAssertEqual(PeriodicDesk.turnFailure("a_kind_of_tomorrow"), .failed)
         for kind in ["interrupt.permission_denied", "interrupt.other", "interrupt.session"] {
@@ -756,6 +762,85 @@ final class PeriodicDeskTests: XCTestCase {
         clock.pass(180)
         await desk.tick(PeriodicTickFacts(windowOpen: true))
         XCTAssertEqual(runs().map(\.why), ["session not started"])
+    }
+
+    /// The session of a run that never takes it (task 366): its first turn
+    /// cannot sign in, and the run ends with that at the next tick, its
+    /// session with it. The tracker names no holder for such a run.
+    func testASessionThatCannotSignInEndsItsRunAtTheNextTick() async throws {
+        let session = PeriodicStartedSession(
+            holder: "claude abc", process: ProcessIdentity(pid: 77, startTime: 1, uid: 501),
+            turnFailure: "authentication_failed")
+        let desk = try await makeTask(handedRun(startedAgo: 30))
+        var facts = PeriodicTickFacts(windowOpen: true)
+        facts.started = { $0.sessionName.hasSuffix("#1·1") && $0.agent == "claude" ? session : nil }
+        await desk.tick(facts)
+        XCTAssertEqual(runs().map(\.why), ["login failed"])
+        XCTAssertEqual(runs().map(\.session), ["claude abc"])
+        XCTAssertEqual(runs().map(\.report), ["2 новых письма"], "what the command found stays")
+        XCTAssertEqual(window.ends.map(\.holder), ["claude abc"])
+        XCTAssertEqual(window.ends.map(\.process), [session.process])
+        XCTAssertEqual(window.ends.map(\.idle), [false])
+        XCTAssertNil(header().periodicRun)
+    }
+
+    /// Silent for its two minutes, a session is ended with its run: it would
+    /// go on with a run that is over.
+    func testASilentSessionIsEndedWithItsRun() async throws {
+        let desk = try await makeTask(handedRun(startedAgo: 90))
+        var facts = PeriodicTickFacts(windowOpen: true)
+        facts.started = { _ in PeriodicStartedSession(holder: "claude abc", process: nil, turnFailure: nil) }
+        await desk.tick(facts)
+        XCTAssertTrue(runs().isEmpty, "it is still on its way")
+        clock.pass(60)
+        await desk.tick(facts)
+        XCTAssertEqual(runs().map(\.why), ["session not started"])
+        XCTAssertEqual(window.ends.map(\.holder), ["claude abc"])
+    }
+
+    /// Run 1-1, handed over by its command and asked of the window
+    /// [startedAgo] seconds before.
+    private func handedRun(startedAgo: TimeInterval) -> [String] {
+        let begun = stamp(start.addingTimeInterval(-startedAgo))
+        return [
+            "status: open", "rule: every 1h", "runner: command_then_agent", "command: tool/mail.sh",
+            "agent: claude", "runs: 1", "run: 1-1 schedule \(begun) \(begun) launching \(begun)",
+            "run_report: {\"report\":\"2 новых письма\"}",
+        ]
+    }
+
+    /// The session of a launch among the rows: the run's agent, its project
+    /// and the name the window gave it, all three.
+    func testTheSessionOfALaunchIsFoundByItsNameFolderAndAgent() {
+        let launch = PeriodicLaunch(
+            project: "/Users/owner/work/mail", number: 7, run: "7-3", agent: "claude", login: nil, model: nil,
+            prompt: "")
+        // As `agent_desk_test.dart` has it of the window.
+        XCTAssertEqual(launch.sessionName, "mail#7·3")
+        func row(
+            _ id: String, _ name: String, vendor: AgentVendor = .claude, cwd: String = "~/work/mail",
+            project: String? = nil, failure: String? = nil
+        ) -> AgentSession {
+            AgentSession(
+                id: id, vendor: vendor, state: "waitingInput", cwdBasename: "mail", startedAt: start,
+                conversationId: "talk-\(id)", pid: 77, cwd: cwd, project: project, name: name, turnFailure: failure)
+        }
+        func found(_ rows: [AgentSession]) -> PeriodicStartedSession? {
+            LiveHelperDaemon.startedSession(of: launch, sessions: [], rows: rows, home: "/Users/owner")
+        }
+        let own = row("a", "mail#7·3", failure: "rate_limit")
+        let others = [
+            row("b", "mail#7·30"), row("c", "mail#7"), row("d", "mail#7·3", vendor: .codex),
+            row("e", "mail#7·3", cwd: "~/home/mail"),
+        ]
+        XCTAssertNil(found(others))
+        XCTAssertEqual(
+            found(others + [own]),
+            PeriodicStartedSession(holder: "claude talk-a", process: nil, turnFailure: "rate_limit"))
+        XCTAssertEqual(
+            found([row("f", "mail#7·3", cwd: "~/work/mail/.claude/worktrees/x", project: "~/work/mail")])?.holder,
+            "claude talk-f", "in a worktree of the project")
+        XCTAssertNil(found([own, row("g", "mail#7·3")]), "two under one name: which is the run's nobody knows")
     }
 
     func testAFolderClaudeDoesNotTrustFailsTheRunAtOnce() async throws {

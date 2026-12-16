@@ -33,6 +33,31 @@ void main() {
     );
   });
 
+  test('a run whose session could not sign in says where to look, beside '
+      'what its command found (task 366)', () {
+    expect(
+      periodicOutcomeWords(words, failed('login failed')),
+      'failed: its session could not sign in; check the login in the '
+      "task's settings",
+    );
+    final found = PeriodicRunLine(
+      id: '7-3',
+      started: at,
+      ended: at,
+      outcome: PeriodicOutcome.failed,
+      report: '2 letters',
+      why: 'login failed',
+    );
+    expect(
+      periodicRunOutcomeWords(
+        lookupAppLocalizations(const Locale('ru')),
+        found,
+      ),
+      'сбой: 2 letters (сессия не вошла в аккаунт; проверь вход '
+      'в настройках задачи)',
+    );
+  });
+
   test('a run that stands says why after its rule, and a lowered one that '
       'it goes quietly (task 152)', () {
     String line({

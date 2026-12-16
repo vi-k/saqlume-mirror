@@ -2058,6 +2058,57 @@ void main() {
       });
     });
 
+    // Task 367: a session's suggestion `! <command>` puts codex's composer
+    // into its shell mode, marked `!` for `›`, and its Return runs it.
+    test("a command pasted into codex's composer is run by its Return, its "
+        'line in shell mode', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world);
+        final terminal = conductor.openTerminal('/Users/owner');
+        final shell = started(async, world, terminal);
+        final told = <String>[];
+        bool send(String text) => terminal.sendTask(
+          text,
+          onSent: () => told.add('$text sent'),
+          onDropped: () => told.add('$text dropped'),
+        );
+        int returns() => shell.written.where((each) => each == '\r').length;
+        // Codex 0.178.0 redraws its composer so as the paste goes in.
+        void shellMode(String words) => shell.say('\r\x1b[2K!  $words');
+
+        shell.say('\x1b[?2004h\r\n› ');
+        async.flushMicrotasks();
+        expect(send('! echo done && pwd'), isTrue);
+        shellMode('echo done && pwd');
+        async.elapse(const Duration(milliseconds: 600));
+        expect(told, ['! echo done && pwd sent']);
+        expect(returns(), 1);
+
+        // Words not a command, in a line the owner put into shell mode:
+        // no Return runs them.
+        shell.say('\r\n› ');
+        async.flushMicrotasks();
+        expect(send('look'), isTrue);
+        shellMode('ls look');
+        async.elapse(const Duration(seconds: 91));
+        expect(told.last, 'look dropped');
+        expect(returns(), 1);
+
+        // A command whose words the line does not read: the owner's in it
+        // before them, say. Not run.
+        shell.say('\r\n› ');
+        async.flushMicrotasks();
+        expect(send('! date'), isTrue);
+        shellMode('rm -rf build date');
+        async.elapse(const Duration(seconds: 91));
+        expect(told.last, '! date dropped');
+        expect(returns(), 1);
+        unawaited(conductor.releaseAll());
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
+
     test("a task waiting for codex's Return as the app quits is dropped", () {
       fakeAsync((async) {
         final world = FakeConsoleWorld();
