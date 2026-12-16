@@ -46,7 +46,7 @@ final class CodexSessionNameTests: XCTestCase {
     /// name, and the name is what the owner typed.
     func testTheNameComesFromTheThreadTheProcessIsWriting() {
         let reader = reader(
-            open: ["/private/tmp/unrelated", lockPath("thread-a")],
+            open: [testTemporaryRoot + "/unrelated", lockPath("thread-a")],
             index: line("thread-a", "codex", "2026-09-08T09:25:23Z"))
 
         XCTAssertEqual(reader.metadata(for: identity, vendor: .codex)?.name, "codex")

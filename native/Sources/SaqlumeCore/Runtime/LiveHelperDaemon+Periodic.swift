@@ -1,6 +1,12 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// The helper's side of the periodic tasks (task 84): the one
 /// `PeriodicDesk`, its tick in the cycle, its pointer kept as the trackers
@@ -428,7 +434,7 @@ extension LiveHelperDaemon {
     static func appendDetails(_ details: String, to path: String) {
         let manager = FileManager.default
         try? manager.createDirectory(
-            atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+            atPath: path.parentPath, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
         let before = manager.fileExists(atPath: path)
         if !before { manager.createFile(atPath: path, contents: nil) }

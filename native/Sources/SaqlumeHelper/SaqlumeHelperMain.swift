@@ -1,8 +1,14 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Dispatch
 import Foundation
 import SaqlumeCore
+#if canImport(os)
 import os
+#endif
 
 @main
 enum SaqlumeHelperMain {
@@ -10,6 +16,11 @@ enum SaqlumeHelperMain {
         subsystem: "com.saqlume.Saqlume", category: "helper")
 
     static func main() async {
+        #if !canImport(os)
+        // Without the unified log the journal is standard error, which only
+        // the helper may write to: the hook and the tools stay silent.
+        LogOutput.openStandardError()
+        #endif
         let termination = RuntimeTerminationSignal()
         signal(SIGTERM, SIG_IGN)
         signal(SIGINT, SIG_IGN)
@@ -67,7 +78,7 @@ enum SaqlumeHelperMain {
             termSource.cancel()
             interruptSource.cancel()
             if await runtime.status().shutdownFailure != nil {
-                Darwin.exit(EXIT_FAILURE)
+                Libc.exit(EXIT_FAILURE)
             }
         } catch {
             // Said out loud before dying. A helper that exits with nothing but a
@@ -83,7 +94,7 @@ enum SaqlumeHelperMain {
                 Data("saqlume helper could not start: \(error)\n".utf8))
             termSource.cancel()
             interruptSource.cancel()
-            Darwin.exit(EXIT_FAILURE)
+            Libc.exit(EXIT_FAILURE)
         }
     }
 }

@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Dispatch
 import Foundation
 
@@ -46,7 +50,7 @@ struct PickerGuard: Sendable {
     /// terminal, and the helper would show a picker its `PostToolUse`
     /// already let go (`tool/picker_model`, world late).
     var startedAt: @Sendable () -> Date = {
-        SysctlProcessStarts().startTime(of: getpid())?.date ?? Date()
+        SystemServices.processStarts().startTime(of: getpid())?.date ?? Date()
     }
 
     /// The event and the tool the guard stands on.

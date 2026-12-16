@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The TCP sockets of one process that stay on this Mac: the ports it
@@ -37,6 +41,7 @@ extension LocalConnectionReading {
     }
 }
 
+#if os(macOS)
 /// `proc_pidinfo(PROC_PIDLISTFDS)` and `PROC_PIDFDSOCKETINFO` of each
 /// descriptor that is a socket. Works for a process of the same user without
 /// privileges.
@@ -76,7 +81,7 @@ struct DarwinLocalConnections: LocalConnectionReading {
         }
         // Read from whatever holds the pid now: only a process that still
         // has the start time asked for can have been it.
-        guard let metadata = try? DarwinLibprocSystem().processMetadata(pid: pid),
+        guard let metadata = try? SystemServices.libprocSystem().processMetadata(pid: pid),
               metadata.identity == identity else { return LocalConnections() }
         return found
     }
@@ -98,3 +103,4 @@ struct DarwinLocalConnections: LocalConnectionReading {
         }
     }
 }
+#endif

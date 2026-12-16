@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The processor time of one process, user and system together: its own, and
@@ -39,6 +43,7 @@ extension RunTimeReading {
     }
 }
 
+#if os(macOS)
 /// `proc_pid_rusage(RUSAGE_INFO_V4)`: `ri_user_time + ri_system_time` and
 /// `ri_child_user_time + ri_child_system_time`, in the ticks of the machine's
 /// absolute clock. Works for a process of the same user without privileges.
@@ -55,7 +60,7 @@ struct DarwinRunTimeReader: RunTimeReading {
         guard read == 0 else { return nil }
         // The times were read from whatever holds the pid now. Only a
         // process that still has the start time asked for can have been it.
-        guard let metadata = try? DarwinLibprocSystem().processMetadata(pid: identity.pid),
+        guard let metadata = try? SystemServices.libprocSystem().processMetadata(pid: identity.pid),
               metadata.identity == identity else { return nil }
         let timebase = MachTimebase.current
         func seconds(_ ticks: UInt64) -> TimeInterval {
@@ -66,3 +71,4 @@ struct DarwinRunTimeReader: RunTimeReading {
             reaped: seconds(info.ri_child_user_time &+ info.ri_child_system_time))
     }
 }
+#endif

@@ -40,7 +40,7 @@ final class TrackerGateStopDeskTests: XCTestCase {
     /// anew in a loop starts from nothing.
     private func fresh() {
         if !project.isEmpty { try? fm.removeItem(atPath: project) }
-        project = "/private/tmp/sg-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/sg-" + String(UUID().uuidString.prefix(8).lowercased())
         try? fm.createDirectory(atPath: project, withIntermediateDirectories: true)
     }
 

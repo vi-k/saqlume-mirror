@@ -113,7 +113,7 @@ private struct RuleOutboxDatabaseFixture {
     let databaseURL: URL
 
     init() throws {
-        root = URL(fileURLWithPath: "/private/tmp").appendingPathComponent(
+        root = URL(fileURLWithPath: testTemporaryRoot).appendingPathComponent(
             "so-\(UUID().uuidString.prefix(8))",
             isDirectory: true
         )

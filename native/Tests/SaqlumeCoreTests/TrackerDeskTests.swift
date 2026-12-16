@@ -42,7 +42,7 @@ final class TrackerDeskTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        project = "/private/tmp/df-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/df-" + String(UUID().uuidString.prefix(8).lowercased())
         try? fm.createDirectory(atPath: project, withIntermediateDirectories: true)
         clock = TrackerTestClock(start)
     }
@@ -3041,14 +3041,22 @@ final class TrackerDeskTests: XCTestCase {
     }
 
     /// A file that will not go keeps its notes and its name, and the window
-    /// hears so (codex review 2026-11-30, finding 4).
+    /// hears so (codex review 2026-11-30, finding 4). macOS holds the file
+    /// by its immutable flag; Linux has no such flag a user may set, and a
+    /// folder closed to writing holds it there.
     func testDeleteFileThatWillNotGoKeepsItsNotes() async throws {
         let desk = try await agentDesk()
         _ = try await desk.apply(
             .putFile(number: 1, by: agent, name: "plan.md", source: .text("plan")))
+        #if os(macOS)
         let path = tracker + "/1-zadacha/plan.md"
         XCTAssertEqual(chflags(path, UInt32(UF_IMMUTABLE)), 0)
         defer { chflags(path, 0) }
+        #else
+        let folder = tracker + "/1-zadacha"
+        XCTAssertEqual(chmod(folder, 0o555), 0)
+        defer { chmod(folder, 0o755) }
+        #endif
         let before = read("1-zadacha/task.md")
 
         let refused = await refusal {
@@ -3209,7 +3217,7 @@ final class TrackerDeskTests: XCTestCase {
             try await desk.apply(
                 .putFile(
                     number: 1, by: self.agent, name: "a.txt",
-                    source: .text(String(repeating: "x", count: 1024 * 1024 + 1))))
+                    source: .text(asciiRepeating("x", count: 1024 * 1024 + 1))))
         }
         XCTAssertEqual(tooLong, .fileTooLarge)
         XCTAssertEqual(names("1-zadacha"), ["task.md"])

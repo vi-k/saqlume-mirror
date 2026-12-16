@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 // Readying a tracker before it is read or changed, and closing into the
@@ -670,7 +674,7 @@ extension TrackerDesk {
             let made = open(absolute(name + Self.placeSuffix), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644)
             guard made >= 0 else { continue }
             let bytes = Array(folder.utf8)
-            let written = bytes.withUnsafeBytes { Darwin.write(made, $0.baseAddress, $0.count) }
+            let written = bytes.withUnsafeBytes { Libc.write(made, $0.baseAddress, $0.count) }
             close(made)
             guard written == bytes.count else {
                 unlink(absolute(name + Self.placeSuffix))
@@ -1052,9 +1056,14 @@ extension TrackerDesk {
         guard fstat(folder, &held) == 0, fstatat(parent, name, &found, AT_SYMLINK_NOFOLLOW) == 0,
             held.st_ino == found.st_ino, held.st_dev == found.st_dev
         else { return false }
-        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        guard fcntl(folder, F_GETPATH, &path) == 0 else { return true }
-        return (String(cString: path) as NSString).lastPathComponent == (name as NSString).lastPathComponent
+        #if !os(macOS)
+        // Linux gives a folder made at once the number of one just removed:
+        // the open one, removed, is bound to no name, whatever has its
+        // number now (task 108).
+        guard held.st_nlink > 0 else { return false }
+        #endif
+        guard let path = Libc.path(of: folder) else { return true }
+        return (path as NSString).lastPathComponent == (name as NSString).lastPathComponent
     }
 
     /// A folder, the one going or one inside, renamed by a writer as it
@@ -1072,13 +1081,23 @@ extension TrackerDesk {
         let inner = relative.isEmpty ? "" : relative + "/"
         let taken = walk.taken.paths.filter { $0.hasPrefix(inner) }
         guard !taken.isEmpty else { return .changed }
-        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         var held = stat()
         var there = stat()
-        if fcntl(directory, F_GETPATH, &path) == 0, fstat(directory, &held) == 0,
-            lstat(String(cString: path), &there) == 0
-                ? there.st_ino != held.st_ino || there.st_dev != held.st_dev : errno == ENOENT
-        {
+        #if os(macOS)
+        let deleted = false
+        #else
+        // macOS still names a removed folder by its last path, and what is
+        // there now differs; Linux names it "(deleted)", which
+        // `Libc.path(of:)` answers nil, and may give the folder made at its
+        // name its very number: a removed folder is one the writer deleted
+        // (task 108).
+        let deleted = fstat(directory, &held) == 0 && held.st_nlink == 0
+        #endif
+        if deleted || Libc.path(of: directory).map({ path in
+            fstat(directory, &held) == 0
+                && (lstat(path, &there) == 0
+                    ? there.st_ino != held.st_ino || there.st_dev != held.st_dev : errno == ENOENT)
+        }) == true {
             walk.taken.paths.subtract(taken)
             return .changed
         }
@@ -1319,7 +1338,7 @@ extension TrackerDesk {
     private static func writeAll(_ file: Int32, _ bytes: UnsafeRawBufferPointer) -> Bool {
         var done = 0
         while done < bytes.count {
-            let wrote = Darwin.write(file, bytes.baseAddress! + done, bytes.count - done)
+            let wrote = Libc.write(file, bytes.baseAddress! + done, bytes.count - done)
             if wrote < 0, errno == EINTR { continue }
             guard wrote > 0 else { return false }
             done += wrote

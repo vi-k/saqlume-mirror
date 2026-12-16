@@ -1,6 +1,12 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 
 struct ExecutableSignature: Equatable, Sendable {
     let identifier: String
@@ -123,7 +129,7 @@ final class CachingExecutableSignatureProvider: ExecutableSignatureProviding, @u
     private var validating: Set<String> = []
 
     public convenience init(
-        base: any ExecutableSignatureProviding = SecurityExecutableSignatureProvider(),
+        base: any ExecutableSignatureProviding = SystemServices.signatureProvider(),
         capacity: Int = 256,
         remembered: (any SignatureVerdictKeeping)? = nil
     ) {
@@ -643,6 +649,7 @@ struct FileSystemExecutablePathResolver: ExecutablePathResolving {
     }
 }
 
+#if os(macOS)
 struct SecurityExecutableSignatureProvider: ExecutableSignatureProviding {
     init() {}
 
@@ -731,6 +738,7 @@ struct SecurityExecutableSignatureProvider: ExecutableSignatureProviding {
         }
     }
 }
+#endif
 
 struct NoEphemeralArgumentClassifier: EphemeralArgumentClassifying {
     init() {}
@@ -792,7 +800,7 @@ struct DarwinEphemeralArgumentReader: EphemeralArgumentReading {
         }
         // The arguments were read from whatever holds that PID now. Only a process
         // that still has the start time asked for can have been that process.
-        guard let metadata = try? DarwinLibprocSystem().processMetadata(pid: identity.pid),
+        guard let metadata = try? SystemServices.libprocSystem().processMetadata(pid: identity.pid),
               metadata.identity == identity else {
             return EphemeralArguments()
         }
@@ -800,6 +808,7 @@ struct DarwinEphemeralArgumentReader: EphemeralArgumentReading {
     }
 
     static func processArguments(pid: Int32) -> [UInt8]? {
+        #if os(macOS)
         var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         guard sysctl(&name, 3, nil, &size, nil, 0) == 0,
@@ -809,6 +818,10 @@ struct DarwinEphemeralArgumentReader: EphemeralArgumentReading {
         var buffer = [UInt8](repeating: 0, count: size)
         guard sysctl(&name, 3, &buffer, &size, nil, 0) == 0 else { return nil }
         return Array(buffer.prefix(size))
+        #else
+        // Linux reads /proc/<pid>/cmdline and environ: task 109.
+        return nil
+        #endif
     }
 
     /// `KERN_PROCARGS2` lays out `argc`, the executable path, padding, and then the

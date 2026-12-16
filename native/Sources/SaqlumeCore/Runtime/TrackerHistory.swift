@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// What one run of git left: its exit status (128 and the signal's number
 /// for one a signal ended), what it wrote to stdout (bytes: `show` passes
@@ -114,7 +116,7 @@ enum TrackerHistory {
         var magic = [UInt8](repeating: 0, count: 4)
         var got = 0
         while got < magic.count {
-            let read = magic.withUnsafeMutableBytes { Darwin.read(file, $0.baseAddress! + got, $0.count - got) }
+            let read = magic.withUnsafeMutableBytes { Libc.read(file, $0.baseAddress! + got, $0.count - got) }
             if read < 0, errno == EINTR { continue }
             guard read >= 0 else { return false }
             if read == 0 { break }
@@ -240,11 +242,22 @@ enum TrackerHistory {
         initialState: { findGit() })
 
     private static func findGit() -> String? {
+        #if os(macOS)
         for path in ["/opt/homebrew/bin/git", "/usr/local/bin/git"]
         where FileManager.default.isExecutableFile(atPath: path) {
             return path
         }
         return developerGit()
+        #else
+        // Linux has no shim that asks for tools: the first git on the PATH,
+        // then the system's.
+        let folders = (environment()["PATH"] ?? "").split(separator: ":").map(String.init)
+        for folder in folders + ["/usr/bin"] where folder.hasPrefix("/") {
+            let path = folder + "/git"
+            if FileManager.default.isExecutableFile(atPath: path) { return path }
+        }
+        return nil
+        #endif
     }
 
     /// The git of the developer tools `xcode-select` names, the shim only
@@ -627,7 +640,7 @@ enum TrackerHistory {
         guard FileManager.default.contents(atPath: path) != wanted else { return }
         do {
             try FileManager.default.createDirectory(
-                atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                atPath: path.parentPath, withIntermediateDirectories: true)
             try wanted.write(to: URL(fileURLWithPath: path), options: .atomic)
         } catch {
             throw TrackerRefusal.writeFailed("could not write the history's exclude file")
@@ -745,7 +758,7 @@ enum TrackerHistory {
                     for (index, entry) in kept.enumerated() {
                         let staged = staging + "/\(index)"
                         try lay(entry, at: staged, blob, failed)
-                        guard case .opened(let parent) = folders.open((entry.path as NSString).deletingLastPathComponent),
+                        guard case .opened(let parent) = folders.open(entry.path.parentPath),
                             replace(staged, into: parent, (entry.path as NSString).lastPathComponent)
                         else { throw failed }
                     }
@@ -944,7 +957,7 @@ enum TrackerHistory {
                 if case .failed = folders.open(entry.path) { whole = false }
             }
             for (entry, path) in staged {
-                switch folders.open((entry.path as NSString).deletingLastPathComponent) {
+                switch folders.open(entry.path.parentPath) {
                 case .blocked:
                     continue
                 case .failed:
@@ -970,7 +983,14 @@ enum TrackerHistory {
             // may not be written having been filled first.
             for relative in folders.made.sorted(by: { $0.count > $1.count }) {
                 guard let mode = modes[relative], case .opened(let made) = folders.open(relative) else { continue }
+                #if os(macOS)
                 if fchmod(made, mode & 0o7777) != 0 { whole = false }
+                #else
+                // The folder is held by an O_PATH descriptor, which takes no
+                // `fchmod`: its mode goes through the descriptor's /proc name,
+                // which is that very folder.
+                if chmod("/proc/self/fd/\(made)", mode & 0o7777) != 0 { whole = false }
+                #endif
             }
             guard whole else { throw failed }
         }
@@ -1148,7 +1168,7 @@ enum TrackerHistory {
             if relative.isEmpty || relative == "." { return .opened(top) }
             if let known = opened[relative] { return known }
             let found: OpenedFolder
-            switch open((relative as NSString).deletingLastPathComponent) {
+            switch open(relative.parentPath) {
             case .opened(let parent):
                 let name = (relative as NSString).lastPathComponent
                 var next = openat(parent, name, O_SEARCH | O_NOFOLLOW | O_CLOEXEC)
@@ -1170,7 +1190,7 @@ enum TrackerHistory {
         }
 
         func close() {
-            for case .opened(let folder) in opened.values { Darwin.close(folder) }
+            for case .opened(let folder) in opened.values { Libc.close(folder) }
         }
     }
 
@@ -1465,7 +1485,11 @@ enum TrackerHistory {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
+        #if os(macOS)
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        #endif
+        // Linux has no such option for a pipe: the helper ignores SIGPIPE in
+        // its `main`, and the tests in their setup.
         runs.withLock { $0[root, default: 0] += 1 }
         do { try process.run() } catch { return nil }
         defer {
@@ -1540,7 +1564,7 @@ enum TrackerHistory {
                     try makeFolders(base, entry.path, failed)
                 }
                 for entry in blobs {
-                    let parent = (entry.path as NSString).deletingLastPathComponent
+                    let parent = entry.path.parentPath
                     if !parent.isEmpty { try makeFolders(base, parent, failed) }
                     let path = base + "/" + entry.path
                     switch entry.mode {
@@ -1630,7 +1654,11 @@ enum TrackerHistory {
         process.standardError = FileHandle.nullDevice
         // A git gone early is a refusal here, not a signal that ends the
         // process writing to it.
+        #if os(macOS)
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        #endif
+        // Linux has no such option for a pipe: the helper ignores SIGPIPE in
+        // its `main`, and the tests in their setup.
         runs.withLock { $0[root, default: 0] += 1 }
         do {
             try process.run()

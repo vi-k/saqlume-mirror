@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 enum DiagnosticLogLevel: String, Sendable {
@@ -135,15 +139,15 @@ final class DiagnosticsLogger: @unchecked Sendable {
     }
 
     private static func append(_ data: Data, to url: URL) throws {
-        var descriptor = Darwin.open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)
+        var descriptor = Libc.open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)
         if descriptor < 0, errno == ENOENT {
             // The directory is prepared once at start; if it disappears afterwards,
             // every later write fails silently and diagnostics stay empty for good.
             try prepareDirectory(url.deletingLastPathComponent())
-            descriptor = Darwin.open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)
+            descriptor = Libc.open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)
         }
         guard descriptor >= 0 else { throw DiagnosticsLoggerError.writeFailed }
-        defer { Darwin.close(descriptor) }
+        defer { Libc.close(descriptor) }
         var status = stat()
         guard fstat(descriptor, &status) == 0,
               status.st_mode & S_IFMT == S_IFREG else {
@@ -153,7 +157,7 @@ final class DiagnosticsLogger: @unchecked Sendable {
             guard let base = buffer.baseAddress else { return }
             var written = 0
             while written < buffer.count {
-                let result = Darwin.write(
+                let result = Libc.write(
                     descriptor,
                     base.advanced(by: written),
                     buffer.count - written

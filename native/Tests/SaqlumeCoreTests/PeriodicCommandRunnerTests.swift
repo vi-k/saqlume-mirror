@@ -1,6 +1,8 @@
 import Foundation
 import XCTest
+#if canImport(os)
 import os
+#endif
 @testable import SaqlumeCore
 
 final class PeriodicCommandRunnerTests: XCTestCase {
@@ -77,7 +79,10 @@ final class PeriodicCommandRunnerTests: XCTestCase {
         XCTAssertEqual(start.log, runner.log(project: project, number: 84, id: "84-1"))
         let log = try String(contentsOfFile: start.log, encoding: .utf8)
         XCTAssertTrue(log.hasPrefix("first\n"))
+        #if os(macOS)
+        // Linux reads no process identity yet (task 109).
         XCTAssertEqual(start.identity?.pid, start.pid)
+        #endif
     }
 
     /// A session's script (question 20 of task 84): `SAQLUME_PERIODIC_FOLDER`
@@ -152,6 +157,7 @@ final class PeriodicCommandRunnerTests: XCTestCase {
         XCTAssertNil(broken.state, "memory that is no JSON is not taken back")
     }
 
+    #if os(macOS)
     func testStoppingTheTreeEndsACommandAndWhatItStarted() throws {
         let done = expectation(description: "ended")
         let box = OSAllocatedUnfairLock<PeriodicCommandResult?>(initialState: nil)
@@ -183,6 +189,7 @@ final class PeriodicCommandRunnerTests: XCTestCase {
         }
         XCTAssertTrue(gone, "the command's child outlived the stop")
     }
+    #endif
 
     func testMacOSRefusingSomethingIsSeenInTheOutput() throws {
         let (_, result) = try run("echo 'ls: Documents: Operation not permitted' >&2; exit 1")

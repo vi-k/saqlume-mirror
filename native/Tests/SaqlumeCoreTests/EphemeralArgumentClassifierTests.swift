@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 
@@ -8,6 +12,7 @@ import XCTest
 /// agent is a coding session or a service that outlives every session. They are
 /// read to answer that question and are never stored.
 final class EphemeralArgumentClassifierTests: XCTestCase {
+    #if os(macOS)
     func testReadsTheFirstArgumentOfARunningProcess() throws {
         let sleeper = try spawnSleeper()
         let identity = try liveIdentity(of: sleeper.processIdentifier)
@@ -40,6 +45,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
 
         XCTAssertNil(try DarwinEphemeralArgumentReader().arguments(of: impostor).first)
     }
+    #endif
 
     // MARK: - The model a run names
 
@@ -108,6 +114,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
         XCTAssertFalse(reader.namesPrint(inArguments: ["-p"]), "argv[0] is not a flag")
     }
 
+    #if os(macOS)
     /// Off a process that is really running, so the reader that ships is the one
     /// asked, not a function beside it.
     func testThePrintFlagIsReadFromARunningProcess() throws {
@@ -130,6 +137,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
 
         XCTAssertTrue(arguments.namesPrint)
     }
+    #endif
 
     // MARK: - The account a run signs in with
 
@@ -233,6 +241,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
         XCTAssertEqual(arguments.model, "claude-haiku-4-5-20251001")
     }
 
+    #if os(macOS)
     /// Off a process that is really running, so the reader that ships is the one
     /// asked. Not `/bin/sh`: macOS hands back no environment for a program of its
     /// own, and the kernel said nothing where the variable stood. A program built
@@ -286,6 +295,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
         XCTAssertEqual(arguments.first, "-c")
         XCTAssertFalse(arguments.namesPrint)
     }
+    #endif
 
     func testCodexServiceSubcommandsAreNotSessions() throws {
         for subcommand in ["app-server", "exec-server", "mcp-server", "remote-control"] {
@@ -444,6 +454,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
         XCTAssertEqual(reader.reads, 3, "a cycle that did not read it forgot it")
     }
 
+    #if os(macOS)
     /// And off a process that is really running, the way the account is.
     func testTheThreadIsReadFromARunningProcess() throws {
         let sleeper = try spawnOrdinarySleeper(environment: [
@@ -456,6 +467,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
             "019e89a5-27ab-7c93-8e1d-2c0f3b1a9d10"
         )
     }
+    #endif
 
     func testCodexRunsThatDoWorkStaySessions() throws {
         for subcommand in ["exec", "e", "review", "resume", "fork", "--help-me-code"] {
@@ -752,6 +764,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
         return sleeper
     }
 
+    #if os(macOS)
     /// Read once the sleeper is itself: the first start of a program just built
     /// waits on its signature, and until then there is nothing of it to read.
     private func argumentsOnceStarted(_ sleeper: Process) throws -> EphemeralArguments {
@@ -765,6 +778,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.05)
         }
     }
+    #endif
 
     /// Where the sleeper is built, once per run and gone with it: a directory
     /// left behind by every run piles up in the temporary folder.
@@ -798,10 +812,12 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
         try sleeperBuild.get()
     }
 
+    #if os(macOS)
     private func liveIdentity(of pid: Int32) throws -> ProcessIdentity {
         let metadata = try XCTUnwrap(try DarwinLibprocSystem().processMetadata(pid: pid))
         return metadata.identity
     }
+    #endif
 }
 
 private struct StubArgumentReader: EphemeralArgumentReading {

@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// The `PATH` the owner's terminal would give, for a periodic task's
 /// command (task 84, «Запуск командой»): the helper runs under launchd with

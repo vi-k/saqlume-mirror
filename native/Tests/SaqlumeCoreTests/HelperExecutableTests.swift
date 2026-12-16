@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 
@@ -52,15 +56,14 @@ final class HelperExecutableTests: XCTestCase {
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable.path))
 
         let home = try isolatedHome()
-        let socket = home
-            .appendingPathComponent("Library/Application Support/Saqlume/run/helper.sock")
+        let socket = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run/helper.sock")
         // `sun_path` holds 104 bytes, so this case needs a short home to exist at all.
         try XCTSkipIf(socket.path.utf8.count >= 104, "no room for a socket path here")
 
         let helper = Process()
         helper.executableURL = executable
         var environment = ProcessInfo.processInfo.environment
-        environment["CFFIXED_USER_HOME"] = home.path
+        pointHome(of: &environment, at: home)
         helper.environment = environment
         helper.standardOutput = FileHandle.nullDevice
         let said = home.appendingPathComponent("helper.stderr")
@@ -107,14 +110,13 @@ final class HelperExecutableTests: XCTestCase {
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable.path))
 
         let home = try isolatedHome()
-        let socket = home
-            .appendingPathComponent("Library/Application Support/Saqlume/run/helper.sock")
+        let socket = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run/helper.sock")
         try XCTSkipIf(socket.path.utf8.count >= 104, "no room for a socket path here")
 
         let helper = Process()
         helper.executableURL = executable
         var environment = ProcessInfo.processInfo.environment
-        environment["CFFIXED_USER_HOME"] = home.path
+        pointHome(of: &environment, at: home)
         helper.environment = environment
         helper.standardOutput = FileHandle.nullDevice
         let said = home.appendingPathComponent("helper.stderr")
@@ -141,7 +143,7 @@ final class HelperExecutableTests: XCTestCase {
             """.utf8
         )
         let deserter = try connectedDescriptor(to: socket.path)
-        _ = hello.withUnsafeBytes { Darwin.write(deserter, $0.baseAddress, $0.count) }
+        _ = hello.withUnsafeBytes { Libc.write(deserter, $0.baseAddress, $0.count) }
         // Discarding the socket rather than closing it politely is what the app's
         // reconnect looks like from here: the answer is written into a peer that is
         // already gone.
@@ -153,7 +155,7 @@ final class HelperExecutableTests: XCTestCase {
             &immediate,
             socklen_t(MemoryLayout<linger>.size)
         )
-        Darwin.close(deserter)
+        Libc.close(deserter)
 
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertTrue(
@@ -169,7 +171,7 @@ final class HelperExecutableTests: XCTestCase {
     }
 
     private func isolatedHome() throws -> URL {
-        let home = URL(fileURLWithPath: "/private/tmp")
+        let home = URL(fileURLWithPath: testTemporaryRoot)
             .appendingPathComponent("sq-\(UUID().uuidString.prefix(6))", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: home) }
@@ -178,17 +180,17 @@ final class HelperExecutableTests: XCTestCase {
 }
 
 private func connectedDescriptor(to path: String) throws -> Int32 {
-    let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    let descriptor = Libc.socket(AF_UNIX, SOCK_STREAM, 0)
     guard descriptor >= 0 else { throw currentPOSIXError() }
     var address = try socketAddress(path: path)
     let result = withUnsafePointer(to: &address) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-            Darwin.connect(descriptor, $0, socketAddressLength(path: path))
+            Libc.connect(descriptor, $0, socketAddressLength(path: path))
         }
     }
     guard result == 0 else {
         let failure = currentPOSIXError()
-        Darwin.close(descriptor)
+        Libc.close(descriptor)
         throw failure
     }
     return descriptor
@@ -196,7 +198,7 @@ private func connectedDescriptor(to path: String) throws -> Int32 {
 
 private func firstLine(from path: String, sending request: Data) throws -> String {
     let descriptor = try connectedDescriptor(to: path)
-    defer { Darwin.close(descriptor) }
+    defer { Libc.close(descriptor) }
     var timeout = timeval(tv_sec: 5, tv_usec: 0)
     _ = setsockopt(
         descriptor,
@@ -205,10 +207,10 @@ private func firstLine(from path: String, sending request: Data) throws -> Strin
         &timeout,
         socklen_t(MemoryLayout<timeval>.size)
     )
-    _ = request.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+    _ = request.withUnsafeBytes { Libc.write(descriptor, $0.baseAddress, $0.count) }
     var buffer = [UInt8](repeating: 0, count: 8_192)
     let count = buffer.withUnsafeMutableBytes {
-        Darwin.read(descriptor, $0.baseAddress, $0.count)
+        Libc.read(descriptor, $0.baseAddress, $0.count)
     }
     guard count > 0 else { return "" }
     return String(decoding: buffer.prefix(count), as: UTF8.self)

@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The process between the helper and a periodic command (task 357),
@@ -47,7 +51,7 @@ enum PeriodicKeeper {
         Thread.detachNewThread {
             var buffer = [UInt8](repeating: 0, count: 1 << 16)
             while true {
-                let got = buffer.withUnsafeMutableBytes { Darwin.read(reading, $0.baseAddress, $0.count) }
+                let got = buffer.withUnsafeMutableBytes { Libc.read(reading, $0.baseAddress, $0.count) }
                 if got < 0, errno == EINTR { continue }
                 guard got > 0 else { break }
                 let chunk = Data(buffer[0..<got])
@@ -77,7 +81,7 @@ enum PeriodicKeeper {
     /// The helper waits on this process's stdout to know that the command
     /// runs; then the pipe is let go.
     private static func sayStarted() {
-        _ = "\n".withCString { Darwin.write(STDOUT_FILENO, $0, 1) }
+        _ = "\n".withCString { Libc.write(STDOUT_FILENO, $0, 1) }
         let null = open("/dev/null", O_WRONLY | O_CLOEXEC)
         guard null >= 0 else { return }
         dup2(null, STDOUT_FILENO)

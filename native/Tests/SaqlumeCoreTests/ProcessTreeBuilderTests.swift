@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
@@ -270,6 +274,7 @@ final class ProcessTreeBuilderTests: XCTestCase {
         XCTAssertEqual(snapshots, [])
     }
 
+    #if os(macOS)
     /// The scan that never once finished in the field. Every other test of it
     /// runs against a fake system that answers for every process, so nothing
     /// noticed that a real process table refuses to be read at all for
@@ -351,6 +356,7 @@ final class ProcessTreeBuilderTests: XCTestCase {
             accuracy: 0.05
         )
     }
+    #endif
 
     func testMachTimebaseSaturatesInsteadOfTrappingOnUnrepresentableCPUTime() {
         let timebase = MachTimebase(numerator: 125, denominator: 3)
@@ -359,6 +365,7 @@ final class ProcessTreeBuilderTests: XCTestCase {
         XCTAssertEqual(timebase.nanoseconds(fromAbsolute: 3), 125)
     }
 
+    #if os(macOS)
     /// Ctrl+Z, read where the helper already reads every process: a child
     /// stopped by a signal is stopped in its metadata, and let go on, it is
     /// not. The real call, because the field is the kernel's.
@@ -389,6 +396,7 @@ final class ProcessTreeBuilderTests: XCTestCase {
         XCTAssertEqual(kill(child.processIdentifier, SIGCONT), 0)
         XCTAssertTrue(try stopped(within: 2, is: false), "SIGCONT lets it go on")
     }
+    #endif
 
     /// The provider carries what the metadata said into the snapshot.
     func testLibprocProviderCarriesTheStoppedStateIntoTheSnapshot() throws {
@@ -421,6 +429,7 @@ final class ProcessTreeBuilderTests: XCTestCase {
         XCTAssertEqual(try provider.snapshot().map(\.stopped), [true])
     }
 
+    #if os(macOS)
     func testDarwinLibprocKeepsALiveProcessWhoseExecutableWasDeleted() throws {
         let system = DarwinLibprocSystem(calls: ZeroedDarwinLibprocCalls(pathErrorCode: ENOENT))
         let metadata = try XCTUnwrap(try system.processMetadata(pid: 4_242))
@@ -489,6 +498,7 @@ final class ProcessTreeBuilderTests: XCTestCase {
             }
         }
     }
+    #endif
 }
 
 private func burnProcessorTime(seconds: Double) {
@@ -502,6 +512,7 @@ private func burnProcessorTime(seconds: Double) {
     XCTAssertNotEqual(sink, 1)
 }
 
+#if os(macOS)
 private func selfCPUTimeNanosecondsFromRUsage() throws -> UInt64 {
     var usage = rusage()
     guard getrusage(RUSAGE_SELF, &usage) == 0 else {
@@ -517,6 +528,7 @@ private func selfCPUTimeNanosecondsFromRUsage() throws -> UInt64 {
         + UInt64(usage.ru_stime.tv_usec) * 1_000
     return user + system
 }
+#endif
 
 private func decodeFixture<Value: Decodable>(_ name: String) throws -> Value {
     let fixtures = URL(fileURLWithPath: #filePath)
@@ -596,6 +608,7 @@ private final class FixtureProcessClock: @unchecked Sendable {
     }
 }
 
+#if os(macOS)
 private struct FixtureDarwinLibprocCalls: DarwinLibprocCalling {
     let processInfoResult: LibprocCallResult
 
@@ -681,3 +694,4 @@ private struct ZeroedDarwinLibprocCalls: DarwinLibprocCalling {
         LibprocCallResult(value: 0, errorCode: pathErrorCode)
     }
 }
+#endif

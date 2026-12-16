@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 import XCTest
 
 @testable import SaqlumeCore
@@ -33,7 +35,7 @@ private final class Times: @unchecked Sendable {
     func keep(_ path: String) {
         var info = stat()
         lstat(path, &info)
-        lock.withLock { kept = [info.st_atimespec, info.st_mtimespec] }
+        lock.withLock { kept = accessAndModificationTimes(info) }
     }
 
     func put(_ path: String) {
@@ -66,7 +68,7 @@ final class TrackerArchivingTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
-        project = "/private/tmp/df-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/df-" + String(UUID().uuidString.prefix(8).lowercased())
         try fm.createDirectory(atPath: project, withIntermediateDirectories: true)
     }
 
@@ -909,8 +911,8 @@ final class TrackerArchivingTests: XCTestCase {
         XCTAssertEqual(link("1-epic"), "1-big")
         XCTAssertEqual(link("2-two"), "1-epic/2-two")
         XCTAssertEqual(
-            (tracker + "/2-two" as NSString).resolvingSymlinksInPath,
-            (tracker + "/2-renamed" as NSString).resolvingSymlinksInPath)
+            URL(fileURLWithPath: tracker + "/2-two").resolvingSymlinksInPath().path,
+            URL(fileURLWithPath: tracker + "/2-renamed").resolvingSymlinksInPath().path)
 
         let index = try await desk.apply(.setStatus(number: 1, status: .done))
 
@@ -2898,7 +2900,7 @@ extension TrackerArchivingTests {
     func testAWriteDuringTheLastReadingIsKept() async throws {
         let desk = try await createdDesk()
         try await addTask(desk, "One")
-        write("1-one/report.txt", String(repeating: "A", count: 128 * 1024))
+        write("1-one/report.txt", asciiRepeating("A", count: 128 * 1024))
         await desk.rescan()
         let writer = HeldFile()
         let once = Once()
@@ -3262,7 +3264,7 @@ extension TrackerArchivingTests {
     func testAWriteThatPutsTheTimeBackIsKept() async throws {
         let desk = try await createdDesk()
         try await addTask(desk, "One")
-        write("1-one/report.txt", String(repeating: "A", count: 128 * 1024))
+        write("1-one/report.txt", asciiRepeating("A", count: 128 * 1024))
         await desk.rescan()
         let writer = HeldFile()
         let once = Once()
@@ -3289,7 +3291,7 @@ extension TrackerArchivingTests {
     func testAFileWrittenAllTheWhileKeepsItsNewestBytes() async throws {
         let desk = try await createdDesk()
         try await addTask(desk, "One")
-        write("1-one/report.txt", String(repeating: "A", count: 128 * 1024))
+        write("1-one/report.txt", asciiRepeating("A", count: 128 * 1024))
         await desk.rescan()
         let writer = HeldFile()
         await desk.setHooks(
@@ -3859,11 +3861,11 @@ extension TrackerArchivingTests {
         let beside =
             TrackerHistory.temporaryFolder + "/" + TrackerHistory.stagingHome + "-notes-"
             + String(UInt64.random(in: .min ... .max), radix: 36)
-        let made = Darwin.open(beside, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        let made = Libc.open(beside, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         XCTAssertGreaterThanOrEqual(made, 0, "a file of that name was there")
         guard made >= 0 else { return }
-        XCTAssertEqual(Darwin.write(made, "mine\n", 5), 5)
-        Darwin.close(made)
+        XCTAssertEqual(Libc.write(made, "mine\n", 5), 5)
+        Libc.close(made)
         defer { try? fm.removeItem(atPath: beside) }
         write(".git/notes", "notes\n")
         try "mine\n".write(toFile: git + "/notes", atomically: false, encoding: .utf8)
@@ -4340,6 +4342,7 @@ extension TrackerArchivingTests {
         XCTAssertFalse(exists("1-one"))
     }
 
+    #if os(macOS)
     /// Offer 17: a file git kept before an ignore rule came to cover it
     /// stays kept when its folder is spelled anew, and the task goes into
     /// the archive with it.
@@ -4362,6 +4365,7 @@ extension TrackerArchivingTests {
         XCTAssertEqual(show(row.commit, "1-one/Notes/z"), "marker")
         XCTAssertFalse(exists("1-one"))
     }
+    #endif
 
     // MARK: Review of task 174, round 7 (Opus 2026-12-07)
 
@@ -4403,6 +4407,7 @@ extension TrackerArchivingTests {
         XCTAssertFalse(exists("1-Epic/2-in"), "the closed task's folder stays live")
     }
 
+    #if os(macOS)
     /// Round 7, finding 2: a kept file an ignore rule covers, unreadable
     /// while its folder is spelled anew, stays in the history.
     func testAnUnreadableFileKeepsItsPlaceInTheHistoryWhenRespelled() async throws {
@@ -4427,6 +4432,7 @@ extension TrackerArchivingTests {
         XCTAssertEqual(inHistory ?? row.flatMap { show($0.commit, "1-one/Notes/a") }, "tracked before ignore",
                        "the kept file left the history")
     }
+    #endif
 
     /// Round 7, finding 3: more paths than a command line holds.
     func testManyFilesAreRespelledPastTheCommandLine() throws {
@@ -4650,7 +4656,7 @@ private final class HeldFile: @unchecked Sendable {
     private var file: Int32 = -1
 
     func open(_ path: String) {
-        lock.withLock { file = Darwin.open(path, O_WRONLY) }
+        lock.withLock { file = Libc.open(path, O_WRONLY) }
     }
 
     /// Writes `text` over what the file holds, through the descriptor.
@@ -4678,14 +4684,14 @@ private final class HeldFile: @unchecked Sendable {
             fstat(file, &info)
             let bytes = Array(text.utf8)
             _ = bytes.withUnsafeBytes { pwrite(file, $0.baseAddress, $0.count, offset) }
-            var times = [info.st_atimespec, info.st_mtimespec]
+            var times = accessAndModificationTimes(info)
             futimens(file, &times)
         }
     }
 
     func close() {
         lock.withLock {
-            if file >= 0 { Darwin.close(file) }
+            if file >= 0 { Libc.close(file) }
             file = -1
         }
     }

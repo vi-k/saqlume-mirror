@@ -1,6 +1,8 @@
 import Foundation
 import XCTest
+#if canImport(os)
 import os
+#endif
 @testable import SaqlumeCore
 
 final class TerminalPathTests: XCTestCase {

@@ -12,6 +12,7 @@ final class SessionTerminalTests: XCTestCase {
         XCTAssertNil(terminalName(device: UInt32.max))
     }
 
+    #if os(macOS)
     /// The console exists on every Mac, so its device number is the one fixed
     /// point a case can name without depending on which terminals are open.
     func testAKnownDeviceIsNamedAsTheKernelNamesIt() throws {
@@ -21,6 +22,7 @@ final class SessionTerminalTests: XCTestCase {
         }
         XCTAssertEqual(terminalName(device: UInt32(status.st_rdev)), "console")
     }
+    #endif
 
     func testTheNameTravelsWithTheSessionAndIsAbsentHonestly() throws {
         let shown = AgentSession(

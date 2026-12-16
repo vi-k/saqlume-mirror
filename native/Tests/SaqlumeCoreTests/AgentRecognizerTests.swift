@@ -425,6 +425,7 @@ final class AgentRecognizerTests: XCTestCase {
         XCTAssertNil(recognizer.recognize(process))
     }
 
+    #if os(macOS)
     func testSecurityProviderDistinguishesInvalidCodeFromOperationalFailure() throws {
         let provider = SecurityExecutableSignatureProvider()
         let invalidCode = FileManager.default.temporaryDirectory
@@ -482,6 +483,7 @@ final class AgentRecognizerTests: XCTestCase {
             basename: "claude"
         )))
     }
+    #endif
 
     /// An ad-hoc signed bundle shaped like an application, built where the test
     /// can take it apart.
@@ -785,6 +787,7 @@ extension AgentRecognizerTests {
         XCTAssertNil(KernelRunningExecutableInspector.executablePath(in: [1, 0, 0, 0] + Array("claude".utf8) + [0]))
     }
 
+    #if os(macOS)
     /// What the kernel says is about whatever holds the PID now.
     func testTheKernelIsNotTakenForAProcessThatIsNoLongerTheOneAskedAbout() throws {
         let own = try XCTUnwrap(try DarwinLibprocSystem().processMetadata(pid: getpid())).identity
@@ -792,6 +795,7 @@ extension AgentRecognizerTests {
 
         XCTAssertNil(KernelRunningExecutableInspector().executable(of: earlier))
     }
+    #endif
 }
 
 private struct FixedRunningExecutable: RunningExecutableInspecting {

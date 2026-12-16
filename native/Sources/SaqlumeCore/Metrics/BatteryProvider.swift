@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(IOKit)
 import IOKit.ps
+#endif
 
 /// What the battery says, for the one decision that needs it.
 ///
@@ -11,6 +13,7 @@ protocol BatteryReporting: Sendable {
     func read() -> BatteryReading?
 }
 
+#if os(macOS)
 struct IOPSBatteryProvider: BatteryReporting, Sendable {
     func read() -> BatteryReading? {
         guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -46,3 +49,4 @@ struct IOPSBatteryProvider: BatteryReporting, Sendable {
         return nil
     }
 }
+#endif

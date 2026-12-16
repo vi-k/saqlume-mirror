@@ -454,6 +454,27 @@ git, Java, jar TLC или файла — мир идёт. Переменные J
   `DaemonFixture`, обязан звать `runtime.shutdown()`: цикл сэмплирования спит
   час между проходами, и тест без остановки не даёт процессу тестов выйти,
   держа блокировку SwiftPM.
+- Пакет `native/` собирается и на Linux (`scripts/check-linux.sh`,
+  `docs/development.md`, «Проверка»). Службы ОС (процессы, сон, крышка,
+  связка ключей, подписи, события папок) живут под `#if os(macOS)`, на Linux
+  на их месте заглушка, которая честно отвечает «нет»; какую брать, решает
+  `SystemServices`. Различия libc закрывают `Platform/LinuxCompat.swift`
+  и C-цель `CSaqlumeLinux`. Foundation на Linux отвечает иначе там, где
+  тесты Mac этого не видят: `components(separatedBy: "\n")` не режет `\r\n`
+  (бери `scalarComponents(separatedBy:)`),
+  `NSString.deletingLastPathComponent` роняет процесс на пути без `/`
+  (`parentPath`), `NSString.resolvingSymlinksInPath` не идёт
+  по относительным ссылкам (`URL.resolvingSymlinksInPath()`), ядро
+  ставит время файлам по грубым часам, на тик раньше `Date()`
+  (`TrackerWatch.fileClockNow()`).
+- Тест, которому нужна служба macOS, идёт под `#if os(macOS)` и строкой
+  в `native/Tests/macos-only.txt` с причиной; случай, где общая логика
+  и вызов macOS вместе, делят, а не уводят целиком. Временные папки — от
+  `testTemporaryRoot`, не `/private/tmp`; подменённый дом — `pointHome`;
+  каталог программ тестов — `testProductsDirectory`, не `Bundle(for:)`;
+  длинная строка двойника — `asciiRepeating`: Swift из пакета Fedora собран
+  с проверками инвариантов, и `String(repeating:count:)` на мегабайт там
+  идёт минутами.
 - Новый маршрут IPC требует файла
   в `protocol/fixtures/requests/<route>.jsonl` — фикстуры и есть контракт, их
   читают обе стороны. Число файлов зафиксировано в Dart-случае, поэтому

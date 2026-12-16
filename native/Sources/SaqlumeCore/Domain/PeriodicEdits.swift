@@ -1,4 +1,6 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 
 // A session's edit of a periodic task (task 334): it waits in the header's
@@ -137,7 +139,7 @@ enum PeriodicEdits {
     /// The edit a note of the feed makes, nil for any other entry.
     static func edit(in entry: TrackerEntry) -> PeriodicEdit? {
         guard entry.author == "note" else { return nil }
-        var lines = entry.text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var lines = entry.text.replacingOccurrences(of: "\r\n", with: "\n").scalarComponents(separatedBy: "\n")
         // The feed keeps an entry's last newline; the diff ends before it.
         while lines.last == "" { lines.removeLast() }
         guard let first = lines.first, let head = groups(editPattern, first), let number = Int(head[0]) else {

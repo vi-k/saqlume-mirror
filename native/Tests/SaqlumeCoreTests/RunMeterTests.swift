@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import XCTest
 
 @testable import SaqlumeCore
@@ -129,6 +133,7 @@ final class RunMeterTests: XCTestCase {
         XCTAssertEqual(meter.cores(over: 1_000, at: Self.at(245)) ?? 0, 0.2, accuracy: 0.001)
     }
 
+    #if os(macOS)
     /// The shipped reader reads this very process, and nothing for an
     /// identity whose start time is not the one the pid has now.
     func testTheDarwinReaderReadsAProcessByItsIdentity() throws {
@@ -144,4 +149,5 @@ final class RunMeterTests: XCTestCase {
         XCTAssertNil(DarwinRunTimeReader().times(
             of: ProcessIdentity(pid: me.pid, startTime: me.startTime + 1, uid: me.uid)))
     }
+    #endif
 }

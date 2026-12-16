@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// The four routes the iOS half of the devices block asks, and the one place
 /// this helper touches `usbmuxd` or Xcode.

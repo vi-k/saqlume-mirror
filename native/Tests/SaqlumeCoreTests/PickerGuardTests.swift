@@ -276,6 +276,7 @@ final class PickerGuardTests: XCTestCase {
         }
     }
 
+    #if os(macOS)
     /// The guard asks as of its process's start, which the kernel keeps: a
     /// bridge slow to come up must not ask as of a moment after the owner
     /// answered in the terminal, else the helper shows a picker its
@@ -288,6 +289,7 @@ final class PickerGuardTests: XCTestCase {
         let start = try XCTUnwrap(SysctlProcessStarts().startTime(of: getpid()))
         XCTAssertEqual(line.asked.first?["asked_at"], .string(ProtocolCodec.wireMoment(start.date)))
     }
+    #endif
 
     /// The picker's request is the picker guard's alone on the guards' line:
     /// without it, nothing is printed, and no other guard reads it.

@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
@@ -491,7 +495,7 @@ final class StatusLineBridgeTests: XCTestCase {
 
         for (bytes, kind) in [(Data(), S_IFIFO), (small, S_IFIFO), (large, S_IFREG)] {
             let descriptor = try StatusLineBridge.stdinForChild(bytes)
-            defer { Darwin.close(descriptor) }
+            defer { Libc.close(descriptor) }
             var status = stat()
             XCTAssertEqual(fstat(descriptor, &status), 0)
             XCTAssertEqual(status.st_mode & S_IFMT, kind, "\(bytes.count) bytes")
@@ -518,7 +522,7 @@ final class StatusLineBridgeTests: XCTestCase {
     /// that will not come.
     func testTheUsersLineGetsAStdinWhateverTheReadingCameTo() throws {
         let ended = try XCTUnwrap(StatusLineBridge.childInput(for: .ended(Data("abc".utf8))))
-        defer { Darwin.close(ended) }
+        defer { Libc.close(ended) }
         XCTAssertEqual(try readToEnd(ended), Data("abc".utf8))
 
         XCTAssertNil(StatusLineBridge.childInput(for: .open(Data())), "the bridge's own stdin, untouched")
@@ -531,7 +535,7 @@ final class StatusLineBridgeTests: XCTestCase {
             let descriptor = try XCTUnwrap(
                 StatusLineBridge.childInput(for: reading, stdinForChild: failing), "\(reading)"
             )
-            defer { Darwin.close(descriptor) }
+            defer { Libc.close(descriptor) }
             XCTAssertTrue(try isDevNull(descriptor), "\(reading)")
         }
     }
@@ -544,12 +548,12 @@ final class StatusLineBridgeTests: XCTestCase {
         let tail = Data(#","model":{"id":"claude"}}"#.utf8)
         for prefix in [Data(#"{"session_id":"s""#.utf8), Data(repeating: 0x61, count: 20 * 1024)] {
             var rest = [Int32](repeating: -1, count: 2)
-            guard Darwin.pipe(&rest) == 0 else { throw POSIXError(.EMFILE) }
+            guard Libc.pipe(&rest) == 0 else { throw POSIXError(.EMFILE) }
             let descriptor = try StatusLineBridge.relay(prefix, then: rest[0])
-            defer { Darwin.close(descriptor) }
-            Darwin.close(rest[0])
-            XCTAssertEqual(tail.withUnsafeBytes { Darwin.write(rest[1], $0.baseAddress, $0.count) }, tail.count)
-            Darwin.close(rest[1])
+            defer { Libc.close(descriptor) }
+            Libc.close(rest[0])
+            XCTAssertEqual(tail.withUnsafeBytes { Libc.write(rest[1], $0.baseAddress, $0.count) }, tail.count)
+            Libc.close(rest[1])
 
             XCTAssertEqual(
                 BoundedHookInputReader.readPrefix(
@@ -605,7 +609,7 @@ final class StatusLineBridgeTests: XCTestCase {
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 8_192)
         while true {
-            let count = buffer.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
+            let count = buffer.withUnsafeMutableBytes { Libc.read(descriptor, $0.baseAddress, $0.count) }
             if count == 0 { return data }
             if count < 0 {
                 if errno == EINTR { continue }

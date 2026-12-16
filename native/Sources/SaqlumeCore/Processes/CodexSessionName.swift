@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The name the owner gave a codex session, taken from the two files codex
@@ -325,6 +329,7 @@ final class CodexSessionNameReader: AgentSessionMetadataReading, @unchecked Send
     /// answers with nothing rather than with an error: this is a name on a row,
     /// and a machine without it shows the row it shows today.
     static func livePaths(for pid: Int32) -> [String] {
+        #if os(macOS)
         let sized = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         guard sized > 0 else { return [] }
         // Room for the descriptors opened between the two calls: the count comes
@@ -352,6 +357,10 @@ final class CodexSessionNameReader: AgentSessionMetadataReading, @unchecked Send
             if !path.isEmpty { paths.append(path) }
         }
         return paths
+        #else
+        // Linux reads /proc/<pid>/fd: task 109.
+        return []
+        #endif
     }
 }
 

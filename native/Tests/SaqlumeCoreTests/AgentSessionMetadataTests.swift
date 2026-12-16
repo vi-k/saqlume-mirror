@@ -295,7 +295,7 @@ final class AgentSessionMetadataTests: XCTestCase {
 
     func testCodexPublishesNoSuchFileAndIsNotLookedFor() {
         let reader = DarwinAgentSessionMetadataReader(
-            directories: [.claude: URL(fileURLWithPath: "/private/tmp/saqlume-none")],
+            directories: [.claude: URL(fileURLWithPath: testTemporaryRoot + "/saqlume-none")],
             contents: { _ in XCTFail("nothing should be read for codex"); return nil },
             stamp: { _ in XCTFail("nothing should be stat'd for codex"); return nil }
         )
@@ -331,7 +331,7 @@ final class AgentSessionMetadataTests: XCTestCase {
         let counter = ReadCounter()
         let bytes = payload(name: "named", status: "busy")
         let reader = DarwinAgentSessionMetadataReader(
-            directories: [.claude: URL(fileURLWithPath: "/private/tmp/saqlume-sessions")],
+            directories: [.claude: URL(fileURLWithPath: testTemporaryRoot + "/saqlume-sessions")],
             contents: { _ in counter.readOnce(); return bytes },
             stamp: { _ in
                 DarwinAgentSessionMetadataReader.Stamp(
@@ -352,7 +352,7 @@ final class AgentSessionMetadataTests: XCTestCase {
         let counter = ReadCounter()
         let bytes = payload(name: "named", status: "busy")
         let reader = DarwinAgentSessionMetadataReader(
-            directories: [.claude: URL(fileURLWithPath: "/private/tmp/saqlume-sessions")],
+            directories: [.claude: URL(fileURLWithPath: testTemporaryRoot + "/saqlume-sessions")],
             contents: { _ in counter.readOnce(); return bytes },
             stamp: { _ in
                 DarwinAgentSessionMetadataReader.Stamp(

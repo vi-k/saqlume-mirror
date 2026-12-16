@@ -185,7 +185,7 @@ final class ClaudeJobReaderTests: XCTestCase {
     /// about, and a name of any other shape is never even stat'd.
     func testOnlyAJobsDirectoryIsAJob() {
         let reader = DarwinClaudeJobReader(
-            directory: URL(fileURLWithPath: "/private/tmp/saqlume-jobs"),
+            directory: URL(fileURLWithPath: testTemporaryRoot + "/saqlume-jobs"),
             list: { _ in ["pins.json", "bb0b8993", "BB0B8993", "8886f7a", "8886f7ab0", "../../etc", "19826431"] },
             contents: { _ in XCTFail("nothing should be read"); return nil },
             stamp: { url in
@@ -205,7 +205,7 @@ final class ClaudeJobReaderTests: XCTestCase {
 
     func testADirectoryThatCannotBeListedHasNoJobs() {
         let reader = DarwinClaudeJobReader(
-            directory: URL(fileURLWithPath: "/private/tmp/saqlume-jobs"),
+            directory: URL(fileURLWithPath: testTemporaryRoot + "/saqlume-jobs"),
             list: { _ in nil }
         )
 
@@ -302,7 +302,7 @@ final class ClaudeJobReaderTests: XCTestCase {
         let counter = JobReadCounter()
         let bytes = payload()
         let reader = DarwinClaudeJobReader(
-            directory: URL(fileURLWithPath: "/private/tmp/saqlume-jobs"),
+            directory: URL(fileURLWithPath: testTemporaryRoot + "/saqlume-jobs"),
             list: { _ in ["bb0b8993"] },
             contents: { _ in counter.readOnce(); return bytes },
             stamp: { _ in
@@ -442,7 +442,7 @@ final class ClaudeJobReaderTests: XCTestCase {
         let counter = JobReadCounter()
         let tail = lines(#"{"type":"custom-title","customTitle":"saqlume-2","sessionId":"s"}"#)
         let reader = DarwinClaudeJobReader(
-            transcripts: URL(fileURLWithPath: "/private/tmp/saqlume-projects"),
+            transcripts: URL(fileURLWithPath: testTemporaryRoot + "/saqlume-projects"),
             excerpt: { _ in counter.readOnce(); return (Data(), tail) },
             stamp: { _ in
                 DarwinClaudeJobReader.Stamp(modified: 10, nanoseconds: counter.modified(), size: 400)

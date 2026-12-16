@@ -1,5 +1,11 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 @testable import SaqlumeCore
 
@@ -64,7 +70,7 @@ final class CodexServerDouble: @unchecked Sendable {
         self.onInterrupt = onInterrupt
         path = NSTemporaryDirectory().appending("c-\(UInt32.random(in: 0...UInt32.max)).sock")
         listener = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard at(path, listener, Darwin.bind) == 0, listen(listener, 8) == 0 else { throw POSIXError(.EADDRINUSE) }
+        guard at(path, listener, Libc.bind) == 0, listen(listener, 8) == 0 else { throw POSIXError(.EADDRINUSE) }
         Foundation.Thread.detachNewThread { [self] in
             while true {
                 let connection = accept(listener, nil, nil)
@@ -73,8 +79,7 @@ final class CodexServerDouble: @unchecked Sendable {
                     close(listener)
                     return
                 }
-                var on: Int32 = 1
-                setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+                keepTestSocketFromSigPipe(connection)
                 serve(connection)
                 close(connection)
             }
@@ -88,7 +93,7 @@ final class CodexServerDouble: @unchecked Sendable {
         lock.withLock { stopped = true }
         // `shutdown` does not wake an `accept` on a Unix socket; a client does.
         let client = socket(AF_UNIX, SOCK_STREAM, 0)
-        _ = at(path, client, Darwin.connect)
+        _ = at(path, client, Libc.connect)
         close(client)
         unlink(path)
     }

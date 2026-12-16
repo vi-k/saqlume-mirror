@@ -1,6 +1,11 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
+#if os(macOS)
 final class MachHostMetricsProvider: @unchecked Sendable {
     private let lock = NSLock()
     private let readCounters: @Sendable () throws -> RawHostCounters
@@ -232,3 +237,4 @@ final class MachHostMetricsReader: @unchecked Sendable {
         return identifiers.prefix(Int(usedBytes) / MemoryLayout<pid_t>.size).count(where: { $0 > 0 })
     }
 }
+#endif

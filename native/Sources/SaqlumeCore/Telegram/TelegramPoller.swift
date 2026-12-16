@@ -15,6 +15,10 @@ actor TelegramPoller {
     private var loopGeneration: UInt64?
     private var generation: UInt64 = 0
     private var desiredRunning = false
+    /// How many `run` calls are in: a test that starts two at once waits
+    /// for both before it stops them, or the later one, come after the stop,
+    /// would start polling anew.
+    private(set) var runsInForTesting = 0
 
     init(
         api: any TelegramPollingAPI,
@@ -29,6 +33,8 @@ actor TelegramPoller {
     }
 
     func run() async {
+        runsInForTesting += 1
+        defer { runsInForTesting -= 1 }
         desiredRunning = true
         while desiredRunning {
             if let loopTask {

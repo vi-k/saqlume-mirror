@@ -1,0 +1,6 @@
+# Native test cases allowed to skip (XCTSkip), with the platform they may skip
+# on: macos, linux or any. scripts/test_inventory.py fails a run in which any
+# other case skips. One line a case:
+#   platform Class.method — why it may skip there
+
+any TerminalNamesTests.testTheRealLookupNamesARealTerminal — needs a terminal on standard input, which a check started by a script or CI has not

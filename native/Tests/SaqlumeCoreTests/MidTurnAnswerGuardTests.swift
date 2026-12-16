@@ -116,7 +116,7 @@ final class MidTurnAnswerGuardTests: XCTestCase {
         json([
             "type": "user", "uuid": UUID().uuidString,
             "message": ["role": "user", "content": [
-                ["type": "tool_result", "tool_use_id": "toolu_1", "content": String(repeating: "r", count: size)],
+                ["type": "tool_result", "tool_use_id": "toolu_1", "content": asciiRepeating("r", count: size)],
             ]],
         ])
     }

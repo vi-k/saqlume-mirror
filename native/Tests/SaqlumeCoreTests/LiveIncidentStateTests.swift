@@ -67,7 +67,7 @@ final class LiveIncidentStateTests: XCTestCase {
             ruleID: "disk-space",
             severity: "warning",
             status: "active",
-            message: String(repeating: "x", count: 1_100_000),
+            message: asciiRepeating("x", count: 1_100_000),
             openedAt: Date(timeIntervalSince1970: 1_700_000_000)
         )
         let snapshot = Snapshot(

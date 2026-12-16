@@ -1,7 +1,13 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
+#if canImport(os)
 import os
+#endif
 @testable import SaqlumeCore
 
 /// A periodic command's keeper (task 357), the real `saqlume-run --keep`:
@@ -9,8 +15,7 @@ import os
 /// going or ended as it ended.
 final class PeriodicKeeperTests: XCTestCase {
     static var keeper: String {
-        Bundle(for: PeriodicKeeperTests.self).bundleURL.deletingLastPathComponent()
-            .appendingPathComponent("saqlume-run").path
+        testProductsDirectory.appendingPathComponent("saqlume-run").path
     }
 
     private var folder: String!
@@ -25,7 +30,7 @@ final class PeriodicKeeperTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        for pid in strays { Darwin.kill(pid, SIGKILL) }
+        for pid in strays { Libc.kill(pid, SIGKILL) }
         try? FileManager.default.removeItem(atPath: folder)
     }
 
@@ -59,8 +64,17 @@ final class PeriodicKeeperTests: XCTestCase {
 
     /// The keeper's pid: the parent of the command.
     private func parent(of pid: pid_t) throws -> pid_t {
+        #if os(macOS)
         let processes = try LibprocProcessProvider().snapshot()
         return try XCTUnwrap(processes.first { $0.identity.pid == pid }?.parentPID)
+        #else
+        // The helper reads no process table on Linux yet (task 109); the
+        // case reads the parent itself: the fourth field of `stat`, past the
+        // name in parentheses.
+        let stat = try String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8)
+        let fields = try XCTUnwrap(stat.range(of: ")", options: .backwards)).upperBound
+        return try XCTUnwrap(pid_t(stat[fields...].split(separator: " ")[1]))
+        #endif
     }
 
     // MARK: - The next helper
@@ -135,6 +149,7 @@ final class PeriodicKeeperTests: XCTestCase {
         XCTAssertEqual(result.at, ended)
     }
 
+    #if os(macOS)
     /// A keeper killed from outside took the command's end with it: what is
     /// left of the command is stopped, and the run says so.
     func testAKilledKeeperFailsTheRunAndItsCommandGoes() throws {
@@ -146,12 +161,13 @@ final class PeriodicKeeperTests: XCTestCase {
             done.fulfill()
         })
         strays.append(started.pid)
-        Darwin.kill(try parent(of: started.pid), SIGKILL)
+        Libc.kill(try parent(of: started.pid), SIGKILL)
         wait(for: [done], timeout: 10)
         XCTAssertEqual(box.withLock { $0 }?.outcome, .failed)
         XCTAssertEqual(box.withLock { $0 }?.why, "command gone")
         XCTAssertTrue(waitFor { ProcessIdentity.current(started.pid) == nil }, "the command was left behind")
     }
+    #endif
 
     /// The Mac restarted: nothing is stopped — another process may have the
     /// pid now — and the run says why.
@@ -170,7 +186,14 @@ final class PeriodicKeeperTests: XCTestCase {
             return XCTFail("no run outlives the boot")
         }
         XCTAssertEqual(result.why, "mac restarted")
+        #if os(macOS)
         XCTAssertNotNil(ProcessIdentity.current(stranger))
+        #else
+        // No process identity on Linux yet (task 109): the stranger, a child
+        // of this process, has not ended.
+        var status: Int32 = 0
+        XCTAssertEqual(waitpid(stranger, &status, WNOHANG), 0)
+        #endif
     }
 
     /// A folder written by a build whose format this one does not know is

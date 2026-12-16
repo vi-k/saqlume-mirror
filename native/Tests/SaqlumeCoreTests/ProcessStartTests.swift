@@ -1,8 +1,13 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
 
+#if os(macOS)
 /// Naming a process for good: its pid and when it started, read from the
 /// kernel, for a process of any user.
 final class ProcessStartTests: XCTestCase {
@@ -31,6 +36,7 @@ final class ProcessStartTests: XCTestCase {
         XCTAssertNil(SysctlProcessStarts().startTime(of: child.processIdentifier))
     }
 }
+#endif
 
 /// What a caller of a bounded command hears of its child.
 final class BoundedCommandSpawnTests: XCTestCase {

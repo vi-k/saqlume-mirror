@@ -19,6 +19,7 @@ struct DiskMonitor: Sendable {
     private let readCapacity: @Sendable () throws -> DiskCapacity
 
     init(volumeURL: URL = URL(fileURLWithPath: "/")) {
+        #if os(macOS)
         readCapacity = {
             let values = try volumeURL.resourceValues(forKeys: [
                 .volumeAvailableCapacityForImportantUsageKey,
@@ -29,6 +30,20 @@ struct DiskMonitor: Sendable {
                 totalBytes: values.volumeTotalCapacity.map(Int64.init)
             )
         }
+        #else
+        readCapacity = {
+            // Linux has no "important usage" estimate: the space an unprivileged
+            // user may still write is the nearest (statvfs f_bavail).
+            let values = try volumeURL.resourceValues(forKeys: [
+                .volumeAvailableCapacityKey,
+                .volumeTotalCapacityKey,
+            ])
+            return DiskCapacity(
+                freeBytes: values.volumeAvailableCapacity.map(Int64.init),
+                totalBytes: values.volumeTotalCapacity.map(Int64.init)
+            )
+        }
+        #endif
     }
 
     init(readCapacity: @escaping @Sendable () throws -> DiskCapacity) {

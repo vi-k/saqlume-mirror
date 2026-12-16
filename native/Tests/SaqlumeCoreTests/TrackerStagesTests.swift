@@ -106,7 +106,7 @@ final class TrackerStagesTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        project = "/private/tmp/st-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/st-" + String(UUID().uuidString.prefix(8).lowercased())
         try? fm.createDirectory(atPath: project, withIntermediateDirectories: true)
         clock = StagesTestClock(start)
     }

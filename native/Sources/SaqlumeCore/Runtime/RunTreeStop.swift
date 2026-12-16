@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The one way a command's tree goes out (task 152): TERM to the root and
@@ -22,7 +26,7 @@ struct RunTreeStop: Sendable {
         table: { try? LibprocProcessProvider().snapshot() },
         signal: { identity, signal in
             guard ProcessIdentity.current(identity.pid) == identity else { return }
-            Darwin.kill(identity.pid, signal)
+            Libc.kill(identity.pid, signal)
         },
         later: { delay, work in DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work) })
 

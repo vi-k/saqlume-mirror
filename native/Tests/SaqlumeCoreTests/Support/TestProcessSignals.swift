@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 
 /// Stops the kernel from killing the test process over a peer that left.
 ///

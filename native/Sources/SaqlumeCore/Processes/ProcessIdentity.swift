@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 struct ProcessIdentity: Codable, Equatable, Hashable, Sendable {

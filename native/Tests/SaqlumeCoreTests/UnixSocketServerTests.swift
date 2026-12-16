@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
@@ -14,7 +18,7 @@ final class UnixSocketServerTests: XCTestCase {
         XCTAssertEqual(try fixture.permissionsOfSocket(), 0o600)
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"hello-1","type":"hello","payload":{}}"#,
             to: client
@@ -47,7 +51,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         var quiet: [Int32] = []
-        defer { quiet.forEach { Darwin.close($0) } }
+        defer { quiet.forEach { Libc.close($0) } }
         for index in 0..<(ProcessInfo.processInfo.activeProcessorCount + 2) {
             let client = try fixture.connect()
             quiet.append(client)
@@ -59,7 +63,7 @@ final class UnixSocketServerTests: XCTestCase {
         }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"last","type":"hello","payload":{}}"#,
             to: client
@@ -84,7 +88,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         var stalled: [Int32] = []
-        defer { stalled.forEach { Darwin.close($0) } }
+        defer { stalled.forEach { Libc.close($0) } }
         for index in 0..<(ProcessInfo.processInfo.activeProcessorCount + 2) {
             let client = try fixture.connect()
             stalled.append(client)
@@ -96,7 +100,7 @@ final class UnixSocketServerTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"last","type":"hello","payload":{}}"#,
             to: client
@@ -123,7 +127,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         var small: Int32 = 1_024
         setsockopt(client, SOL_SOCKET, SO_RCVBUF, &small, socklen_t(MemoryLayout<Int32>.size))
         var patience = timeval(tv_sec: 5, tv_usec: 0)
@@ -152,7 +156,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
         try await server.start()
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"long","type":"remove_integrations","payload":{}}"#,
             to: client
@@ -176,7 +180,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         var peers: [Int32] = []
-        defer { peers.forEach { Darwin.close($0) } }
+        defer { peers.forEach { Libc.close($0) } }
         for _ in 0..<40 { peers.append(try fixture.connect()) }
         for (index, peer) in peers.enumerated() {
             try writeLine(
@@ -218,7 +222,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
         try await server.start()
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"remove-1","type":"remove_integrations","payload":{}}"#,
             to: client
@@ -260,7 +264,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
         try await server.start()
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"adb-1","type":"describe_adb","payload":{}}"#,
             to: client
@@ -286,7 +290,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         // The server hangs up on this peer as soon as it has read its
         // credentials, and that can happen before this line leaves the client:
         // a write into a socket already closed at the other end fails with
@@ -321,7 +325,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"adb-1","type":"describe_adb","payload":{}}"#,
             to: client
@@ -337,6 +341,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
     }
 
+    #if os(macOS)
     /// The two cases around this one fake the reader; this is the one that
     /// ships. The client here is this very process, so the kernel must name it.
     func testTheSystemReaderNamesTheProcessOnTheOtherEnd() async throws {
@@ -351,7 +356,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"adb-3","type":"describe_adb","payload":{}}"#,
             to: client
@@ -364,6 +369,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
         XCTAssertEqual(seen.map(\.callerIdentity), [own])
     }
+    #endif
 
     /// Reading the pid is an extra, not a gate: a peer the kernel cannot name
     /// is still the helper's own user, and its request is still answered.
@@ -383,7 +389,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"adb-2","type":"describe_adb","payload":{}}"#,
             to: client
@@ -418,7 +424,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"adb-4","type":"describe_adb","payload":{}}"#,
             to: client
@@ -454,7 +460,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"adb-5","type":"describe_adb","payload":{}}"#,
             to: client
@@ -471,29 +477,29 @@ final class UnixSocketServerTests: XCTestCase {
         let fixture = try SocketFixture()
         defer { fixture.remove() }
         let staleDescriptor = try fixture.bindSocket()
-        Darwin.close(staleDescriptor)
+        Libc.close(staleDescriptor)
 
         let server = UnixSocketServer(socketURL: fixture.paths.socketURL, router: RequestRouter())
         try await server.start()
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        XCTAssertEqual(Darwin.close(client), 0)
+        XCTAssertEqual(Libc.close(client), 0)
     }
 
     func testStaleCleanupDoesNotUnlinkAReplacementCreatedAfterRefusal() async throws {
         let fixture = try SocketFixture()
         defer { fixture.remove() }
         let staleDescriptor = try fixture.bindSocket()
-        Darwin.close(staleDescriptor)
+        Libc.close(staleDescriptor)
         let replacement = DescriptorHolder()
         defer { replacement.close() }
         let hooks = UnixSocketServerLifecycleHooks(
             afterStaleProbeBeforeRemoval: {
                 try FileManager.default.removeItem(at: fixture.paths.socketURL)
                 let descriptor = try fixture.bindSocket()
-                guard Darwin.listen(descriptor, 1) == 0 else {
-                    Darwin.close(descriptor)
+                guard Libc.listen(descriptor, 1) == 0 else {
+                    Libc.close(descriptor)
                     throw currentPOSIXError()
                 }
                 replacement.store(descriptor)
@@ -513,7 +519,7 @@ final class UnixSocketServerTests: XCTestCase {
         }
 
         let client = try fixture.connect()
-        XCTAssertEqual(Darwin.close(client), 0)
+        XCTAssertEqual(Libc.close(client), 0)
 
         replacement.close()
         let successor = UnixSocketServer(
@@ -575,8 +581,8 @@ final class UnixSocketServerTests: XCTestCase {
         let fixture = try SocketFixture()
         defer { fixture.remove() }
         let activeDescriptor = try fixture.bindSocket()
-        XCTAssertEqual(Darwin.listen(activeDescriptor, 1), 0)
-        defer { Darwin.close(activeDescriptor) }
+        XCTAssertEqual(Libc.listen(activeDescriptor, 1), 0)
+        defer { Libc.close(activeDescriptor) }
 
         let server = UnixSocketServer(socketURL: fixture.paths.socketURL, router: RequestRouter())
         do {
@@ -596,7 +602,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeBytes(Data(repeating: 0x20, count: 1_048_577), to: client)
 
         XCTAssertEqual(try readUntilEOF(from: client), Data())
@@ -624,7 +630,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"snapshot-1","type":"get_snapshot","payload":{}}"#,
             to: client
@@ -676,7 +682,7 @@ final class UnixSocketServerTests: XCTestCase {
         XCTAssertEqual(unheard, 0, "no window is subscribed yet")
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"subscribe-1","type":"subscribe_snapshots","payload":{}}"#,
             to: client
@@ -723,7 +729,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":2,"request_id":"subscribe-bad","type":"subscribe_snapshots","payload":{}}"#,
             to: client
@@ -748,7 +754,7 @@ final class UnixSocketServerTests: XCTestCase {
         defer { Task { try? await server.stop() } }
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(#"{"protocol_version":1"#, to: client)
 
         XCTAssertEqual(try readUntilEOF(from: client), Data())
@@ -761,7 +767,7 @@ final class UnixSocketServerTests: XCTestCase {
         try await server.start()
 
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"hello-1","type":"hello","payload":{}}"#,
             to: client
@@ -788,7 +794,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
         try await server.start()
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
 
         try writeLine(
             #"{"protocol_version":1,"request_id":"press","type":"connect_device_at_address","payload":{"address":"192.168.15.157:5555"}}"#,
@@ -823,7 +829,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
         try await server.start()
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
 
         try writeLine(
             #"{"protocol_version":1,"request_id":"remove-1","type":"remove_integrations","payload":{}}"#,
@@ -855,7 +861,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
         try await server.start()
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
 
         try writeLine(
             #"{"protocol_version":1,"request_id":"remove-1","type":"remove_integrations","payload":{}}"#,
@@ -891,7 +897,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
         try await server.start()
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
 
         try writeLine(
             #"{"protocol_version":1,"request_id":"list","type":"describe_adb","payload":{}}"#,
@@ -923,7 +929,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
         try await server.start()
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
 
         try writeLine(
             #"{"protocol_version":1,"request_id":"tty","type":"remove_integrations","payload":{}}"#,
@@ -958,7 +964,7 @@ final class UnixSocketServerTests: XCTestCase {
             to: client
         )
         await route.waitUntilEntered()
-        Darwin.close(client)
+        Libc.close(client)
         try await Task.sleep(for: .milliseconds(150))
         await route.release()
 
@@ -982,7 +988,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
         try await server.start()
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"list","type":"describe_adb","payload":{}}"#,
             to: client
@@ -1018,7 +1024,7 @@ final class UnixSocketServerTests: XCTestCase {
         )
         try await server.start()
         let client = try fixture.connect()
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         try writeLine(
             #"{"protocol_version":1,"request_id":"remove-1","type":"remove_integrations","payload":{}}"#,
             to: client
@@ -1132,7 +1138,7 @@ final class UnixSocketServerTests: XCTestCase {
             expected: 1
         ) { fixture in
             let client = try fixture.connect()
-            defer { Darwin.close(client) }
+            defer { Libc.close(client) }
             try? writeLine(
                 #"{"protocol_version":1,"request_id":"hello-1","type":"hello","payload":{}}"#,
                 to: client
@@ -1142,14 +1148,14 @@ final class UnixSocketServerTests: XCTestCase {
 
         let oversized = try await refusals(expected: 1) { fixture in
             let client = try fixture.connect()
-            defer { Darwin.close(client) }
+            defer { Libc.close(client) }
             try writeBytes(Data(repeating: 0x20, count: 1_048_577), to: client)
         }
         XCTAssertEqual(oversized, [.frameTooLong])
 
         let unreadable = try await refusals(expected: 1) { fixture in
             let client = try fixture.connect()
-            defer { Darwin.close(client) }
+            defer { Libc.close(client) }
             try writeLine(#"{"protocol_version":1"#, to: client)
         }
         XCTAssertEqual(unreadable, [.undecodableFrame])
@@ -1160,13 +1166,13 @@ final class UnixSocketServerTests: XCTestCase {
         let crowded = try await refusals(capacity: 1, expected: 1) { fixture in
             held = try fixture.connect()
             let second = try fixture.connect()
-            defer { Darwin.close(second) }
+            defer { Libc.close(second) }
             try? writeLine(
                 #"{"protocol_version":1,"request_id":"hello-2","type":"hello","payload":{}}"#,
                 to: second
             )
         }
-        if held >= 0 { Darwin.close(held) }
+        if held >= 0 { Libc.close(held) }
         XCTAssertEqual(crowded, [.atCapacity])
     }
 
@@ -1191,7 +1197,7 @@ final class UnixSocketServerTests: XCTestCase {
             #"{"protocol_version":1,"request_id":"hello-1","type":"hello","payload":{}}"#,
             to: client
         )
-        Darwin.close(client)
+        Libc.close(client)
         try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertEqual(recorder.recorded, [])
@@ -1224,12 +1230,12 @@ final class UnixSocketServerTests: XCTestCase {
                 to: client
             )
             await route.waitUntilEntered()
-            Darwin.close(client)
+            Libc.close(client)
         }
         try await Task.sleep(for: .milliseconds(100))
 
         let fresh = try fixture.connect()
-        defer { Darwin.close(fresh) }
+        defer { Libc.close(fresh) }
         try writeLine(#"{"protocol_version":1,"request_id":"fresh","type":"hello","payload":{}}"#, to: fresh)
         let answer = try? readLine(from: fresh, within: 2)
         await route.release()
@@ -1262,7 +1268,7 @@ final class UnixSocketServerTests: XCTestCase {
         try await server.start()
 
         var waiting: [Int32] = []
-        defer { waiting.forEach { Darwin.close($0) } }
+        defer { waiting.forEach { Libc.close($0) } }
         for id in ["first", "second"] {
             let client = try fixture.connect()
             waiting.append(client)
@@ -1274,7 +1280,7 @@ final class UnixSocketServerTests: XCTestCase {
         }
 
         let third = try fixture.connect()
-        defer { Darwin.close(third) }
+        defer { Libc.close(third) }
         try? writeLine(#"{"protocol_version":1,"request_id":"third","type":"hello","payload":{}}"#, to: third)
         XCTAssertEqual(try readUntilEOF(from: third), Data(), "the third peer was answered past the limit")
         XCTAssertEqual(recorder.recorded, [.atCapacity])
@@ -1323,11 +1329,11 @@ final class UnixSocketServerTests: XCTestCase {
 
         var ends: [Int32] = [0, 0]
         XCTAssertEqual(pipe(&ends), 0)
-        Darwin.close(ends[0])
-        defer { Darwin.close(ends[1]) }
+        Libc.close(ends[0])
+        defer { Libc.close(ends[1]) }
 
         var byte: UInt8 = 0x21
-        let written = Darwin.write(ends[1], &byte, 1)
+        let written = Libc.write(ends[1], &byte, 1)
 
         XCTAssertEqual(written, -1)
         XCTAssertEqual(errno, EPIPE, "the write reports what happened")
@@ -1342,7 +1348,7 @@ final class UnixSocketServerTests: XCTestCase {
             guard let baseAddress = bytes.baseAddress else { return }
             var offset = 0
             while offset < bytes.count {
-                let count = Darwin.write(
+                let count = Libc.write(
                     descriptor,
                     baseAddress.advanced(by: offset),
                     bytes.count - offset
@@ -1357,7 +1363,7 @@ final class UnixSocketServerTests: XCTestCase {
     private func readLine(from descriptor: Int32) throws -> String {
         var bytes: [UInt8] = []
         var byte: UInt8 = 0
-        while Darwin.read(descriptor, &byte, 1) == 1 {
+        while Libc.read(descriptor, &byte, 1) == 1 {
             if byte == 0x0A { return String(decoding: bytes, as: UTF8.self) }
             bytes.append(byte)
         }
@@ -1367,7 +1373,7 @@ final class UnixSocketServerTests: XCTestCase {
     /// The same, giving up when nothing arrives in time.
     private func readLine(from descriptor: Int32, within seconds: Double) throws -> String {
         var readiness = pollfd(fd: descriptor, events: Int16(POLLIN | POLLHUP), revents: 0)
-        guard Darwin.poll(&readiness, 1, Int32(seconds * 1_000)) > 0 else {
+        guard Libc.poll(&readiness, 1, Int32(seconds * 1_000)) > 0 else {
             throw POSIXError(.ETIMEDOUT)
         }
         return try readLine(from: descriptor)
@@ -1375,16 +1381,20 @@ final class UnixSocketServerTests: XCTestCase {
 
     private func readUntilEOF(from descriptor: Int32) throws -> Data {
         var readiness = pollfd(fd: descriptor, events: Int16(POLLIN | POLLHUP), revents: 0)
-        guard Darwin.poll(&readiness, 1, 1_000) > 0 else { throw POSIXError(.ETIMEDOUT) }
+        guard Libc.poll(&readiness, 1, 1_000) > 0 else { throw POSIXError(.ETIMEDOUT) }
         var byte: UInt8 = 0
-        let count = Darwin.read(descriptor, &byte, 1)
+        let count = Libc.read(descriptor, &byte, 1)
+        // A server that hangs up on a peer whose line it has not read ends
+        // the connection with nothing answered: macOS reads that as the end,
+        // Linux as ECONNRESET.
+        if count < 0, errno == ECONNRESET { return Data() }
         if count < 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         return count == 0 ? Data() : Data([byte])
     }
 
     private func assertNoDataAvailable(from descriptor: Int32) throws {
         var readiness = pollfd(fd: descriptor, events: Int16(POLLIN | POLLHUP), revents: 0)
-        XCTAssertEqual(Darwin.poll(&readiness, 1, 100), 0)
+        XCTAssertEqual(Libc.poll(&readiness, 1, 100), 0)
     }
 
     private func makeSnapshot(cpuPercent: MachineCPUShare) throws -> Snapshot {
@@ -1519,7 +1529,7 @@ private actor QueuedSocketRuntimeHandler: HelperRequestHandling {
 /// A route whose answer is far longer than a socket's buffer, so that a peer
 /// which does not read it leaves the write waiting for room.
 private actor LongAnswerSocketRuntimeHandler: HelperRequestHandling {
-    static let text = String(repeating: "x", count: 1_000_000)
+    static let text = asciiRepeating("x", count: 1_000_000)
 
     func handle(_ request: HelperRouteRequest, context: RequestContext) async throws -> HelperRouteResponse {
         HelperRouteResponse(type: "integrations_removed", payload: ["text": .string(Self.text)])
@@ -1553,37 +1563,37 @@ private final class SocketFixture: @unchecked Sendable {
     }
 
     func bindSocket() throws -> Int32 {
-        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        let descriptor = Libc.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw currentPOSIXError() }
         do {
             var address = try socketAddress(path: paths.socketURL.path)
             let result = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.bind(descriptor, $0, socketAddressLength(path: paths.socketURL.path))
+                    Libc.bind(descriptor, $0, socketAddressLength(path: paths.socketURL.path))
                 }
             }
             guard result == 0 else { throw currentPOSIXError() }
             return descriptor
         } catch {
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             throw error
         }
     }
 
     func connect() throws -> Int32 {
-        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        let descriptor = Libc.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw currentPOSIXError() }
         do {
             var address = try socketAddress(path: paths.socketURL.path)
             let result = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.connect(descriptor, $0, socketAddressLength(path: paths.socketURL.path))
+                    Libc.connect(descriptor, $0, socketAddressLength(path: paths.socketURL.path))
                 }
             }
             guard result == 0 else { throw currentPOSIXError() }
             return descriptor
         } catch {
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             throw error
         }
     }
@@ -1605,7 +1615,7 @@ private final class DescriptorHolder: @unchecked Sendable {
         self.descriptor = nil
         lock.unlock()
         if let descriptor {
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
         }
     }
 }

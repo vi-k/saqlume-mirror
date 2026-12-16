@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// What the kernel still holds of a process whose executable has left the disk:
@@ -44,7 +48,7 @@ struct KernelRunningExecutableInspector: RunningExecutableInspecting {
             // Everything above was read from whatever holds that PID now. Only a
             // process that still has the start time asked for can have been
             // that process.
-            let metadata = try? DarwinLibprocSystem().processMetadata(pid: pid),
+            let metadata = try? SystemServices.libprocSystem().processMetadata(pid: pid),
             metadata.identity == identity else {
             return nil
         }
@@ -82,16 +86,24 @@ struct KernelRunningExecutableInspector: RunningExecutableInspecting {
     private static let teamOperation: UInt32 = 14
 
     private static func status(pid: pid_t) -> UInt32? {
+        #if os(Linux)
+        // No code signatures on Linux: nothing is trusted (task 109).
+        return nil
+        #else
         var status: UInt32 = 0
         guard csops(pid, statusOperation, &status, MemoryLayout<UInt32>.size) == 0 else {
             return nil
         }
         return status
+        #endif
     }
 
     /// `CS_OPS_IDENTITY` and `CS_OPS_TEAMID` answer a blob: a magic and a
     /// big-endian length, eight bytes, then the string with its zero.
     private static func blobString(pid: pid_t, operation: UInt32) -> String? {
+        #if os(Linux)
+        return nil
+        #else
         var buffer = [UInt8](repeating: 0, count: 1_024)
         guard csops(pid, operation, &buffer, buffer.count) == 0 else { return nil }
         let length = buffer[4..<8].reduce(0) { $0 << 8 | Int($1) }
@@ -99,9 +111,11 @@ struct KernelRunningExecutableInspector: RunningExecutableInspecting {
         let body = buffer[8..<length]
         let text = String(decoding: body.prefix { $0 != 0 }, as: UTF8.self)
         return text.isEmpty ? nil : text
+        #endif
     }
 }
 
+#if os(macOS)
 @_silgen_name("csops")
 private func csops(
     _ pid: pid_t,
@@ -109,3 +123,4 @@ private func csops(
     _ buffer: UnsafeMutableRawPointer?,
     _ size: Int
 ) -> Int32
+#endif

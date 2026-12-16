@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 @testable import SaqlumeCore
 
@@ -51,7 +55,7 @@ final class LoadRunHelperDouble: @unchecked Sendable {
             }
         }
         guard bound == 0, listen(descriptor, 16) == 0 else {
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             throw POSIXError(.EADDRINUSE)
         }
         listener = descriptor
@@ -89,8 +93,8 @@ final class LoadRunHelperDouble: @unchecked Sendable {
             return connections.removeValue(forKey: number)
         }
         if let descriptor {
-            Darwin.shutdown(descriptor, SHUT_RDWR)
-            Darwin.close(descriptor)
+            Libc.shutdown(descriptor, SHUT_RDWR)
+            Libc.close(descriptor)
         }
     }
 
@@ -104,13 +108,13 @@ final class LoadRunHelperDouble: @unchecked Sendable {
             return (Array(connections.values), listener)
         }
         for descriptor in open {
-            Darwin.shutdown(descriptor, SHUT_RDWR)
-            Darwin.close(descriptor)
+            Libc.shutdown(descriptor, SHUT_RDWR)
+            Libc.close(descriptor)
         }
         // Once: shut down again as it goes, it would take away the socket of
         // a double made at the same path since.
         guard listening >= 0 else { return }
-        Darwin.close(listening)
+        Libc.close(listening)
         unlink(socketPath)
     }
 
@@ -135,8 +139,7 @@ final class LoadRunHelperDouble: @unchecked Sendable {
             guard poll(&poller, 1, 50) > 0 else { continue }
             let accepted = accept(listening, nil, nil)
             guard accepted >= 0 else { continue }
-            var on: Int32 = 1
-            setsockopt(accepted, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            keepTestSocketFromSigPipe(accepted)
             let number: Int = lock.withLock {
                 let number = nextConnection
                 nextConnection += 1
@@ -161,7 +164,7 @@ final class LoadRunHelperDouble: @unchecked Sendable {
                     ended.insert(number)
                     return connections[number] == descriptor ? connections.removeValue(forKey: number) : nil
                 }
-                if let mine { Darwin.close(mine) }
+                if let mine { Libc.close(mine) }
                 return
             }
             pending.append(contentsOf: chunk[0..<count])
@@ -205,7 +208,7 @@ final class LoadRunHelperDouble: @unchecked Sendable {
             data.withUnsafeBytes { bytes in
                 var offset = 0
                 while offset < bytes.count {
-                    let written = Darwin.write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
+                    let written = Libc.write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
                     guard written > 0 else { return }
                     offset += written
                 }

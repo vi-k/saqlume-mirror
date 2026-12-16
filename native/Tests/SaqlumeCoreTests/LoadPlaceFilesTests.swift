@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import XCTest
 
 @testable import SaqlumeCore
@@ -134,6 +138,7 @@ final class LoadPlaceFilesTests: XCTestCase {
         return String(text[start.upperBound..<end.lowerBound])
     }
 
+    #if os(macOS)
     /// The files of the places are known by their vnode (task 150): a file
     /// open through `/private/tmp/…`, as a descriptor names it, is the place
     /// `/tmp/…/<n>`, and a file of no place is none. The process asked about
@@ -144,9 +149,9 @@ final class LoadPlaceFilesTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: folder) }
         let places = DirectoryLoadPlaceFiles(directory: folder)
         XCTAssertEqual(places.probe([1, 2]).free, [1, 2])
-        let other = "/private/tmp/\(name)/other"
+        let other = testTemporaryRoot + "/\(name)/other"
         XCTAssertTrue(FileManager.default.createFile(atPath: other, contents: nil))
-        let placeDescriptor = open("/private/tmp/\(name)/2", O_RDONLY)
+        let placeDescriptor = open(testTemporaryRoot + "/\(name)/2", O_RDONLY)
         let otherDescriptor = open(other, O_RDONLY)
         defer {
             close(placeDescriptor)
@@ -169,4 +174,5 @@ final class LoadPlaceFilesTests: XCTestCase {
             DarwinOpenFileIDs().fileIDs(of: ProcessIdentity(pid: me.pid, startTime: me.startTime + 1, uid: me.uid)),
             [], "another process under the same pid")
     }
+    #endif
 }

@@ -1,5 +1,11 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 enum DiagnosticExporterError: Error, Equatable, Sendable {
@@ -276,7 +282,7 @@ final class DiagnosticExporter: @unchecked Sendable {
     }
 
     private static func writeExclusive(_ data: Data, to url: URL) throws {
-        let descriptor = Darwin.open(
+        let descriptor = Libc.open(
             url.path,
             O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
             0o600
@@ -284,16 +290,16 @@ final class DiagnosticExporter: @unchecked Sendable {
         guard descriptor >= 0 else { throw DiagnosticExporterError.exportFailed }
         var completed = false
         defer {
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             if !completed {
-                _ = Darwin.unlink(url.path)
+                _ = Libc.unlink(url.path)
             }
         }
         try data.withUnsafeBytes { buffer in
             guard let base = buffer.baseAddress else { return }
             var written = 0
             while written < buffer.count {
-                let result = Darwin.write(
+                let result = Libc.write(
                     descriptor,
                     base.advanced(by: written),
                     buffer.count - written

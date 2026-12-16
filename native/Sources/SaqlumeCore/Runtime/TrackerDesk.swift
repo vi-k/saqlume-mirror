@@ -1,6 +1,12 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// A task of a To Do file moved into the tracker.
 struct TrackerImportTask: Equatable, Sendable, Codable {
@@ -2340,7 +2346,11 @@ actor TrackerDesk {
                 throw CocoaError(.fileWriteOutOfSpace)
             }
             try handle.write(contentsOf: bytes)
+            #if os(macOS)
             if fcntl(made, F_FULLFSYNC) != 0 { try handle.synchronize() }
+            #else
+            try handle.synchronize()  // On Linux fsync is the whole flush.
+            #endif
             try handle.close()
         } catch {
             // What is in place is the copy while it is a file whose bytes
@@ -2370,9 +2380,13 @@ actor TrackerDesk {
 
     /// Puts the folder `path` is in on the disk, its names with it.
     private static func syncFolder(of path: String) {
-        let folder = open((path as NSString).deletingLastPathComponent, O_RDONLY | O_CLOEXEC)
+        let folder = open(path.parentPath, O_RDONLY | O_CLOEXEC)
         guard folder >= 0 else { return }
+        #if os(macOS)
         if fcntl(folder, F_FULLFSYNC) != 0 { fsync(folder) }
+        #else
+        fsync(folder)  // On Linux fsync is the whole flush.
+        #endif
         close(folder)
     }
 
@@ -2412,7 +2426,7 @@ actor TrackerDesk {
         var info = stat()
         // A folder already an item's is not the desk's to make one of: an
         // `epic.md` put back beside a `task.md` would read as a broken epic.
-        let folder = (path as NSString).deletingLastPathComponent
+        let folder = path.parentPath
         let name = (path as NSString).lastPathComponent
         if Self.itemFiles.contains(where: { $0 != name && lstat(folder + "/" + $0, &info) == 0 }) { return false }
         // Nor is a folder with two items' files aside: which one is the
@@ -4400,7 +4414,7 @@ actor TrackerDesk {
     /// next to task 143. A line inside a fenced block of code names none.
     static func ownersLines(_ words: String) -> [OwnersLine] {
         var fence: String?
-        return words.components(separatedBy: "\n").map { line in
+        return words.scalarComponents(separatedBy: "\n").map { line in
             let blank = line.replacingOccurrences(of: #"\[Image #\d+\]"#, with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespaces).isEmpty
             let mark = TrackerAcceptance.fenceMark(line)
@@ -4458,7 +4472,7 @@ actor TrackerDesk {
     }
 
     static func unquoted(_ text: String) -> String {
-        let lines = text.components(separatedBy: "\n")
+        let lines = text.scalarComponents(separatedBy: "\n")
         let head = lines[0].replacingOccurrences(
             of: #"\s+$"#, with: "", options: .regularExpression)
         guard head.range(of: quoteHeadPattern, options: .regularExpression) != nil else {
@@ -8709,7 +8723,7 @@ actor TrackerDesk {
     /// `.<name>.tmp-<8 hex>` beside the file; the scan does not read it.
     /// The workflow files' writes take theirs here too.
     static func temporaryPath(for path: String) -> String {
-        let directory = (path as NSString).deletingLastPathComponent
+        let directory = path.parentPath
         let name = (path as NSString).lastPathComponent
         let suffix = String(format: "%08x", UInt32.random(in: .min ... .max))
         return (directory as NSString).appendingPathComponent(".\(name).tmp-\(suffix)")

@@ -3,6 +3,7 @@ import XCTest
 @testable import SaqlumeCore
 
 final class HostMetricsProviderTests: XCTestCase {
+    #if os(macOS)
     func testMachBoundaryReadsCountersThisMachineCanActuallyProduce() throws {
         // The double cannot express a wrong unit or a wrong struct variant, and those
         // are exactly the mistakes this boundary can make, so it is exercised for real.
@@ -31,6 +32,7 @@ final class HostMetricsProviderTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(second.idle, first.idle)
         XCTAssertGreaterThan(first.user + first.system + first.idle, 0)
     }
+    #endif
 
     func testASingleWrappedCPUCounterDoesNotReadAsFullLoad() throws {
         let ceiling = UInt64(UInt32.max)
@@ -51,12 +53,14 @@ final class HostMetricsProviderTests: XCTestCase {
         XCTAssertEqual(sample.cpuPercent.percent, 2, accuracy: 0.5)
     }
 
+    #if os(macOS)
     func testAZeroFromListpidsIsTreatedAsAFailedCallNotAnEmptyMachine() {
         XCTAssertThrowsError(try MachHostMetricsReader.requireListedBytes(0, errorCode: 0))
         XCTAssertThrowsError(try MachHostMetricsReader.requireListedBytes(0, errorCode: EPERM))
         XCTAssertThrowsError(try MachHostMetricsReader.requireListedBytes(-1, errorCode: EPERM))
         XCTAssertEqual(try MachHostMetricsReader.requireListedBytes(64, errorCode: 0), 64)
     }
+    #endif
 
     func testNormalizesCPUToWholeHostCapacity() throws {
         let provider = HostMetricsProvider(readCounters: { .fixtureBusy })
@@ -187,6 +191,7 @@ final class HostMetricsProviderTests: XCTestCase {
         XCTAssertEqual(sample.thermalState, .critical)
     }
 
+    #if os(macOS)
     func testMachProviderRetainsPreviousCountersBetweenSamples() throws {
         let reader = CounterSequence([.fixtureIdle, .fixtureBusy])
         let provider = MachHostMetricsProvider(readCounters: reader.read)
@@ -294,6 +299,7 @@ final class HostMetricsProviderTests: XCTestCase {
         source.send(.critical)
         XCTAssertEqual(monitor.currentLevel(), .critical)
     }
+    #endif
 
     func testDiskMonitorNormalizesUnavailableCapacity() throws {
         let monitor = DiskMonitor(readCapacity: {
@@ -306,6 +312,7 @@ final class HostMetricsProviderTests: XCTestCase {
         XCTAssertEqual(space.totalBytes, 0)
     }
 
+    #if os(macOS)
     private func makeMachReader(system: HostPortTrackingSystem) -> MachHostMetricsReader {
         MachHostMetricsReader(
             system: system,
@@ -317,8 +324,10 @@ final class HostMetricsProviderTests: XCTestCase {
             userProcessCount: { 4 }
         )
     }
+    #endif
 }
 
+#if os(macOS)
 private final class HostPortTrackingSystem: MachHostSystemCalling, @unchecked Sendable {
     enum Operation {
         case memory
@@ -420,6 +429,7 @@ private final class ControlledMemoryPressureSource: MemoryPressureEventSourcing,
         handler?()
     }
 }
+#endif
 
 private final class CounterSequence: @unchecked Sendable {
     private let lock = NSLock()

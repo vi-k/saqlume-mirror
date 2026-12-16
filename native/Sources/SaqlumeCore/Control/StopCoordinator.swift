@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 
 struct TelegramStopCapability: Equatable, Sendable {
     fileprivate let challengeID: String

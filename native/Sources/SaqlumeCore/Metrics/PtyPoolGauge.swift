@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// How many of the machine's pseudo-terminals are taken, out of how many there
@@ -66,9 +70,14 @@ struct PtyPoolGauge: Sendable {
     }
 
     @Sendable static func readKernelLimit() -> Int? {
+        #if os(macOS)
         var value: Int32 = 0
         var size = MemoryLayout<Int32>.size
         guard sysctlbyname("kern.tty.ptmx_max", &value, &size, nil, 0) == 0 else { return nil }
         return Int(value)
+        #else
+        // Linux: /proc/sys/kernel/pty/max and /dev/pts, task 109.
+        return nil
+        #endif
     }
 }

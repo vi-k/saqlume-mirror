@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
@@ -315,6 +319,7 @@ final class RunFreezerTests: XCTestCase {
 
     // MARK: - A real tree
 
+    #if os(macOS)
     func testARealTreeUnderSetMStopsAndGoesOn() async throws {
         let folder = NSTemporaryDirectory() + "freezer-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -347,4 +352,5 @@ final class RunFreezerTests: XCTestCase {
         XCTAssertFalse(stopped(child))
         XCTAssertFalse(stopped(shell.processIdentifier))
     }
+    #endif
 }

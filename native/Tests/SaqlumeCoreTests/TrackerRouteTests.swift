@@ -2066,7 +2066,7 @@ final class TrackerRouteTests: XCTestCase {
         )
         // The window's request names such an entry.
         for author in [name, cut] {
-            XCTAssertNoThrow(try Self.change("/private/tmp/app", [
+            XCTAssertNoThrow(try Self.change(testTemporaryRoot + "/app", [
                 "kind": .string("delete_entry"), "number": .number(1), "entry": .number(0),
                 "at": .string("2026-11-21 10:00"), "author": .string("session " + author),
             ]))
@@ -8533,8 +8533,14 @@ final class TrackerRouteTests: XCTestCase {
         )
         XCTAssertEqual(there.payload["project"], .string(other))
         XCTAssertEqual(there.payload["deferred"], .bool(true))
+        #if os(macOS)
         // /tmp is a link to /private/tmp.
-        let ownByLink = "/tmp" + own.dropFirst("/private/tmp".count)
+        let ownByLink = "/tmp" + own.dropFirst(testTemporaryRoot.count)
+        #else
+        // Linux's /tmp is no link: one of the case's own leads to the project.
+        let ownByLink = links + "/own"
+        try FileManager.default.createSymbolicLink(atPath: ownByLink, withDestinationPath: own)
+        #endif
         let here = try await running.daemon.handle(
             try Self.agent(.addTask, ["project": .string(ownByLink), "title": .string("Y")]),
             context: Self.sessionCaller
@@ -8821,7 +8827,7 @@ final class TrackerRouteTests: XCTestCase {
     /// A git checkout in a folder of its own: the agent's folder is known
     /// before the fixture, so the fixture's cannot hold it.
     private static func projectPath() throws -> String {
-        let project = "/private/tmp/df-" + UUID().uuidString.prefix(8).lowercased() + "/app"
+        let project = testTemporaryRoot + "/df-" + UUID().uuidString.prefix(8).lowercased() + "/app"
         try FileManager.default.createDirectory(atPath: project + "/.git", withIntermediateDirectories: true)
         return project
     }
@@ -9025,7 +9031,7 @@ extension TrackerRouteTests {
         for _ in 0..<3 {
             try await Self.owner(project, running, [
                 "kind": .string("comment"), "number": .number(1),
-                "text": .string(String(repeating: "a", count: 360_000)),
+                "text": .string(asciiRepeating("a", count: 360_000)),
             ], delivered: nil)
         }
         try await Self.owner(

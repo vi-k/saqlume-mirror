@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 
@@ -20,7 +24,7 @@ final class TrackerSnapshotFidelityTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
-        project = "/private/tmp/df-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/df-" + String(UUID().uuidString.prefix(8).lowercased())
         try fm.createDirectory(atPath: project, withIntermediateDirectories: true)
         environment = TrackerHistory.environment
     }

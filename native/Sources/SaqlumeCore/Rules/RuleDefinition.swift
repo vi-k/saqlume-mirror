@@ -1,4 +1,6 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 
 enum RuleSeverity: String, CaseIterable, Codable, Equatable, Sendable {

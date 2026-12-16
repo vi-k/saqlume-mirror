@@ -43,7 +43,7 @@ final class TrackerStageOutcomeDeskTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        project = "/private/tmp/so-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/so-" + String(UUID().uuidString.prefix(8).lowercased())
         try? fm.createDirectory(atPath: project, withIntermediateDirectories: true)
     }
 

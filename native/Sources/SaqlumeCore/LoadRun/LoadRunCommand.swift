@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The command of a run: started with `posix_spawnp`, found by `PATH` as a
@@ -33,6 +37,9 @@ enum LoadRunCommand {
         for descriptor: Int32 in [0, 1, 2] where fcntl(descriptor, F_GETFD) != -1 {
             posix_spawn_file_actions_addinherit_np(&actions, descriptor)
         }
+        #if os(Linux)
+        posix_spawn_file_actions_addclosefrom_np(&actions, 3)
+        #endif
 
         let arguments = argv.map { strdup($0) } + [nil]
         let variables = environment.sorted { $0.key < $1.key }.map { strdup("\($0.key)=\($0.value)") } + [nil]

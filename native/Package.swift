@@ -11,8 +11,20 @@ let package = Package(
         .executable(name: "saqlume-run", targets: ["SaqlumeRun"]),
     ],
     targets: [
+        // On Linux the C libraries the helper links have no Swift module of
+        // their own, and Glibc's module leaves out what glibc hides behind
+        // `_GNU_SOURCE`: these three give them one. macOS takes SQLite3 and
+        // its compression from the SDK and needs none of them.
+        .systemLibrary(name: "SQLite3", pkgConfig: "sqlite3", providers: [.apt(["libsqlite3-dev"])]),
+        .systemLibrary(name: "CZlib", pkgConfig: "zlib", providers: [.apt(["zlib1g-dev"])]),
+        .target(name: "CSaqlumeLinux"),
         .target(
             name: "SaqlumeCore",
+            dependencies: [
+                .target(name: "SQLite3", condition: .when(platforms: [.linux])),
+                .target(name: "CZlib", condition: .when(platforms: [.linux])),
+                .target(name: "CSaqlumeLinux", condition: .when(platforms: [.linux])),
+            ],
             // The migrations are read from `BundledMigrations.swift`, which
             // `scripts/generate_migrations.sh` writes from these files. They
             // used to ship as a resource bundle, and a resource bundle has to
@@ -25,9 +37,9 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
-                .linkedFramework("IOKit"),
-                .linkedFramework("CoreGraphics"),
-                .linkedFramework("Security"),
+                .linkedFramework("IOKit", .when(platforms: [.macOS])),
+                .linkedFramework("CoreGraphics", .when(platforms: [.macOS])),
+                .linkedFramework("Security", .when(platforms: [.macOS])),
             ]
         ),
         .executableTarget(name: "SaqlumeHelper", dependencies: ["SaqlumeCore"]),

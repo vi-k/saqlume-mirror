@@ -1,5 +1,11 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 protocol HookConfigurationEditing {
@@ -242,7 +248,7 @@ struct StableHookManager: @unchecked Sendable {
         }
         let stagedURL = try stage(shipped, as: publishedURL, sourceIdentity: sourceIdentity)
         defer { _ = unlink(stagedURL.path) }
-        guard Darwin.rename(stagedURL.path, publishedURL.path) == 0 else { throw StableHookError.copyFailed }
+        guard Libc.rename(stagedURL.path, publishedURL.path) == 0 else { throw StableHookError.copyFailed }
         return true
     }
 
@@ -265,7 +271,7 @@ struct StableHookManager: @unchecked Sendable {
             .appendingPathComponent(".\(runCommandURL.lastPathComponent).stage-\(UUID().uuidString)")
         guard symlink(target, staged.path) == 0 else { throw StableHookError.copyFailed }
         defer { _ = unlink(staged.path) }
-        guard Darwin.rename(staged.path, runCommandURL.path) == 0 else { throw StableHookError.copyFailed }
+        guard Libc.rename(staged.path, runCommandURL.path) == 0 else { throw StableHookError.copyFailed }
         return true
     }
 
@@ -360,7 +366,7 @@ struct StableHookManager: @unchecked Sendable {
         // A throw from inside a guard condition leaves through the function, not
         // through the else branch, so the hooks removed above would stay removed.
         guard (try? identity(at: bridgeURL)) == oldIdentity,
-              Darwin.rename(bridgeURL.path, backupURL.path) == 0 else {
+              Libc.rename(bridgeURL.path, backupURL.path) == 0 else {
             guard restoreConfiguration(Set(disabled)) else {
                 throw StableHookError.rollbackFailed
             }
@@ -381,7 +387,7 @@ struct StableHookManager: @unchecked Sendable {
                 try? editor.remove(vendor: installedVendor, bridgeURL: bridgeURL, statusLine: .untouched)
             }
             let removedNew = unlinkIfOwned(bridgeURL, identity: publishedIdentity)
-            let restoredOld = Darwin.rename(backupURL.path, bridgeURL.path) == 0
+            let restoredOld = Libc.rename(backupURL.path, bridgeURL.path) == 0
                 && (try? identity(at: bridgeURL)) == oldIdentity
             let configRestored = removedNew && restoredOld && restoreConfiguration(installed)
             guard removedNew, restoredOld, configRestored else {
@@ -440,9 +446,9 @@ struct StableHookManager: @unchecked Sendable {
         let stagedURL = directory.appendingPathComponent(
             ".\(destinationURL.lastPathComponent).stage-\(UUID().uuidString)"
         )
-        let source = Darwin.open(sourceURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        let source = Libc.open(sourceURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
         guard source >= 0 else { throw StableHookError.unavailable }
-        defer { Darwin.close(source) }
+        defer { Libc.close(source) }
         var sourceStatus = stat()
         guard fstat(source, &sourceStatus) == 0,
               sourceStatus.st_mode & S_IFMT == S_IFREG,
@@ -450,7 +456,7 @@ struct StableHookManager: @unchecked Sendable {
               FileIdentity(device: sourceStatus.st_dev, inode: sourceStatus.st_ino) == sourceIdentity
         else { throw StableHookError.unsafeArtifact }
         let permissions = sourceStatus.st_mode & 0o777
-        let destination = Darwin.open(
+        let destination = Libc.open(
             stagedURL.path,
             O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
             permissions
@@ -458,13 +464,13 @@ struct StableHookManager: @unchecked Sendable {
         guard destination >= 0 else { throw StableHookError.copyFailed }
         var copySucceeded = false
         defer {
-            Darwin.close(destination)
+            Libc.close(destination)
             if !copySucceeded { _ = unlink(stagedURL.path) }
         }
         var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
         while true {
             let count = buffer.withUnsafeMutableBytes {
-                Darwin.read(source, $0.baseAddress, $0.count)
+                Libc.read(source, $0.baseAddress, $0.count)
             }
             if count < 0, errno == EINTR { continue }
             guard count >= 0 else { throw StableHookError.copyFailed }
@@ -472,7 +478,7 @@ struct StableHookManager: @unchecked Sendable {
             var offset = 0
             while offset < count {
                 let written = buffer.withUnsafeBytes {
-                    Darwin.write(destination, $0.baseAddress?.advanced(by: offset), count - offset)
+                    Libc.write(destination, $0.baseAddress?.advanced(by: offset), count - offset)
                 }
                 if written < 0, errno == EINTR { continue }
                 guard written > 0 else { throw StableHookError.copyFailed }

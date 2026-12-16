@@ -1,9 +1,14 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
 
 final class PmsetDisplaySleepCommandTests: XCTestCase {
+    #if os(macOS)
     func testRunsOnlyTheDisplaySleepRequestAndWaitsForItsCompletion() throws {
         let fixture = try commandFixture("""
         [ "$#" -eq 1 ] && [ "$1" = displaysleepnow ] || exit 64
@@ -14,6 +19,7 @@ final class PmsetDisplaySleepCommandTests: XCTestCase {
 
         XCTAssertEqual(try String(contentsOf: fixture.result, encoding: .utf8), "requested")
     }
+    #endif
 
     func testPmsetErrorOnStderrIsNotSuccessEvenWithZeroExitStatus() throws {
         let fixture = try commandFixture("printf 'Unable to sleep displays, error 1002\\n' >&2\nexit 0")

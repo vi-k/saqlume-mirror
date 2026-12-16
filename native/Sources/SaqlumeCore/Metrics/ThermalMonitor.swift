@@ -1,6 +1,11 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
+#if os(macOS)
 final class ThermalMonitor: @unchecked Sendable {
     private let readState: @Sendable () -> ProcessInfo.ThermalState
 
@@ -125,3 +130,4 @@ final class MemoryPressureMonitor: @unchecked Sendable {
         }
     }
 }
+#endif

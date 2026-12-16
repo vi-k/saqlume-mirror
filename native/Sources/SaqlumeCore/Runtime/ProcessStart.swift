@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// When a process started, as the kernel keeps it.
@@ -21,6 +25,7 @@ protocol ProcessStartReading: Sendable {
     func startTime(of pid: Int32) -> ProcessStart?
 }
 
+#if os(macOS)
 /// `sysctl` rather than `proc_pidinfo`: the process asked about is `sudo`,
 /// which runs as root, and `KERN_PROC_PID` answers for a process of any
 /// user without privileges (measured 2026-12-02 on pid 1 against `ps`).
@@ -42,3 +47,4 @@ struct SysctlProcessStarts: ProcessStartReading {
         )
     }
 }
+#endif

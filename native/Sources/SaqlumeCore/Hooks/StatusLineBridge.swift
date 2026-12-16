@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Dispatch
 import Foundation
 
@@ -93,7 +97,7 @@ public struct StatusLineBridge {
         case .unreadable:
             break
         }
-        let null = Darwin.open("/dev/null", O_RDONLY)
+        let null = Libc.open("/dev/null", O_RDONLY)
         return null >= 0 ? null : nil
     }
 
@@ -114,23 +118,46 @@ public struct StatusLineBridge {
         stdinForChild build: (Data) throws -> Int32 = stdinForChild
     ) throws -> Int32 {
         let held = try build(prefix)
-        defer { Darwin.close(held) }
+        defer { Libc.close(held) }
         var ends: [Int32] = [-1, -1]
-        guard Darwin.pipe(&ends) == 0 else { throw systemError() }
-        defer { Darwin.close(ends[1]) }
+        guard Libc.pipe(&ends) == 0 else { throw systemError() }
+        defer { Libc.close(ends[1]) }
         // An end at 0, 1 or 2 — a bridge started with one of them closed —
         // would be overwritten by the spawn's own: not worth untangling.
         guard held > STDERR_FILENO, ends[1] > STDERR_FILENO else {
-            Darwin.close(ends[0])
+            Libc.close(ends[0])
             throw POSIXError(.EBADF)
         }
         do {
             try spawnCat(reading: held, then: rest, into: ends[1])
         } catch {
-            Darwin.close(ends[0])
+            Libc.close(ends[0])
             throw error
         }
         return ends[0]
+    }
+
+    /// Give `cat` the held descriptor and nothing else past stderr. macOS
+    /// names it and closes the rest (`POSIX_SPAWN_CLOEXEC_DEFAULT`); Linux
+    /// moves it to 3 and closes everything from 4.
+    private static func handOver(_ held: Int32, _ actions: inout posix_spawn_file_actions_t?) -> [Int32] {
+        #if os(macOS)
+        [posix_spawn_file_actions_addinherit_np(&actions, held)]
+        #else
+        [
+            posix_spawn_file_actions_adddup2(&actions, held, 3),
+            posix_spawn_file_actions_addclosefrom_np(&actions, 4),
+        ]
+        #endif
+    }
+
+    /// The number `cat` finds the held descriptor under.
+    private static func handedOver(_ held: Int32) -> Int32 {
+        #if os(macOS)
+        held
+        #else
+        3
+        #endif
     }
 
     private static func spawnCat(reading held: Int32, then rest: Int32, into writer: Int32) throws {
@@ -143,8 +170,7 @@ public struct StatusLineBridge {
                 : posix_spawn_file_actions_adddup2(&actions, rest, STDIN_FILENO),
             posix_spawn_file_actions_adddup2(&actions, writer, STDOUT_FILENO),
             posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0),
-            posix_spawn_file_actions_addinherit_np(&actions, held),
-        ]
+        ] + Self.handOver(held, &actions)
         guard configured.allSatisfy({ $0 == 0 }) else { throw POSIXError(.EINVAL) }
 
         var attributes: posix_spawnattr_t?
@@ -160,7 +186,7 @@ public struct StatusLineBridge {
               posix_spawnattr_setsigdefault(&attributes, &defaults) == 0,
               posix_spawnattr_setsigmask(&attributes, &mask) == 0 else { throw POSIXError(.EINVAL) }
 
-        let words = ["cat", "/dev/fd/\(held)", "-"]
+        let words = ["cat", "/dev/fd/\(Self.handedOver(held))", "-"]
         var arguments: [UnsafeMutablePointer<CChar>?] = words.map { strdup($0) }
         arguments.append(nil)
         defer { arguments.forEach { free($0) } }
@@ -341,12 +367,12 @@ public struct StatusLineBridge {
 
     private static func pipe(holding bytes: Data) throws -> Int32 {
         var ends: [Int32] = [-1, -1]
-        guard Darwin.pipe(&ends) == 0 else { throw systemError() }
+        guard Libc.pipe(&ends) == 0 else { throw systemError() }
         // Closed once written, so that the reader finds the end after them.
-        defer { Darwin.close(ends[1]) }
+        defer { Libc.close(ends[1]) }
         guard fcntl(ends[1], F_SETFL, O_NONBLOCK) == 0, write(bytes, to: ends[1]) else {
             let error = systemError()
-            Darwin.close(ends[0])
+            Libc.close(ends[0])
             throw error
         }
         return ends[0]
@@ -364,7 +390,7 @@ public struct StatusLineBridge {
               write(bytes, to: descriptor),
               lseek(descriptor, 0, SEEK_SET) == 0 else {
             let error = systemError()
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             throw error
         }
         return descriptor
@@ -376,7 +402,7 @@ public struct StatusLineBridge {
         bytes.withUnsafeBytes { buffer in
             var offset = 0
             while offset < buffer.count {
-                let count = Darwin.write(
+                let count = Libc.write(
                     descriptor, buffer.baseAddress!.advanced(by: offset), buffer.count - offset
                 )
                 if count > 0 {
@@ -407,8 +433,8 @@ public struct StatusLineBridge {
     /// end. Returns only when `exec` failed.
     private static func handOver(to line: String, input descriptor: Int32?) {
         if let descriptor, descriptor != STDIN_FILENO {
-            while Darwin.dup2(descriptor, STDIN_FILENO) < 0, errno == EINTR {}
-            Darwin.close(descriptor)
+            while Libc.dup2(descriptor, STDIN_FILENO) < 0, errno == EINTR {}
+            Libc.close(descriptor)
         }
         unsetenv("SAQLUME_HOOK_OWNER")
         signal(SIGPIPE, SIG_DFL)

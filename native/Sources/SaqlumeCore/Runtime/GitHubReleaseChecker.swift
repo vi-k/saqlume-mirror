@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 enum GitHubReleaseCheckerError: Error, Equatable, LocalizedError, Sendable {
     case invalidFeedURL
@@ -138,7 +141,18 @@ final class GitHubReleaseChecker: GitHubReleaseChecking, @unchecked Sendable {
         // otherwise would be a lie about a feed that answered perfectly well.
         let data: Data
         do {
+            #if os(macOS)
             let (stream, response) = try await session.bytes(for: request)
+            #else
+            // Foundation on Linux has no `bytes(for:)`: the body comes whole,
+            // and the cap below is judged after it (task 110 owns the update
+            // check there).
+            let (whole, response) = try await session.data(for: request)
+            let stream = AsyncThrowingStream<UInt8, any Error> { continuation in
+                for byte in whole { continuation.yield(byte) }
+                continuation.finish()
+            }
+            #endif
             guard let http = response as? HTTPURLResponse else {
                 throw GitHubReleaseCheckerError.invalidResponse
             }

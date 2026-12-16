@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(IOKit)
 import IOKit
+#endif
 
 /// What the power domain says about the lid — read, rather than remembered.
 ///
@@ -28,6 +30,7 @@ protocol ClamshellFactsReading: Sendable {
     func clamshellWouldSleep() -> Bool?
 }
 
+#if os(macOS)
 /// The live reading, out of `IOPMrootDomain`.
 ///
 /// Ordinary user-level registry reads: no entitlement, no user client, nothing
@@ -64,3 +67,4 @@ struct IORegistryClamshellFacts: ClamshellFactsReading, Sendable {
         return value?.takeRetainedValue() as? T
     }
 }
+#endif

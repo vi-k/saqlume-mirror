@@ -21,7 +21,7 @@ final class TrackerUndeferTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        project = "/private/tmp/tu-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/tu-" + String(UUID().uuidString.prefix(8).lowercased())
         try? fm.createDirectory(atPath: project, withIntermediateDirectories: true)
         clock.now = start
     }

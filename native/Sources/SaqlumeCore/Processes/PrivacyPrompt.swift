@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// A question macOS put on the screen about one of its privacy permissions
@@ -121,6 +125,7 @@ struct NoPrivacyPrompts: PrivacyPromptSource {
     func events() -> AsyncStream<PrivacyPromptEvent> { AsyncStream { $0.finish() } }
 }
 
+#if os(macOS)
 /// The prompts and answers as `/usr/bin/log stream` tells of them.
 ///
 /// The system log is open to the Mac's administrators: for anyone else
@@ -173,6 +178,7 @@ struct LogStreamPrivacyPrompts: PrivacyPromptSource {
         }
     }
 }
+#endif
 
 /// The whole command line of a process, for the one question that shows it
 /// to the owner: which command made macOS ask (`PrivacyPrompt`). Nothing
@@ -192,7 +198,7 @@ struct DarwinCommandLineReader: CommandLineReading {
         }
         // Read from whatever holds the pid now: only a process with the start
         // time asked for can have been that process.
-        guard let metadata = try? DarwinLibprocSystem().processMetadata(pid: identity.pid),
+        guard let metadata = try? SystemServices.libprocSystem().processMetadata(pid: identity.pid),
               metadata.identity == identity else { return [] }
         return VirtualDevices.commandLine(in: buffer)
     }

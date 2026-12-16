@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 import XCTest
 
 @testable import SaqlumeCore
@@ -15,7 +17,7 @@ final class TrackerWatchEventsTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        project = "/private/tmp/df-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/df-" + String(UUID().uuidString.prefix(8).lowercased())
         try? fm.createDirectory(atPath: project, withIntermediateDirectories: true)
     }
 

@@ -176,7 +176,7 @@ final class SystemSleepFlag: SystemSleepDisabling, @unchecked Sendable {
         writer: any SleepDisableWriting,
         marker: URL,
         trace: URL,
-        processes: any ProcessStartReading = SysctlProcessStarts(),
+        processes: any ProcessStartReading = SystemServices.processStarts(),
         files: FileManager = .default
     ) {
         self.reader = reader

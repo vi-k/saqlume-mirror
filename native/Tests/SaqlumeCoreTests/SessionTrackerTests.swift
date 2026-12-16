@@ -6759,7 +6759,7 @@ final class SessionTrackerTests: XCTestCase {
                 identity: ProcessIdentity(pid: pid, startTime: 100, uid: 501),
                 parentPID: 1,
                 resolvedExecutablePath: path,
-                cwd: "/private/tmp/k5t9stand-agy/clone",
+                cwd: testTemporaryRoot + "/k5t9stand-agy/clone",
                 cpuPercent: MachineCPUShare(percent: 1),
                 residentBytes: 1_024,
                 basename: "agy"

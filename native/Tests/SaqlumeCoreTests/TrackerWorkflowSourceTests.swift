@@ -11,7 +11,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        root = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+        root = URL(fileURLWithPath: testTemporaryRoot, isDirectory: true)
             .appendingPathComponent("wf-" + String(UUID().uuidString.prefix(8).lowercased()))
         project = root.appendingPathComponent("project", isDirectory: true)
         userFile = root.appendingPathComponent("Saqlume", isDirectory: true)

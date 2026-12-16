@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 
@@ -117,6 +121,7 @@ final class RunTreePriorityTests: XCTestCase {
         XCTAssertEqual(world.lowered, [100])
     }
 
+    #if os(macOS)
     func testARealProcessIsLoweredAndRaised() async throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
@@ -137,4 +142,5 @@ final class RunTreePriorityTests: XCTestCase {
         await priority.settle([])
         XCTAssertEqual(ticks(), usual)
     }
+    #endif
 }

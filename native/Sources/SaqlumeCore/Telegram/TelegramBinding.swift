@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 
 struct TelegramBinding: Codable, Equatable, Sendable {
     let chatID: Int64

@@ -1,7 +1,13 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Dispatch
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Notices the helper standing still, and has its threads sampled while it
 /// still stands.

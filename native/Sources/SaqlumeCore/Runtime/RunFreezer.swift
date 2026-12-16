@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// What is to stand: a request of the load desk, its run's tree, or a
@@ -77,13 +81,19 @@ struct RunHands: Sendable {
         table: RunTreeStop.live.table,
         signal: { identity, signal in
             guard ProcessIdentity.current(identity.pid) == identity else { return .gone }
-            if Darwin.kill(identity.pid, signal) == 0 { return .sent }
+            if Libc.kill(identity.pid, signal) == 0 { return .sent }
             return errno == ESRCH ? .gone : .refused
         },
         later: RunTreeStop.live.later,
         lower: { identity, lowered in
             guard ProcessIdentity.current(identity.pid) == identity else { return }
+            #if os(macOS)
             _ = setpriority(PRIO_DARWIN_PROCESS, id_t(identity.pid), lowered ? PRIO_DARWIN_BG : 0)
+            #else
+            // Linux has no background band a process can leave again without
+            // privilege (a raised nice is not lowered back): task 109.
+            _ = lowered
+            #endif
         })
 
     func freezer(holdsPlace: @escaping @Sendable (ProcessIdentity) -> Bool) -> RunFreezer {

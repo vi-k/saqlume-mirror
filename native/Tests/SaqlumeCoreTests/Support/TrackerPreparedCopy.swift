@@ -25,7 +25,7 @@ enum TrackerPreparedCopy {
     /// Keeps the tracker of `project` under `key`, unless one is kept.
     static func keep(_ key: String, from project: String) throws {
         guard kept[key] == nil else { return }
-        let folder = "/private/tmp/tp-" + String(UUID().uuidString.prefix(8).lowercased())
+        let folder = testTemporaryRoot + "/tp-" + String(UUID().uuidString.prefix(8).lowercased())
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         try FileManager.default.copyItem(
             atPath: project + "/" + TrackerScan.folderName, toPath: folder + "/" + TrackerScan.folderName)

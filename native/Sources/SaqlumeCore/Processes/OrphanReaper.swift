@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// Stops the `cmux events` a Saqlume window left behind.
@@ -67,7 +71,7 @@ struct OrphanReaper: Sendable {
         signals: any StopSignalSending,
         clock: @escaping @Sendable () -> TimeInterval,
         currentIdentity: @escaping CurrentIdentity = { pid in
-            (try? DarwinLibprocSystem().processMetadata(pid: pid))?.identity
+            (try? SystemServices.libprocSystem().processMetadata(pid: pid))?.identity
         }
     ) {
         self.monitoredUID = monitoredUID

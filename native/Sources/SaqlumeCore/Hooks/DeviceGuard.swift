@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Dispatch
 import Foundation
 
@@ -259,6 +263,10 @@ struct DeviceGuard: Sendable {
               posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0,
               posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0
         else { return nil }
+        #if os(Linux)
+        // Linux has no POSIX_SPAWN_CLOEXEC_DEFAULT: close the rest here.
+        guard posix_spawn_file_actions_addclosefrom_np(&actions, 3) == 0 else { return nil }
+        #endif
         let argv = ([executable.path] + arguments).map { strdup($0) }
         defer { argv.forEach { free($0) } }
         var child: pid_t = 0

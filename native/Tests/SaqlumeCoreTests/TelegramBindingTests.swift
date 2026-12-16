@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 import XCTest
 @testable import SaqlumeCore
 
@@ -251,6 +253,9 @@ private final class MutableBindingClock: @unchecked Sendable {
     init(_ value: Date) { self.value = value }
     func now() -> Date { lock.withLock { value } }
     func set(_ value: Date) { lock.withLock { self.value = value } }
+}
+
+extension TelegramBindingTests {
     /// The panel gives one instruction — send `/bind <code>` — and that was the one
     /// form the helper did not read. The message fell through to authorization,
     /// where a chat with no binding yet is recorded as unauthorized and dropped, so
@@ -270,5 +275,4 @@ private final class MutableBindingClock: @unchecked Sendable {
         XCTAssertEqual(LiveTelegramProcessor.bindingCode(in: "/status"), "/status")
         XCTAssertEqual(LiveTelegramProcessor.bindingCode(in: "/stop session-1"), "/stop session-1")
     }
-
 }

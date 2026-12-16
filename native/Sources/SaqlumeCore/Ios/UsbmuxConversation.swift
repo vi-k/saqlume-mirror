@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Dispatch
 import Foundation
 
@@ -59,7 +63,7 @@ struct UsbmuxConversation: Sendable {
     /// Everything attached right now, by the cable or over the network.
     func listDevices() throws -> [UsbmuxDeviceEntry] {
         let socket = try connect()
-        defer { Darwin.close(socket) }
+        defer { Libc.close(socket) }
         let limit = Deadline(after: seconds)
         try send(Self.preamble("ListDevices"), on: socket, before: limit)
         let answer = try readMuxPlist(on: socket, before: limit)
@@ -80,7 +84,7 @@ struct UsbmuxConversation: Sendable {
     /// here.
     func lockdownValues(_ keys: [String], onDevice id: Int) throws -> [String: String] {
         let socket = try connect()
-        defer { Darwin.close(socket) }
+        defer { Libc.close(socket) }
         let limit = Deadline(after: seconds)
 
         var ask = Self.preamble("Connect")
@@ -164,19 +168,15 @@ private extension UsbmuxConversation {
     }
 
     func connect() throws -> Int32 {
-        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        let descriptor = Libc.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw UsbmuxConversationFailure.systemCall(errno) }
         var opened = false
-        defer { if !opened { Darwin.close(descriptor) } }
+        defer { if !opened { Libc.close(descriptor) } }
 
         let flags = fcntl(descriptor, F_GETFL)
-        var noSigPipe: Int32 = 1
         guard flags >= 0,
               fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0,
-              setsockopt(
-                  descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe,
-                  socklen_t(MemoryLayout<Int32>.size)
-              ) == 0
+              Libc.keepFromSigPipe(descriptor) == 0
         else { throw UsbmuxConversationFailure.systemCall(errno) }
 
         var address = sockaddr_un()
@@ -192,7 +192,7 @@ private extension UsbmuxConversation {
 
         let started = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                Libc.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
         if started != 0 {
@@ -235,7 +235,7 @@ private extension UsbmuxConversation {
     func wait(_ descriptor: Int32, for events: Int16, milliseconds: Int32) -> Bool {
         var watched = pollfd(fd: descriptor, events: events, revents: 0)
         while true {
-            let ready = Darwin.poll(&watched, 1, milliseconds)
+            let ready = Libc.poll(&watched, 1, milliseconds)
             if ready > 0 { return true }
             if ready < 0, errno == EINTR { continue }
             return false
@@ -322,7 +322,7 @@ private extension UsbmuxConversation {
             }
             let remaining = bytes.count - offset
             let written = bytes[offset...].withUnsafeBytes {
-                Darwin.write(descriptor, $0.baseAddress, remaining)
+                Libc.socketWrite(descriptor, $0.baseAddress, remaining)
             }
             if written > 0 {
                 offset += written
@@ -350,7 +350,7 @@ private extension UsbmuxConversation {
             }
             var buffer = [UInt8](repeating: 0, count: count - bytes.count)
             let taken = buffer.withUnsafeMutableBytes {
-                Darwin.read(descriptor, $0.baseAddress, count - bytes.count)
+                Libc.read(descriptor, $0.baseAddress, count - bytes.count)
             }
             if taken > 0 {
                 bytes.append(contentsOf: buffer.prefix(taken))

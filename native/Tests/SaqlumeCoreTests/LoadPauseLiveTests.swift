@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 
@@ -16,7 +20,7 @@ final class LoadPauseLiveTests: XCTestCase {
 
     override func setUp() async throws {
         root = URL(fileURLWithPath: "/tmp/lp-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        let sockets = root.appendingPathComponent("Library/Application Support/Saqlume/run", isDirectory: true)
+        let sockets = testApplicationSupport(in: root).appendingPathComponent("Saqlume/run", isDirectory: true)
         for folder in [sockets, places, root.appendingPathComponent("tmp")] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
@@ -43,6 +47,7 @@ final class LoadPauseLiveTests: XCTestCase {
 
     private var places: URL { root.appendingPathComponent("places") }
 
+    #if os(macOS)
     /// Two places, one taken outside; the night run is paused by hand, the
     /// next one goes through its place, and the night run goes on from the
     /// step it stood at, its child in a group of its own with it.
@@ -109,11 +114,12 @@ final class LoadPauseLiveTests: XCTestCase {
         }
         XCTAssertTrue(cleaned, "stopped at \(steps("cleaned"))")
     }
+    #endif
 
     // MARK: - Parts
 
     private var wrapper: URL {
-        Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("saqlume-run")
+        testProductsDirectory.appendingPathComponent("saqlume-run")
     }
 
     private var environment: [String: String] {
@@ -122,7 +128,7 @@ final class LoadPauseLiveTests: XCTestCase {
             || key == "CODEX_SANDBOX" {
             environment[key] = nil
         }
-        environment["CFFIXED_USER_HOME"] = root.path
+        pointHome(of: &environment, at: root)
         environment[SaqlumeRunMain.placesDirectoryVariable] = places.path
         environment["TMPDIR"] = root.appendingPathComponent("tmp").path
         return environment

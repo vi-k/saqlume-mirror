@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
@@ -38,7 +42,7 @@ final class LoadRunClientTests: XCTestCase {
 
     /// Where the built wrapper finds the socket under `CFFIXED_USER_HOME`.
     private var socketFolder: URL {
-        root.appendingPathComponent("Library/Application Support/Saqlume/run", isDirectory: true)
+        testApplicationSupport(in: root).appendingPathComponent("Saqlume/run", isDirectory: true)
     }
 
     // MARK: - A run with a place
@@ -724,6 +728,7 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertEqual(run.connects.value, 1, "the socket was tried again")
     }
 
+    #if os(macOS)
     /// The built wrapper under a real sandbox profile, as Codex applies it:
     /// the kernel's `EPERM` on `connect` is read as a sandbox's refusal.
     func testTheBuiltWrapperInARealSandboxGoesAtOnce() throws {
@@ -744,6 +749,7 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertEqual(other.lines, [Self.socketLine("~/Library/Application Support/Saqlume/run/helper.sock")])
         XCTAssertTrue(helper.requests.isEmpty, "the profile let the run through to the socket")
     }
+    #endif
 
     // MARK: - A holder
 
@@ -929,7 +935,9 @@ final class LoadRunClientTests: XCTestCase {
     /// with, and in the places' folder.
     private func caseFiles() throws -> [String] {
         let manager = FileManager.default
-        let made: Set = ["Library", "places", "tmp", "work"]
+        // The socket's folder the case made: `Library` on macOS, `.local` on Linux.
+        let support = String(testApplicationSupport(in: root).path.dropFirst(root.path.count + 1).split(separator: "/")[0])
+        let made: Set = [support, "places", "tmp", "work"]
         return try manager.contentsOfDirectory(atPath: root.path).filter { !made.contains($0) }.sorted()
             + manager.contentsOfDirectory(atPath: places.path).map { "places/\($0)" }.sorted()
     }
@@ -1072,7 +1080,7 @@ final class LoadRunClientTests: XCTestCase {
     }
 
     private var builtWrapper: URL {
-        Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("saqlume-run")
+        testProductsDirectory.appendingPathComponent("saqlume-run")
     }
 
     private var wrapperEnvironment: [String: String] {
@@ -1081,7 +1089,7 @@ final class LoadRunClientTests: XCTestCase {
             || name == "CODEX_SANDBOX" {
             environment[name] = nil
         }
-        environment["CFFIXED_USER_HOME"] = root.path
+        pointHome(of: &environment, at: root)
         environment[SaqlumeRunMain.placesDirectoryVariable] = places.path
         environment["TMPDIR"] = temporary.path
         return environment

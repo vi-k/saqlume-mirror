@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Dispatch
 import Foundation
 
@@ -47,7 +51,7 @@ struct AdbHostConversation: Sendable {
     /// A service the server answers itself, such as `host:devices-l`.
     func hostService(_ service: String) throws -> String {
         let socket = try connect()
-        defer { Darwin.close(socket) }
+        defer { Libc.close(socket) }
         let limit = Deadline(after: seconds)
         try send(service, on: socket, before: limit)
         try expectOkay(on: socket, before: limit)
@@ -61,7 +65,7 @@ struct AdbHostConversation: Sendable {
     /// A service the device answers, reached through its transport.
     func deviceService(_ service: String, onTransport serial: String) throws -> String {
         let socket = try connect()
-        defer { Darwin.close(socket) }
+        defer { Libc.close(socket) }
         let limit = Deadline(after: seconds)
         try send("host:transport:\(serial)", on: socket, before: limit)
         try expectOkay(on: socket, before: limit)
@@ -90,19 +94,15 @@ private extension AdbHostConversation {
     }
 
     func connect() throws -> Int32 {
-        let descriptor = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        let descriptor = Libc.socket(AF_INET, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw AdbConversationFailure.systemCall(errno) }
         var opened = false
-        defer { if !opened { Darwin.close(descriptor) } }
+        defer { if !opened { Libc.close(descriptor) } }
 
         let flags = fcntl(descriptor, F_GETFL)
-        var noSigPipe: Int32 = 1
         guard flags >= 0,
               fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0,
-              setsockopt(
-                  descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe,
-                  socklen_t(MemoryLayout<Int32>.size)
-              ) == 0
+              Libc.keepFromSigPipe(descriptor) == 0
         else { throw AdbConversationFailure.systemCall(errno) }
 
         var address = sockaddr_in()
@@ -112,7 +112,7 @@ private extension AdbHostConversation {
         address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
         let started = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                Libc.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
         if started != 0 {
@@ -156,7 +156,7 @@ private extension AdbHostConversation {
     func wait(_ descriptor: Int32, for events: Int16, milliseconds: Int32) -> Bool {
         var watched = pollfd(fd: descriptor, events: events, revents: 0)
         while true {
-            let ready = Darwin.poll(&watched, 1, milliseconds)
+            let ready = Libc.poll(&watched, 1, milliseconds)
             if ready > 0 { return true }
             if ready < 0, errno == EINTR { continue }
             return false
@@ -172,7 +172,7 @@ private extension AdbHostConversation {
             }
             let remaining = frame.count - offset
             let written = frame[offset...].withUnsafeBytes {
-                Darwin.write(descriptor, $0.baseAddress, remaining)
+                Libc.socketWrite(descriptor, $0.baseAddress, remaining)
             }
             if written > 0 {
                 offset += written
@@ -222,7 +222,7 @@ private extension AdbHostConversation {
             }
             var buffer = [UInt8](repeating: 0, count: count - bytes.count)
             let taken = buffer.withUnsafeMutableBytes {
-                Darwin.read(descriptor, $0.baseAddress, count - bytes.count)
+                Libc.read(descriptor, $0.baseAddress, count - bytes.count)
             }
             if taken > 0 {
                 bytes.append(contentsOf: buffer.prefix(taken))
@@ -247,7 +247,7 @@ private extension AdbHostConversation {
             }
             var buffer = [UInt8](repeating: 0, count: 4_096)
             let taken = buffer.withUnsafeMutableBytes {
-                Darwin.read(descriptor, $0.baseAddress, 4_096)
+                Libc.read(descriptor, $0.baseAddress, 4_096)
             }
             if taken > 0 {
                 bytes.append(contentsOf: buffer.prefix(taken))

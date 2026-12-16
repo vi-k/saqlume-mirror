@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// What a short command said when it finished.
@@ -91,6 +95,12 @@ struct BoundedCommand: Sendable {
             posix_spawn_file_actions_addclose(&actions, descriptors[1]),
         ]
         guard configured.allSatisfy({ $0 == 0 }) else { throw BoundedCommandError.unavailable }
+        #if os(Linux)
+        // Linux has no POSIX_SPAWN_CLOEXEC_DEFAULT: close the rest here.
+        guard posix_spawn_file_actions_addclosefrom_np(&actions, 3) == 0 else {
+            throw BoundedCommandError.unavailable
+        }
+        #endif
 
         var attributes: posix_spawnattr_t?
         guard posix_spawnattr_init(&attributes) == 0 else {

@@ -59,7 +59,7 @@ final class TrackerStageLimitDeskTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        project = "/private/tmp/sl-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/sl-" + String(UUID().uuidString.prefix(8).lowercased())
         try? fm.createDirectory(atPath: project, withIntermediateDirectories: true)
         clock = LimitTestClock(start)
     }

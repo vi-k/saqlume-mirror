@@ -1,5 +1,11 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 
 enum HookConfigurationEditorError: Error, Equatable, Sendable {
@@ -370,7 +376,7 @@ struct HookConfigurationEditor {
         var lexer = TOMLStatementLexer()
         var shown: Set<String> = []
         let prefix = codexHooksURL.path + ":"
-        for line in source.components(separatedBy: "\n") {
+        for line in source.scalarComponents(separatedBy: "\n") {
             guard let code = try lexer.code(in: line) else { continue }
             let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("["), !trimmed.hasPrefix("[["),
@@ -464,7 +470,7 @@ struct HookConfigurationEditor {
             let reading = try Self.codexServer(inTOML: source)
             guard Self.state(of: reading, serverURL: serverURL) == .installed,
                   case let .table(start, end, _) = reading else { return nil }
-            var lines = source.components(separatedBy: "\n")
+            var lines = source.scalarComponents(separatedBy: "\n")
             var last = end
             var comments: Int?
             while last > start + 1 {
@@ -536,7 +542,7 @@ struct HookConfigurationEditor {
 
     private static func codexServer(inTOML source: String) throws -> CodexServerReading {
         let ours = ["mcp_servers", "saqlume"]
-        let lines = source.components(separatedBy: "\n")
+        let lines = source.scalarComponents(separatedBy: "\n")
         var lexer = TOMLStatementLexer()
         var tablePath: [String] = []
         var found: (start: Int, end: Int?, command: String?)?
@@ -1386,7 +1392,7 @@ struct HookConfigurationEditor {
                 UInt32(RENAME_EXCL)
             )
         case .existing:
-            result = Darwin.rename(item.forwardURL.path, item.mutation.url.path)
+            result = Libc.rename(item.forwardURL.path, item.mutation.url.path)
         }
         guard result == 0 else {
             if errno == EEXIST { throw HookConfigurationEditorError.concurrentModification }
@@ -1417,7 +1423,7 @@ struct HookConfigurationEditor {
             }
         case .existing:
             guard let rollbackURL = item.rollbackURL,
-                  Darwin.rename(rollbackURL.path, item.mutation.url.path) == 0 else {
+                  Libc.rename(rollbackURL.path, item.mutation.url.path) == 0 else {
                 throw HookConfigurationEditorError.atomicReplacementFailed
             }
         }
@@ -1446,7 +1452,7 @@ struct HookConfigurationEditor {
     private static func hooksAssignment(
         inTOML source: String
     ) throws -> (lines: [String], assignment: TOMLFeatureAssignment?) {
-        let lines = source.components(separatedBy: "\n")
+        let lines = source.scalarComponents(separatedBy: "\n")
         var lexer = TOMLStatementLexer()
         var tablePath: [String] = []
         var relevantTables = Set<TOMLPath>()
@@ -2676,14 +2682,14 @@ struct HookConfigurationEditor {
         } catch {
             throw HookConfigurationEditorError.atomicReplacementFailed
         }
-        let descriptor = Darwin.open(
+        let descriptor = Libc.open(
             url.deletingLastPathComponent().path,
             O_RDONLY | O_CLOEXEC
         )
         guard descriptor >= 0 else {
             throw HookConfigurationEditorError.atomicReplacementFailed
         }
-        defer { Darwin.close(descriptor) }
+        defer { Libc.close(descriptor) }
         guard fsync(descriptor) == 0 else {
             throw HookConfigurationEditorError.atomicReplacementFailed
         }
@@ -2752,19 +2758,19 @@ struct HookConfigurationEditor {
         case .absent:
             result = renamex_np(temporaryURL.path, url.path, UInt32(RENAME_EXCL))
         case .existing:
-            result = Darwin.rename(temporaryURL.path, url.path)
+            result = Libc.rename(temporaryURL.path, url.path)
         }
         guard result == 0 else {
             if errno == EEXIST { throw HookConfigurationEditorError.concurrentModification }
             throw HookConfigurationEditorError.atomicReplacementFailed
         }
-        let directoryDescriptor = Darwin.open(
+        let directoryDescriptor = Libc.open(
             url.deletingLastPathComponent().path,
             O_RDONLY | O_CLOEXEC
         )
         if directoryDescriptor >= 0 {
             _ = fsync(directoryDescriptor)
-            Darwin.close(directoryDescriptor)
+            Libc.close(directoryDescriptor)
         }
     }
 
@@ -2780,7 +2786,7 @@ struct HookConfigurationEditor {
     }
 
     private func writeNewFile(_ data: Data, to url: URL, permissions: mode_t) throws {
-        let descriptor = Darwin.open(
+        let descriptor = Libc.open(
             url.path,
             O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
             permissions
@@ -2788,14 +2794,14 @@ struct HookConfigurationEditor {
         guard descriptor >= 0 else { throw HookConfigurationEditorError.atomicReplacementFailed }
         var succeeded = false
         defer {
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             if !succeeded { _ = unlink(url.path) }
         }
         try data.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return }
             var offset = 0
             while offset < bytes.count {
-                let count = Darwin.write(
+                let count = Libc.write(
                     descriptor,
                     base.advanced(by: offset),
                     bytes.count - offset
@@ -2827,7 +2833,7 @@ private final class HookConfigurationLock {
     }
 
     static func acquire(at url: URL) throws -> HookConfigurationLock {
-        let descriptor = Darwin.open(
+        let descriptor = Libc.open(
             url.path,
             O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW,
             mode_t(0o600)
@@ -2836,7 +2842,7 @@ private final class HookConfigurationLock {
             throw HookConfigurationEditorError.atomicReplacementFailed
         }
         guard fchmod(descriptor, 0o600) == 0, flock(descriptor, LOCK_EX) == 0 else {
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             throw HookConfigurationEditorError.atomicReplacementFailed
         }
         return HookConfigurationLock(descriptor: descriptor)
@@ -2849,7 +2855,7 @@ private final class HookConfigurationLock {
         stateLock.unlock()
         if let descriptor {
             _ = flock(descriptor, LOCK_UN)
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
         }
     }
 }

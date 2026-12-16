@@ -8,7 +8,7 @@ enum TrackerTextDiff {
     /// The lines of [text], without the blank lines around it.
     static func lines(of text: String) -> [String] {
         let text = text.replacingOccurrences(of: "\r", with: "").trimmingCharacters(in: .newlines)
-        return text.isEmpty ? [] : text.components(separatedBy: "\n")
+        return text.isEmpty ? [] : text.scalarComponents(separatedBy: "\n")
     }
 
     /// The diff of [old] and [new], a line each.

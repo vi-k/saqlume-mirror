@@ -1,5 +1,11 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The folders of archived items, unpacked from their snapshot commits into
@@ -91,7 +97,7 @@ actor TrackerSnapshots {
         guard TrackerHistory.hasCommit(root, row.commit) else {
             throw TrackerRefusal.snapshotLost(row.number)
         }
-        let parent = (place as NSString).deletingLastPathComponent
+        let parent = place.parentPath
         let temp =
             parent + "/." + (place as NSString).lastPathComponent + partialMark + UUID().uuidString
         do {

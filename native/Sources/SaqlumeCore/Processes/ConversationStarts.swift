@@ -1,4 +1,11 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
+#if os(Linux)
+import CSaqlumeLinux
+#endif
 import Foundation
 
 /// When each session's conversation began, which its process may long
@@ -105,9 +112,18 @@ struct ConversationStarts: Sendable {
 
     /// When the file at [url] was made, by `stat`, which does not open it.
     static func birth(_ url: URL) -> Date? {
+        #if os(macOS)
         var info = stat()
         guard stat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
         let moment = info.st_birthtimespec
         return Date(timeIntervalSince1970: TimeInterval(moment.tv_sec) + TimeInterval(moment.tv_nsec) / 1e9)
+        #else
+        var seconds: Int64 = 0
+        var nanoseconds: UInt32 = 0
+        var mode: UInt32 = 0
+        guard saqlume_birth_time(url.path, &seconds, &nanoseconds, &mode) == 0,
+              mode & UInt32(Glibc.S_IFMT) == UInt32(Glibc.S_IFREG) else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(seconds) + TimeInterval(nanoseconds) / 1e9)
+        #endif
     }
 }

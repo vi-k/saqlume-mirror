@@ -174,6 +174,38 @@ jobs:
       # comparing pixels (test/support/rounding_golden_comparator.dart), so
       # there is no picture to keep; what a failure here leaves is its log.
 
+  # The helper's package on Linux (task 108): built and tested in Swift's own
+  # image, at a tenth of the macOS rate. As a user, not root: root passes the
+  # file permissions the refusal cases set, and they would check nothing.
+  # --init: the container's first process is `tail -f /dev/null`, which reaps
+  # no orphan, and a case waiting for a `--hold` holder to end would see its
+  # zombie alive.
+  helper-linux:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: swift:6.3.2-noble
+      options: --init
+    steps:
+      # git before the checkout, or it fetches a tarball with no history; the
+      # tracker's cases run git of their own. python3 reads the inventory.
+      - name: What the package needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libsqlite3-dev zlib1g-dev git python3
+
+      - uses: actions/checkout@v4
+
+      - name: A user who is not root
+        run: |
+          useradd --create-home builder
+          chown -R builder "${GITHUB_WORKSPACE}"
+
+      - name: Swift build and tests
+        run: su builder -c "cd '${GITHUB_WORKSPACE}' && scripts/check-linux.sh"
+
   checks:
     needs: gate
     if: needs.gate.outputs.run == 'true'

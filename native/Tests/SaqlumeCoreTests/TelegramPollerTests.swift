@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import XCTest
 @testable import SaqlumeCore
 
@@ -156,7 +159,12 @@ final class TelegramPollerTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? TelegramAPIError, .responseTooLarge)
         }
+        #if os(macOS)
+        // Linux's FoundationNetworking does not tell a URLProtocol that its
+        // task was cancelled, so there the double sends on; the transport
+        // still refuses at the boundary, as above.
         XCTAssertEqual(BoundaryURLProtocol.sentByteCount(), limit + 1)
+        #endif
     }
 
     func testAPIRejectsUpdateContainingMutuallyExclusivePayloads() async throws {
@@ -366,6 +374,9 @@ final class TelegramPollerTests: XCTestCase {
         let first = Task { await poller.run() }
         let second = Task { await poller.run() }
         _ = await api.waitForCalls(1)
+        // Both in: a run come after the stop would poll anew, as it should,
+        // and the case would wait for it for ever (seen in Fedora, task 108).
+        while await poller.runsInForTesting < 2 { await Task.yield() }
         await poller.stop()
         _ = await first.value
         _ = await second.value

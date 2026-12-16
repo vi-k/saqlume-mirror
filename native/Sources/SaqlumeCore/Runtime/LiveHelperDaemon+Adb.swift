@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// The six routes the devices block asks, and the one place they touch adb.
 ///

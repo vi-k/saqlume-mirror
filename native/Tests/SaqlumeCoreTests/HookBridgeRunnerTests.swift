@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
@@ -558,9 +562,9 @@ final class HookBridgeRunnerTests: XCTestCase {
     /// is the decision; leaving it unread is not part of it.
     func testInputPastTheLimitIsDrainedRatherThanLeftInThePipe() throws {
         var descriptors = [Int32](repeating: -1, count: 2)
-        guard Darwin.pipe(&descriptors) == 0 else { throw HookBridgeFixtureError.pipeFailed }
-        defer { Darwin.close(descriptors[0]) }
-        _ = fcntl(descriptors[1], F_SETNOSIGPIPE, 1)
+        guard Libc.pipe(&descriptors) == 0 else { throw HookBridgeFixtureError.pipeFailed }
+        defer { Libc.close(descriptors[0]) }
+        _ = keepPipeFromSigPipe(descriptors[1])
 
         // Past the pipe's own buffer, so the writer really does have to wait for
         // a reader: a payload that fits in the buffer proves nothing.
@@ -571,7 +575,7 @@ final class HookBridgeRunnerTests: XCTestCase {
             payload.withUnsafeBytes { bytes in
                 var offset = 0
                 while offset < bytes.count {
-                    let count = Darwin.write(
+                    let count = Libc.write(
                         writing,
                         bytes.baseAddress!.advanced(by: offset),
                         bytes.count - offset
@@ -580,7 +584,7 @@ final class HookBridgeRunnerTests: XCTestCase {
                     offset += count
                 }
             }
-            Darwin.close(writing)
+            Libc.close(writing)
             written.signal()
         }
 
@@ -603,9 +607,9 @@ final class HookBridgeRunnerTests: XCTestCase {
     /// the limit, the input whole.
     func testTheStatusLineKeepsTheFirstBytesAndDrainsTheRest() throws {
         var descriptors = [Int32](repeating: -1, count: 2)
-        guard Darwin.pipe(&descriptors) == 0 else { throw HookBridgeFixtureError.pipeFailed }
-        defer { Darwin.close(descriptors[0]) }
-        _ = fcntl(descriptors[1], F_SETNOSIGPIPE, 1)
+        guard Libc.pipe(&descriptors) == 0 else { throw HookBridgeFixtureError.pipeFailed }
+        defer { Libc.close(descriptors[0]) }
+        _ = keepPipeFromSigPipe(descriptors[1])
         let payload = Data((0..<(256 * 1024)).map { UInt8(truncatingIfNeeded: $0) })
         let writing = descriptors[1]
         let written = DispatchSemaphore(value: 0)
@@ -613,7 +617,7 @@ final class HookBridgeRunnerTests: XCTestCase {
             payload.withUnsafeBytes { bytes in
                 var offset = 0
                 while offset < bytes.count {
-                    let count = Darwin.write(
+                    let count = Libc.write(
                         writing,
                         bytes.baseAddress!.advanced(by: offset),
                         bytes.count - offset
@@ -622,7 +626,7 @@ final class HookBridgeRunnerTests: XCTestCase {
                     offset += count
                 }
             }
-            Darwin.close(writing)
+            Libc.close(writing)
             written.signal()
         }
 
@@ -639,10 +643,10 @@ final class HookBridgeRunnerTests: XCTestCase {
 
         let whole = Data(repeating: 0x64, count: 16)
         var small = [Int32](repeating: -1, count: 2)
-        guard Darwin.pipe(&small) == 0 else { throw HookBridgeFixtureError.pipeFailed }
-        defer { Darwin.close(small[0]) }
-        XCTAssertEqual(whole.withUnsafeBytes { Darwin.write(small[1], $0.baseAddress, $0.count) }, 16)
-        Darwin.close(small[1])
+        guard Libc.pipe(&small) == 0 else { throw HookBridgeFixtureError.pipeFailed }
+        defer { Libc.close(small[0]) }
+        XCTAssertEqual(whole.withUnsafeBytes { Libc.write(small[1], $0.baseAddress, $0.count) }, 16)
+        Libc.close(small[1])
         XCTAssertEqual(
             BoundedHookInputReader.readPrefix(descriptor: small[0], maximumByteCount: 16, by: nil),
             .ended(whole)
@@ -656,12 +660,12 @@ final class HookBridgeRunnerTests: XCTestCase {
     func testAnInputStillOpenAtTheDeadlineIsWhatWasReadOfIt() throws {
         for written in [Data(#"{"session_id""#.utf8), Data()] {
             var ends = [Int32](repeating: -1, count: 2)
-            guard Darwin.pipe(&ends) == 0 else { throw HookBridgeFixtureError.pipeFailed }
+            guard Libc.pipe(&ends) == 0 else { throw HookBridgeFixtureError.pipeFailed }
             defer {
-                Darwin.close(ends[0])
-                Darwin.close(ends[1])
+                Libc.close(ends[0])
+                Libc.close(ends[1])
             }
-            XCTAssertEqual(written.withUnsafeBytes { Darwin.write(ends[1], $0.baseAddress, $0.count) }, written.count)
+            XCTAssertEqual(written.withUnsafeBytes { Libc.write(ends[1], $0.baseAddress, $0.count) }, written.count)
 
             XCTAssertEqual(
                 BoundedHookInputReader.readPrefix(
@@ -843,7 +847,7 @@ final class HookBridgeRunnerTests: XCTestCase {
 
         for operations in [refused, blocking] {
             let transport = UnixSocketHookTransport(
-                socketURL: URL(fileURLWithPath: "/private/tmp/unused.sock"),
+                socketURL: URL(fileURLWithPath: testTemporaryRoot + "/unused.sock"),
                 operations: operations,
                 nowNanoseconds: { 0 }
             )
@@ -866,12 +870,11 @@ final class HookBridgeRunnerTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: isolatedHome, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: isolatedHome) }
-        let missingSocket = isolatedHome
-            .appendingPathComponent("Library/Application Support/Saqlume/run/helper.sock")
+        let missingSocket = testApplicationSupport(in: isolatedHome).appendingPathComponent("Saqlume/run/helper.sock")
         XCTAssertFalse(FileManager.default.fileExists(atPath: missingSocket.path))
 
         var environment = ProcessInfo.processInfo.environment
-        environment["CFFIXED_USER_HOME"] = isolatedHome.path
+        pointHome(of: &environment, at: isolatedHome)
         // The first exec of a freshly linked file waits on the system's check
         // of it: 0.65 to 1.35 s against 0.01 s for every later one, measured on
         // a copy of this very binary (2026-10-30). That is the build's cost, not
@@ -913,11 +916,11 @@ final class HookBridgeRunnerTests: XCTestCase {
 
         // Short, so that the socket's path fits `sun_path`.
         let home = URL(fileURLWithPath: "/tmp/g-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        let run = home.appendingPathComponent("Library/Application Support/Saqlume/run", isDirectory: true)
+        let run = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run", isDirectory: true)
         try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         var environment = ProcessInfo.processInfo.environment
-        environment["CFFIXED_USER_HOME"] = home.path
+        pointHome(of: &environment, at: home)
         environment["ANDROID_SERIAL"] = nil
         let input = try JSONSerialization.data(withJSONObject: [
             "session_id": "session-1", "cwd": "/tmp/project", "hook_event_name": "PreToolUse",
@@ -962,11 +965,11 @@ final class HookBridgeRunnerTests: XCTestCase {
         let executable = builtBridge()
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable.path))
         let home = URL(fileURLWithPath: "/tmp/g-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        let run = home.appendingPathComponent("Library/Application Support/Saqlume/run", isDirectory: true)
+        let run = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run", isDirectory: true)
         try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         var environment = ProcessInfo.processInfo.environment
-        environment["CFFIXED_USER_HOME"] = home.path
+        pointHome(of: &environment, at: home)
         let input = try JSONSerialization.data(withJSONObject: [
             "session_id": "session-1", "cwd": "/tmp/project", "hook_event_name": "PreToolUse",
             "tool_name": "Bash", "tool_input": ["command": "adb -s R5CX shell ls"],
@@ -1000,7 +1003,7 @@ final class HookBridgeRunnerTests: XCTestCase {
     func testExecutableGuardReadsTheBuildByAChildOfItsOwn() throws {
         let executable = builtBridge()
         let home = URL(fileURLWithPath: "/tmp/g-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        let run = home.appendingPathComponent("Library/Application Support/Saqlume/run", isDirectory: true)
+        let run = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run", isDirectory: true)
         try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         let app = home.appendingPathComponent("Real.app", isDirectory: true)
@@ -1011,7 +1014,7 @@ final class HookBridgeRunnerTests: XCTestCase {
         let linked = home.appendingPathComponent("Linked.app")
         try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: app)
         var environment = ProcessInfo.processInfo.environment
-        environment["CFFIXED_USER_HOME"] = home.path
+        pointHome(of: &environment, at: home)
         let input = try JSONSerialization.data(withJSONObject: [
             "session_id": "session-1", "cwd": home.path, "hook_event_name": "PreToolUse",
             "tool_name": "Bash", "tool_input": ["command": "xcrun devicectl device install app -d X Linked.app"],
@@ -1046,7 +1049,7 @@ final class HookBridgeRunnerTests: XCTestCase {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         var environment = ProcessInfo.processInfo.environment
-        environment["CFFIXED_USER_HOME"] = home.path
+        pointHome(of: &environment, at: home)
         let arguments = ["--guard", "--vendor", "claude"]
         let warmUp = try runChildProcess(
             executable: executable, arguments: arguments, environment: environment,
@@ -1088,8 +1091,8 @@ final class HookBridgeRunnerTests: XCTestCase {
         try warm.run()
         warm.waitUntilExit()
         var agent: [Int32] = [-1, -1]
-        XCTAssertEqual(Darwin.pipe(&agent), 0)
-        defer { Darwin.close(agent[0]) }
+        XCTAssertEqual(Libc.pipe(&agent), 0)
+        defer { Libc.close(agent[0]) }
 
         let started = Date()
         let id = DeviceGuard.identifier(
@@ -1100,7 +1103,7 @@ final class HookBridgeRunnerTests: XCTestCase {
         XCTAssertLessThan(elapsed, 1.6)
         XCTAssertGreaterThan(elapsed, 0.95)
 
-        Darwin.close(agent[1])
+        Libc.close(agent[1])
         var entry = pollfd(fd: agent[0], events: Int16(POLLIN), revents: 0)
         XCTAssertEqual(poll(&entry, 1, 200), 1, "a child holds the agent's pipe open")
     }
@@ -1334,7 +1337,7 @@ final class HookBridgeRunnerTests: XCTestCase {
     /// The bridge this very build made: it lies beside the test bundle,
     /// whatever the build directory is called.
     private func builtBridge() -> URL {
-        Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("saqlume-hook")
+        testProductsDirectory.appendingPathComponent("saqlume-hook")
     }
 
     /// A home of its own for the built bridge — short, so that the socket's
@@ -1343,10 +1346,10 @@ final class HookBridgeRunnerTests: XCTestCase {
     /// tests run under is not the bridge's: a case names one when it needs it.
     private func statusLineHome() throws -> (home: URL, run: URL, environment: [String: String]) {
         let home = URL(fileURLWithPath: "/tmp/s-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        let run = home.appendingPathComponent("Library/Application Support/Saqlume/run", isDirectory: true)
+        let run = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run", isDirectory: true)
         try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         var environment = ProcessInfo.processInfo.environment
-        environment["CFFIXED_USER_HOME"] = home.path
+        pointHome(of: &environment, at: home)
         environment["SAQLUME_HOOK_OWNER"] = nil
         environment["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = nil
         environment["CLAUDE_CONFIG_DIR"] = nil
@@ -1394,12 +1397,12 @@ final class HookBridgeRunnerTests: XCTestCase {
         maximumByteCount: Int
     ) throws -> Data? {
         var descriptors = [Int32](repeating: -1, count: 2)
-        guard Darwin.pipe(&descriptors) == 0 else { throw HookBridgeFixtureError.pipeFailed }
-        defer { Darwin.close(descriptors[0]) }
+        guard Libc.pipe(&descriptors) == 0 else { throw HookBridgeFixtureError.pipeFailed }
+        defer { Libc.close(descriptors[0]) }
         let written = data.withUnsafeBytes { bytes in
-            Darwin.write(descriptors[1], bytes.baseAddress, bytes.count)
+            Libc.write(descriptors[1], bytes.baseAddress, bytes.count)
         }
-        Darwin.close(descriptors[1])
+        Libc.close(descriptors[1])
         guard written == data.count else { throw HookBridgeFixtureError.pipeFailed }
         guard case let .read(input) = BoundedHookInputReader.read(
             descriptor: descriptors[0],
@@ -1501,7 +1504,7 @@ final class HookBridgeRunnerTests: XCTestCase {
         let watchdog = ChildProcessWatchdog(pid: childPID)
         watchdog.start(timeout: watchdogTimeout)
         var inputError: ChildProcessHarnessError?
-        if fcntl(stdinWrite, F_SETNOSIGPIPE, 1) == -1 {
+        if keepPipeFromSigPipe(stdinWrite) == -1 {
             inputError = .write(errno)
         } else if let writeError = writeAll(input, to: stdinWrite) {
             inputError = .write(writeError)
@@ -1513,16 +1516,16 @@ final class HookBridgeRunnerTests: XCTestCase {
         if let lateInput, inputError == nil {
             let writer = dup(stdinWrite)
             closeDescriptor(&stdinWrite)
-            if writer < 0 || fcntl(writer, F_SETNOSIGPIPE, 1) == -1 {
+            if writer < 0 || keepPipeFromSigPipe(writer) == -1 {
                 inputError = .write(errno)
-                if writer >= 0 { Darwin.close(writer) }
+                if writer >= 0 { Libc.close(writer) }
             } else {
                 lateWriting.enter()
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + lateInput.after) {
                     // A child gone by then leaves the pipe without a reader,
                     // and the case says what it got.
                     _ = writeAll(lateInput.data, to: writer)
-                    Darwin.close(writer)
+                    Libc.close(writer)
                     lateWriting.leave()
                 }
             }
@@ -1616,7 +1619,7 @@ private final class ChildProcessWatchdog: @unchecked Sendable {
             }
             if didTimeOut, !reaped {
                 timedOut = true
-                if Darwin.kill(pid, SIGKILL) == -1, errno != ESRCH {
+                if Libc.kill(pid, SIGKILL) == -1, errno != ESRCH {
                     killError = errno
                 }
             }
@@ -1627,7 +1630,7 @@ private final class ChildProcessWatchdog: @unchecked Sendable {
         while true {
             lock.lock()
             var status = Int32()
-            let result = Darwin.waitpid(pid, &status, WNOHANG)
+            let result = Libc.waitpid(pid, &status, WNOHANG)
             if result == pid {
                 reaped = true
                 lock.unlock()
@@ -1675,7 +1678,7 @@ private final class ChildPipeCapture: @unchecked Sendable {
         var buffer = [UInt8](repeating: 0, count: 4_096)
         while true {
             let count = buffer.withUnsafeMutableBytes { bytes in
-                Darwin.read(descriptor, bytes.baseAddress, bytes.count)
+                Libc.read(descriptor, bytes.baseAddress, bytes.count)
             }
             if count > 0 {
                 data.append(contentsOf: buffer.prefix(count))
@@ -1705,7 +1708,7 @@ private enum ChildProcessHarnessError: Error {
 
 private func makeChildPipe() throws -> (Int32, Int32) {
     var descriptors = [Int32](repeating: -1, count: 2)
-    guard Darwin.pipe(&descriptors) == 0 else {
+    guard Libc.pipe(&descriptors) == 0 else {
         throw ChildProcessHarnessError.pipe(errno)
     }
     return (descriptors[0], descriptors[1])
@@ -1713,7 +1716,7 @@ private func makeChildPipe() throws -> (Int32, Int32) {
 
 private func closeDescriptor(_ descriptor: inout Int32) {
     if descriptor >= 0 {
-        Darwin.close(descriptor)
+        Libc.close(descriptor)
         descriptor = -1
     }
 }
@@ -1722,7 +1725,7 @@ private func writeAll(_ data: Data, to descriptor: Int32) -> Int32? {
     var offset = 0
     while offset < data.count {
         let written = data.withUnsafeBytes { bytes in
-            Darwin.write(
+            Libc.write(
                 descriptor,
                 bytes.baseAddress?.advanced(by: offset),
                 bytes.count - offset
@@ -1784,7 +1787,7 @@ private final class RecordingHookBridgeTransport: HookBridgeTransport {
 /// A helper that is only a listening socket: it accepts one connection and hands
 /// back what was written to it. The socket lives under a short path on purpose —
 /// `sun_path` holds 104 bytes, and a deep temporary directory does not fit.
-private final class HookTestListener {
+private final class HookTestListener: @unchecked Sendable {
     let socketURL: URL
     private let directory: URL
     private let descriptor: Int32
@@ -1795,12 +1798,12 @@ private final class HookTestListener {
     /// Listening in `directory` when one is given — the built bridge finds
     /// its helper under its home — and otherwise in a folder of its own.
     init(directory: URL? = nil) throws {
-        self.directory = directory ?? URL(fileURLWithPath: "/private/tmp")
+        self.directory = directory ?? URL(fileURLWithPath: testTemporaryRoot)
             .appendingPathComponent("hs-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
         socketURL = self.directory.appendingPathComponent("helper.sock")
 
-        descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        descriptor = Libc.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw HookTestListenerError.socketFailed(errno) }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -1819,25 +1822,25 @@ private final class HookTestListener {
         }
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(descriptor, $0, length)
+                Libc.bind(descriptor, $0, length)
             }
         }
-        guard bound == 0, Darwin.listen(descriptor, 4) == 0 else {
+        guard bound == 0, Libc.listen(descriptor, 4) == 0 else {
             let code = errno
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             throw HookTestListenerError.socketFailed(code)
         }
         queue.async { [self] in accept() }
     }
 
     private func accept() {
-        let connection = Darwin.accept(descriptor, nil, nil)
+        let connection = Libc.accept(descriptor, nil, nil)
         guard connection >= 0 else { return }
-        defer { Darwin.close(connection) }
+        defer { Libc.close(connection) }
         var buffer = [UInt8](repeating: 0, count: 4_096)
         while true {
             let count = buffer.withUnsafeMutableBytes {
-                Darwin.read(connection, $0.baseAddress, $0.count)
+                Libc.read(connection, $0.baseAddress, $0.count)
             }
             guard count > 0 else { return }
             lock.withLock { received.append(contentsOf: buffer.prefix(count)) }
@@ -1859,7 +1862,7 @@ private final class HookTestListener {
     }
 
     func close() {
-        Darwin.close(descriptor)
+        Libc.close(descriptor)
         try? FileManager.default.removeItem(at: directory)
     }
 }

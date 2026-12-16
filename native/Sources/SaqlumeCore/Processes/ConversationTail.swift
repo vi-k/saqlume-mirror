@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The lines of an agent's conversation file that carry a mark, read on from
@@ -87,9 +91,10 @@ enum ConversationTail {
         guard end - from >= mark.count else { return nil }
         return bytes.withUnsafeBufferPointer { haystack in
             mark.withUnsafeBufferPointer { needle in
-                guard let base = haystack.baseAddress, let found = memmem(
-                    base + from, end - from, needle.baseAddress, needle.count
-                ) else { return nil }
+                guard let base = haystack.baseAddress else { return nil }
+                // An empty mark stands at the start, as `memmem` has it.
+                guard let pattern = needle.baseAddress else { return from }
+                guard let found = memmem(base + from, end - from, pattern, needle.count) else { return nil }
                 return base.distance(to: found.assumingMemoryBound(to: UInt8.self))
             }
         }

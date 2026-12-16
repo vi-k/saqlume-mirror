@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The MCP server's way to the helper: one route asked, its payload or its
@@ -116,8 +120,7 @@ struct UnixSocketHelperLine: HelperLine {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw HelperLineError.unreachable(String(cString: strerror(errno))) }
         defer { close(descriptor) }
-        var on: Int32 = 1
-        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        Libc.keepFromSigPipe(descriptor)
         var timeout = timeval(
             tv_sec: Int(max(patience.components.seconds, 1)),
             tv_usec: 0
@@ -146,7 +149,7 @@ struct UnixSocketHelperLine: HelperLine {
         var offset = 0
         while offset < frame.count {
             let written = frame.withUnsafeBytes { bytes in
-                write(descriptor, bytes.baseAddress! + offset, frame.count - offset)
+                Libc.socketWrite(descriptor, bytes.baseAddress! + offset, frame.count - offset)
             }
             if written < 0, errno == EINTR { continue }
             guard written > 0 else { throw failure(patience) }

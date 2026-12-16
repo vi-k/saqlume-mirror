@@ -815,7 +815,7 @@ enum TrackerFormat {
     static func plainText(_ text: String) -> String {
         var body = text.replacingOccurrences(of: "\r\n", with: "\n")
         if !body.isEmpty, !body.hasSuffix("\n") { body += "\n" }
-        return body.components(separatedBy: "\n").map { line in
+        return body.scalarComponents(separatedBy: "\n").map { line in
             heading(bare(line)) != nil ? " " + line : line
         }.joined(separator: "\n")
     }
@@ -888,7 +888,7 @@ enum TrackerFormat {
     /// A reply's quote: the `>` lines its text starts with and the blank
     /// line after them, as `quoting` writes it; and the words after.
     static func splitQuote(_ text: String) -> (quote: String, rest: String) {
-        let lines = text.components(separatedBy: "\n")
+        let lines = text.scalarComponents(separatedBy: "\n")
         var count = lines.prefix { $0.hasPrefix(">") }.count
         guard count > 0 else { return ("", text) }
         if count < lines.count, lines[count].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -922,7 +922,7 @@ enum TrackerFormat {
             out.replaceSubrange(whole, with: "")
         }
         var lines: [String] = []
-        for line in out.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
+        for line in out.replacingOccurrences(of: "\r\n", with: "\n").scalarComponents(separatedBy: "\n") {
             let blank = line.trimmingCharacters(in: .whitespaces).isEmpty
             if blank, lines.last.map({ $0.isEmpty }) ?? true { continue }
             lines.append(blank ? "" : line)
@@ -935,7 +935,7 @@ enum TrackerFormat {
     /// lines of its words, «(picture)» when it has none but pictures.
     static func quoting(_ entry: TrackerEntry) -> String {
         let words = withoutPictures(splitQuote(entry.text).rest)
-        var lines = Array(words.components(separatedBy: "\n").prefix(3))
+        var lines = Array(words.scalarComponents(separatedBy: "\n").prefix(3))
         var room = 300
         lines = lines.compactMap { line in
             guard room > 0 else { return nil }
@@ -956,7 +956,7 @@ enum TrackerFormat {
     /// Lines with their terminators kept; split on "\n" only, so a "\r" stays
     /// at the end of its line.
     private static func splitLines(_ text: String) -> [String] {
-        var parts = text.components(separatedBy: "\n")
+        var parts = text.scalarComponents(separatedBy: "\n")
         let hasFinalNewline = parts.last == ""
         if hasFinalNewline { parts.removeLast() }
         let lastIndex = parts.count - 1
@@ -1047,7 +1047,7 @@ extension TrackerFormat {
     /// know is no recommendation.
     static func offer(in entry: TrackerEntry) -> TrackerOffer? {
         guard entry.author == "note" else { return nil }
-        var lines = entry.text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var lines = entry.text.replacingOccurrences(of: "\r\n", with: "\n").scalarComponents(separatedBy: "\n")
         guard let first = lines.first,
               let match = offerPattern.firstMatch(in: first, range: NSRange(first.startIndex..., in: first)),
               let number = Range(match.range(at: 1), in: first).flatMap({ Int(first[$0]) }),

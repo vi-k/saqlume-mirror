@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 protocol LiveIPCServing: Sendable {
@@ -381,7 +385,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         codexTokenCounts: any CodexTokenCountReading = DarwinCodexTokenCounts(),
         conversationWrites: any ConversationWritesReading = DarwinConversationWrites(),
         windowExecutable: String? = consoleApplicationExecutable(),
-        privacyPrompts: any PrivacyPromptSource = LogStreamPrivacyPrompts(),
+        privacyPrompts: any PrivacyPromptSource = SystemServices.privacyPrompts(),
         appIdentifier: String? = consoleApplicationIdentifier(),
         commandLines: any CommandLineReading = DarwinCommandLineReader(),
         // No default, for the same reason `credentialStore` has none: only a
@@ -392,20 +396,20 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         // be the one that put the Mac to sleep. See `HelperInstallation`.
         makeSleepController: @escaping @Sendable () -> any SleepControlling,
         thermalLevel: @escaping @Sendable () -> ThermalLevel = {
-            ThermalMonitor().currentState()
+            SystemServices.thermalLevel()
         },
         batteryReading: @escaping @Sendable () -> BatteryReading? = {
-            IOPSBatteryProvider().read()
+            SystemServices.battery()
         },
         lowPowerMode: @escaping @Sendable () -> Bool? = {
-            ProcessInfo.processInfo.isLowPowerModeEnabled
+            SystemServices.lowPowerMode()
         },
-        clamshellState: any ClamshellStateReading = IOKitClamshellState(),
+        clamshellState: any ClamshellStateReading = SystemServices.clamshellState(),
         lidDisplayReading: @escaping @Sendable () -> LidDisplayState? = { LidDisplayMonitor().read() },
-        nameService: any NameServiceReading = SCDynamicStoreNameService(),
+        nameService: any NameServiceReading = SystemServices.nameService(),
         ptyPool: @escaping @Sendable () -> PtyPool? = { PtyPoolGauge().read() },
         openFiles: @escaping PtyHolderCensus.OpenFiles = CodexSessionNameReader.livePaths,
-        clamshellFacts: any ClamshellFactsReading = IORegistryClamshellFacts(),
+        clamshellFacts: any ClamshellFactsReading = SystemServices.clamshellFacts(),
         presenceFacts: (any PresenceFactsReading)? = nil,
         codexTurns: (any CodexTurnStopping)? = nil,
         embeddedHookURL: URL? = nil,
@@ -433,9 +437,9 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
             return StopProcessGroupResult(groupID: groupID, errorCode: errno)
         },
         loadPlaceFiles: any LoadPlaceFiles = DirectoryLoadPlaceFiles(),
-        runTimes: any RunTimeReading = DarwinRunTimeReader(),
-        openFileIDs: any OpenFileIDReading = DarwinOpenFileIDs(),
-        localConnections: any LocalConnectionReading = DarwinLocalConnections(),
+        runTimes: any RunTimeReading = SystemServices.runTimes(),
+        openFileIDs: any OpenFileIDReading = SystemServices.openFileIDs(),
+        localConnections: any LocalConnectionReading = SystemServices.localConnections(),
         runHands: RunHands = .live,
         clock: @escaping @Sendable () -> Date = Date.init,
         timeZone: @escaping @Sendable () -> TimeZone = {
@@ -459,9 +463,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         slowCycleThreshold: Duration = UnixSocketServer.defaultSlowRouteThreshold,
         helperStallThreshold: TimeInterval = LiveHelperDaemon.longestTurnNotWorthTelling
     ) {
-        let metrics = MachHostMetricsProvider()
         self.databaseRecovery = databaseRecovery
-        self.hostSample = hostSample ?? { try metrics.sample(previous: nil) }
+        self.hostSample = hostSample ?? SystemServices.hostSample()
         self.processProvider = processProvider
         self.systemProcesses = systemProcesses
         self.processInvocations = processInvocations
@@ -984,14 +987,14 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     ) {
         let dependencies = LiveHelperDaemonDependencies(
             makeSleepController: {
-                IOKitSleepController(
+                SystemServices.sleepController(
                     holdsLid: HelperInstallation.isTheAccountsOwn(
                         baseDirectory: baseDirectory),
                     markerDirectory: baseDirectory
                         .appendingPathComponent("run", isDirectory: true)
                 )
             },
-            presenceFacts: SystemPresenceSources.reader(clamshell: IOKitClamshellState()),
+            presenceFacts: SystemServices.presenceFacts(clamshell: SystemServices.clamshellState()),
             codexTurns: CodexTurnStopper(),
             installsHooksOnFirstLaunch: HelperInstallation.isTheAccountsOwn(baseDirectory: baseDirectory),
             credentialStore: Self.installedCredentialStore(baseDirectory: baseDirectory)
@@ -1570,10 +1573,15 @@ func consoleApplicationIdentifier() -> String? {
 
 /// `Contents/MacOS` of the app the helper ships in, and the app's `Info.plist`.
 private func consoleApplicationInfo() -> (macOS: URL, plist: NSDictionary)? {
+    #if os(macOS)
     var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
     guard proc_pidpath(getpid(), &buffer, UInt32(buffer.count)) > 0 else { return nil }
     let macOS = URL(fileURLWithPath: String(cString: buffer)).deletingLastPathComponent()
     let info = macOS.deletingLastPathComponent().appendingPathComponent("Info.plist")
     guard let plist = NSDictionary(contentsOf: info) else { return nil }
     return (macOS, plist)
+    #else
+    // Linux ships no app bundle yet: task 110.
+    return nil
+    #endif
 }

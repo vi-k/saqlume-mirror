@@ -14,7 +14,7 @@ final class SQLiteConnectionTests: XCTestCase {
     private var root: URL!
 
     override func setUpWithError() throws {
-        root = URL(fileURLWithPath: "/private/tmp")
+        root = URL(fileURLWithPath: testTemporaryRoot)
             .appendingPathComponent("sc-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }

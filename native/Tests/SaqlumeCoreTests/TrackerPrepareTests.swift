@@ -17,7 +17,7 @@ final class TrackerPrepareTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
-        project = "/private/tmp/df-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/df-" + String(UUID().uuidString.prefix(8).lowercased())
         try fm.createDirectory(atPath: project, withIntermediateDirectories: true)
         locate = TrackerHistory.locate
     }

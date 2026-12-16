@@ -3,8 +3,8 @@ struct LidDisplayMonitor: Sendable {
     let lid: any ClamshellStateReading
     let displays: any DisplaySleepManaging
 
-    init(lid: any ClamshellStateReading = IOKitClamshellState(),
-         displays: any DisplaySleepManaging = MacDisplaySleepManager()) {
+    init(lid: any ClamshellStateReading = SystemServices.clamshellState(),
+         displays: any DisplaySleepManaging = SystemServices.displaySleep()) {
         self.lid = lid
         self.displays = displays
     }

@@ -1,5 +1,11 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// Runs a periodic task's command (task 84, «Запуск командой» of
@@ -388,12 +394,12 @@ final class PeriodicLog: @unchecked Sendable {
     static func note(_ line: String, path: String) {
         let descriptor = open(path, O_RDWR | O_APPEND | O_CLOEXEC)
         guard descriptor >= 0 else { return }
-        defer { Darwin.close(descriptor) }
+        defer { Libc.close(descriptor) }
         var last = UInt8(ascii: "\n")
         let size = lseek(descriptor, 0, SEEK_END)
         if size > 0 { _ = pread(descriptor, &last, 1, size - 1) }
         let text = Array(((last == UInt8(ascii: "\n") ? "" : "\n") + "saqlume: " + line + "\n").utf8)
-        _ = text.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+        _ = text.withUnsafeBytes { Libc.write(descriptor, $0.baseAddress, $0.count) }
     }
 
     private func append(_ data: Data) {
@@ -429,10 +435,14 @@ final class PeriodicLog: @unchecked Sendable {
 extension ProcessIdentity {
     /// The process [pid] is now, by its start time; nil when none runs.
     static func current(_ pid: pid_t) -> ProcessIdentity? {
+        #if os(macOS)
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         let start = info.pbi_start_tvsec &* 1_000_000 &+ info.pbi_start_tvusec
         return ProcessIdentity(pid: pid, startTime: start, uid: info.pbi_uid)
+        #else
+        (try? SystemServices.libprocSystem().processMetadata(pid: pid))??.identity
+        #endif
     }
 }

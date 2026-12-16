@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
@@ -21,7 +25,7 @@ final class PeriodicDeskTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
-        project = "/private/tmp/pd-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/pd-" + String(UUID().uuidString.prefix(8).lowercased())
         try fm.createDirectory(atPath: project, withIntermediateDirectories: true)
         clock = Clock(wall: start, monotonic: 1000)
         commands = Commands()

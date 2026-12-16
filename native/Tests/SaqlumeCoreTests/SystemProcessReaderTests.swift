@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
@@ -81,6 +85,7 @@ final class SystemProcessReaderTests: XCTestCase {
         XCTAssertEqual(SystemProcessReader.parse(""), [])
     }
 
+    #if os(macOS)
     /// The one case that talks to the real machine. Everything above proves the
     /// parser against a line written down by hand; this proves the line is the shape
     /// `ps` still prints, which no fixture can. `launchd` is pid 1 under uid 0 on
@@ -101,6 +106,7 @@ final class SystemProcessReaderTests: XCTestCase {
         // this exists: `libproc` refuses to describe anybody else's.
         XCTAssertTrue(samples.contains { $0.uid != getuid() })
     }
+    #endif
 
     /// `ps` prints `lstart` in the language it is handed, and the shell the owner
     /// works in speaks Russian: «воскресенье,  6 сентября 2026 г. 22:14:30» is six

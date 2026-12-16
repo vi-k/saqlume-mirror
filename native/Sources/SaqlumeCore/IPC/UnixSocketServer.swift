@@ -1,6 +1,12 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Why a connection to the helper ended with nothing said back.
 ///
@@ -194,8 +200,8 @@ actor UnixSocketServer {
     deinit {
         acceptTask?.cancel()
         if let descriptor = listeningDescriptor {
-            Darwin.shutdown(descriptor, SHUT_RDWR)
-            Darwin.close(descriptor)
+            Libc.shutdown(descriptor, SHUT_RDWR)
+            Libc.close(descriptor)
         }
         if let socketIdentity {
             Self.removeSocketIfOwned(path: socketURL.path, identity: socketIdentity)
@@ -220,7 +226,7 @@ actor UnixSocketServer {
         await clients.beginAccepting()
         try Self.prepareSocketPath(socketURL.path, hooks: lifecycleHooks)
 
-        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        let descriptor = Libc.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw Self.systemCallError() }
         var didBind = false
         var boundIdentity: SocketIdentity?
@@ -228,7 +234,7 @@ actor UnixSocketServer {
             var address = try Self.socketAddress(path: socketURL.path)
             let bindResult = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.bind(descriptor, $0, Self.socketAddressLength(path: socketURL.path))
+                    Libc.bind(descriptor, $0, Self.socketAddressLength(path: socketURL.path))
                 }
             }
             guard bindResult == 0 else { throw Self.systemCallError() }
@@ -239,12 +245,12 @@ actor UnixSocketServer {
             // in one millisecond, a hook from each session at once, found
             // fourteen of them refused on 2026-11-06, and a refused hook's
             // event is lost.
-            guard Darwin.listen(descriptor, SOMAXCONN) == 0 else { throw Self.systemCallError() }
+            guard Libc.listen(descriptor, SOMAXCONN) == 0 else { throw Self.systemCallError() }
             guard fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK) == 0 else {
                 throw Self.systemCallError()
             }
         } catch {
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             if didBind, let boundIdentity {
                 Self.removeSocketIfOwned(path: socketURL.path, identity: boundIdentity)
             }
@@ -282,8 +288,8 @@ actor UnixSocketServer {
         // may be handed to another file first.
         await stoppingAcceptTask?.value
         if let descriptor = listeningDescriptor {
-            Darwin.shutdown(descriptor, SHUT_RDWR)
-            Darwin.close(descriptor)
+            Libc.shutdown(descriptor, SHUT_RDWR)
+            Libc.close(descriptor)
             listeningDescriptor = nil
         }
         await lifecycleHooks.onDrainStarted()
@@ -347,7 +353,7 @@ actor UnixSocketServer {
         report: @escaping @Sendable (SocketRefusal) -> Void
     ) async {
         while !Task.isCancelled {
-            let client = Darwin.accept(descriptor, nil, nil)
+            let client = Libc.accept(descriptor, nil, nil)
             guard client >= 0 else {
                 switch acceptFailure(for: errno) {
                 case .wait:
@@ -381,10 +387,10 @@ actor UnixSocketServer {
                 // never learns otherwise. Saying it here is the only place the
                 // loss exists.
                 report(.atCapacity)
-                Darwin.close(client)
+                Libc.close(client)
                 continue
             case .stopped:
-                Darwin.close(client)
+                Libc.close(client)
                 return
             }
             let task = Task.detached {
@@ -399,7 +405,7 @@ actor UnixSocketServer {
                     report: report
                 )
                 await clients.remove(clientID)
-                Darwin.close(client)
+                Libc.close(client)
             }
             await clients.attach(task, to: clientID)
         }
@@ -430,14 +436,7 @@ actor UnixSocketServer {
         release: ConnectionRelease,
         report: @escaping @Sendable (SocketRefusal) -> Void
     ) async {
-        var noSigPipe: Int32 = 1
-        _ = setsockopt(
-            descriptor,
-            SOL_SOCKET,
-            SO_NOSIGPIPE,
-            &noSigPipe,
-            socklen_t(MemoryLayout<Int32>.size)
-        )
+        Libc.keepFromSigPipe(descriptor)
         // Nothing here blocks on the peer: reads and writes wait for the
         // descriptor to be ready, as suspended tasks, not as held threads.
         _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK)
@@ -509,7 +508,7 @@ actor UnixSocketServer {
         connectionLoop: while true {
             await untilReadable(descriptor)
             let count = buffer.withUnsafeMutableBytes {
-                Darwin.read(descriptor, $0.baseAddress, $0.count)
+                Libc.read(descriptor, $0.baseAddress, $0.count)
             }
             if count < 0, errno == EAGAIN || errno == EINTR { continue }
             guard count > 0 else { break }
@@ -666,13 +665,13 @@ actor UnixSocketServer {
         }
         let staleIdentity = SocketIdentity(device: status.st_dev, inode: status.st_ino)
 
-        let probe = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        let probe = Libc.socket(AF_UNIX, SOCK_STREAM, 0)
         guard probe >= 0 else { throw systemCallError() }
-        defer { Darwin.close(probe) }
+        defer { Libc.close(probe) }
         var address = try socketAddress(path: path)
         let result = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(probe, $0, socketAddressLength(path: path))
+                Libc.connect(probe, $0, socketAddressLength(path: path))
             }
         }
         if result == 0 { throw UnixSocketServerError.socketAlreadyActive }
@@ -786,7 +785,7 @@ private final class SocketLifecycleLock: @unchecked Sendable {
     }
 
     static func acquire(path: String) throws -> SocketLifecycleLock {
-        let descriptor = Darwin.open(
+        let descriptor = Libc.open(
             path,
             O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW,
             mode_t(0o600)
@@ -794,12 +793,12 @@ private final class SocketLifecycleLock: @unchecked Sendable {
         guard descriptor >= 0 else { throw UnixSocketServerError.systemCall(errno) }
         guard fchmod(descriptor, 0o600) == 0 else {
             let error = errno
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             throw UnixSocketServerError.systemCall(error)
         }
         guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
             let error = errno
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             if error == EWOULDBLOCK || error == EAGAIN {
                 throw UnixSocketServerError.socketAlreadyActive
             }
@@ -815,7 +814,7 @@ private final class SocketLifecycleLock: @unchecked Sendable {
         stateLock.unlock()
         if let descriptor {
             _ = flock(descriptor, LOCK_UN)
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
         }
     }
 }
@@ -1035,7 +1034,7 @@ private actor SocketLineWriter {
         var offset = 0
         while offset < data.count {
             let count = data.withUnsafeBytes { bytes in
-                Darwin.write(descriptor, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                Libc.socketWrite(descriptor, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
             }
             if count > 0 {
                 offset += count
@@ -1118,7 +1117,7 @@ actor SocketClientRegistry {
             var byte: UInt8 = 0
             // Zero is the end of the stream: nothing left unread, nobody to
             // write more. Data or `EAGAIN` is a peer still there.
-            if Darwin.recv(client.descriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0 {
+            if Libc.recv(client.descriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0 {
                 client.release.release()
             }
         }
@@ -1141,7 +1140,7 @@ actor SocketClientRegistry {
     func stopInput() {
         accepting = false
         for client in clients.values {
-            Darwin.shutdown(client.descriptor, SHUT_RD)
+            Libc.shutdown(client.descriptor, SHUT_RD)
         }
     }
 
@@ -1150,7 +1149,7 @@ actor SocketClientRegistry {
         cancelling = true
         for client in clients.values {
             client.task?.cancel()
-            Darwin.shutdown(client.descriptor, SHUT_RDWR)
+            Libc.shutdown(client.descriptor, SHUT_RDWR)
         }
     }
 

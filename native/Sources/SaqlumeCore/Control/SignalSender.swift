@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 protocol StopSignalSending: Sendable {
@@ -13,8 +17,8 @@ struct DarwinSignalSender: StopSignalSending, Sendable {
     private let errnoBoundary: Errno
 
     init(
-        kill: @escaping Kill = { Darwin.kill($0, $1) },
-        errno: @escaping Errno = { Darwin.errno }
+        kill: @escaping Kill = { Libc.kill($0, $1) },
+        errno: @escaping Errno = { Libc.errno }
     ) {
         killBoundary = kill
         errnoBoundary = errno

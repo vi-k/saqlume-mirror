@@ -1,4 +1,11 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
+#if os(Linux)
+import CSaqlumeLinux
+#endif
 import Foundation
 
 /// The process that connected, as the kernel wrote it down at `connect`: its
@@ -62,6 +69,7 @@ struct PeerCredentials: Sendable {
         return identity
     }
 
+    #if os(macOS)
     static let system = PeerCredentials(
         uid: { socketDescriptor in
             var uid: uid_t = 0
@@ -81,7 +89,7 @@ struct PeerCredentials: Sendable {
         },
         identity: { pid in
             // The same reader the process table is made with, not a second one.
-            guard let metadata = try DarwinLibprocSystem().processMetadata(pid: pid) else {
+            guard let metadata = try SystemServices.libprocSystem().processMetadata(pid: pid) else {
                 throw POSIXError(.ESRCH)
             }
             return metadata.identity
@@ -110,8 +118,23 @@ struct PeerCredentials: Sendable {
             return current.version
         }
     )
+    #else
+    /// Linux reads the caller's user from the socket (`SO_PEERCRED`); who the
+    /// process is stays unread until task 109, so every caller is
+    /// `RequestContext.unknown` rather than one taken for checked.
+    static let system = PeerCredentials(
+        uid: { socketDescriptor in
+            var uid: uid_t = 0
+            guard saqlume_peer_credentials(socketDescriptor, &uid, nil) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            return uid
+        }
+    )
+    #endif
 }
 
+#if os(macOS)
 private extension PeerToken {
     /// The pid and its version sit at fixed places in the token, as
     /// `audit_token_to_pid` and `audit_token_to_pidversion` in libbsm read them.
@@ -119,3 +142,4 @@ private extension PeerToken {
         self.init(pid: Int32(bitPattern: token.val.5), version: Int32(bitPattern: token.val.7))
     }
 }
+#endif

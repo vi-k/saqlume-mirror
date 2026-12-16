@@ -9,7 +9,7 @@ final class TrackerScanTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        project = "/private/tmp/df-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/df-" + String(UUID().uuidString.prefix(8).lowercased())
         try? fileManager.createDirectory(atPath: project, withIntermediateDirectories: true)
     }
 

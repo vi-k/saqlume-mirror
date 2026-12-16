@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// A periodic command's run on disk (task 357): the folder its keeper and the
@@ -111,11 +115,20 @@ struct PeriodicRunOrder: Codable, Equatable, Sendable {
 
     /// The boot the Mac is in now.
     static func currentBoot() -> String? {
+        #if os(macOS)
         var size = 0
         guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1 else { return nil }
         var bytes = [CChar](repeating: 0, count: size)
         guard sysctlbyname("kern.bootsessionuuid", &bytes, &size, nil, 0) == 0 else { return nil }
         return String(decoding: bytes.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+        #else
+        // Linux names each boot in /proc/sys/kernel/random/boot_id.
+        guard let text = try? String(contentsOfFile: "/proc/sys/kernel/random/boot_id", encoding: .utf8) else {
+            return nil
+        }
+        let boot = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return boot.isEmpty ? nil : boot
+        #endif
     }
 }
 

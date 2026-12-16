@@ -177,7 +177,7 @@ final class ClaudeViewerReaderTests: XCTestCase {
     /// a name of another shape is never stat'd, and a file beyond the cap is
     /// never opened.
     func testTheJournalIsReadOnlyWhereItChanged() throws {
-        let directory = URL(fileURLWithPath: "/private/tmp/saqlume-daemon")
+        let directory = URL(fileURLWithPath: testTemporaryRoot + "/saqlume-daemon")
         let journal = directory.appendingPathComponent("attach-journal")
         let opened = Counter()
         let size = Box<off_t>(200)
@@ -212,14 +212,14 @@ final class ClaudeViewerReaderTests: XCTestCase {
     func testTheJournalIsCutOff() {
         let names = (0..<100).map { String(format: "gesture-%03d.json", $0) }
         let reader = DarwinClaudeViewerReader(
-            directory: URL(fileURLWithPath: "/private/tmp/saqlume-daemon"),
+            directory: URL(fileURLWithPath: testTemporaryRoot + "/saqlume-daemon"),
             list: { _ in names },
             contents: { _ in nil },
             stamp: { _ in .init(modified: 1, size: 10) }
         )
         let asked = Counter()
         let counting = DarwinClaudeViewerReader(
-            directory: URL(fileURLWithPath: "/private/tmp/saqlume-daemon"),
+            directory: URL(fileURLWithPath: testTemporaryRoot + "/saqlume-daemon"),
             list: { _ in names },
             contents: { url in asked.add(url.lastPathComponent); return nil },
             stamp: { _ in .init(modified: 1, size: 10) }
@@ -237,7 +237,7 @@ final class ClaudeViewerReaderTests: XCTestCase {
         let stamp = Box<DarwinClaudeViewerReader.Stamp?>(.init(modified: 1, size: 300))
         let body = try roster()
         let reader = DarwinClaudeViewerReader(
-            directory: URL(fileURLWithPath: "/private/tmp/saqlume-daemon"),
+            directory: URL(fileURLWithPath: testTemporaryRoot + "/saqlume-daemon"),
             list: { _ in [] },
             contents: { url in
                 XCTAssertEqual(url.lastPathComponent, "roster.json")

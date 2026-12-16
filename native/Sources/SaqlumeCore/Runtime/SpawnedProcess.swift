@@ -38,6 +38,10 @@ enum SpawnedProcess {
             posix_spawnattr_setpgroup(&attributes, 0),
         ]
         guard configured.allSatisfy({ $0 == 0 }) else { return nil }
+        #if os(Linux)
+        // Linux has no POSIX_SPAWN_CLOEXEC_DEFAULT: close the rest here.
+        guard posix_spawn_file_actions_addclosefrom_np(&actions, 3) == 0 else { return nil }
+        #endif
 
         var pid: pid_t = 0
         let spawned = withCStrings([tool] + arguments) { argv in

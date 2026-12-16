@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// What this Mac has of Android's virtual devices besides what adb lists: the
@@ -103,6 +107,7 @@ struct VirtualDevices: Sendable {
     /// The command lines of the processes named like an emulator. Only those
     /// are read in full: the name costs one call, the arguments a second.
     private static func emulatorCommandLines() -> [[String]] {
+        #if os(macOS)
         let count = proc_listallpids(nil, 0)
         guard count > 0 else { return [] }
         var pids = [pid_t](repeating: 0, count: Int(count) + 64)
@@ -119,5 +124,9 @@ struct VirtualDevices: Sendable {
             lines.append(commandLine(in: buffer))
         }
         return lines
+        #else
+        // Linux lists processes from /proc: task 111.
+        return []
+        #endif
     }
 }

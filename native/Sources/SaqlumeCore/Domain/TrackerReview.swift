@@ -185,7 +185,7 @@ extension TrackerFormat {
     /// over alike.
     static func reviewResult(in entry: TrackerEntry) -> TrackerReviewResult? {
         guard entry.author == "note" else { return nil }
-        var lines = entry.text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var lines = entry.text.replacingOccurrences(of: "\r\n", with: "\n").scalarComponents(separatedBy: "\n")
         guard let first = lines.first,
             let match = reviewPattern.firstMatch(in: first, range: NSRange(first.startIndex..., in: first)),
             let round = Range(match.range(at: 2), in: first).flatMap({ Int(first[$0]) }),

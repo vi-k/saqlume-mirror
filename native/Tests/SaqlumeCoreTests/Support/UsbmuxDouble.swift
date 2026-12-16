@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 @testable import SaqlumeCore
 
@@ -60,7 +64,7 @@ final class UsbmuxDouble: @unchecked Sendable {
         path = NSTemporaryDirectory().appending("u-\(UInt32.random(in: 0...UInt32.max)).sock")
         unlink(path)
 
-        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        let descriptor = Libc.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw UsbmuxDoubleError.systemCall("socket") }
 
         var address = sockaddr_un()
@@ -68,7 +72,7 @@ final class UsbmuxDouble: @unchecked Sendable {
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
         let bytes = Array(path.utf8)
         guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else {
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             throw UsbmuxDoubleError.systemCall("path")
         }
         withUnsafeMutableBytes(of: &address.sun_path) { field in
@@ -77,11 +81,11 @@ final class UsbmuxDouble: @unchecked Sendable {
         }
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                Libc.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard bound == 0, Darwin.listen(descriptor, 8) == 0 else {
-            Darwin.close(descriptor)
+        guard bound == 0, Libc.listen(descriptor, 8) == 0 else {
+            Libc.close(descriptor)
             throw UsbmuxDoubleError.systemCall("bind")
         }
         listener = descriptor
@@ -93,8 +97,8 @@ final class UsbmuxDouble: @unchecked Sendable {
         lock.withLock {
             guard !stopped else { return }
             stopped = true
-            Darwin.shutdown(listener, SHUT_RDWR)
-            Darwin.close(listener)
+            Libc.shutdown(listener, SHUT_RDWR)
+            Libc.close(listener)
         }
         _ = finished.wait(timeout: .now() + 2)
         unlink(path)
@@ -103,7 +107,7 @@ final class UsbmuxDouble: @unchecked Sendable {
     private func serve() {
         var index = 0
         while true {
-            let connection = Darwin.accept(listener, nil, nil)
+            let connection = Libc.accept(listener, nil, nil)
             guard connection >= 0 else { break }
             let answer = index < answers.count ? answers[index] : .silence
             index += 1
@@ -120,7 +124,7 @@ final class UsbmuxDouble: @unchecked Sendable {
             }, isStopped: { [weak self] in
                 self?.lock.withLock { self?.stopped } ?? true
             })
-            Darwin.close(connection)
+            Libc.close(connection)
         }
         finished.signal()
     }
@@ -236,7 +240,7 @@ private extension UsbmuxDouble.Answer {
         var filled = 0
         while filled < count {
             let taken = bytes[filled...].withUnsafeMutableBytes {
-                Darwin.read(connection, $0.baseAddress, count - filled)
+                Libc.read(connection, $0.baseAddress, count - filled)
             }
             if taken <= 0 { return nil }
             filled += taken
@@ -251,7 +255,7 @@ private extension UsbmuxDouble.Answer {
         while offset < total {
             let remaining = total - offset
             let written = bytes[offset...].withUnsafeMutableBytes {
-                Darwin.write(connection, $0.baseAddress, remaining)
+                Libc.write(connection, $0.baseAddress, remaining)
             }
             if written <= 0 { return }
             offset += written

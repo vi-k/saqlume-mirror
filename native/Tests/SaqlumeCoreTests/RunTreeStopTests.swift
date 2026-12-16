@@ -1,7 +1,13 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
+#if canImport(os)
 import os
+#endif
 @testable import SaqlumeCore
 
 /// One way a command's tree goes out: TERM to the whole tree by a fresh
@@ -21,7 +27,7 @@ final class RunTreeStopTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        for pid in strays { Darwin.kill(pid, SIGKILL) }
+        for pid in strays { Libc.kill(pid, SIGKILL) }
         try? FileManager.default.removeItem(atPath: folder)
     }
 
@@ -36,6 +42,7 @@ final class RunTreeStopTests: XCTestCase {
         return condition()
     }
 
+    #if os(macOS)
     func testAChildWithAGroupOfItsOwnGoesOutWithTheCommand() throws {
         let note = folder + "/child"
         let ended = expectation(description: "ended")
@@ -58,6 +65,7 @@ final class RunTreeStopTests: XCTestCase {
         wait(for: [ended], timeout: 5)
         XCTAssertTrue(waitFor(5) { !alive(child) }, "KILL after the grace reaches it")
     }
+    #endif
 
     // MARK: - The decision, over a table
 

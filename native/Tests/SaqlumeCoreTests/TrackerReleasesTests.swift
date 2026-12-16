@@ -41,7 +41,7 @@ final class TrackerReleasesTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        project = "/private/tmp/rl-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/rl-" + String(UUID().uuidString.prefix(8).lowercased())
         try? fm.createDirectory(atPath: project, withIntermediateDirectories: true)
         clock = ReleasesTestClock(start)
     }

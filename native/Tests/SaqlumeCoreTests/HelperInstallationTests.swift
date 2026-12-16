@@ -22,7 +22,7 @@ final class HelperInstallationTests: XCTestCase {
         XCTAssertFalse(HelperInstallation.isTheAccountsOwn(
             baseDirectory: URL(
                 fileURLWithPath:
-                    "/private/tmp/sq-verify-a1b2c3/Library/Application Support/Saqlume"),
+                    testTemporaryRoot + "/sq-verify-a1b2c3/Library/Application Support/Saqlume"),
             realHome: realHome
         ))
     }
@@ -58,7 +58,7 @@ final class HelperInstallationTests: XCTestCase {
     /// under is the one that must never change.
     func testTheKeychainNameAgreesWithThisAnswer() {
         let installed = HelperInstallation.installedBaseDirectory(realHome: realHome)
-        let elsewhere = URL(fileURLWithPath: "/private/tmp/sq-1/Library/Application Support/Saqlume")
+        let elsewhere = URL(fileURLWithPath: testTemporaryRoot + "/sq-1/Library/Application Support/Saqlume")
 
         XCTAssertEqual(
             TelegramKeychainService.name(

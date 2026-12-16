@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// First-launch setup belongs to the installation, not to helper registration:
@@ -19,7 +23,7 @@ enum InitialHookSetup {
         logger: DiagnosticsLogger
     ) -> Task<Void, Never>? {
         let marker = directory.appendingPathComponent("initial-hooks-attempted")
-        let descriptor = Darwin.open(marker.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        let descriptor = Libc.open(marker.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else {
             if errno != EEXIST {
                 try? logger.log(level: .error, event: "hooks.initial_setup.failed", fields: [
@@ -28,7 +32,7 @@ enum InitialHookSetup {
             }
             return nil
         }
-        Darwin.close(descriptor)
+        Libc.close(descriptor)
         return Task.detached {
             publishCompanions(manager: manager, logger: logger, when: "first_launch")
             for vendor in AgentVendor.installationOrder {

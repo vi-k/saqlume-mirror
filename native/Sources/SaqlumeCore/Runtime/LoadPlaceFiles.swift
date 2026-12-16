@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// What one look at the place files found.
@@ -113,7 +117,7 @@ struct LoadFileID: Hashable, Sendable {
     }
 
     init(_ found: stat) {
-        self.init(device: UInt32(bitPattern: found.st_dev), inode: found.st_ino)
+        self.init(device: UInt32(truncatingIfNeeded: found.st_dev), inode: UInt64(found.st_ino))
     }
 }
 
@@ -146,6 +150,7 @@ protocol OpenFileIDReading: Sendable {
     func fileIDs(of identity: ProcessIdentity) -> Set<LoadFileID>
 }
 
+#if os(macOS)
 /// `proc_pidinfo(PROC_PIDLISTFDS)` and `PROC_PIDFDVNODEPATHINFO` of each
 /// descriptor, as `CodexSessionNameReader.livePaths` reads them, comparing
 /// `vst_dev` and `vst_ino` rather than the path.
@@ -175,8 +180,9 @@ struct DarwinOpenFileIDs: OpenFileIDReading {
         }
         // Read from whatever holds the pid now: only a process that still
         // has the start time asked for can have been it.
-        guard let metadata = try? DarwinLibprocSystem().processMetadata(pid: pid),
+        guard let metadata = try? SystemServices.libprocSystem().processMetadata(pid: pid),
               metadata.identity == identity else { return [] }
         return found
     }
 }
+#endif

@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
@@ -413,22 +417,28 @@ final class LoadDeskRouteTests: XCTestCase {
     /// Two wrappers, one free place (the other file is locked by a run
     /// outside the desk): the second waits, and is granted the place the
     /// moment the first one's connection ends. A waiter whose connection
-    /// ends leaves the queue.
+    /// ends leaves the queue. On macOS the kernel names the peers; Linux
+    /// names no process yet (task 109), and a wrapper stands in for them.
     func testASecondWrapperWaitsAndIsGrantedWhenTheFirstLeaves() async throws {
-        let (fixture, running) = try await start(socket: true)
+        #if os(macOS)
+        let peer: ProcessSnapshot? = nil
+        #else
+        let peer: ProcessSnapshot? = Self.wrapper
+        #endif
+        let (fixture, running) = try await start(socket: true, peer: peer)
         defer { fixture.remove() }
         let outsideRun = try Self.lockPlace(2, in: fixture)
-        defer { Darwin.close(outsideRun) }
+        defer { Libc.close(outsideRun) }
         let socket = try ApplicationPaths(baseDirectory: fixture.root).socketURL.path
 
         let first = try Self.connect(socket)
         try Self.writeLine(Self.takeLine("take-1"), to: first)
         let firstAnswer = try ProtocolCodec.decodeResponse(Data(try Self.readLine(from: first).utf8))
         let second = try Self.connect(socket)
-        defer { Darwin.close(second) }
+        defer { Libc.close(second) }
         try Self.writeLine(Self.takeLine("take-2"), to: second)
         let secondAnswer = try ProtocolCodec.decodeResponse(Data(try Self.readLine(from: second).utf8))
-        Darwin.close(first)
+        Libc.close(first)
         let event = try ProtocolCodec.decodeEvent(Data(try Self.readLine(from: second).utf8))
 
         XCTAssertEqual(firstAnswer.requestID, "take-1")
@@ -449,7 +459,7 @@ final class LoadDeskRouteTests: XCTestCase {
         try Self.writeLine(Self.takeLine("take-3"), to: third)
         let thirdAnswer = try ProtocolCodec.decodeResponse(Data(try Self.readLine(from: third).utf8))
         XCTAssertEqual(thirdAnswer.payload?["outcome"], .string("queued"))
-        Darwin.close(third)
+        Libc.close(third)
         let left = await DaemonFixture.poll {
             await running.daemon.loadDeskWiring.desk?.state().waiting.isEmpty == true
         }
@@ -460,14 +470,14 @@ final class LoadDeskRouteTests: XCTestCase {
     /// An event the desk told the stream before the socket wrote the answer
     /// goes after the answer: the wrapper reads its first answer first.
     func testAnEventBornBeforeTheAnswerIsWrittenComesAfterIt() async throws {
-        let root = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("ld-\(UUID().uuidString.prefix(8))")
+        let root = URL(fileURLWithPath: testTemporaryRoot).appendingPathComponent("ld-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: root) }
         let paths = try ApplicationPaths(baseDirectory: root)
         let handler = EarlyEventHandler()
         let server = UnixSocketServer(socketURL: paths.socketURL, router: RequestRouter(runtimeHandler: handler))
         try await server.start()
         let client = try Self.connect(paths.socketURL.path)
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
 
         try Self.writeLine(Self.takeLine("take-1"), to: client)
         let first = try Self.readLine(from: client)
@@ -491,7 +501,7 @@ final class LoadDeskRouteTests: XCTestCase {
         defer { fixture.remove() }
         _ = try await Self.makeTheSessionOwn(running.daemon)
         let client = try Self.connect(try ApplicationPaths(baseDirectory: fixture.root).socketURL.path)
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         let token = try Self.takeAndLock(on: client, first: true)
         let seen = Seen()
         fixture.stopSignals.whenSent { _ in seen.note(Self.peek(client)) }
@@ -524,7 +534,7 @@ final class LoadDeskRouteTests: XCTestCase {
         defer { fixture.remove() }
         _ = try await Self.makeTheSessionOwn(running.daemon)
         let client = try Self.connect(try ApplicationPaths(baseDirectory: fixture.root).socketURL.path)
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         let token = try Self.takeAndLock(on: client, first: true, owner: Self.script.identity.pid)
 
         _ = try await running.daemon.handle(.stopLoadRun(token: token), context: caller(Self.window, running))
@@ -1273,14 +1283,13 @@ final class LoadDeskRouteTests: XCTestCase {
         let length = socklen_t(MemoryLayout.offset(of: \sockaddr_un.sun_path)! + path.utf8.count + 1)
         address.sun_len = UInt8(length)
         let result = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(descriptor, $0, length) }
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Libc.connect(descriptor, $0, length) }
         }
         guard result == 0 else {
-            Darwin.close(descriptor)
+            Libc.close(descriptor)
             throw POSIXError(.ECONNREFUSED)
         }
-        var noSigPipe: Int32 = 1
-        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        keepTestSocketFromSigPipe(descriptor)
         return descriptor
     }
 
@@ -1288,7 +1297,7 @@ final class LoadDeskRouteTests: XCTestCase {
         let bytes = Array("\(line)\n".utf8)
         var offset = 0
         while offset < bytes.count {
-            let count = bytes[offset...].withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+            let count = bytes[offset...].withUnsafeBytes { Libc.write(descriptor, $0.baseAddress, $0.count) }
             guard count > 0 else { throw POSIXError(.EPIPE) }
             offset += count
         }
@@ -1299,9 +1308,9 @@ final class LoadDeskRouteTests: XCTestCase {
         var bytes: [UInt8] = []
         while true {
             var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
-            guard Darwin.poll(&ready, 1, 10_000) > 0 else { throw POSIXError(.ETIMEDOUT) }
+            guard Libc.poll(&ready, 1, 10_000) > 0 else { throw POSIXError(.ETIMEDOUT) }
             var byte: UInt8 = 0
-            guard Darwin.read(descriptor, &byte, 1) == 1 else { throw POSIXError(.ECONNRESET) }
+            guard Libc.read(descriptor, &byte, 1) == 1 else { throw POSIXError(.ECONNRESET) }
             if byte == 0x0A { return String(decoding: bytes, as: UTF8.self) }
             bytes.append(byte)
         }

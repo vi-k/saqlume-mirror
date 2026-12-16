@@ -1207,7 +1207,7 @@ final class TrackerSleepingHolderTests: XCTestCase {
 
     /// A git checkout in a folder of its own.
     static func projectPath() throws -> String {
-        let project = "/private/tmp/sh-" + UUID().uuidString.prefix(8).lowercased() + "/app"
+        let project = testTemporaryRoot + "/sh-" + UUID().uuidString.prefix(8).lowercased() + "/app"
         try FileManager.default.createDirectory(atPath: project + "/.git", withIntermediateDirectories: true)
         return project
     }

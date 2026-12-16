@@ -25,7 +25,7 @@ enum GitProject {
                 if isDirectory.boolValue { return directory }
                 return main(named: dot, in: directory) ?? directory
             }
-            let parent = (directory as NSString).deletingLastPathComponent
+            let parent = directory.parentPath
             if parent == directory || parent.isEmpty { return folder }
             directory = parent
         }

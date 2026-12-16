@@ -957,8 +957,15 @@ final class DatabaseRecoveryTests: XCTestCase {
             .appendingPathComponent("saqlume.sqlite3.corrupt-20260820T120000Z"))
         XCTAssertGreaterThan(walBytes.count, 0)
         XCTAssertGreaterThan(quarantinedMain.count, checkpointedBytes.count)
+        #if os(macOS)
+        // Apple's SQLite keeps the companions when the last connection
+        // closes (persistent WAL); SQLite elsewhere folds the WAL into the
+        // main file and removes both, which the size above already shows.
         XCTAssertTrue(FileManager.default.fileExists(atPath: quarantinedWAL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: quarantinedSHM.path))
+        #else
+        _ = (quarantinedWAL, quarantinedSHM)
+        #endif
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.databaseURL.path))
         await store.connection.close()
     }

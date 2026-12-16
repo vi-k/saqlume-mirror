@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 struct DisplaySleepState: Sendable {
@@ -87,6 +89,7 @@ enum DisplaySleepError: Error, LocalizedError {
     }
 }
 
+#if os(macOS)
 struct MacDisplaySleepManager: DisplaySleepManaging {
     private let command: PmsetDisplaySleepCommand
 
@@ -111,3 +114,4 @@ struct MacDisplaySleepManager: DisplaySleepManaging {
         try command.run()
     }
 }
+#endif

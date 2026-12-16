@@ -34,7 +34,7 @@ enum TrackerCreatedCopy {
     private static func folder(now: Date, zone: TimeZone) async throws -> String {
         let key = "\(now.timeIntervalSince1970) \(zone.identifier)"
         if let folder = made[key] { return folder }
-        let folder = "/private/tmp/tc-" + String(UUID().uuidString.prefix(8).lowercased())
+        let folder = testTemporaryRoot + "/tc-" + String(UUID().uuidString.prefix(8).lowercased())
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         _ = try await TrackerDesk(project: folder, clock: { now }, zone: zone).apply(.create)
         made[key] = folder

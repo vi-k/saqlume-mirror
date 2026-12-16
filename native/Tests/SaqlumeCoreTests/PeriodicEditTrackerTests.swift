@@ -32,7 +32,7 @@ final class PeriodicEditTrackerTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
-        project = "/private/tmp/pe-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/pe-" + String(UUID().uuidString.prefix(8).lowercased())
         try fm.createDirectory(atPath: project, withIntermediateDirectories: true)
     }
 

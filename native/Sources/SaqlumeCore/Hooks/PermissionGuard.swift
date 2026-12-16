@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The guard of Claude Code's question of permission («Do you want to
@@ -44,7 +48,7 @@ struct PermissionGuard: Sendable {
     /// When the guard asked: its process's start, as the picker guard's
     /// (`PickerGuard.startedAt`).
     var startedAt: @Sendable () -> Date = {
-        SysctlProcessStarts().startTime(of: getpid())?.date ?? Date()
+        SystemServices.processStarts().startTime(of: getpid())?.date ?? Date()
     }
 
     /// The owner's home, for a path to be shown from `~`.

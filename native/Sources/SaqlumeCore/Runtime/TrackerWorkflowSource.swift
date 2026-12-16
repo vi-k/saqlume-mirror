@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// Where the workflow that applies comes from.
@@ -522,7 +526,7 @@ enum TrackerWorkflowFiles {
     /// temporary files (`TrackerDesk.temporaryPath`), with `mode` when one
     /// is given; the folder is made when there is none.
     private static func temporary(_ text: String, beside path: String, mode: Any? = nil) throws -> String {
-        let directory = (path as NSString).deletingLastPathComponent
+        let directory = path.parentPath
         let name = (path as NSString).lastPathComponent
         let temp = TrackerDesk.temporaryPath(for: path)
         do {

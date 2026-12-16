@@ -1,5 +1,11 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 
@@ -20,7 +26,7 @@ final class TrackerSnapshotsTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
-        let name = "/private/tmp/df-" + String(UUID().uuidString.prefix(8).lowercased())
+        let name = testTemporaryRoot + "/df-" + String(UUID().uuidString.prefix(8).lowercased())
         project = name
         cache = name + "-cache"
         try fm.createDirectory(atPath: project, withIntermediateDirectories: true)
@@ -307,8 +313,12 @@ final class TrackerSnapshotsTests: XCTestCase {
     func testCacheOfTheHelper() {
         let own = LiveHelperDaemon.trackerSnapshotCache(
             baseDirectory: HelperInstallation.installedBaseDirectory())
-        XCTAssertTrue(
-            own.hasSuffix("/Library/Caches/com.saqlume.Saqlume.helper/tracker-archive"), own)
+        #if os(macOS)
+        let caches = "/Library/Caches"
+        #else
+        let caches = "/.cache"
+        #endif
+        XCTAssertTrue(own.hasSuffix(caches + "/com.saqlume.Saqlume.helper/tracker-archive"), own)
         let home = URL(fileURLWithPath: project, isDirectory: true)
         XCTAssertEqual(
             LiveHelperDaemon.trackerSnapshotCache(baseDirectory: home), project + "/tracker-archive")
@@ -320,7 +330,7 @@ final class TrackerSnapshotsTests: XCTestCase {
     func testAWriteStoppedEarlyDoesNotStallGit() async throws {
         _ = try await createdDesk()
         write("8-big/task.md", "---\ntitle: Big\nstatus: done\n---\n")
-        write("8-big/big.txt", String(repeating: "0123456789abcdef", count: 1 << 16))
+        write("8-big/big.txt", String(decoding: Array(repeating: Array("0123456789abcdef".utf8), count: 1 << 16).joined(), as: UTF8.self))
         git(["add", "-A"])
         git(["commit", "-q", "-m", "Big"])
         let big = row(8, path: "8-big", commit: git(["rev-parse", "HEAD"]))

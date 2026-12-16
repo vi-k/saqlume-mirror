@@ -1,4 +1,6 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 
 /// Words the helper has for one agent session about a phone lease, kept until
@@ -453,7 +455,7 @@ public struct LeaseNoticeBox: Sendable {
                 try? FileManager.default.removeItem(at: aside)
                 return true
             }
-            var paragraphs = content.components(separatedBy: "\n\n")
+            var paragraphs = content.scalarComponents(separatedBy: "\n\n")
             guard let index = paragraphs.firstIndex(of: text),
                   let aside = moveAside(url, as: "withdrawn")
             else { continue }
@@ -698,7 +700,7 @@ struct NoticeReader: Sendable {
     /// process libproc does not show, another user's among them, counts as
     /// not running.
     static func own(vendor: AgentVendor) -> NoticeReader {
-        let system = DarwinLibprocSystem()
+        let system = SystemServices.libprocSystem()
         let arguments = DarwinEphemeralArgumentReader()
         var chain: [Step] = []
         var pid = getppid()
@@ -709,7 +711,7 @@ struct NoticeReader: Sendable {
             pid = metadata.parentPID
         }
         return reading(chain, vendor: vendor) { process in
-            (try? DarwinLibprocSystem().processMetadata(pid: process.pid))??.identity == process
+            (try? SystemServices.libprocSystem().processMetadata(pid: process.pid))??.identity == process
         }
     }
 }

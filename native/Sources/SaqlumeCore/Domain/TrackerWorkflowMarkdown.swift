@@ -147,7 +147,7 @@ enum TrackerWorkflowMarkdown {
         }
         guard sharing == .beginnings, groups.count > 1 else { return groups }
 
-        let paragraphs = groups.map { $0.text.components(separatedBy: "\n\n") }
+        let paragraphs = groups.map { $0.text.scalarComponents(separatedBy: "\n\n") }
         var common = 0
         while paragraphs.allSatisfy({ common < $0.count }),
             paragraphs.allSatisfy({ same($0[common], paragraphs[0][common]) })

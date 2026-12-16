@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(MachO)
 import MachO
+#endif
 
 /// When the executable of the running process was built, or nil when it cannot
 /// be read.

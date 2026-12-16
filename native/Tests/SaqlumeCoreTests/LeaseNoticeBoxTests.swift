@@ -152,6 +152,7 @@ final class LeaseNoticeBoxTests: XCTestCase {
         XCTAssertNil(LeaseNoticeBox.process(ofNotice: "claude-0a1b"))
     }
 
+    #if os(macOS)
     /// The bridge's own reader counts a process running by its start time.
     func testTheOwnReaderKnowsWhatRuns() throws {
         let own = NoticeReader.own(vendor: .claude)
@@ -159,6 +160,7 @@ final class LeaseNoticeBoxTests: XCTestCase {
         XCTAssertTrue(own.running(parent))
         XCTAssertFalse(own.running(ProcessIdentity(pid: parent.pid, startTime: parent.startTime + 1, uid: parent.uid)))
     }
+    #endif
 
     private let outer = ProcessIdentity(pid: 30, startTime: 3, uid: 501)
     private let shell = ProcessIdentity(pid: 31, startTime: 4, uid: 501)

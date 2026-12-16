@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
@@ -374,7 +378,7 @@ final class InitialHookInstallationTests: XCTestCase {
         try await daemon.startIPC()
         let socket = data(fixture).appendingPathComponent("run/helper.sock")
         let client = try queryHooks(at: socket)
-        defer { Darwin.close(client) }
+        defer { Libc.close(client) }
         await fulfillment(of: [gate.entered, queried], timeout: 2)
 
         let stopping = Task { try await daemon.stopIPC() }
@@ -410,17 +414,17 @@ final class InitialHookInstallationTests: XCTestCase {
                 }
             }
         }
-        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        let descriptor = Libc.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw POSIXError(.EMFILE) }
         let connected = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                Libc.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
         let frame = Data("{\"protocol_version\":1,\"request_id\":\"hooks\",\"type\":\"describe_hooks\",\"payload\":{}}\n".utf8)
         guard connected == 0,
-              frame.withUnsafeBytes({ Darwin.write(descriptor, $0.baseAddress, $0.count) }) == frame.count else {
-            Darwin.close(descriptor)
+              frame.withUnsafeBytes({ Libc.write(descriptor, $0.baseAddress, $0.count) }) == frame.count else {
+            Libc.close(descriptor)
             throw POSIXError(.EIO)
         }
         return descriptor

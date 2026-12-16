@@ -120,7 +120,7 @@ extension TrackerFormat {
     /// recommendation of no option of it is none.
     static func question(in entry: TrackerEntry) -> TrackerQuestion? {
         guard entry.author == "note" else { return nil }
-        var lines = entry.text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var lines = entry.text.replacingOccurrences(of: "\r\n", with: "\n").scalarComponents(separatedBy: "\n")
         guard let first = lines.first, let said = groups(questionPattern, first), let number = Int(said[0])
         else { return nil }
         lines.removeFirst()

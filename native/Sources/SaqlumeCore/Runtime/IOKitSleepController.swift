@@ -1,8 +1,15 @@
 import Foundation
+#if canImport(IOKit)
 import IOKit
+#endif
+#if canImport(IOKit)
 import IOKit.pwr_mgt
+#endif
+#if canImport(os)
 import os
+#endif
 
+#if os(macOS)
 final class IOKitSleepController: SleepControlling, @unchecked Sendable {
     private let controller: SleepController
 
@@ -278,3 +285,4 @@ private final class IOKitClamshellHold: ClamshellHolding, @unchecked Sendable {
         connection = 0
     }
 }
+#endif

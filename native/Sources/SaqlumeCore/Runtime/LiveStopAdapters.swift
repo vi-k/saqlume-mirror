@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 final class LiveStopSessionRegistry: StopSessionProviding, @unchecked Sendable {
@@ -199,7 +203,7 @@ final class LiveStopProcessProvider: StopControlProcessProviding, @unchecked Sen
             return StopProcessGroupResult(groupID: groupID, errorCode: errno)
         },
         identityOfPID: @escaping @Sendable (Int32) throws -> ProcessIdentity? = { pid in
-            try DarwinLibprocSystem().processMetadata(pid: pid)?.identity
+            try SystemServices.libprocSystem().processMetadata(pid: pid)?.identity
         }
     ) {
         self.provider = provider

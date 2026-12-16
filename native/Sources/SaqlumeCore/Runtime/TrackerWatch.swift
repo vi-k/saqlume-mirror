@@ -1,4 +1,6 @@
+#if canImport(CoreServices)
 import CoreServices
+#endif
 import Foundation
 
 /// Tells the owner of a project when something under its `.tracker/` folder
@@ -48,7 +50,9 @@ public final class TrackerWatch: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
     // Touched only on `queue`.
+    #if os(macOS)
     private var stream: FSEventStreamRef?
+    #endif
     private var root = ""
     private var started = false
     /// What the last look and the events since found; nil before the first
@@ -81,7 +85,7 @@ public final class TrackerWatch: @unchecked Sendable {
     }
 
     public func start() {
-        let since = Date()
+        let since = Self.fileClockNow()
         queue.async { [self] in
             guard !isStopped, !started else { return }
             started = true
@@ -106,6 +110,7 @@ public final class TrackerWatch: @unchecked Sendable {
                 }
             }
             guard events else { return }
+            #if os(macOS)
             let retained = Unmanaged.passRetained(self)
             var context = FSEventStreamContext(
                 version: 0,
@@ -135,17 +140,23 @@ public final class TrackerWatch: @unchecked Sendable {
             FSEventStreamSetDispatchQueue(made, queue)
             FSEventStreamStart(made)
             stream = made
+            #else
+            // Linux hears no events yet (inotify: task 109); the backstop
+            // above is what sees a change.
+            #endif
         }
     }
 
     public func stop() {
         lock.withLock { stopped = true }
         queue.async { [self] in
+            #if os(macOS)
             guard let made = stream else { return }
             stream = nil
             FSEventStreamStop(made)
             FSEventStreamInvalidate(made)
             FSEventStreamRelease(made)
+            #endif
         }
     }
 
@@ -250,6 +261,23 @@ public final class TrackerWatch: @unchecked Sendable {
                 && a.modified?.tv_sec == b.modified?.tv_sec && a.modified?.tv_nsec == b.modified?.tv_nsec
                 && a.changed?.tv_sec == b.changed?.tv_sec && a.changed?.tv_nsec == b.changed?.tv_nsec
         }
+    }
+
+    /// Now, by the clock the kernel stamps file times with. On Linux that is
+    /// the coarse real-time clock, a tick behind `Date()`: a file written
+    /// just after a `Date()` was stamped before it, and the first look took
+    /// it for older than the start and never told it (task 108). Measured
+    /// against the coarse clock, a file changed after it is never earlier; one
+    /// changed in the same tick before it counts as changed, which costs a
+    /// read and loses nothing.
+    static func fileClockNow() -> Date {
+        #if os(macOS)
+        Date()
+        #else
+        var now = timespec()
+        clock_gettime(CLOCK_REALTIME_COARSE, &now)
+        return Date(timeIntervalSince1970: Double(now.tv_sec) + Double(now.tv_nsec) / 1e9)
+        #endif
     }
 
     /// The facts of `.tracker` under the project `root` and of every path

@@ -41,7 +41,7 @@ final class TelegramKeychainServiceTests: XCTestCase {
     }
 
     func testAnInstallationSomewhereElseCannotNameTheInstalledService() {
-        let elsewhere = URL(fileURLWithPath: "/private/tmp/saqlume-test-1", isDirectory: true)
+        let elsewhere = URL(fileURLWithPath: testTemporaryRoot + "/saqlume-test-1", isDirectory: true)
 
         let name = TelegramKeychainService.name(
             baseDirectory: elsewhere,
@@ -55,8 +55,8 @@ final class TelegramKeychainServiceTests: XCTestCase {
     }
 
     func testTheSameDirectoryAlwaysNamesTheSameServiceAndADifferentOneDoesNot() {
-        let first = URL(fileURLWithPath: "/private/tmp/saqlume-test-1", isDirectory: true)
-        let second = URL(fileURLWithPath: "/private/tmp/saqlume-test-2", isDirectory: true)
+        let first = URL(fileURLWithPath: testTemporaryRoot + "/saqlume-test-1", isDirectory: true)
+        let second = URL(fileURLWithPath: testTemporaryRoot + "/saqlume-test-2", isDirectory: true)
 
         let name = { (url: URL) in
             TelegramKeychainService.name(baseDirectory: url, realHomeDirectory: self.home)

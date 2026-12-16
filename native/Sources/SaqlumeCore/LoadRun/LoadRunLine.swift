@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// One connection of `saqlume-run` to the helper: a request goes out as a
@@ -49,8 +53,7 @@ final class LoadRunLine {
         // No command is spawned between the two calls: the wrapper starts its
         // command from this same thread.
         _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
-        var on: Int32 = 1
-        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        Libc.keepFromSigPipe(descriptor)
         let line = LoadRunLine(descriptor: descriptor, client: client)
 
         var address = sockaddr_un()
@@ -63,7 +66,7 @@ final class LoadRunLine {
         }
         let connected = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                Libc.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
         guard connected == 0 else {
@@ -87,7 +90,7 @@ final class LoadRunLine {
         var offset = 0
         while offset < frame.count {
             let written = frame.withUnsafeBytes { bytes in
-                write(descriptor, bytes.baseAddress! + offset, frame.count - offset)
+                Libc.socketWrite(descriptor, bytes.baseAddress! + offset, frame.count - offset)
             }
             if written > 0 {
                 offset += written
@@ -135,7 +138,7 @@ final class LoadRunLine {
     func close() {
         guard !closed else { return }
         closed = true
-        Darwin.close(descriptor)
+        Libc.close(descriptor)
     }
 
     /// Read softly: whatever version the helper speaks, a refusal is read
@@ -164,6 +167,7 @@ final class LoadRunLine {
     }
 }
 
+#if os(macOS)
 /// The wrapper's one place to wait: its socket, the signals it watches and
 /// its command's end, in one `kqueue`.
 ///
@@ -234,6 +238,7 @@ final class LoadRunEvents {
         }
     }
 }
+#endif
 
 /// Seconds of a clock that goes on while the Mac sleeps: a run that waited
 /// over the night waited that long.

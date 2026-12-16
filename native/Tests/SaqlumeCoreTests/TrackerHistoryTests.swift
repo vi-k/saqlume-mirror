@@ -14,7 +14,7 @@ final class TrackerHistoryTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         guard TrackerHistory.git() != nil else { throw XCTSkip("no git on this machine") }
-        folder = "/private/tmp/df-" + String(UUID().uuidString.prefix(8).lowercased())
+        folder = testTemporaryRoot + "/df-" + String(UUID().uuidString.prefix(8).lowercased())
         try fm.createDirectory(atPath: root, withIntermediateDirectories: true)
         environment = TrackerHistory.environment
     }
@@ -738,7 +738,7 @@ final class TrackerHistoryTests: XCTestCase {
 
         XCTAssertEqual(run.status, 3)
         XCTAssertEqual(run.output, Data(repeating: UInt8(ascii: "o"), count: 100_000))
-        XCTAssertEqual(run.error, String(repeating: "e", count: 100_000))
+        XCTAssertEqual(run.error, asciiRepeating("e", count: 100_000))
     }
 
     /// Git gets none of the helper's descriptors and none of the signals it

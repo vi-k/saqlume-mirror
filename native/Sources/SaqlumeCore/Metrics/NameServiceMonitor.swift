@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(SystemConfiguration)
 import SystemConfiguration
+#endif
 
 /// Whether the machine can turn a name into an address.
 ///
@@ -14,6 +16,7 @@ protocol NameServiceReading: Sendable {
     func hasNameService() -> Bool?
 }
 
+#if os(macOS)
 /// What the system configuration database says about name resolution.
 ///
 /// `State:/Network/Global/DNS` and not a route, an interface or a reachability
@@ -44,3 +47,4 @@ struct SCDynamicStoreNameService: NameServiceReading, Sendable {
         return servers?.isEmpty == false
     }
 }
+#endif

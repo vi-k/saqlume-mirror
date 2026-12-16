@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The program `saqlume-run` (task 148), as its `main.swift` calls it.
@@ -72,7 +76,7 @@ public enum SaqlumeRunMain {
 
     /// Ignores `signal`; whether it was not ignored before.
     private static func ignore(_ signal: Int32) -> Bool {
-        let previous = Darwin.signal(signal, SIG_IGN)
+        let previous = Libc.signal(signal, SIG_IGN)
         return unsafeBitCast(previous, to: Int.self) != unsafeBitCast(SIG_IGN, to: Int.self)
     }
 

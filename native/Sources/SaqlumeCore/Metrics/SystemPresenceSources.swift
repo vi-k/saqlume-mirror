@@ -1,7 +1,12 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
+#if canImport(IOKit)
 import IOKit
+#endif
 
+#if os(macOS)
 /// The live calls behind `MacPresenceFacts`. Nothing here decides anything:
 /// each call answers one fact or `nil`, and the reading of the answers is
 /// tested in `PresenceFactsTests`. None of them asks for a permission — idle
@@ -62,3 +67,4 @@ enum SystemPresenceSources {
         return online.contains { !$0.isBuiltIn }
     }
 }
+#endif

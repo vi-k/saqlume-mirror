@@ -1,5 +1,12 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// What became of the turns of a codex thread asked to stop.
 enum CodexTurnStop: Equatable, Sendable {
@@ -330,10 +337,9 @@ private final class CodexServerConversation {
     // MARK: - The socket
 
     private func connect(to path: String) throws {
-        var on: Int32 = 1
         let flags = fcntl(descriptor, F_GETFL)
         guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0,
-            setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) == 0
+            Libc.keepFromSigPipe(descriptor) == 0
         else { throw CodexServerFailure.system(errno) }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -352,7 +358,7 @@ private final class CodexServerConversation {
         }
         let started = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                Libc.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
         guard started != 0 else { return }
@@ -388,7 +394,7 @@ private final class CodexServerConversation {
         var offset = 0
         while offset < bytes.count {
             try wait(for: Int16(POLLOUT))
-            let written = bytes[offset...].withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+            let written = bytes[offset...].withUnsafeBytes { Libc.socketWrite(descriptor, $0.baseAddress, $0.count) }
             if written > 0 {
                 offset += written
             } else if errno == EPIPE {

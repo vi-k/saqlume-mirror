@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
@@ -848,8 +852,7 @@ final class GuardSocket: @unchecked Sendable {
             let accepted = accept(listener, nil, nil)
             guard accepted >= 0 else { return }
             defer { close(accepted) }
-            var on: Int32 = 1
-            setsockopt(accepted, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            keepTestSocketFromSigPipe(accepted)
             var pending = Data()
             var byte: UInt8 = 0
             while state.readable(accepted), read(accepted, &byte, 1) == 1, byte != UInt8(ascii: "\n") {

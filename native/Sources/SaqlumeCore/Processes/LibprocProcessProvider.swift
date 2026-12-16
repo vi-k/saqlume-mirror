@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 struct LibprocProcessMetadata: Equatable, Sendable {
@@ -77,10 +81,16 @@ final class TerminalNames: @unchecked Sendable {
         return found
     }
 
+    #if os(macOS)
     static func devname(_ device: UInt32) -> String? {
         guard let name = Darwin.devname(dev_t(device), mode_t(S_IFCHR)) else { return nil }
         return String(cString: name)
     }
+    #else
+    static func devname(_ device: UInt32) -> String? {
+        nil  // Linux: terminal names come with the process table (#109).
+    }
+    #endif
 }
 
 struct LibprocProcessDetails: Equatable, Sendable {
@@ -145,6 +155,7 @@ struct MachTimebase: Equatable, Sendable {
         self.denominator = max(denominator, 1)
     }
 
+    #if os(macOS)
     static let current: MachTimebase = {
         var info = mach_timebase_info_data_t()
         guard mach_timebase_info(&info) == KERN_SUCCESS, info.denom != 0 else {
@@ -155,6 +166,10 @@ struct MachTimebase: Equatable, Sendable {
             denominator: UInt64(info.denom)
         )
     }()
+    #else
+    /// Linux reads times in nanoseconds already.
+    static let current = MachTimebase(numerator: 1, denominator: 1)
+    #endif
 
     func nanoseconds(fromAbsolute ticks: UInt64) -> UInt64 {
         guard numerator != denominator else { return ticks }
@@ -184,6 +199,7 @@ struct LibprocCallResult: Equatable, Sendable {
     }
 }
 
+#if os(macOS)
 protocol DarwinLibprocCalling: Sendable {
     func listAllProcessIDs(
         buffer: UnsafeMutableRawPointer?,
@@ -235,6 +251,7 @@ struct DarwinLibprocCalls: DarwinLibprocCalling {
         return LibprocCallResult(value: value, errorCode: errno)
     }
 }
+#endif
 
 final class LibprocProcessProvider: ProcessProviding, @unchecked Sendable {
     private struct CPUObservation {
@@ -251,7 +268,7 @@ final class LibprocProcessProvider: ProcessProviding, @unchecked Sendable {
     private var previousCPU: [ProcessIdentity: CPUObservation] = [:]
 
     init(
-        system: any LibprocSystemCalling = DarwinLibprocSystem(),
+        system: any LibprocSystemCalling = SystemServices.libprocSystem(),
         pathResolver: any ExecutablePathResolving = FileSystemExecutablePathResolver(),
         monitoredUID: uid_t = getuid(),
         processorCount: Int = ProcessInfo.processInfo.activeProcessorCount,
@@ -331,6 +348,7 @@ final class LibprocProcessProvider: ProcessProviding, @unchecked Sendable {
     }
 }
 
+#if os(macOS)
 struct DarwinLibprocSystem: LibprocSystemCalling {
     private let calls: any DarwinLibprocCalling
     private let timebase: MachTimebase
@@ -574,3 +592,4 @@ private func decodeFixedCString<Value>(_ value: inout Value) -> String {
         return String(decoding: characters, as: UTF8.self)
     }
 }
+#endif

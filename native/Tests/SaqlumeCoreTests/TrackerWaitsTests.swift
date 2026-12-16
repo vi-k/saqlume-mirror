@@ -16,7 +16,7 @@ final class TrackerWaitsTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        project = "/private/tmp/tw-" + String(UUID().uuidString.prefix(8).lowercased())
+        project = testTemporaryRoot + "/tw-" + String(UUID().uuidString.prefix(8).lowercased())
         try? fm.createDirectory(atPath: project, withIntermediateDirectories: true)
     }
 

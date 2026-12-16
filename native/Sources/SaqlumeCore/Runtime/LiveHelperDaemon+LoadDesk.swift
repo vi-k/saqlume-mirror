@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The six routes of the load desk (task 148): `saqlume-run` asks for a
@@ -88,6 +92,7 @@ extension LiveHelperDaemon {
     /// `hw.ncpu` and `hw.memsize` of this Mac, as `model_queue` reads them;
     /// what Foundation says when `sysctl` will not.
     nonisolated static func loadMachine() -> (ncpu: Int, memsize: UInt64) {
+        #if os(macOS)
         var cpus: Int32 = 0
         var size = MemoryLayout<Int32>.size
         let ncpu = sysctlbyname("hw.ncpu", &cpus, &size, nil, 0) == 0 && cpus > 0
@@ -97,6 +102,9 @@ extension LiveHelperDaemon {
         let memsize = sysctlbyname("hw.memsize", &bytes, &size, nil, 0) == 0 && bytes > 0
             ? bytes : ProcessInfo.processInfo.physicalMemory
         return (ncpu, memsize)
+        #else
+        (ProcessInfo.processInfo.processorCount, ProcessInfo.processInfo.physicalMemory)
+        #endif
     }
 
     // MARK: - Connections

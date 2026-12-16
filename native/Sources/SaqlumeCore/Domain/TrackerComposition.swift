@@ -33,7 +33,7 @@ enum TrackerComposition {
     static func parse(_ body: String) -> [Line]? {
         var found = false
         var lines: [Line] = []
-        for raw in body.components(separatedBy: "\n") {
+        for raw in body.scalarComponents(separatedBy: "\n") {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
             if line == heading {
                 found = true
@@ -60,7 +60,7 @@ enum TrackerComposition {
     static func replacing(in body: String, with lines: [Line]) -> String {
         var kept: [String] = []
         var inSection = false
-        for raw in body.components(separatedBy: "\n") {
+        for raw in body.scalarComponents(separatedBy: "\n") {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
             if line == heading {
                 inSection = true

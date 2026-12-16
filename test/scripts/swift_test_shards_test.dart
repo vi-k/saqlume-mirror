@@ -8,7 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// in PATH: the list is theirs, and each xctest call writes down what it was
 /// given, so a case reads how the cases were dealt and what each process was
 /// told. TrackerWatchEventsTests is not dealt: it runs after the shards,
-/// alone (task 253).
+/// alone (task 253). The fakes write each case's end as the real ones do,
+/// and the sources declare the list, for the inventory reads both (task
+/// 108); its self-check's calls are written apart.
 void main() {
   final script = File('scripts/swift_test_shards.sh').absolute.path;
   late Directory root;
@@ -32,6 +34,39 @@ void main() {
     'SaqlumeCoreTests.Suite/second()',
   ];
 
+  /// The inventory's probes: a case of each library its self-check skips.
+  const probe =
+      'SaqlumeCoreTests.TestInventoryProbeTests/testSkipsWhenTheRunAsksItTo';
+  const swiftProbe =
+      'SaqlumeCoreTests.TestInventorySwiftProbe/skipsWhenTheRunAsksItTo()';
+
+  /// Stands the bundle's list and the sources that declare it, the probes
+  /// with them: the inventory checks the one against the other.
+  void stand(List<String> names) {
+    final all = [...names, probe, swiftProbe];
+    File('${root.path}/list').writeAsStringSync('${all.join('\n')}\n');
+    final types = <String, List<String>>{};
+    for (final name in all) {
+      final [type, function] = name.split('.').last.split('/');
+      (types[type] ??= []).add(function);
+    }
+    final tests = Directory('${root.path}/native/Tests')
+      ..createSync(recursive: true);
+    File('${tests.path}/macos-only.txt').writeAsStringSync('');
+    File('${tests.path}/allowed-skips.txt').writeAsStringSync('');
+    File('${tests.path}/Cases.swift').writeAsStringSync(
+      [
+        for (final MapEntry(key: type, value: functions) in types.entries)
+          if (functions.first.endsWith('()'))
+            'struct $type {\n'
+                '${functions.map((f) => '    @Test func $f {}\n').join()}}\n'
+          else
+            'final class $type: XCTestCase {\n'
+                '${functions.map((f) => '    func $f() {}\n').join()}}\n',
+      ].join('\n'),
+    );
+  }
+
   setUp(() {
     root = Directory.systemTemp.createTempSync('shards-');
     bin = '${root.path}/native/.build/debug';
@@ -43,24 +78,55 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsStringSync(File(script).readAsStringSync());
     File(
-      '${root.path}/list',
-    ).writeAsStringSync('${[...cases, alone, ...swiftTesting].join('\n')}\n');
+      '${root.path}/scripts/test_inventory.py',
+    ).writeAsStringSync(File('scripts/test_inventory.py').readAsStringSync());
+    stand([...cases, alone, ...swiftTesting]);
     // swift: the bin path, the list, Swift Testing and the serial run, each
-    // written down with the profile it was given.
+    // written down with the profile it was given, each case's end written
+    // as swift test writes it. Asked to skip, the probes' run is the
+    // self-check's, written apart.
     final fakes = Directory('${root.path}/fakes')..createSync();
     File('${fakes.path}/swift')
       ..writeAsStringSync('''
 #!/bin/bash
+list="${root.path}/list"
+filter= previous=
+for argument in "\$@"; do
+  [[ "\$previous" == --filter ]] && filter="\$argument"
+  previous="\$argument"
+done
+xctest_ends() {
+  grep -v '(' "\$list" | while IFS= read -r c; do
+    echo "Test Case '-[\${c/\\// }]' passed (0.001 seconds)."
+  done
+}
+swift_ends() {
+  grep '(' "\$list" | grep -F -- "\$filter" | while IFS= read -r c; do
+    if [[ -n "\${SAQLUME_TEST_INVENTORY_PROBE:-}" ]]; then
+      echo "➜ Test \${c##*/} skipped."
+    else
+      echo "✔ Test \${c##*/} passed after 0.001 seconds."
+    fi
+  done
+}
 case " \$* " in
   *" --show-bin-path "*) echo "$bin" ;;
   *" --list-tests "*)
     echo "list \${LLVM_PROFILE_FILE:-unset}" >"$calls/list"
-    cat "${root.path}/list" ;;
+    cat "\$list" ;;
   *" --disable-xctest "*)
-    echo "swift-testing \${LLVM_PROFILE_FILE:-unset} \$*" >"$calls/swift-testing"
-    [[ -n "\${FAKE_TESTING_FAILS:-}" ]] && { echo "✘ Test run failed"; exit 1; }
-    echo "✔ Test run with 2 tests in 1 suite passed" ;;
-  *" test "*) echo "serial \${LLVM_PROFILE_FILE:-unset} \$*" >"$calls/serial" ;;
+    if [[ -n "\${SAQLUME_TEST_INVENTORY_PROBE:-}" ]]; then
+      echo "\$*" >"$calls/probe-swift-testing"
+    else
+      echo "swift-testing \${LLVM_PROFILE_FILE:-unset} \$*" >"$calls/swift-testing"
+      [[ -n "\${FAKE_TESTING_FAILS:-}" ]] && { echo "✘ Test run failed"; exit 1; }
+    fi
+    swift_ends
+    echo "✔ Test run passed" ;;
+  *" test "*)
+    echo "serial \${LLVM_PROFILE_FILE:-unset} \$*" >"$calls/serial"
+    xctest_ends
+    swift_ends ;;
   *) echo "unexpected swift \$*" >&2; exit 9 ;;
 esac
 ''')
@@ -69,12 +135,18 @@ esac
     // written whole and then renamed: a case watching the folder never reads
     // half of one.
     // A case named Fail fails it; FAKE_SHORT runs one case fewer; FAKE_HANG
-    // keeps it running.
+    // keeps it running. The self-check's call, asked to skip, is written
+    // apart, and skips.
     File('${fakes.path}/xcrun')
       ..writeAsStringSync('''
 #!/bin/bash
 [[ "\$1" == xctest && "\$2" == -XCTest ]] || { echo "unexpected xcrun \$*" >&2; exit 9; }
 spec="\$3"
+if [[ -n "\${SAQLUME_TEST_INVENTORY_PROBE:-}" ]]; then
+  echo "\$spec" >"$calls/probe-\$\$"
+  for c in \${spec//,/ }; do echo "Test Case '-[\${c/\\// }]' skipped (0.000 seconds)."; done
+  exit 0
+fi
 printf '%s\\n%s\\n%s\\n' "\$spec" "\${LLVM_PROFILE_FILE:-unset}" "\$4" >"$calls/.part-\$\$"
 mv "$calls/.part-\$\$" "$calls/xctest-\$\$"
 echo "start \$spec" >>"$calls/order"
@@ -82,6 +154,11 @@ echo "start \$spec" >>"$calls/order"
 sleep 0.2
 n=\$(tr ',' '\\n' <<<"\$spec" | wc -l | tr -d ' ')
 [[ -n "\${FAKE_SHORT:-}" && "\$spec" == *testThree* ]] && n=\$((n - 1))
+tr ',' '\\n' <<<"\$spec" | head -n "\$n" | while IFS= read -r c; do
+  status=passed
+  [[ "\$c" == *Fail* ]] && status=failed
+  echo "Test Case '-[\${c/\\// }]' \$status (0.001 seconds)."
+done
 if [[ "\$spec" == *Fail* ]]; then
   echo "error: -[Fail] : failed"
   echo "\t Executed \$n tests, with 1 failure (0 unexpected) in 0.1 (0.1) seconds"
@@ -136,7 +213,7 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
     final shards = dealt().map((call) => call.cases.toSet()).toSet();
     expect(shards, {
       {cases[0], cases[3], cases[6]},
-      {cases[1], cases[4]},
+      {cases[1], cases[4], probe},
       {cases[2], cases[5]},
     });
     for (final call in xctests()) {
@@ -148,14 +225,14 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
     expect(
       stdout,
       contains(
-        '8 XCTest cases: 7 in 3 shards, then 1 of TrackerWatchEventsTests; '
-        '2 Swift Testing beside',
+        '9 XCTest cases: 8 in 3 shards, then 1 of TrackerWatchEventsTests; '
+        '3 Swift Testing beside',
       ),
     );
     expect(stdout, contains('── shard 3 of 3'));
     expect(
       stdout.trim().split('\n').last,
-      '8 XCTest cases passed in 3 shards and TrackerWatchEventsTests',
+      '9 XCTest cases passed in 3 shards and TrackerWatchEventsTests',
     );
   });
 
@@ -176,9 +253,7 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
 
   test('the class alone failing fails the run', () async {
     const failing = 'SaqlumeCoreTests.TrackerWatchEventsTests/testFail';
-    File(
-      '${root.path}/list',
-    ).writeAsStringSync('${[...cases, failing, ...swiftTesting].join('\n')}\n');
+    stand([...cases, failing, ...swiftTesting]);
     final result = await run(environment: {'SWIFT_TEST_SHARDS': '3'});
     expect(result.exitCode, 1);
     expect(
@@ -188,8 +263,7 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
   });
 
   test('a list without the class alone is refused', () async {
-    File('${root.path}/list')
-        .writeAsStringSync('${[...cases, ...swiftTesting].join('\n')}\n');
+    stand([...cases, ...swiftTesting]);
     final result = await run(environment: {'SWIFT_TEST_SHARDS': '3'});
     expect(result.exitCode, 1);
     expect(
@@ -239,9 +313,7 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
   );
 
   test('a failing shard fails the run, and every log is printed', () async {
-    File('${root.path}/list').writeAsStringSync(
-      '${[...cases, 'SaqlumeCoreTests.DTests/testFail', alone].join('\n')}\n',
-    );
+    stand([...cases, 'SaqlumeCoreTests.DTests/testFail', alone]);
     final result = await run(environment: {'SWIFT_TEST_SHARDS': '3'});
     expect(result.exitCode, 1);
 
@@ -268,7 +340,7 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
       expect(
         result.stdout,
         contains(
-          'the shards and TrackerWatchEventsTests ran 7 XCTest cases of 8',
+          'the shards and TrackerWatchEventsTests ran 8 XCTest cases of 9',
         ),
       );
     },
@@ -309,8 +381,8 @@ echo "\t Executed \$n tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds
   test('more shards than cases runs a shard a case', () async {
     final result = await run(environment: {'SWIFT_TEST_SHARDS': '40'});
     expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
-    expect(dealt(), hasLength(cases.length));
-    expect(result.stdout, contains('8 XCTest cases: 7 in 7 shards'));
+    expect(dealt(), hasLength(cases.length + 1));
+    expect(result.stdout, contains('9 XCTest cases: 8 in 8 shards'));
   });
 
   test('a shard count that is no number is refused', () async {

@@ -1,8 +1,13 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import XCTest
 
 @testable import SaqlumeCore
 
+#if os(macOS)
 /// The loopback sockets of a process, read from the kernel (task 338): this
 /// process's own pair over 127.0.0.1, ::1 and the IPv4 address Java's IPv6
 /// sockets wear.
@@ -52,13 +57,13 @@ final class LocalConnectionsTests: XCTestCase {
         let listener = try make(family)
         var address = sockaddr_storage()
         var length = fill(&address, family: family, mapped: mapped)
-        XCTAssertEqual(with(&address) { Darwin.bind(listener, $0, length) }, 0, String(cString: strerror(errno)))
+        XCTAssertEqual(with(&address) { Libc.bind(listener, $0, length) }, 0, String(cString: strerror(errno)))
         XCTAssertEqual(listen(listener, 1), 0)
         XCTAssertEqual(with(&address) { getsockname(listener, $0, &length) }, 0)
         let server = port(address)
 
         let client = try make(family)
-        XCTAssertEqual(with(&address) { Darwin.connect(client, $0, length) }, 0, String(cString: strerror(errno)))
+        XCTAssertEqual(with(&address) { Libc.connect(client, $0, length) }, 0, String(cString: strerror(errno)))
         let accepted = accept(listener, nil, nil)
         XCTAssertGreaterThanOrEqual(accepted, 0)
         open.append(accepted)
@@ -107,3 +112,4 @@ final class LocalConnectionsTests: XCTestCase {
         withUnsafeBytes(of: storage) { UInt16(bigEndian: $0.loadUnaligned(fromByteOffset: 2, as: UInt16.self)) }
     }
 }
+#endif

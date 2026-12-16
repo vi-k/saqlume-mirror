@@ -210,7 +210,7 @@ final class ClaudeTranscriptConversationTests: XCTestCase {
     func testTheReaderTakesTheEndOfTheFile() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("transcript-\(UUID()).jsonl")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
-        let filler = assistant([text(String(repeating: "x", count: 1024 * 1024))])
+        let filler = assistant([text(asciiRepeating("x", count: 1024 * 1024))])
         let lines = [user("старое")] + Array(repeating: filler, count: 5)
             + [user("новое"), assistant([text("Ответ.")])]
         try Data(lines.joined(separator: "\n").utf8).write(to: url)

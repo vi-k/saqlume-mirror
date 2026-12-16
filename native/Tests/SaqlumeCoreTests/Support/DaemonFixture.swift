@@ -278,7 +278,7 @@ final class DaemonFixture: @unchecked Sendable {
         /// Off, so no case depends on the mode of the Mac running it.
         lowPowerMode: Bool? = false
     ) throws {
-        root = URL(fileURLWithPath: "/private/tmp").appendingPathComponent(
+        root = URL(fileURLWithPath: testTemporaryRoot).appendingPathComponent(
             "df-\(UUID().uuidString.prefix(8))",
             isDirectory: true
         )

@@ -1,7 +1,13 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Dispatch
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 public protocol HookBridgeTransport {
     func send(_ frame: Data) throws
@@ -552,7 +558,7 @@ public enum BoundedHookInputReader {
                 ? buffer.count
                 : min(buffer.count, max(remainingProbe, 1))
             let count = buffer.withUnsafeMutableBytes {
-                Darwin.read(descriptor, $0.baseAddress, requested)
+                Libc.read(descriptor, $0.baseAddress, requested)
             }
             if count == 0 { return refused ? .cut(input) : .whole(input) }
             if count < 0 {
@@ -722,7 +728,7 @@ private enum HookSocketTransportError: Error {
 
 private final class SystemHookSocketOperations: HookSocketOperating {
     func openSocket() -> Int32 {
-        Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        Libc.socket(AF_UNIX, SOCK_STREAM, 0)
     }
 
     func configureNonblocking(descriptor: Int32) -> Bool {
@@ -730,14 +736,7 @@ private final class SystemHookSocketOperations: HookSocketOperating {
         guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0 else {
             return false
         }
-        var noSigPipe: Int32 = 1
-        return setsockopt(
-            descriptor,
-            SOL_SOCKET,
-            SO_NOSIGPIPE,
-            &noSigPipe,
-            socklen_t(MemoryLayout<Int32>.size)
-        ) == 0
+        return Libc.keepFromSigPipe(descriptor) == 0
     }
 
     func connect(descriptor: Int32, path: String) -> HookSocketConnectResult {
@@ -760,7 +759,7 @@ private final class SystemHookSocketOperations: HookSocketOperating {
         }
         let result = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(descriptor, $0, length)
+                Libc.connect(descriptor, $0, length)
             }
         }
         if result == 0 { return .connected }
@@ -772,7 +771,7 @@ private final class SystemHookSocketOperations: HookSocketOperating {
 
     func waitUntilWritable(descriptor: Int32, timeoutMilliseconds: Int32) -> Bool {
         var descriptor = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
-        let result = Darwin.poll(&descriptor, 1, timeoutMilliseconds)
+        let result = Libc.poll(&descriptor, 1, timeoutMilliseconds)
         return result > 0 && descriptor.revents & Int16(POLLOUT) != 0
     }
 
@@ -788,7 +787,7 @@ private final class SystemHookSocketOperations: HookSocketOperating {
     func write(descriptor: Int32, data: Data, offset: Int) -> HookSocketWriteResult {
         data.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return .written(0) }
-            let count = Darwin.write(
+            let count = Libc.socketWrite(
                 descriptor,
                 base.advanced(by: offset),
                 bytes.count - offset
@@ -801,6 +800,6 @@ private final class SystemHookSocketOperations: HookSocketOperating {
     }
 
     func closeSocket(descriptor: Int32) {
-        Darwin.close(descriptor)
+        Libc.close(descriptor)
     }
 }

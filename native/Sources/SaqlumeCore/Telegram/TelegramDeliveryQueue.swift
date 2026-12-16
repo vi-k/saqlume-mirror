@@ -1,4 +1,6 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 
 enum TelegramDeliveryKind: String, Codable, Equatable, Sendable {

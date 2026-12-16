@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 
 protocol SecretStore: Sendable {
     func setToken(_ token: String) throws
@@ -44,6 +46,8 @@ protocol KeychainAccessing: Sendable {
 enum KeychainStoreError: Error, Equatable, LocalizedError, Sendable {
     case operationFailed
     case invalidStoredValue
+    /// The system has no store Saqlume can keep a secret in (Linux until task 109).
+    case unavailable
 
     var errorDescription: String? {
         switch self {
@@ -51,10 +55,13 @@ enum KeychainStoreError: Error, Equatable, LocalizedError, Sendable {
             "The secure credential store operation failed."
         case .invalidStoredValue:
             "The secure credential store contains an invalid value."
+        case .unavailable:
+            "This system has no secure credential store."
         }
     }
 }
 
+#if os(macOS)
 final class SystemKeychainClient: KeychainAccessing, @unchecked Sendable {
     init() {}
 
@@ -107,6 +114,7 @@ final class SystemKeychainClient: KeychainAccessing, @unchecked Sendable {
         ]
     }
 }
+#endif
 
 final class KeychainStore: SecretStore, @unchecked Sendable {
     private static let tokenAccount = "telegram.bot-token.v1"
@@ -120,7 +128,7 @@ final class KeychainStore: SecretStore, @unchecked Sendable {
     let service: String
 
     init(
-        client: any KeychainAccessing = SystemKeychainClient(),
+        client: any KeychainAccessing = SystemServices.keychainClient(),
         service: String
     ) {
         self.client = client

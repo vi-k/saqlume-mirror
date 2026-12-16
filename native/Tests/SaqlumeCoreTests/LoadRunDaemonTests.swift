@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import XCTest
 
@@ -33,6 +37,11 @@ final class LoadRunDaemonTests: XCTestCase {
     /// The cores of this Mac: the threshold is a share of them, so the run
     /// burns all of them and is heavy on any Mac.
     private static let ncpu = Double(LiveHelperDaemon.loadMachine().ncpu)
+    /// What the wrapper's tree burns, its step and its nested step: below the
+    /// heaviness floor, so that it is light on any machine. Three cores were
+    /// heavy where a place's share is under four cores (a Mac or a Linux box
+    /// of fewer than eight), and a wrapper with no place became a second row.
+    private static let wrapperTree = LoadRunWatch.heavyFloor * 0.8
     private static let conversation = "019b0000-0000-7000-8000-000000000150"
 
     private var nextConnection: UInt64 = 1_000
@@ -61,7 +70,7 @@ final class LoadRunDaemonTests: XCTestCase {
         XCTAssertEqual(run.command, ["java", "-jar", "big.jar"])
         XCTAssertEqual(run.cores, Self.ncpu, accuracy: 0.01)
         XCTAssertEqual(desk.cpus, LiveHelperDaemon.loadMachine().ncpu)
-        XCTAssertEqual(desk.holders.first?.cores ?? 0, 3, accuracy: 0.01, "the step and the nested step")
+        XCTAssertEqual(desk.holders.first?.cores ?? 0, Self.wrapperTree, accuracy: 0.01, "the step and the nested step")
 
         let state = await running.daemon.loadDeskWiring.desk?.state()
         await running.daemon.showLoadDesk(try XCTUnwrap(state))
@@ -92,7 +101,7 @@ final class LoadRunDaemonTests: XCTestCase {
         let desk = try await shownDesk(running)
         XCTAssertEqual(desk.standing, [standing])
         XCTAssertEqual(desk.sessionRuns.count, 1, "the cycle's rows are not laid over the desk")
-        XCTAssertEqual(desk.holders.first?.cores ?? 0, 3, accuracy: 0.01)
+        XCTAssertEqual(desk.holders.first?.cores ?? 0, Self.wrapperTree, accuracy: 0.01)
         await running.runtime.shutdown()
     }
 
@@ -249,7 +258,7 @@ final class LoadRunDaemonTests: XCTestCase {
             let desk = try await shownDesk(running)
             XCTAssertEqual(desk.sessionRuns.count, 1)
             XCTAssertEqual(desk.sessionRuns.first?.cores ?? 0, Self.ncpu, accuracy: 0.01)
-            XCTAssertEqual(desk.holders.first?.cores ?? 0, 3, accuracy: 0.01)
+            XCTAssertEqual(desk.holders.first?.cores ?? 0, Self.wrapperTree, accuracy: 0.01)
             XCTAssertEqual(sockets.asked, read)
             await running.runtime.shutdown()
         }
@@ -271,7 +280,7 @@ final class LoadRunDaemonTests: XCTestCase {
             processes: [Self.table + extra],
             signalsRetireProcesses: false)
         let times = BurningTimes(clock: fixture.clock, since: Self.now, rates: rates ?? [
-            6_001: Self.ncpu, 5_353: 1, 5_555: 2,
+            6_001: Self.ncpu, 5_353: Self.wrapperTree / 3, 5_555: Self.wrapperTree * 2 / 3,
         ], burned: burned)
         self.times = times
         fixture.runTimes = times
