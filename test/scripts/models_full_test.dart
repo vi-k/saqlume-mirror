@@ -37,6 +37,11 @@ void main() {
   void mode(String model, String what) =>
       File('$control/$model.mode').writeAsStringSync(what);
 
+  /// The property a world of [model] that failed breaks; NoStranded when
+  /// none is set.
+  void property(String model, String name) =>
+      File('$control/$model.property').writeAsStringSync(name);
+
   setUp(() async {
     root = Directory.systemTemp.createTempSync('models-full-');
     addTearDown(() => root.deleteSync(recursive: true));
@@ -83,7 +88,8 @@ case "${what}" in
     printf 'one\t%s\t-\t-\n' "${status}" >>"${MODEL_RESULTS}"
     exit 0 ;;
   failed)
-    printf 'one\tran\t-\t-\nmutants/two\tfailed\t%s\tNoStranded\n' "${out}" >>"${MODEL_RESULTS}"
+    property="$(cat "${ctl}/${m}.property" 2>/dev/null || echo NoStranded)"
+    printf 'one\tran\t-\t-\nmutants/two\tfailed\t%s\t%s\n' "${out}" "${property}" >>"${MODEL_RESULTS}"
     exit 1 ;;
   died | refused)
     printf 'one\t%s\t-\t-\n' "${what}" >>"${MODEL_RESULTS}"
@@ -439,6 +445,67 @@ echo 'openjdk version "21.0.5" 2024-10-15' >&2
     expect(report(healed)['healed'], ['b/mutants/two']);
     expect(state()['red'], isEmpty);
   });
+
+  test('the same red on a new commit wakes nobody: nothing, said so, the '
+      'red kept since its commit (task 392)', () async {
+    mode('b', 'failed');
+    await run();
+    expect(result()['outcome'], 'found');
+    final first = await git(['rev-parse', 'HEAD']);
+    await git(['commit', '--allow-empty', '-q', '-m', 'next']);
+    final next = await git(['rev-parse', 'HEAD']);
+    final again = await run();
+    expect(again.exitCode, 0, reason: '${again.stdout}${again.stderr}');
+    expect(result()['outcome'], 'nothing');
+    expect(
+      result()['report'],
+      startsWith(
+        'same red at ${next.substring(0, 7)} as at '
+        '${first.substring(0, 7)}: b/mutants/two (NoStranded); ',
+      ),
+    );
+    expect(state()['checked'], next);
+    expect(state()['red'], {
+      'b/mutants/two': {'property': 'NoStranded', 'since': first},
+    });
+    final read = report(again);
+    expect(read['commit'], next);
+    expect((read['red']! as List).map((each) => (each as Map)['key']), [
+      'b/mutants/two',
+    ]);
+    expect(read['healed'], isEmpty);
+    await leftNothing();
+  });
+
+  final changes = <String, (void Function(), String)>{
+    'its property': (
+      () => property('b', 'NoLeak'),
+      'red: b/mutants/two (NoLeak); ',
+    ),
+    'a world red anew': (
+      () => mode('a', 'failed'),
+      'red: a/mutants/two (NoStranded), b/mutants/two (NoStranded); ',
+    ),
+    'a world green again': (
+      () => mode('b', 'ran'),
+      'green again: b/mutants/two',
+    ),
+  };
+  for (final MapEntry(key: what, value: (change, said)) in changes.entries) {
+    test('a red that changes by $what on a new commit is found (task '
+        '392)', () async {
+      mode('b', 'failed');
+      if (what == 'a world green again') mode('a', 'failed');
+      await run();
+      expect(result()['outcome'], 'found');
+      await git(['commit', '--allow-empty', '-q', '-m', 'next']);
+      change();
+      final again = await run();
+      expect(again.exitCode, 0, reason: '${again.stdout}${again.stderr}');
+      expect(result()['outcome'], 'found');
+      expect(result()['report'], contains(said));
+    });
+  }
 
   test('a run going holds the others off', () async {
     final common = await git([

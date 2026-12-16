@@ -27,6 +27,11 @@
 # commits between, those touching each model, and Java and the place's share
 # now and at the last green. The last line of its output names the report.
 #
+# The task's outcome is found only for news: a world red anew, its
+# property changed, or a world green again. The same red as the last run
+# told, on a new commit, is nothing: the last run's session filed its tasks,
+# or, if it failed, they are filed from that run's report (task 392).
+#
 # A world that died or was refused is red too, with that word for its
 # property: a model changed and not run breaks so, and its other worlds
 # still say what they found (the night of 2026-12-16, task 152).
@@ -342,14 +347,29 @@ if failure:
 if os.path.exists(cannot):
     os.remove(cannot)
 
+was_checked = state.get("checked")
 state.update({"version": 1, "checked": commit, "checked_at": now, "checked_java": java})
 if red:
     state["red"] = {e["key"]: {"property": e["property"],
                                "since": (was_red.get(e["key"]) or {}).get("since", commit)}
                     for e in red}
-    outcome = "found"
     words = ", ".join(f"{e['key']} ({e['property']})" for e in red)
-    line = f"red: {words}; {ran} run, {cached} cached"
+    # The red the last run told, world by world and property by property:
+    # its session filed the tasks, and a new one would find nothing to do
+    # (task 392). A world red anew, a property changed or a world green
+    # again wakes it.
+    same = set(was_red) == red_keys and all(
+        isinstance(was_red[e["key"]], dict)
+        and was_red[e["key"]].get("property") == e["property"] for e in red)
+    if same:
+        outcome = "nothing"
+        line = (f"same red at {short} as at {(was_checked or '?')[:7]}: {words}; "
+                f"{ran} run, {cached} cached")
+    else:
+        outcome = "found"
+        line = f"red: {words}; {ran} run, {cached} cached"
+        if healed:
+            line += "; green again: " + ", ".join(healed)
 else:
     state.update({"green": commit, "green_at": now, "green_java": java,
                   "green_share": share, "red": {}})
