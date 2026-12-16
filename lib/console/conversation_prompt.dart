@@ -257,6 +257,20 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     widget.chosen?.addListener(_letChoiceGo);
     _refused = _refusalAway();
     _tellRestored();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _takeTyping());
+  }
+
+  /// A field built anew under the keys its node already holds: History's
+  /// prompt goes with the console it stands in, and another session's
+  /// console builds it again, its node the same. The field before it let
+  /// the Mac's typing go as it went, and a field opens its own only as the
+  /// keys come to it: Command-V pasted, letters typed went nowhere till a
+  /// press in it. «при перевлючении между Беседами по Ctrl-Tab теряется
+  /// фокус и надо заново в поле промпта» (the owner, task 380). After the
+  /// frame, the field before it gone.
+  void _takeTyping() {
+    if (!mounted || !widget.focusNode.hasFocus) return;
+    _editable?.requestKeyboard();
   }
 
   /// A refusal of the conversation shown that came while no field showed

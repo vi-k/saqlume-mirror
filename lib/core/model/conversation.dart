@@ -239,6 +239,27 @@ final class ConversationEntry {
   final String text;
   final DateTime at;
 
+  /// Whether this is a prompt that is not the owner's message to the
+  /// session, which the helper keeps out of the summary: its prompts are
+  /// the owner's alone, and such a prompt clears neither its answers nor its
+  /// suggestions. «промпты окна и не надо писать в сводку» (the owner,
+  /// 2026-12-16). Two kinds:
+  ///
+  /// - a line the window typed into the session's console, a note of what
+  ///   the owner did in the tracker or with a phone, `Saqlume: …`
+  ///   (`trackerToldMark`), bare or as an event of the tracker's stages,
+  ///   `[event 3-1] Saqlume: …`, read as the helper reads it, trimmed
+  ///   (`LiveHelperDaemon.isWindowsLine`);
+  /// - a command the owner ran in the agent's console, `!pwd`, which the
+  ///   helper reads from the agent's own file (`takeOwnerCommands`): no
+  ///   hook brings it to the summary.
+  ///
+  /// A picker's answer is the owner's message whatever its words: the page
+  /// tells it by its place ([ConversationShow.indexIn]).
+  bool get notInTheSummary =>
+      kind == ConversationEntryKind.prompt &&
+      (text.startsWith('!') || _windowsLine.hasMatch(text.trim()));
+
   @override
   bool operator ==(Object other) =>
       other is ConversationEntry &&
@@ -431,6 +452,10 @@ String unmarkPasted(String prompt) {
   if (!prompt.contains('pasted_content')) return prompt;
   return prompt.replaceAll(_pastedStart, '').replaceAll(_pastedEnd, '').trim();
 }
+
+/// How a line the window typed starts ([ConversationEntry.notInTheSummary]):
+/// the helper's `windowsMark` and `windowsEventMark`.
+final _windowsLine = RegExp(r'^(?:\[event [0-9]+-[0-9]+\] )?Saqlume: ');
 
 final _pastedStart = RegExp(r'<pasted_content(?: id="[^"\n]*")?>[ \t]*\n?');
 final _pastedEnd = RegExp(r'\n?[ \t]*</pasted_content(?: id="[^"\n]*")?>');

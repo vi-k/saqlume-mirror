@@ -183,6 +183,11 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// The page's own render object, under all it shows: a press on it
   /// leaves History's own prompt its keys ([_onPage]).
   final _pageArea = GlobalKey(debugLabel: 'history-page');
+
+  /// The header's own render object, the summary over the page: a press on
+  /// it leaves History's own prompt its keys, as one on the page does
+  /// ([_onHeader]).
+  final _headerArea = GlobalKey(debugLabel: 'history-header');
   final _childArea = FocusNode(debugLabel: 'history-area', skipTraversal: true);
 
   /// The keys of History's own prompt over the whole agent
@@ -496,7 +501,8 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
                     drafts: widget.promptDrafts,
                     // A press on the offers under it moves the keys to
                     // them, not nowhere (task 219).
-                    keeps: (press) => _onPage(press) || _onOffers(press),
+                    keeps: (press) =>
+                        _onPage(press) || _onHeader(press) || _onOffers(press),
                     colours: _colours(context),
                   ),
                 )
@@ -513,6 +519,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
           // как у консоли» (the owner, 2026-11-26).
           ground: consoleTheme(brightness).background,
           page: full ? _page(context, session) : null,
+          header: _header,
           // In the window's language, as the page's under the error: sent
           // to the session as the owner's own words.
           windowWays:
@@ -645,6 +652,27 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// accessibility comes to the regions alone, with no pointer at all, and
   /// took the keys from the prompt (the second review of task 124).
   bool _onPage(PointerDownEvent press) => _pressOn(_pageArea, press);
+
+  /// Whether [press] fell on the header, the summary over the page: it
+  /// takes no keys, the frame round the console copies its words with
+  /// Command-C in the prompt (`WordsSelection`). A press on it let the
+  /// prompt's keys go, and Command-C found them nowhere: «могу выделить
+  /// текст в шапке Беседы, но он не копируется со Cmd-C» (the owner's task
+  /// 381, 2026-12-16).
+  bool _onHeader(PointerDownEvent press) => _pressOn(_headerArea, press);
+
+  /// The summary as History's header ([HistorySlot.header]): a press on it
+  /// leaves History's own prompt its keys ([_onHeader]), and its release
+  /// brings them back from wherever they went, as one on the page does
+  /// ([_keysBack]). With Command down a link may open what takes them: back
+  /// only from nowhere then.
+  Widget _header(Widget summary) => Listener(
+    key: _headerArea,
+    behavior: HitTestBehavior.translucent,
+    onPointerUp: (_) =>
+        _keysBack(lost: HardwareKeyboard.instance.isMetaPressed),
+    child: summary,
+  );
 
   /// Whether [press] fell on the offers under the prompt: they take the
   /// keys from it with the press, and the prompt letting them go after

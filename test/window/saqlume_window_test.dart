@@ -9740,6 +9740,61 @@ void main() {
       await opened.consoles.conductor.releaseAll();
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+    // Task 380: «при переключении между Беседами по Ctrl-Tab теряется фокус
+    // и надо заново в поле промпта» (the owner, 2026-12-16). The prompt is
+    // built again in the other session's console, its node keeping the
+    // keys: the field held them, Command-V pasted, but the Mac's typing
+    // went nowhere till a press in it. So by a press on the row as by
+    // Control-Tab.
+    testWidgets("from one session's Conversation to another's, the keys go "
+        "to the prompt there", (tester) async {
+      final opened = await openOn(
+        tester,
+        WindowLayout.initial.showing(
+          DashboardSection.overview,
+          job: 'aaaa0001',
+        ),
+      );
+      String? keys() => FocusManager.instance.primaryFocus?.debugLabel;
+      final field = find.byKey(const ValueKey('conversation-prompt-field'));
+      // Typed as the Mac types: through the system's text input, which the
+      // field holds only while it is connected to it.
+      Future<void> typed(String words) async {
+        expect(keys(), 'conversation-prompt');
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+        tester.testTextInput.enterText(words);
+        await tester.pump();
+        expect(
+          tester
+              .widget<EditableText>(
+                find.descendant(of: field, matching: find.byType(EditableText)),
+              )
+              .controller
+              .text,
+          words,
+        );
+      }
+
+      showConversation(opened, a);
+      await tester.pumpAndSettle();
+      await typed('on a');
+      // The second opens on its Conversation: its Console is no stop yet.
+      showConversation(opened, b);
+      await hostOpensConsole(tester, 'bbbb0002');
+      await tester.pumpAndSettle();
+      expect(opened.window.layout.historyDrawerOf(b).full, isTrue);
+      await typed('to b');
+
+      await controlTab(tester);
+      expect(opened.controller.centreJob, 'aaaa0001');
+      expect(opened.window.layout.historyDrawerOf(a).full, isTrue);
+      await typed('to a');
+      await controlTab(tester);
+      expect(opened.controller.centreJob, 'bbbb0002');
+      await typed('to b again');
+      await opened.consoles.conductor.releaseAll();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     // The review of task 293: ⌘1 to ⌘3 go back to the session, on the tab
     // it shows by then, the one they left closed meanwhile.
     testWidgets('⌘1 goes back to the session whose tab it left has closed', (

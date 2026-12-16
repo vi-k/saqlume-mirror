@@ -237,7 +237,9 @@ Step(k) ==
            \* the review of its design); the clock holds it to the time.
            \* Where the word gave the round a grave fix needs, it begins it.
            resumes == resume /\ GoOnGives = "stuck" /\ k = stage /\ k = overStage
-           timeOut == o0 \in {"none", "stuck"} /\ k = Limited /\ s0 /\ ~resumes
+           \* The time of another stage, a gate's, stops no stage but its own:
+           \* the step onto Limited still meets its time (TrackerDesk.agentStage).
+           timeOut == (o0 \in {"none", "stuck"} \/ overStage # k) /\ k = Limited /\ s0 /\ ~resumes
            \* The gate is the owner's: their acceptance, kept or in their
            \* words read on review or after their Continue at it.
            accepted == kept \/ (acceptWord /\ (status = "review" \/ resumedAt))
@@ -682,9 +684,10 @@ AllowedRoundTaken ==
      /\ (stage \in Gates /\ Idx(Limited) > Idx(stage) => AcceptedHere))
         => ENABLED (Step(Limited) /\ acted' = "step" /\ begun' = begun + 1)
 
-(* Time out, no new round of the stage begins without the owner.           *)
+(* Time out, no new round of the stage begins without the owner. The time *)
+(* of a gate (GateTick) is the gate's: it holds no round of Limited.       *)
 TimeOverHoldsARound ==
-    [][(over = "time" /\ ~said /\ acted' = "step") => begun' = begun]_vars
+    [][(over = "time" /\ overStage = Limited /\ ~said /\ acted' = "step") => begun' = begun]_vars
 
 (* The time used up, no round of Limited begins without the owner: not on *)
 (* the stage, nor coming back to it from another (the codex review of task *)
@@ -694,9 +697,10 @@ SpentHoldsARound ==
 
 (* The owner's Stop holds the session's every step till their word, the    *)
 (* task let go and taken again too (the codex review of task 72, finding   *)
-(* 6).                                                                     *)
+(* 6); at the gate's own stop their acceptance is that word (task 231).    *)
 HaltHoldsTheSession ==
-    [][(halted /\ ~said /\ ~letNow /\ acted' \in {"step", "held", "stop"}) => stage' = stage]_vars
+    [][(halted /\ ~said /\ ~(OwnStopAccepted /\ status = "review") /\ ~letNow
+        /\ acted' \in {"step", "held", "stop"}) => stage' = stage]_vars
 
 (* The time used up, the session steps onto Limited only on the owner's    *)
 (* word for Limited: their word for another stage is not it (the codex     *)

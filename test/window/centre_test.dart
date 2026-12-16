@@ -1736,6 +1736,98 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    // «ещё баг: могу выделить текст в шапке Беседы, но он не копируется
+    // со Cmd-C» (the owner's task 381, 2026-12-16): a press on the header
+    // took the keys from History's prompt, and Command-C, which the frame
+    // round the console copies the summary's words with, found them
+    // nowhere.
+    testWidgets("on History's tab words chosen in its header go to the "
+        'clipboard on Command-C, wherever the keys stood', (tester) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final consoles = tabConsoles();
+      final controller = await open(
+        tester,
+        consoles: consoles,
+        window: window,
+        snapshot: snapshotJson(
+          agents: [
+            {
+              ...agentSessionJson(id: 'it', jobId: '975e0f1b'),
+              'summary': {
+                'overall': 'writing the field test',
+                'at': fixedCapturedAt,
+              },
+            },
+            agentSessionJson(id: 'other', jobId: 'aaaaaaaa'),
+          ],
+        ),
+      );
+      await show(tester, controller, consoles, '975e0f1b');
+      await tester.tap(find.byKey(const ValueKey('file-tab-history')));
+      await tester.pumpAndSettle();
+      final prompt = promptKeys(tester)!;
+      expect(prompt.hasPrimaryFocus, isTrue);
+
+      Future<void> chooseTheLine() async {
+        final line = tester.getRect(
+          find.byKey(const ValueKey('session-words-overall')),
+        );
+        final mouse = await tester.startGesture(
+          line.centerLeft + const Offset(1, 0),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump();
+        await mouse.moveTo(line.centerRight - const Offset(1, 0));
+        await tester.pump();
+        await mouse.up();
+        await tester.pump();
+        await mouse.removePointer();
+        await tester.pump();
+      }
+
+      Future<void> commandC() async {
+        await tester.sendKeyDownEvent(
+          LogicalKeyboardKey.metaLeft,
+          platform: 'macos',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC, platform: 'macos');
+        await tester.sendKeyUpEvent(
+          LogicalKeyboardKey.metaLeft,
+          platform: 'macos',
+        );
+        await tester.pump();
+      }
+
+      await chooseTheLine();
+      expect(prompt.hasPrimaryFocus, isTrue, reason: 'the press took none');
+      await commandC();
+      expect(copied, ['writing the field test']);
+
+      // From nowhere, as a press beside the prompt leaves them: back to it.
+      prompt.unfocus();
+      await tester.pump();
+      expect(prompt.hasFocus, isFalse);
+      await chooseTheLine();
+      expect(prompt.hasPrimaryFocus, isTrue);
+      await commandC();
+      expect(copied, ['writing the field test', 'writing the field test']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     // And on the console's tab the row gone and back moves nothing: the
     // console keeps the keys and its height.
     testWidgets("on the console's tab the session's row gone for a while and "

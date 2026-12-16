@@ -4168,9 +4168,19 @@ final _nameMark = RegExp(
   r'''[!"$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]|#(?![1-9])''',
 );
 
+/// Whether the entry of [shown] at [index] is a prompt of the summary's:
+/// the owner's message, as the helper takes it into the summary. A line the
+/// window typed or a command is none ([ConversationEntry.notInTheSummary]);
+/// a picker's answer is, whatever its words ([_pickedAt]).
+bool _summarysPrompt(List<ConversationEntry> shown, int index) =>
+    shown[index].kind == ConversationEntryKind.prompt &&
+    (!shown[index].notInTheSummary || _pickedAt(shown, index));
+
 /// An entry of the conversation the summary over History names, for its
 /// page to show ([ConversationView.shownAsked]): the first of the agent's
-/// answers since the owner's last prompt, the latest task, or a prompt.
+/// answers since the owner's last prompt, the latest task, or a prompt of
+/// the owner's. The prompts the summary does not have are counted as none
+/// ([_summarysPrompt]).
 @immutable
 final class ConversationShow {
   const ConversationShow.prompt([this.back = 0])
@@ -4191,9 +4201,12 @@ final class ConversationShow {
   int? indexIn(List<ConversationEntry> shown) {
     switch (kind) {
       case ConversationEntryKind.answer:
-        final prompt = shown.lastIndexWhere(
-          (entry) => entry.kind == ConversationEntryKind.prompt,
-        );
+        // The owner's: a line of the window or a command clears no answer
+        // of the summary's ([ConversationEntry.notInTheSummary]).
+        var prompt = shown.length - 1;
+        while (prompt >= 0 && !_summarysPrompt(shown, prompt)) {
+          prompt--;
+        }
         for (var index = prompt + 1; index < shown.length; index++) {
           // The turn's first text: where its answer starts.
           if (shown[index].kind
@@ -4206,7 +4219,11 @@ final class ConversationShow {
       default:
         var left = back;
         for (var index = shown.length - 1; index >= 0; index--) {
-          if (shown[index].kind != kind) continue;
+          if (shown[index].kind != kind ||
+              kind == ConversationEntryKind.prompt &&
+                  !_summarysPrompt(shown, index)) {
+            continue;
+          }
           // A picker's answers, each under its question, are one message
           // of the summary's, from the picker's first question on.
           var first = index;

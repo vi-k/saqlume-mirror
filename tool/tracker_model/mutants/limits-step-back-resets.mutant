@@ -2,5 +2,5 @@
 in: Step
 property: SessionKeepsTheCount
 without: NoRoundPastTheLimitWithoutOwner
--                  /\ rounds' = IF k = Limited THEN r0 + 1 ELSE r0
-+                  /\ rounds' = IF k = Limited THEN r0 + 1 ELSE 0
+-                  /\ rounds' = IF begins THEN r0 + 1 ELSE r0
++                  /\ rounds' = IF begins THEN r0 + 1 ELSE IF k = Limited THEN r0 ELSE 0

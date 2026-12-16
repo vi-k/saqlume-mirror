@@ -35,6 +35,7 @@ import 'package:saqlume/markdown/md_glyphs.dart' show MdGlyphs, MdPaint;
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk, mdPlain, mdRuns;
 import 'package:saqlume/markdown/md_layout.dart' show MdLayout;
+import 'package:saqlume/tracker/tracker_book.dart' show trackerToldMark;
 
 import '../markdown/md_grid_helpers.dart';
 import '../support/snapshot_fixtures.dart';
@@ -1835,6 +1836,79 @@ void main() {
     expect(ConversationShow.answers.indexIn(said), 6);
     expect(ConversationShow.task.indexIn(said.sublist(1, 3)), isNull);
     expect(const ConversationShow.prompt().endIn(said, 5), 6);
+  });
+
+  // The summary keeps the owner's messages alone: a line the window typed
+  // into the console, `Saqlume: …`, bare or as a tracker's event, and a
+  // command the owner ran, `!pwd`, are neither among its prompts nor clear
+  // its answers (the helper's `isWindowsLine` and `takeOwnerCommands`). «в
+  // шапке Беседы есть последний промпт, который я отправил ... но при
+  // нажатии на него меня отправляет на промпт, отправленный saqlume» (the
+  // owner, 2026-12-16).
+  test("the summary's prompts and answers pass over the window's lines "
+      "and the commands", () {
+    ConversationEntry entry(ConversationEntryKind kind, String text) =>
+        ConversationEntry(kind: kind, text: text, at: DateTime.utc(2026));
+    final said = [
+      entry(ConversationEntryKind.prompt, 'первый'),
+      entry(ConversationEntryKind.answer, 'ответ один'),
+      entry(ConversationEntryKind.prompt, 'я недавно переименовывал P1'),
+      entry(ConversationEntryKind.answer, 'ответ два'),
+      entry(
+        ConversationEntryKind.prompt,
+        '$trackerToldMarkВладелец решил находку 20 задачи',
+      ),
+      entry(ConversationEntryKind.answer, 'ответ три'),
+      entry(
+        ConversationEntryKind.prompt,
+        '  [event 12-3] Saqlume: этап «Проба» принят',
+      ),
+      entry(ConversationEntryKind.answer, 'ответ четыре'),
+      entry(ConversationEntryKind.prompt, '!pwd'),
+    ];
+    expect(const ConversationShow.prompt().indexIn(said), 2);
+    expect(const ConversationShow.prompt(1).indexIn(said), 0);
+    expect(const ConversationShow.prompt(2).indexIn(said), isNull);
+    expect(ConversationShow.answers.indexIn(said), 3);
+    expect(
+      [for (final entry in said) entry.notInTheSummary],
+      [false, false, false, false, true, false, true, false, true],
+    );
+
+    // The helper trims the line whole: the mark with nothing after it is
+    // the owner's.
+    expect(
+      entry(ConversationEntryKind.prompt, 'Saqlume: ').notInTheSummary,
+      isFalse,
+    );
+    expect(
+      entry(
+        ConversationEntryKind.prompt,
+        '[event 3-1] Saqlume: ',
+      ).notInTheSummary,
+      isFalse,
+    );
+  });
+
+  // A picker's answer is the owner's message whatever the way chosen says:
+  // the summary has it, so the page counts it (codex's review, 2026-12-16).
+  test("a picker's answer in the window's words is the summary's prompt", () {
+    final picked = DateTime.utc(2026, 12, 16, 13);
+    ConversationEntry at(
+      ConversationEntryKind kind,
+      String text,
+      DateTime at,
+    ) => ConversationEntry(kind: kind, text: text, at: at);
+    final said = [
+      at(ConversationEntryKind.prompt, 'покажи пикер', DateTime.utc(2026)),
+      at(ConversationEntryKind.answer, 'Показываю.', DateTime.utc(2026)),
+      at(ConversationEntryKind.question, 'Какой?', picked),
+      at(ConversationEntryKind.prompt, 'Saqlume: test', picked),
+      at(ConversationEntryKind.answer, 'Принял.', picked),
+    ];
+    expect(const ConversationShow.prompt().indexIn(said), 2);
+    expect(const ConversationShow.prompt(1).indexIn(said), 0);
+    expect(ConversationShow.answers.indexIn(said), 4);
   });
 
   // «давай показывать весь текст хода» (the owner's task 340): «ответов: N»

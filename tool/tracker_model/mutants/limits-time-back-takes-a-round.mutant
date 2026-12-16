@@ -2,5 +2,5 @@
 # another stage begins one. Task 72, the codex review, finding 2.
 in: Step
 property: SpentHoldsARound
--            timeOut == o0 \in {"none", "stuck"} /\ k = Limited /\ s0
-+            timeOut == o0 \in {"none", "stuck"} /\ k = Limited /\ stage = Limited /\ s0
+-            timeOut == (o0 \in {"none", "stuck"} \/ overStage # k) /\ k = Limited /\ s0 /\ ~resumes
++            timeOut == (o0 \in {"none", "stuck"} \/ overStage # k) /\ k = Limited /\ stage = Limited /\ s0 /\ ~resumes

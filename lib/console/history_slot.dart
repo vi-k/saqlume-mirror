@@ -28,6 +28,7 @@ final class HistorySlot extends InheritedWidget {
     this.heldView = HeldView.full,
     this.onHeldView,
     this.page,
+    this.header,
     this.windowWays,
     required this.ground,
     required super.child,
@@ -100,6 +101,12 @@ final class HistorySlot extends InheritedWidget {
   /// 2026-12-04) till «и убери освободившуюся строку в шапке Беседы»
   /// (task 225, 2026-12-08); on the terminal's strip before that.
   final Widget? page;
+
+  /// Wraps the summary standing as its header while its tab is shown: a
+  /// press there leaves its own [prompt] the keys, which copy the words
+  /// chosen in it with Command-C, as a press on its [page] does (the
+  /// owner's task 381). None, the summary stands as it is.
+  final Widget Function(Widget summary)? header;
 
   /// The window's own ways to go on under the error the session's last
   /// turn ended on, when its conversation ends with them

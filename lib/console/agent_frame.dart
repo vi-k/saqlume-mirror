@@ -696,9 +696,10 @@ final class _AgentFrameState extends State<AgentFrame> {
       required bool ruled,
       required double most,
     }) {
+      final summary = field(slot, session);
       final capped = ConstrainedBox(
         constraints: BoxConstraints(maxHeight: most),
-        child: field(slot, session),
+        child: slot.header?.call(summary) ?? summary,
       );
       if (!ruled) return capped;
       final rule = slot.rule;

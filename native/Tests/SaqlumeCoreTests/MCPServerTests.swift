@@ -692,6 +692,8 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(ways.contains("\"! <command>\": a click runs it in this console"), ways)
         XCTAssertTrue(ways.contains("goes in drafts as the call's only suggestion"), ways)
         XCTAssertTrue(ways.contains("None with sudo"), ways)
+        XCTAssertTrue(
+            ways.contains("on one line of at most \(SessionSummary.longestLine) characters"), ways)
         XCTAssertTrue(ways.contains("Codex tells you nothing until the owner's next message"), ways)
         XCTAssertTrue(
             (drafts?["description"] as? String)?.contains("a command that cannot be undone") == true)
