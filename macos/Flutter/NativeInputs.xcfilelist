@@ -79,6 +79,10 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TelegramChannelState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerAcceptance.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerAnalytics.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerArchive.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerBrief.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerBriefAbout.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerBriefHeader.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerBriefPackage.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerComposition.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerFields.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerFormat.swift
@@ -300,6 +304,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveTelegramRuntime.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadPlaceFiles.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ObservedTelegramCredentialStore.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProjectGit.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineCommandRunner.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineKeeper.swift
@@ -319,6 +324,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SpawnedProcess.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SystemSleepFlag.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TerminalPath.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Archive.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Briefs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Routine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+RoutineEdits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Questions.swift

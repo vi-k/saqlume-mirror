@@ -138,7 +138,7 @@ extension LiveHelperDaemon {
 
     /// The fields of the tracker's tools this helper knows (task 322): the
     /// server of MCP shows them only when the helper names them.
-    static let trackerFields: JSONValue = .array(TrackerFields.known.map(JSONValue.string))
+    static let trackerFields: JSONValue = .array((TrackerFields.known + TrackerFields.briefs).map(JSONValue.string))
 
     /// When the process began, from the microseconds its identity holds.
     private static func started(_ process: ProcessIdentity) -> Date {

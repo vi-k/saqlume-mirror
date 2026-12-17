@@ -1385,7 +1385,44 @@ final class MCPServerTests: XCTestCase {
     func testTheHelperNamesTheTrackerFields() {
         XCTAssertEqual(LiveHelperDaemon.trackerFields, .array([
             .string("outcome"), .string("severity"), .string("from_fix"),
+            .string("review_brief"), .string("files"), .string("brief"),
         ]))
+    }
+
+    private func briefingCaller(_ caller: JSONValue) -> JSONValue {
+        guard case var .object(fields) = knowingCaller(caller), case let .array(named)? = fields["tracker_fields"] else {
+            return caller
+        }
+        fields["tracker_fields"] = .array(named + TrackerFields.briefs.map(JSONValue.string))
+        return .object(fields)
+    }
+
+    /// The second group (task 388) goes by its own word: a helper that
+    /// knows task 322's fields alone lists no review_brief and no files, and
+    /// the fields a model still sends are dropped.
+    func testTheBriefGroupIsShownAndSentOnlyWhenTheHelperNamesIt() async throws {
+        for (caller, known) in [(knowingCaller(ownCaller), false), (briefingCaller(ownCaller), true)] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", caller)
+            helper.answer("set_stage", .object(["number": .number(1)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let result = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+            XCTAssertEqual(tools.contains { $0["name"] as? String == "review_brief" }, known)
+            for name in ["set_task", "set_stage"] {
+                let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name })
+                let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+                let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
+                XCTAssertEqual(properties["files"] != nil, known, name)
+                XCTAssertNotNil(properties["outcome"], "the first group stays")
+            }
+
+            _ = try await resultOf(server.handle(call(
+                3, "set_stage", ["task": .number(1), "stage": .string("plan"), "files": .array([.string("d.md")])])))
+            XCTAssertEqual(helper.asked.last?.arguments["files"] != nil, known)
+        }
     }
 
     /// A Codex thread moves the stages of its own task: the call names it.

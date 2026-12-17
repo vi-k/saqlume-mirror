@@ -2802,8 +2802,8 @@
   "@trackerRoutineAgentLabel": {"description": "The label of the choice of a routine's agent."},
   "trackerRoutineWhenLabel": "When",
   "@trackerRoutineWhenLabel": {"description": "The heading of a routine's rule in its settings."},
-  "trackerRoutineRuleKind": "{kind, select, every{Every} at{Days of the week} month{Once a month} once{One time} other{?}}",
-  "@trackerRoutineRuleKind": {"description": "How a routine's rule runs it: every so often, at a time of day on some days of the week, or at a time of day on a day of every month (task 335).", "placeholders": {"kind": {"type": "String"}}},
+  "trackerRoutineRuleKind": "{kind, select, every{Every} daily{Every day} at{Days of the week} month{Once a month} once{One time} other{?}}",
+  "@trackerRoutineRuleKind": {"description": "How a routine's rule runs it: once, every so often, at a time of day every day (task 393) or on some days of the week, or at a time of day on a day of every month (task 335).", "placeholders": {"kind": {"type": "String"}}},
   "trackerRoutineRawRule": "Rule from the file: {rule}",
   "@trackerRoutineRawRule": {"description": "A routine's rule written by hand that the settings cannot show in their parts; it stays until another is chosen.", "placeholders": {"rule": {"type": "String"}}},
   "trackerRoutineEveryWord": "every",
@@ -5165,19 +5165,6 @@
     "description": "The button of that question that leaves the session as it is."
   },
   "removeConfirmTitle": "Delete the conversation?",
-  "removeConfirmBody": "Claude Code will delete background session {job} and its worktree, if it has one, and the conversation leaves the list of agents.",
-  "@removeConfirmBody": {
-    "placeholders": {
-      "job": {
-        "type": "String"
-      }
-    }
-  },
-  "removeConfirmAtWork": "The session's process is running: Claude Code stops it first.",
-  "removeConfirmKept": "A worktree with uncommitted changes or unpushed commits stays, and Claude Code says where it is.",
-  "removeConfirmUndo": "This cannot be undone.",
-  "removeConfirmMidTurn": "The session is in the middle of a turn: Claude Code stops it, and the answer it began is lost.",
-  "removeCodexConfirmMidTurn": "The session is in the middle of a turn: the answer it began is lost.",
   "sessionHeldHeading": "The session holds:",
   "@sessionHeldHeading": {"description": "Over the list of the tracker's tasks, epics and releases a session holds, two or more, in the question that deletes, unloads or stops it (task 193)."},
   "sessionHeldName": "{kind, select, epic{epic} release{release} other{task}} {number} “{title}”",
@@ -5201,36 +5188,38 @@
   "sessionHeldStaysMany": "They stay the session's: bring the conversation back, and the session goes on with them.",
   "@sessionHeldStaysMany": {"description": "After the list under sessionHeldHeading in the question that unloads or stops the session, which keeps them."},
   "stopConfirmMidTurn": "The session is in the middle of a turn: the work stops where it stands, and the answer it began is lost.",
+  "removeDialogBody": "Claude Code deletes the conversation and its worktree, if it has one. This cannot be undone.",
+  "@removeDialogBody": {"description": "The main line of the question that deletes a Claude Code background conversation (task 395), under the plate that names the session."},
+  "removeDialogStopsFirst": "Claude Code stops its process first.",
+  "@removeDialogStopsFirst": {"description": "Under removeDialogBody for a conversation whose process runs and has no turn going."},
+  "removeDialogMidTurn": "The session is mid-turn: Claude Code stops it, and the answer it began is lost.",
+  "@removeDialogMidTurn": {"description": "Under removeDialogBody, in red, while the session has a turn going."},
+  "removeDialogKept": "A worktree with uncommitted changes or unpushed commits stays.",
+  "@removeDialogKept": {"description": "The last quiet line of the question that deletes a Claude Code conversation."},
+  "removeCodexDialogBody": "Codex deletes the conversation for good. This cannot be undone.",
+  "@removeCodexDialogBody": {"description": "The main line of the question that deletes a codex conversation (task 395), under the plate that names it."},
+  "removeCodexDialogWindow": "Its Codex window closes.",
+  "@removeCodexDialogWindow": {"description": "A quiet line of the question that deletes a codex conversation whose window is open."},
+  "removeCodexDialogMidTurn": "The session is mid-turn: the answer it began is lost.",
+  "@removeCodexDialogMidTurn": {"description": "Under removeCodexDialogBody, in red, while the session has a turn going."},
+  "unloadDialogMidTurn": "The session is mid-turn: the work stops where it stands.",
+  "@unloadDialogMidTurn": {"description": "Under unloadDialogBody, in red, while the session has work going."},
+  "sessionHeldBriefShort": "{kind, select, epic{epic} release{release} other{task}} {number}",
+  "@sessionHeldBriefShort": {"description": "A tracker item a session holds, by its kind and number alone, in the list of sessionHeldBriefLetGoMany and sessionHeldBriefStaysMany.", "placeholders": {"kind": {"type": "String"}, "number": {"type": "int"}}},
+  "sessionHeldBriefLetGoMany": "Holds: {names}. They will be let go.",
+  "@sessionHeldBriefLetGoMany": {"description": "The one line of the question that deletes a session holding several tracker items (task 395): the items, each sessionHeldBriefShort, joined by commas.", "placeholders": {"names": {"type": "String"}}},
+  "sessionHeldBriefStaysMany": "Holds: {names}. They stay the session's.",
+  "@sessionHeldBriefStaysMany": {"description": "The one line of the question that unloads a session holding several tracker items (task 395).", "placeholders": {"names": {"type": "String"}}},
+  "unloadDialogBody": "The process stops, the conversation is kept: a press on its row or {command} brings it back.",
+  "@unloadDialogBody": {"description": "The main line of the question that unloads a Claude Code conversation (task 395).", "placeholders": {"command": {"type": "String", "example": "claude attach 975e0f1b"}}},
+  "sessionHeldBriefLetGoOne": "Holds {name}: {kind, select, epic{it} release{it} other{it}} will be let go.",
+  "@sessionHeldBriefLetGoOne": {"description": "The one line of the question that deletes a session holding one tracker item (sessionHeldNameOf), task 395.", "placeholders": {"name": {"type": "String"}, "kind": {"type": "String"}}},
+  "sessionHeldBriefStaysOne": "Holds {name}: {kind, select, epic{it} release{it} other{it}} stays the session's.",
+  "@sessionHeldBriefStaysOne": {"description": "The one line of the question that unloads a session holding one tracker item (sessionHeldNameOf), task 395.", "placeholders": {"name": {"type": "String"}, "kind": {"type": "String"}}},
   "removeFailedTitle": "The conversation was not deleted",
   "unloadFailedTitle": "The conversation was not unloaded",
   "agentsUnloadSession": "Unload",
   "unloadConfirmTitle": "Unload the conversation?",
-  "unloadConfirmBody": "Claude Code stops the background session {job} and its process.",
-  "@unloadConfirmBody": {
-    "placeholders": {
-      "job": {
-        "type": "String"
-      }
-    }
-  },
-  "unloadConfirmMidTurn": "It is in the middle of a turn: the work stops where it stands, and what it was doing is left unfinished.",
-  "unloadConfirmKept": "The conversation is kept up to that point: a press on its row or {command} brings it back.",
-  "@unloadConfirmKept": {
-    "placeholders": {
-      "command": {
-        "type": "String"
-      }
-    }
-  },
-  "removeCodexConfirmAtWork": "Its Codex window is open: saqlume closes it first.",
-  "removeCodexConfirmBody": "Codex will delete the conversation {name} for good: its file and its line in Codex's list of sessions. Its row leaves the panel.",
-  "@removeCodexConfirmBody": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "removeCodexSaid": "Codex answered:",
   "removeCodexSilent": "Codex did not say why.",
   "removeNotAThread": "That is not the id of a Codex conversation.",
@@ -5554,6 +5543,10 @@
   "@rowActionUnload": {
     "description": "Tooltip of the red stop square on a live Claude Code background conversation: claude stop, after a question."
   },
+  "rowActionUnloadNotInCentre": "Open the session in the centre to unload it",
+  "@rowActionUnloadNotInCentre": {
+    "description": "Tooltip of the dead red stop square on a live session the centre does not show: it unloads only from the centre (task 395)."
+  },
   "rowActionChangeLogin": "Change the login",
   "@rowActionChangeLogin": {
     "description": "Tooltip of the login button in the card of an unloaded Claude Code conversation that is saqlume's own: it opens a menu of the owner's other logins, and the one picked is the login the conversation signs in with when it is woken. The conversation stays unloaded."
@@ -5599,6 +5592,10 @@
   "rowActionRemove": "Delete the conversation",
   "@rowActionRemove": {
     "description": "Tooltip of the red bin on a Claude Code background conversation: claude rm, after a question."
+  },
+  "rowActionRemoveNotInCentre": "Open the session in the centre to delete it",
+  "@rowActionRemoveNotInCentre": {
+    "description": "Tooltip of the dead red bin on a live session the centre does not show: it is deleted only from the centre (task 395)."
   },
   "rowActionPin": "Pin to the top",
   "@rowActionPin": {
@@ -9241,6 +9238,40 @@
       }
     }
   },
+  "trackerNoteBriefGiven": "session {name} got the tracker's brief {brief} for a review on stage “{stage}”",
+  "@trackerNoteBriefGiven": {
+    "description": "A service entry of a tracker feed (note brief <n> of stage <key> given to <session>): the tracker gave the session named {name} the brief numbered {brief} (the number a link to its file) for the reviewer of the stage named {stage} (task 388).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "brief": {"type": "String"},
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteGateFiles": "session {name} named the documents of stage “{stage}”: {files}",
+  "@trackerNoteGateFiles": {
+    "description": "A service entry of a tracker feed (note documents of stage <key> by <session>: <files>): handing the stage named {stage} over, the session named {name} named the files {files} of the task its documents, which a reviewer's summary takes once the owner accepts (task 388).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "stage": {"type": "String"},
+      "files": {"type": "String"}
+    }
+  },
+  "trackerNoteResultWithoutBrief": "session {name} handed the result of stage “{stage}” without the tracker's brief",
+  "@trackerNoteResultWithoutBrief": {
+    "description": "A service entry of a tracker feed (note result of stage <key> without the tracker's brief by <session>): the session named {name} handed a round's result of the stage named {stage} with no brief of the tracker named: the reviewer got the session's own words (task 388).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteHandedWithoutBrief": "session {name} handed stage “{stage}” over without the tracker's brief",
+  "@trackerNoteHandedWithoutBrief": {
+    "description": "A service entry of a tracker feed (note stage <key> handed without the tracker's brief by <session>): the session named {name} handed the stage named {stage} over, or passed it in auto mode, with no brief of the tracker given for its review (task 388).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "stage": {"type": "String"}
+    }
+  },
   "trackerNoteNoRound": "session {name}: there was no round of stage “{stage}”: {reason}",
   "@trackerNoteNoRound": {
     "description": "A service entry of a tracker feed (note no round at stage <key> by <session>: <reason>): the round of review the session named {name} began on the stage named {stage} was none, for {reason}, in the session's words (task 269).",
@@ -9316,6 +9347,13 @@
   "trackerNoteReviewNone": "no findings",
   "@trackerNoteReviewNone": {
     "description": "trackerNoteReview's findings when the round found none."
+  },
+  "trackerNoteReviewBrief": "by the tracker's brief {brief}",
+  "@trackerNoteReviewBrief": {
+    "description": "The line under trackerNoteReview naming the tracker's brief the round reviewed by (task 388): {brief} is its number, a link to its file.",
+    "placeholders": {
+      "brief": {"type": "String"}
+    }
   },
   "trackerNoteReviewModels": "models: {models}",
   "@trackerNoteReviewModels": {

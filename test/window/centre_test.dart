@@ -823,6 +823,20 @@ void main() {
             null,
           ),
         );
+        final kept = <Set<String>>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel(HtmlPages.channelName),
+          (call) async {
+            kept.add(Set.of((call.arguments as List).cast<String>()));
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            const MethodChannel(HtmlPages.channelName),
+            null,
+          ),
+        );
         final first = '${room.path}/a.html';
         final second = '${room.path}/b.html';
         File(first).writeAsStringSync('<p>a</p>');
@@ -844,6 +858,17 @@ void main() {
           second,
         );
         expect(made.map((params) => (params! as Map)['path']), [first, second]);
+        // Each page lives while its tab is open (the owner's answer of
+        // 2026-12-17, «А: страница живёт, пока вкладка открыта»).
+        expect(made.map((params) => (params! as Map)['key']), [
+          'job:975e0f1b\n$first',
+          'job:975e0f1b\n$second',
+        ]);
+        expect(kept.last, {
+          for (final path in window.layout.fileTabs['job:975e0f1b']!.files)
+            'job:975e0f1b\n$path',
+        });
+        expect(kept.last, contains('job:975e0f1b\n$second'));
       },
     );
 
@@ -2453,11 +2478,7 @@ void main() {
         'header_broken': false,
         'duplicate': false,
         'is_routine': true,
-        'routine': {
-          'status': 'open',
-          'runner': 'agent',
-          'rule': 'daily 09:00',
-        },
+        'routine': {'status': 'open', 'runner': 'agent', 'rule': 'daily 09:00'},
       };
       helper
         ..reply('tracker_list', {

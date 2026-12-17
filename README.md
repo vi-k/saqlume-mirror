@@ -137,7 +137,7 @@ inside `.tracker/`, where a deleted or archived item stays. The folder is yours
 to keep out of a public git repository: the window offers to add it to
 `.gitignore`, and **Untrack** where the project's git has it. Agents read the
 tracker with the `describe_tracker` tool and write to it through saqlume with
-twenty-one more: `post_task` answers in a task's conversation, `take_task` and
+twenty-two more: `post_task` answers in a task's conversation, `take_task` and
 `set_task` take a task up and say it is ready for you to look at, `set_stage`
 moves it from stage to stage, `offer_task` offers you a task for a finding
 beyond the task the agent holds, `set_offer` makes such an offer a task for
@@ -148,43 +148,44 @@ the agent quotes), `add_epic` adds an epic, `move_task` moves a task into an
 epic or out of one, `set_type` sets a task's kind, `set_request` corrects the
 request of a task or an epic, with a note in its conversation of who changed
 it, why and which words went and came, `put_file` puts a design, plan or report
-into a task's folder, `post_review` hands in the findings of a round of review,
-`take_release` and `set_release` lead a release (**Releases**, below),
-`finish_run` and `run_routine` end a run of a routine and ask for one, and
-`propose_edit` and `set_edit` propose an edit of a routine and decide it on
-your words (**Routines**, below). A task's tab reads like a session's
-Conversation: its heading stays on top and draws the task as the header over a
-session's Conversation does, a plate of its block's colour with its kind's
-sign, its number and title, its stages as pills, and on the right the pill of
-its state, which a press opens the statuses you can give it from. A task of an
-epic stands under its epic's band, a click on which opens the epic. Under the
-stages runs a bar of signs: the folder to rename in place, the tags, the kind,
-the epic, the release, **Found in**, the mode of work as a person and a robot,
-and at the right the buttons of its card, ▶ to run it in a session and delete.
-A sign's tip says its value; a press opens the same menu the card has. A title
-you change offers the folder its name right under the bar. An epic's tab shows
-its tasks under its bar, and the button of the Conversation's views at the
-right of its band turns them in full, compact or in a line; each epic keeps its
-view. An archived task only shows its bar. The request is the feed's first
-entry, yours, which you answer and change as you do an entry of yours but never
-delete, its words going into the field at the bottom to be changed, and the
-folder's files stand under it. Your entries come with ❯, a session's with ⏺ and
-the tracker's own notes with ◇, read as Markdown with links to files, and the
-pointer over an entry shows reply, edit and delete in the blank line under it.
-A task's number, such as #12, begins its title in the panel, a second line of
-the title starting under it; here and in a session's Conversation it is a link
-to the task, the number alone, and ⌘-click opens it at its place. A task that
-another live session works on is not taken a second time, and `dropped` stays
-yours. So does `done`, except that a task on review you have approved, in its
-conversation or in its session's console, is closed by the session holding it
-or by the lead of its epic. What you wrote in a conversation that no session
-has answered yet, such as a comment made while a session was starting, reaches
-the session that takes the task. A session of saqlume's that holds a task and
-was unloaded still holds it: what you or another session write in its feed
-wakes it unseen, in the background, and its notes are typed in once its prompt
-is up; its ▶ opens it. While the window is closed nothing wakes it, and on
-opening the window wakes every such session at once. One woken is not woken
-again until it reads the task it was woken for.
+into a task's folder, `review_brief` gives the brief for the reviewer of a
+design or of a round of review (**Limits of a stage**, below), `post_review`
+hands in the findings of a round of review, `take_release` and `set_release`
+lead a release (**Releases**, below), `finish_run` and `run_routine` end a run
+of a routine and ask for one, and `propose_edit` and `set_edit` propose an edit
+of a routine and decide it on your words (**Routines**, below). A task's tab
+reads like a session's Conversation: its heading stays on top and draws the
+task as the header over a session's Conversation does, a plate of its block's
+colour with its kind's sign, its number and title, its stages as pills, and on
+the right the pill of its state, which a press opens the statuses you can give
+it from. A task of an epic stands under its epic's band, a click on which opens
+the epic. Under the stages runs a bar of signs: the folder to rename in place,
+the tags, the kind, the epic, the release, **Found in**, the mode of work as a
+person and a robot, and at the right the buttons of its card, ▶ to run it in a
+session and delete. A sign's tip says its value; a press opens the same menu
+the card has. A title you change offers the folder its name right under the
+bar. An epic's tab shows its tasks under its bar, and the button of the
+Conversation's views at the right of its band turns them in full, compact or in
+a line; each epic keeps its view. An archived task only shows its bar. The
+request is the feed's first entry, yours, which you answer and change as you do
+an entry of yours but never delete, its words going into the field at the
+bottom to be changed, and the folder's files stand under it. Your entries come
+with ❯, a session's with ⏺ and the tracker's own notes with ◇, read as Markdown
+with links to files, and the pointer over an entry shows reply, edit and delete
+in the blank line under it. A task's number, such as #12, begins its title in
+the panel, a second line of the title starting under it; here and in a
+session's Conversation it is a link to the task, the number alone, and ⌘-click
+opens it at its place. A task that another live session works on is not taken a
+second time, and `dropped` stays yours. So does `done`, except that a task on
+review you have approved, in its conversation or in its session's console, is
+closed by the session holding it or by the lead of its epic. What you wrote in
+a conversation that no session has answered yet, such as a comment made while a
+session was starting, reaches the session that takes the task. A session of
+saqlume's that holds a task and was unloaded still holds it: what you or
+another session write in its feed wakes it unseen, in the background, and its
+notes are typed in once its prompt is up; its ▶ opens it. While the window is
+closed nothing wakes it, and on opening the window wakes every such session at
+once. One woken is not woken again until it reads the task it was woken for.
 
 **Saving the tracker.** The tracker's history stays on your Mac until you give
 it a remote. Make an empty **private** repository for it: the tracker holds
@@ -441,9 +442,18 @@ a review found. On a stage marked `findings`, as the standard Review is, a
 round ends with its result: the session hands what the review found with
 `post_review`, each finding with the judge's verdict, the point of the bar and
 what was done with it, and the task's feed shows it as «Review, round 2
-(codex): 4 defects, 1 not a defect», the findings under it. Until the result
-comes, the round stays open: the task does not leave the stage forward, and
-coming back to the stage goes on with the same round. Nor does it leave, in
+(codex): 4 defects, 1 not a defect», the findings under it. The reviewer's task
+is not the session's to write: it takes the brief from the tracker with
+`review_brief`, and the reviewer gets one line that says where to read it. The
+brief holds the task's request, your words in the task and its epic, your
+answers, the documents you accepted at the gates and the range of commits to
+look at; a round after the first is on the delta from the last round's brief.
+It lies in the task's folder, `briefs/<N>/`, with a fingerprint the reviewer's
+report begins with, and the feed says who got it. A result handed without the
+tracker's brief, and a design handed over without one, the feed marks. A stage
+may add to the brief under a `### Reviewer's brief {brief}` heading. Until the
+result comes, the round stays open: the task does not leave the stage forward,
+and coming back to the stage goes on with the same round. Nor does it leave, in
 either mode, while the last result has a critical or important defect fixed in
 the task: a round after the fix has to come out clean of such defects, and only
 a minor one is closed by its test. With no round left the session calls you
@@ -492,33 +502,35 @@ heading `replace` to put your own text in its place, `drop` to remove the
 stage, or `after: key` or `before: key` to put a stage of your own beside
 another. Mark it `except: bug` to leave the stage out of bugs (or `feature`,
 `debt`), and write a `### Bug {type: bug}` heading under it for text that only
-bugs get. Mark a gate `accept:` with its name as the words that accept it say
-it: `## Ручная проверка {id: manual, gate, accept: ручную проверку}` gives
-«ручную проверку принимаю» (at a release's gate before Publish your words
-name the release: «#7 accept release»). The quiet line and the sessions name the gate so,
-and your words may use either this form or the name; in an addition the mark
-works without `replace` too. In an addition, name a stage by its `id`, as the
-starting file does: the workflow beneath may be in the other language, and a
-name will not be found there. The comment at the top of the file shows each of
-these but `accept:` as a heading to copy. What the file says nothing about comes from the
-workflow beneath it, which is yours under a project's addition, if you have
-one, and the standard otherwise, so what you change there reaches the addition
-by itself. The comments in a workflow file, in an addition and in a full copy,
-are not seen by agents. **Make a full copy**, shown while you have no file of
-your own, writes a whole file instead, which replaces the workflow beneath it
-and which you keep up yourself. **Edit**, **Make an addition** and **Make a
-full copy** open the file in the code editor. **View the standard** shows the
-standard in a tab of the window, and **Restore the standard…** deletes your
-file. **View what applies** writes out the workflow as the sessions get it,
-additions put together, each project's to a file of its own, and shows it in a
-tab as well; editing that file changes nothing. When the project's dialog shows
-a file in a tab, the dialog closes so that the tab can be seen. A file that
-does not read, or an addition that breaks a rule of the workflow, such as
-leaving a task without a gate at its last stage, is not used: the workflow
-beneath it applies, and the window says which of its lines is wrong. When
-saqlume brings a newer standard, the window offers to show it and to replace
-your full copy with it; an addition has nothing to replace, since the new
-standard reaches it by itself.
+bugs get, or a `### Reviewer's brief {brief}` heading for lines the tracker
+adds to the reviewer's brief at that stage. Mark a gate `accept:` with its name
+as the words that accept it say it:
+`## Ручная проверка {id: manual, gate, accept: ручную проверку}` gives «ручную
+проверку принимаю» (at a release's gate before Publish your words name the
+release: «#7 accept release»). The quiet line and the sessions name the gate
+so, and your words may use either this form or the name; in an addition the
+mark works without `replace` too. In an addition, name a stage by its `id`, as
+the starting file does: the workflow beneath may be in the other language, and
+a name will not be found there. The comment at the top of the file shows each
+of these but `accept:` as a heading to copy. What the file says nothing about
+comes from the workflow beneath it, which is yours under a project's addition,
+if you have one, and the standard otherwise, so what you change there reaches
+the addition by itself. The comments in a workflow file, in an addition and in
+a full copy, are not seen by agents. **Make a full copy**, shown while you have
+no file of your own, writes a whole file instead, which replaces the workflow
+beneath it and which you keep up yourself. **Edit**, **Make an addition** and
+**Make a full copy** open the file in the code editor. **View the standard**
+shows the standard in a tab of the window, and **Restore the standard…**
+deletes your file. **View what applies** writes out the workflow as the
+sessions get it, additions put together, each project's to a file of its own,
+and shows it in a tab as well; editing that file changes nothing. When the
+project's dialog shows a file in a tab, the dialog closes so that the tab can
+be seen. A file that does not read, or an addition that breaks a rule of the
+workflow, such as leaving a task without a gate at its last stage, is not used:
+the workflow beneath it applies, and the window says which of its lines is
+wrong. When saqlume brings a newer standard, the window offers to show it and
+to replace your full copy with it; an addition has nothing to replace, since
+the new standard reaches it by itself.
 
 **How the work goes.** A project with a tracker shows on its page, under the
 folder, how its work went over the last 7 or 30 days or all time, each number
@@ -1125,6 +1137,13 @@ the session that has shown it the longest.
   yet — it saves none before its name or its first turn — the bin just
   closes. Codex cannot unload a conversation at once, so a Codex window has no
   stop square.
+  On a running conversation, and on a Codex window in a terminal of saqlume's
+  window, they work only while the centre shows that session: on any other row
+  they are dimmed, and the tooltip says to open it in the centre first. A
+  conversation in another program's terminal keeps both on every row: the
+  centre cannot show it. The question opens with a plate that names the
+  session as its row does — its sign, name, state, folder and job, or `codex`
+  for a Codex window.
 - **Shows the phones adb sees**, in a panel block of its own, and moves one
   onto Wi-Fi with a single press: it restarts adb on the phone in TCP mode,
   reads the phone's own Wi-Fi address, and connects to it. The address a phone
@@ -1391,17 +1410,17 @@ runs in a terminal where no saqlume console runs, and it stands last.
 Only saqlume's sessions get the requests below and the five tools of the MCP
 server that act on the window. Every Claude Code session starts the server. A
 session that is not saqlume's gets from it only the phone lease (see **Phone
-lease** below), the tracker's twenty tools (`describe_tracker`, which reads the
-project's task tracker, and the nineteen that write to it, see **Task tracker**
-above), `set_summary`, the summary under its console, and `ready_to_end`, its
-word that it has wrapped up, and the agent's `/mcp` there shows twenty-five
-tools. To one of saqlume's own it gives a few lines of instructions and
-thirty-one tools: `capture_screen`, `describe_app`, `run_in_app`,
-`describe_run`, `stop_run` and `describe_load` (see **Heavy runs** below), the
-three of the lease, the twenty of the tracker, `set_summary` and
-`ready_to_end`. A session you make saqlume's while it runs is told that its
-list of tools changed; an agent that does not follow such a change sees the
-tools once its session restarts.
+lease** below), the tracker's twenty-three tools (`describe_tracker`, which
+reads the project's task tracker, and the twenty-two that write to it, see
+**Task tracker** above), `set_summary`, the summary under its console, and
+`ready_to_end`, its word that it has wrapped up, and the agent's `/mcp` there
+shows twenty-eight tools. To one of saqlume's own it gives a few lines of
+instructions and thirty-four tools: `capture_screen`, `describe_app`,
+`run_in_app`, `describe_run`, `stop_run` and `describe_load` (see **Heavy
+runs** below), the three of the lease, the twenty-three of the tracker,
+`set_summary` and `ready_to_end`. A session you make saqlume's while it runs is
+told that its list of tools changed; an agent that does not follow such a
+change sees the tools once its session restarts.
 
 Codex starts the server for each conversation it loads and does not say which
 one until a tool is called. So in Codex every conversation gets the

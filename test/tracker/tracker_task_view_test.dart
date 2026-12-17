@@ -9931,7 +9931,7 @@ void main() {
       );
       await tester.tap(_key('periodic-settings-rule-at'));
       await tester.pumpAndSettle();
-      for (final day in routineWeekdays) {
+      for (final day in routineWorkdays) {
         await tester.ensureVisible(_key('periodic-settings-day-$day'));
         await tester.tap(_key('periodic-settings-day-$day'));
         await tester.pumpAndSettle();

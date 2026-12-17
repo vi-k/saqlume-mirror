@@ -1376,6 +1376,10 @@ final class TrackerRouteTests: XCTestCase {
             // The outcome of the stage handed over (task 322).
             .setTask(
                 .task(14), status: .review, outcome: "Design with the rounds table in frames.", fieldsKnown: true),
+            // The documents of the stage handed over (task 388).
+            .setTask(
+                .task(14), status: .review, outcome: "Requirements with the owner's answers.", fieldsKnown: true,
+                files: ["requirements.md"]),
             .setStage(.task(14), stage: "build", skip: nil),
             .setStage(.task(14), stage: "build", skip: "A one-line fix needs no plan."),
             .setStage(.epic(3), stage: "work", skip: nil),
@@ -1389,6 +1393,10 @@ final class TrackerRouteTests: XCTestCase {
             .setStage(
                 .task(14), stage: "review", skip: nil, outcome: "The card opens on the stage pills.",
                 fieldsKnown: true),
+            // The documents of the gate left in auto (task 388).
+            .setStage(
+                .task(14), stage: "plan", skip: nil, outcome: "The design, reviewed in two rounds.",
+                fieldsKnown: true, files: ["design.md", "design-sheet.html"]),
             .addTask(epic: nil, title: "Fix the logout", text: nil, slug: nil),
             .addTask(epic: 3, title: "Refunds", text: nil, slug: nil),
             .addTask(epic: nil, title: "Fix the logout", text: "It keeps the session.", slug: nil),
@@ -1469,6 +1477,13 @@ final class TrackerRouteTests: XCTestCase {
                             severity: .important, fromFix: true),
                     ],
                     fieldsKnown: true)),
+            // The tracker's brief the round reviewed by (task 388).
+            .postReview(
+                task: 14,
+                review: TrackerReviewPost(round: 1, reviewer: "codex", model: "gpt-6.2-sol", findings: [], brief: 3)),
+            // A reviewer's brief (task 388): of the design's files, and of the work.
+            .reviewBrief(task: 14, folder: "/Users/owner/dev/app/.claude/worktrees/login", files: ["design.md"]),
+            .reviewBrief(task: 14, folder: "/Users/owner/dev/app/.claude/worktrees/login", files: nil),
         ])
     }
 
@@ -1632,6 +1647,9 @@ final class TrackerRouteTests: XCTestCase {
             ["task": .number(1), "findings": .array([finding("defect", "fix", more: ["severity": .string("p3")])])],
             ["task": .number(1), "findings": .array([finding("defect", "fix", more: ["from_fix": .string("yes")])])],
             ["task": .number(1), "tracker_fields_known": .string("yes")],
+            // A brief not a number from 1 (task 388).
+            ["task": .number(1), "brief": .number(0)],
+            ["task": .number(1), "brief": .string("3")],
             ["task": .number(1), "findings": .string("none")],
             ["task": .number(1), "corrected": .string("yes")],
             ["task": .number(1), "what": .string("x")],
@@ -3853,6 +3871,38 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(afterTop, [4, 2])
         let afterNote = try await last(2)
         XCTAssertEqual(afterNote, "note: moved out of epic 3 by tracker")
+        await running.runtime.shutdown()
+    }
+
+    /// The reviewer's copies of briefs (task 388) of a task closed go, by
+    /// whoever closed it; another task's stay, and a folder not a task's.
+    func testTheCopiesOfAClosedTasksBriefsGo() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        for fields: [String: JSONValue] in [
+            ["kind": .string("create")],
+            ["kind": .string("add_task"), "title": .string("One")],
+            ["kind": .string("add_task"), "title": .string("Two")],
+        ] {
+            _ = try await running.daemon.handle(try Self.change(project, fields), context: Self.windowCaller)
+        }
+        let base = await running.daemon.baseDirectory.path
+        let copies = LiveHelperDaemon.briefCopies(base: base, project: project)
+        for name in ["1/1", "2/1", "notes/1"] {
+            try FileManager.default.createDirectory(atPath: copies + "/" + name, withIntermediateDirectories: true)
+        }
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("set_status"), "number": .number(1), "status": .string("dropped")]),
+            context: Self.windowCaller)
+        var left: [String] = []
+        for _ in 0..<50 {
+            left = try FileManager.default.contentsOfDirectory(atPath: copies).sorted()
+            if left == ["2", "notes"] { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertEqual(left, ["2", "notes"])
         await running.runtime.shutdown()
     }
 
@@ -8795,7 +8845,7 @@ final class TrackerRouteTests: XCTestCase {
     /// The twelve routes a session writes through.
     private static let agentRoutes: [HelperRouteKind] = [
         .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile, .takeRelease, .setRelease, .setType,
-        .addEpic, .moveTask, .offerTask, .postReview,
+        .addEpic, .moveTask, .offerTask, .postReview, .reviewBrief,
     ]
 
     private static func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) throws -> HelperRouteRequest {

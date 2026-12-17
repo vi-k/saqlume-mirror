@@ -24,7 +24,8 @@ import 'package:saqlume/panel/blocks/agent_marks.dart'
     show AgentMark, AgentSign;
 import 'package:saqlume/panel/blocks/section_colours.dart'
     show SectionHue, defaultSectionPaint, sectionHueColour;
-import 'package:saqlume/tracker/routine_rule_choice.dart' show routineWeekdays;
+import 'package:saqlume/tracker/routine_rule_choice.dart'
+    show routineWeekdays, routineWorkdays;
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
 import 'package:saqlume/tracker/tracker_model.dart';
@@ -290,45 +291,68 @@ void main() {
 
     const claudeW = LaunchLogin(directory: '/Users/owner/.claude-w');
 
-    testWidgets('one run by a command is made with its settings, every '
-        '30 minutes unless chosen else', (tester) async {
-      final (:book, :path, :made) = await routineTab(tester);
-      // Its violet sign where a task's form has its kind (task 324): the
-      // arrows of the rule chosen, every 30 minutes (task 393).
-      final sign = tester.widget<AgentMark>(_key('tracker-new-periodic-sign'));
-      expect(sign.sign, AgentSign.repeat);
-      expect(sign.color, trackerRoutineColour(Brightness.light));
-      // A periodic task has no kind, epic, release, tags or status.
-      expect(_key('tracker-new-type-line'), findsNothing);
-      expect(_key('tracker-new-status'), findsNothing);
-      expect(_key('tracker-new-tag-line'), findsNothing);
+    testWidgets('one run by a command is made with its settings, once at '
+        'the first whole hour an hour on unless chosen else (the trial of '
+        'task 393: «по умолчанию пусть будет «Один раз»»)', (tester) async {
+      await withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () async {
+        final (:book, :path, :made) = await routineTab(tester);
+        // Its violet sign where a task's form has its kind (task 324): the
+        // alarm clock of the rule chosen, one time (task 393).
+        final sign = tester.widget<AgentMark>(
+          _key('tracker-new-periodic-sign'),
+        );
+        expect(sign.sign, AgentSign.alarm);
+        expect(sign.color, trackerRoutineColour(Brightness.light));
+        // A periodic task has no kind, epic, release, tags or status.
+        expect(_key('tracker-new-type-line'), findsNothing);
+        expect(_key('tracker-new-status'), findsNothing);
+        expect(_key('tracker-new-tag-line'), findsNothing);
 
-      await tester.enterText(_key('periodic-settings-command'), 'tool/mail.sh');
-      await chooseLimit(tester, 15);
-      await tester.enterText(_key('tracker-new-body'), 'Check the mail.');
-      await tester.pump();
+        await tester.enterText(
+          _key('periodic-settings-command'),
+          'tool/mail.sh',
+        );
+        await chooseLimit(tester, 15);
+        await tester.enterText(_key('tracker-new-body'), 'Check the mail.');
+        await tester.pump();
+        await tester.tap(_key('tracker-new-create'));
+        await tester.pumpAndSettle();
+
+        expect(lastChange(), {
+          'kind': 'add_routine',
+          'title': 'Mail',
+          'body': 'Check the mail.',
+          'settings': {
+            'rule': 'once 2026-12-20 16:00',
+            'runner': 'command',
+            'command': 'tool/mail.sh',
+            'limit': 900,
+          },
+        });
+        expect(changes(), 1, reason: 'no release to move it into');
+        expect(made, [15]);
+        expect(book.newDraft(path), isNull);
+      });
+    });
+
+    testWidgets('an interval chosen over the one time untouched is every 30 '
+        'minutes, with its arrows (task 393)', (tester) async {
+      await routineTab(tester);
+      await press(tester, 'periodic-settings-rule-every');
+      expect(
+        tester.widget<AgentMark>(_key('tracker-new-periodic-sign')).sign,
+        AgentSign.repeat,
+      );
+      await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
       await tester.tap(_key('tracker-new-create'));
       await tester.pumpAndSettle();
-
-      expect(lastChange(), {
-        'kind': 'add_routine',
-        'title': 'Mail',
-        'body': 'Check the mail.',
-        'settings': {
-          'rule': 'every 30m',
-          'runner': 'command',
-          'command': 'tool/mail.sh',
-          'limit': 900,
-        },
-      });
-      expect(changes(), 1, reason: 'no release to move it into');
-      expect(made, [15]);
-      expect(book.newDraft(path), isNull);
+      expect((lastChange()['settings']! as Map)['rule'], 'every 30m');
     });
 
     testWidgets('an interval is a count and a unit chosen, not words typed '
         '(the trial of task 84)', (tester) async {
       await routineTab(tester);
+      await press(tester, 'periodic-settings-rule-every');
       await tester.enterText(_key('periodic-settings-every-count'), '2');
       await press(tester, 'periodic-settings-unit-h');
       await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
@@ -342,12 +366,39 @@ void main() {
       });
     });
 
-    testWidgets('a time of day goes on the days marked, every day as daily, '
-        'with no zone, the helper\'s Mac zone (the trial of task 84)', (
-      tester,
-    ) async {
+    testWidgets('every day is a choice of its own, a time of day with no '
+        'days to mark, and no zone, the helper\'s Mac zone (the trial of task '
+        '393: «если нужно каждый день можно вручную поставить все дни '
+        'недели. но это странно»)', (tester) async {
+      await routineTab(tester);
+      await press(tester, 'periodic-settings-rule-daily');
+      expect(_key('periodic-settings-at-time'), findsOneWidget);
+      expect(_key('periodic-settings-day-mon'), findsNothing);
+      expect(
+        tester.widget<AgentMark>(_key('tracker-new-periodic-sign')).sign,
+        AgentSign.repeat,
+      );
+      await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
+      await tester.tap(_key('tracker-new-create'));
+      await tester.pumpAndSettle();
+      expect((lastChange()['settings']! as Map)['rule'], 'at 09:00 daily');
+    });
+
+    testWidgets('days of the week start on Monday to Friday, all seven '
+        'marked go as every day (task 393)', (tester) async {
       await routineTab(tester);
       await press(tester, 'periodic-settings-rule-at');
+      bool marked(String day) => tester
+          .widget<FilterChip>(_key('periodic-settings-day-$day'))
+          .selected;
+      expect(
+        [for (final day in routineWeekdays) marked(day)],
+        [
+          true, true, true, true, true, false, false, //
+        ],
+      );
+      await press(tester, 'periodic-settings-day-sat');
+      await press(tester, 'periodic-settings-day-sun');
       await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
       await tester.tap(_key('tracker-new-create'));
       await tester.pumpAndSettle();
@@ -358,7 +409,7 @@ void main() {
         'picker (the trial of task 84)', (tester) async {
       await routineTab(tester);
       await press(tester, 'periodic-settings-rule-at');
-      for (final day in ['tue', 'thu', 'fri', 'sat', 'sun']) {
+      for (final day in ['tue', 'thu', 'fri']) {
         await press(tester, 'periodic-settings-day-$day');
       }
       await press(tester, 'periodic-settings-at-time');
@@ -384,6 +435,15 @@ void main() {
         '393)', (tester) async {
       await withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () async {
         await routineTab(tester);
+        final kinds = [
+          for (final kind in ['once', 'every', 'daily', 'at', 'month'])
+            tester.getTopLeft(_key('periodic-settings-rule-$kind')).dx,
+        ];
+        expect(
+          kinds,
+          orderedEquals([...kinds]..sort()),
+          reason: 'one time is the first choice (the trial of task 393)',
+        );
         await press(tester, 'periodic-settings-rule-once');
         expect(_key('periodic-settings-once-date'), findsOneWidget);
         expect(
@@ -497,7 +557,7 @@ void main() {
     ) async {
       await routineTab(tester);
       await press(tester, 'periodic-settings-rule-at');
-      for (final day in routineWeekdays) {
+      for (final day in routineWorkdays) {
         await press(tester, 'periodic-settings-day-$day');
       }
       expect(
@@ -612,6 +672,7 @@ void main() {
 
     testWidgets('one run by codex says its model and no login', (tester) async {
       await routineTab(tester, logins: const [LaunchLogin.shared, claudeW]);
+      await press(tester, 'periodic-settings-rule-every');
       await press(tester, 'periodic-settings-runner-agent');
       expect(_key('periodic-settings-command'), findsNothing);
       await press(tester, 'periodic-settings-login-${claudeW.key}');
@@ -634,6 +695,7 @@ void main() {
     testWidgets('one run by a command, then an agent, has both: a login of '
         'the window\'s and a model of Claude Code\'s chosen', (tester) async {
       await routineTab(tester, logins: const [LaunchLogin.shared, claudeW]);
+      await press(tester, 'periodic-settings-rule-every');
       await press(tester, 'periodic-settings-runner-command_then_agent');
       await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
       await press(tester, 'periodic-settings-login-${claudeW.key}');
@@ -657,9 +719,9 @@ void main() {
       helper.refuse(
         'tracker_change',
         code: 'routine_rule_too_often',
-        message:
-            'The periodic task does not take that (routine_rule_too_often).',
+        message: 'The routine does not take that (routine_rule_too_often).',
       );
+      await press(tester, 'periodic-settings-rule-every');
       await tester.enterText(_key('periodic-settings-every-count'), '1');
       await tester.enterText(_key('periodic-settings-command'), 'tool/x.sh');
       await tester.tap(_key('tracker-new-create'));
@@ -705,6 +767,7 @@ void main() {
 
     testWidgets('its settings survive switching tabs', (tester) async {
       final (:book, :path, made: _) = await routineTab(tester);
+      await press(tester, 'periodic-settings-rule-every');
       await tester.enterText(_key('periodic-settings-every-count'), '2');
       await press(tester, 'periodic-settings-unit-h');
       await press(tester, 'periodic-settings-runner-agent');

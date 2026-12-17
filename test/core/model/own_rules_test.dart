@@ -12,11 +12,13 @@ AgentSession session({
   bool? own,
   int? pid = 4242,
   String? threadId,
+  String? ancestorTty,
 }) => AgentSession.fromJson(
   agentSessionJson(
     vendor: vendor,
     jobId: jobId,
     tty: tty,
+    ancestorTty: ancestorTty,
     startedBy: startedBy,
     own: own,
     pid: pid,
@@ -187,5 +189,119 @@ void main() {
       isFalse,
       reason: 'Claude Code goes to its console',
     );
+  });
+
+  /// Task 395: the unload and the bin of a live session the window shows in
+  /// its own centre take a press only from the centre; the rows the owner
+  /// answered «как сейчас» of 2026-12-16 keep them.
+  group('endsFromCentreOnly', () {
+    const job = '975e0f1b';
+    const thread = '01a162a6-d728-7f31-9c1e-5b2a0d4e8f10';
+
+    test('a job the console shows waits for the centre', () {
+      for (final (row, consoles, why) in [
+        (session(jobId: job), {'ttys020'}, 'no terminal'),
+        (session(jobId: job, tty: 'ttys020'), {'ttys020'}, 'in a console'),
+        (
+          session(jobId: job, tty: 'ttys011', own: true),
+          {'ttys020'},
+          'own, watched in another program',
+        ),
+        (session(jobId: job, own: false), {'ttys020'}, 'foreign, no terminal'),
+        (session(jobId: job, tty: 'ttys011'), null, 'terminals not said yet'),
+      ]) {
+        expect(
+          endsFromCentreOnly(row, consoleTerminals: consoles),
+          isTrue,
+          reason: why,
+        );
+      }
+    });
+
+    test("a foreign job in another program's terminal keeps its bin", () {
+      expect(
+        endsFromCentreOnly(
+          session(jobId: job, tty: 'ttys011', own: false),
+          consoleTerminals: {'ttys020'},
+        ),
+        isFalse,
+      );
+      expect(
+        endsFromCentreOnly(
+          session(jobId: job, tty: 'ttys011'),
+          consoleTerminals: {'ttys020'},
+        ),
+        isFalse,
+      );
+    });
+
+    test('an unloaded conversation and a thread no window shows keep '
+        'their bin', () {
+      expect(
+        endsFromCentreOnly(
+          UnloadedSession.fromJson(unloadedSessionJson(own: true)).asRow,
+          consoleTerminals: {'ttys020'},
+        ),
+        isFalse,
+      );
+      expect(
+        endsFromCentreOnly(
+          session(vendor: 'codex', pid: null, threadId: thread, own: true),
+          windowTerminals: {'ttys004'},
+        ),
+        isFalse,
+      );
+    });
+
+    test('a codex window waits for the centre in a terminal of the '
+        'window only', () {
+      AgentSession window({String? tty, String? ancestorTty}) => session(
+        vendor: 'codex',
+        tty: tty,
+        ancestorTty: ancestorTty,
+        threadId: thread,
+      );
+      expect(
+        endsFromCentreOnly(
+          window(tty: 'ttys004'),
+          windowTerminals: {'ttys004'},
+        ),
+        isTrue,
+      );
+      expect(
+        endsFromCentreOnly(window(tty: 'ttys004')),
+        isTrue,
+        reason: 'terminals not said yet',
+      );
+      expect(
+        endsFromCentreOnly(
+          window(tty: 'ttys011'),
+          windowTerminals: {'ttys004'},
+        ),
+        isFalse,
+        reason: "another program's terminal",
+      );
+      expect(
+        endsFromCentreOnly(
+          window(ancestorTty: 'ttys004'),
+          windowTerminals: {'ttys004'},
+        ),
+        isFalse,
+        reason:
+            'codex a program started has no centre, whatever its '
+            "parent's terminal",
+      );
+      expect(endsFromCentreOnly(window()), isFalse);
+    });
+
+    test('Claude Code with no job has nothing to wait for', () {
+      expect(
+        endsFromCentreOnly(
+          session(tty: 'ttys020'),
+          consoleTerminals: {'ttys020'},
+        ),
+        isFalse,
+      );
+    });
   });
 }

@@ -497,7 +497,9 @@ final class RoutineSettingsForm extends ChangeNotifier {
     : runner = from?.runner ?? RoutineRunner.command,
       agent = from?.agent ?? 'claude',
       zone = from?.zone,
-      rule = TextEditingController(text: from?.rule ?? 'every 30m'),
+      rule = TextEditingController(
+        text: from?.rule ?? RoutineRuleChoice.onceAfter(clock.now()).rule,
+      ),
       command = TextEditingController(text: from?.command ?? ''),
       login = from?.login,
       model = TextEditingController(text: from?.model ?? ''),
@@ -509,6 +511,7 @@ final class RoutineSettingsForm extends ChangeNotifier {
       _hadRule = from?.rule {
     _choice = RoutineRuleChoice.parse(rule.text);
     _count.text = '${_choice?.count ?? 30}';
+    if (from == null) _freshOnce = rule.text;
   }
 
   /// The fields as a new periodic task's draft keeps them.
@@ -600,6 +603,11 @@ final class RoutineSettingsForm extends ChangeNotifier {
   RoutineRuleChoice? get choice => _choice;
   RoutineRuleChoice? _choice;
 
+  /// A new routine's rule of one run as the form chose it itself; another
+  /// kind chosen over it untouched starts from its own ground, 09:00 or
+  /// every 30 minutes, not from the hour the form happened to pick.
+  String? _freshOnce;
+
   /// The interval's count as typed.
   TextEditingController get count => _count;
   final _count = TextEditingController();
@@ -667,12 +675,20 @@ final class RoutineSettingsForm extends ChangeNotifier {
   }
 
   /// The kind of rule [kind] chosen: one of one run starts at the first
-  /// whole hour an hour on, the others keep what they share.
-  void chooseKind(RoutineRuleKind kind) => changeChoice(
-    (now) => kind == RoutineRuleKind.once && now.kind != kind
+  /// whole hour an hour on, Days of the week over all seven days, Every
+  /// day's, on Monday to Friday, the others keep what they share.
+  void chooseKind(RoutineRuleKind kind) => changeChoice((now) {
+    final chosen = kind == RoutineRuleKind.once && now.kind != kind
         ? RoutineRuleChoice.onceAfter(clock.now(), from: now)
-        : now.copyWith(kind: kind),
-  );
+        : kind != RoutineRuleKind.once && now.rule == _freshOnce
+        ? RoutineRuleChoice.fresh.copyWith(kind: kind)
+        : now.copyWith(kind: kind);
+    return kind == RoutineRuleKind.at &&
+            now.kind != kind &&
+            chosen.days.length == routineWeekdays.length
+        ? chosen.copyWith(days: routineWorkdays)
+        : chosen;
+  });
 
   /// The settings as chosen; the helper judges the rule and the command.
   RoutineSettingsDraft draft() {

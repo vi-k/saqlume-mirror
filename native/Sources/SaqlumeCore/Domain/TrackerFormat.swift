@@ -354,7 +354,7 @@ struct TrackerDocument: Equatable, Sendable {
 
     /// The keys a header value lists, split at commas, trimmed, empty ones
     /// dropped.
-    private func keys(_ key: String) -> [String] {
+    func keys(_ key: String) -> [String] {
         (nonEmpty(key) ?? "").split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }

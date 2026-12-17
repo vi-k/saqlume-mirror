@@ -532,7 +532,9 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         _ = try await desk.apply(review(2))
         XCTAssertEqual(value("rounds"), "review 2")
         XCTAssertEqual(value("reviewed"), "review 2")
-        XCTAssertEqual(notes().suffix(2).first, "round 2 of stage review by a")
+        // The round, the mark of a result with no brief of the tracker's
+        // (task 388), the result.
+        XCTAssertEqual(notes().suffix(3).first, "round 2 of stage review by a")
         XCTAssertEqual(results().map(\.round), [2])
         // Off the stage there is no forgotten step.
         let off = try await working("trial", ["rounds": "review 1", "reviewed": "review 1"])

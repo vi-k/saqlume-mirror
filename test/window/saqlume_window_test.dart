@@ -9315,11 +9315,8 @@ void main() {
           it.opened.window.openFileTab('thread:$thread', task);
           await tester.pumpAndSettle();
         }
-        if (!inCentre) {
-          await hostSays(tester, 'openSection', {'section': 'settings'});
-          await tester.pumpAndSettle();
-        }
-        expect(controller.centreTerminal, inCentre ? it.terminal.id : isNull);
+        // In the centre to be deleted at all (task 395).
+        expect(controller.centreTerminal, it.terminal.id);
 
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         await mouse.addPointer(location: Offset.zero);
@@ -9333,6 +9330,12 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
         await tester.pumpAndSettle();
+        // Out of sight: the owner went elsewhere while codex deletes it.
+        if (!inCentre) {
+          await hostSays(tester, 'openSection', {'section': 'settings'});
+          await tester.pumpAndSettle();
+          expect(controller.centreTerminal, isNull);
+        }
         void codexEnds() =>
             it.pty.say('\x1b]133;D;$status\x07\x1b]133;A\x07% \x1b]133;B\x07');
         if (!late) {

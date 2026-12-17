@@ -159,3 +159,33 @@ bool inForeignTerminal(AgentSession session, Set<String>? consoleTerminals) =>
       (final tty?, final own?) => !own.contains(tty),
       _ => false,
     };
+
+/// Whether the unload and the bin of [session]'s card take a press only while
+/// the centre shows it, task 395: a live session the window shows in its own
+/// centre. The owner's word of 2026-12-16, «давай сделаем запрет на выгрузку
+/// и удаление сессии, если она сейчас не в центре», came after a bin meant for
+/// one row took the next one's session mid-turn.
+///
+/// Not an unloaded conversation, not a codex thread no window shows, not
+/// a session in another program's terminal: those keep their bin, by the
+/// owner's answers of 2026-12-16, «как сейчас». While the window has not said
+/// its terminals ([consoleTerminals], [windowTerminals] null) a terminal
+/// counts as the window's: a refusal for a moment beats a deletion.
+///
+/// A codex window counts by its own terminal only: a codex a program started
+/// has none, and its parent's terminal ([AgentSession.ancestorTty]) is no way
+/// into the centre for it.
+bool endsFromCentreOnly(
+  AgentSession session, {
+  Set<String>? consoleTerminals,
+  Set<String>? windowTerminals,
+}) {
+  if (session.unloaded != null || session.isThreadRow) return false;
+  if (isCodexWindow(session)) {
+    final tty = session.tty;
+    return tty != null &&
+        (windowTerminals == null || windowTerminals.contains(tty));
+  }
+  if (session.jobId == null) return false;
+  return session.own == true || !inForeignTerminal(session, consoleTerminals);
+}

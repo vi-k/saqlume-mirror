@@ -81,6 +81,20 @@ enum TrackerNote: Equatable, Sendable {
     case goesOnOnWord(stage: String, TrackerGoOn, by: String, was: String, said: String)
     case pastItsTime(stage: String)
 
+    // A reviewer's brief from the tracker (task 388).
+    /// The tracker gave the session brief [number] for a review on
+    /// [stage]: its package is `briefs/<number>/` of the item's folder.
+    case briefGiven(Int, stage: String, by: String)
+    /// The documents of [stage] the session named handing its gate over:
+    /// the files of the item's folder the reviewer's summary takes once
+    /// the owner accepts the gate.
+    case gateFiles(stage: String, files: [String], by: String)
+    /// A round's result handed with no brief of the tracker named.
+    case resultWithoutBrief(stage: String, by: String)
+    /// A stage handed over, or passed in auto, with no brief of the tracker
+    /// given since the session entered it.
+    case handedWithoutBrief(stage: String, by: String)
+
     // Findings, questions and edits put to the owner.
     case offer(TrackerOffer)
     case offerDecided(TrackerOfferDecision)
@@ -136,6 +150,7 @@ enum TrackerNote: Equatable, Sendable {
         case stage, stageSkipped, stageSkippedAsAccepted, stageSkippedOnWord, stageMaySkip, stageAccepted
         case stageAcceptedOnWord, returned, outcome, mode, gatePassed
         case round, noRound, review, timeReached, stoppedByOwner, goesOn, limitsAnew, goesOnOnWord, pastItsTime
+        case briefGiven, gateFiles, resultWithoutBrief, handedWithoutBrief
         case offer, offerDecided, offerDecidedOnWord, offerNotDecided, question, questionEnded, edit, editEnded
         case requestEdited, file, title, movedInto, movedOut, movedBetween, oldNameTaken
         case nextRelease, nextTakenOff, nextStarted, releaseGathered, releaseChosen, releaseLeft
@@ -191,6 +206,10 @@ enum TrackerNote: Equatable, Sendable {
         case .limitsAnew: .limitsAnew
         case .goesOnOnWord: .goesOnOnWord
         case .pastItsTime: .pastItsTime
+        case .briefGiven: .briefGiven
+        case .gateFiles: .gateFiles
+        case .resultWithoutBrief: .resultWithoutBrief
+        case .handedWithoutBrief: .handedWithoutBrief
         case .offer: .offer
         case .offerDecided: .offerDecided
         case .offerDecidedOnWord: .offerDecidedOnWord
@@ -282,6 +301,11 @@ enum TrackerNote: Equatable, Sendable {
         case let .goesOnOnWord(stage, more, by, was, said):
             "stage \(stage) \(more.rawValue) by \(by) on the owner's word\(Self.before(was)): \(said)"
         case let .pastItsTime(stage): "stage \(stage) ended past its time"
+        case let .briefGiven(number, stage, by): "brief \(number) of stage \(stage) given to \(by)"
+        case let .gateFiles(stage, files, by):
+            "documents of stage \(stage) by \(by): \(files.joined(separator: ", "))"
+        case let .resultWithoutBrief(stage, by): "result of stage \(stage) without the tracker's brief by \(by)"
+        case let .handedWithoutBrief(stage, by): "stage \(stage) handed without the tracker's brief by \(by)"
         case let .offer(offer):
             TrackerFormat.offerNote(
                 number: offer.number, by: offer.by, title: offer.title, text: offer.text, project: offer.project,

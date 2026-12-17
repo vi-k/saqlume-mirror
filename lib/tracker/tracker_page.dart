@@ -339,6 +339,9 @@ TrackerPage trackerPage(
     // a link to it (the owner, 2026-11-30: a session left to show it on its
     // own forgets).
     final put = note ? trackerPutFile(entry.text) : null;
+    // A brief the tracker gave a reviewer (task 388): its name a link to
+    // its file in the item's folder.
+    final brief = note ? trackerBriefGiven(entry.text) : null;
     // A session's edit of the request: what it changed, drawn by words.
     final edit = note ? trackerRequestEdit(entry.text) : null;
     // A session's offer to the owner, drawn as a card: its decisions go
@@ -509,7 +512,22 @@ TrackerPage trackerPage(
         : put != null && !putPicture
         ? _plain(words.todoTrackerNoteFile(put.by, _fileMark))
               .replaceFirst(_fileMark, '[${_plain(put.file)}](${put.file})')
-        : note || verdict != null
+        : brief != null
+        ? _plain(
+            words.trackerNoteBriefGiven(
+              brief.by,
+              _fileMark,
+              stageName?.call(brief.stage) ?? brief.stage,
+            ),
+          ).replaceFirst(_fileMark, '[${brief.number}](${brief.file})')
+        : note
+        // The link to the brief a round's result names (task 388) is the
+        // note's own, not words to escape.
+        ? _plain(shown).replaceAllMapped(
+            _escapedBriefLink,
+            (m) => '[${m[1]}](briefs/${m[1]}/brief.md)',
+          )
+        : verdict != null
         ? _plain(shown)
         : conversationLinesBroken(_goneFilesPlain(words, shown, task.files));
     if (body.isNotEmpty) {
@@ -1454,7 +1472,52 @@ String? _stageNoted(
   if (_stageBy.firstMatch(said) case final m?) {
     return words.trackerNoteStage(m[2]!, name(m[1]!));
   }
+  // A reviewer's brief from the tracker (task 388).
+  if (trackerBriefGiven(said) case final brief?) {
+    return words.trackerNoteBriefGiven(
+      brief.by,
+      '${brief.number}',
+      name(brief.stage),
+    );
+  }
+  if (_gateFiles.firstMatch(said) case final m?) {
+    return words.trackerNoteGateFiles(m[2]!, name(m[1]!), m[3]!);
+  }
+  if (_resultWithoutBrief.firstMatch(said) case final m?) {
+    return words.trackerNoteResultWithoutBrief(m[2]!, name(m[1]!));
+  }
+  if (_handedWithoutBrief.firstMatch(said) case final m?) {
+    return words.trackerNoteHandedWithoutBrief(m[2]!, name(m[1]!));
+  }
   return null;
+}
+
+final _briefGiven = RegExp(
+  '^brief ([1-9][0-9]*) of stage $_stageKey given to (.+)\$',
+);
+final _gateFiles = RegExp('^documents of stage $_stageKey by (.+?): (.+)\$');
+final _resultWithoutBrief = RegExp(
+  "^result of stage $_stageKey without the tracker's brief by (.+)\$",
+);
+final _handedWithoutBrief = RegExp(
+  "^stage $_stageKey handed without the tracker's brief by (.+)\$",
+);
+
+/// The brief a note `brief <n> of stage <key> given to <session>` says the
+/// tracker gave, and its file in the item's folder; null for any other
+/// note (task 388).
+({int number, String stage, String by, String file})? trackerBriefGiven(
+  String text,
+) {
+  final match = _briefGiven.firstMatch(text.trim());
+  if (match == null) return null;
+  final number = int.parse(match[1]!);
+  return (
+    number: number,
+    stage: match[2]!,
+    by: match[3]!,
+    file: 'briefs/$number/brief.md',
+  );
 }
 
 /// The first line of a note of a round's result (task 269), the name
@@ -1475,6 +1538,16 @@ final _reviewFinding = RegExp(
   r'(?: (from-fix))?: (.+)$',
 );
 
+/// The line of a round's result naming the tracker's brief (task 388).
+final _reviewBrief = RegExp(r'^brief: ([1-9][0-9]{0,8})$');
+
+/// The link [_reviewNoted] makes to that brief, as [_plain] escapes it: at
+/// the end of its line, as both languages put it.
+final _escapedBriefLink = RegExp(
+  r'\\\[([1-9][0-9]{0,8})\\\]\(briefs/\1/brief\.md\)$',
+  multiLine: true,
+);
+
 /// What a note of a round's result says (task 269), in [words]: a line
 /// with what the findings came to, the models under it, and the findings
 /// one a line, each with its verdict, the point of the bar that decided
@@ -1487,10 +1560,21 @@ String? _reviewNoted(AppLocalizations words, String said) {
   if (head == null) return null;
   var defects = 0, notDefects = 0, unconfirmed = 0;
   String? models;
+  String? brief;
   final findings = <String>[];
   for (final line in lines.skip(1).map((line) => line.trimRight())) {
     if (line.startsWith('models: ')) {
       models = _reviewModels(words, line.substring('models: '.length));
+      continue;
+    }
+    // The tracker's brief the round reviewed by (task 388), a link to its
+    // file in the task's folder.
+    final named = _reviewBrief.firstMatch(line);
+    if (named != null) {
+      final number = named[1]!;
+      brief = words.trackerNoteReviewBrief(
+        '[$number](briefs/$number/brief.md)',
+      );
       continue;
     }
     final m = _reviewFinding.firstMatch(line);
@@ -1550,7 +1634,7 @@ String? _reviewNoted(AppLocalizations words, String said) {
       ? words.trackerNoteReviewCorrected(round, reviewer, found)
       : words.trackerNoteReview(round, reviewer, found);
   return [
-    [title, ?models].join('  \n'),
+    [title, ?models, ?brief].join('  \n'),
     if (findings.isNotEmpty) findings.join('\n'),
   ].join('\n\n');
 }

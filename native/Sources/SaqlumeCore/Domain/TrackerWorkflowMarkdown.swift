@@ -58,8 +58,11 @@ enum TrackerWorkflowMarkdown {
             -> [[String: [UInt8]]]?
         {
             workflow.cycles[kind]?.stages.map { stage in
-                Dictionary(
+                var bytes = Dictionary(
                     uniqueKeysWithValues: stage.typeTexts.map { ($0.key.rawValue, Array(form($0.value).utf8)) })
+                // The additions to a reviewer's brief, under a key no type has.
+                if !stage.brief.isEmpty { bytes["{brief}"] = Array(form(stage.brief).utf8) }
+                return bytes
             }
         }
         return [TrackerCycleKind.task, .epic, .release].allSatisfy {
@@ -115,6 +118,11 @@ enum TrackerWorkflowMarkdown {
                     let names = part.types.map { typeName($0, language) }.joined(separator: ", ")
                     let keys = part.types.map(\.rawValue).joined(separator: " ")
                     sections.append(section("### \(names) {type: \(keys)}", written(part.text)))
+                }
+                // The additions to a reviewer's brief (task 388).
+                if !stage.brief.isEmpty {
+                    sections.append(
+                        section("### \(briefName(language)) {\(TrackerWorkflowReading.briefTag)}", written(stage.brief)))
                 }
             }
             for event in [TrackerEvent.returned, .done, .dropped] {
@@ -178,6 +186,15 @@ enum TrackerWorkflowMarkdown {
         case (.epic, .ru): "Эпик"
         case (.release, .en): "Release"
         case (.release, .ru): "Выпуск"
+        }
+    }
+
+    /// The name of the heading of a stage's additions to a reviewer's
+    /// brief: for a reader, not the program.
+    private static func briefName(_ language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en: "Reviewer's brief"
+        case .ru: "Задание ревьюеру"
         }
     }
 

@@ -523,6 +523,9 @@ class _SessionHeldCardsState extends State<SessionHeldCards>
       muted: controller.settings.mutedSessions.toSet(),
       sections: controller.settings.agentSections,
       placements: controller.placements,
+      consoleJob: controller.centreShows.job,
+      consoleTty: controller.centreShows.tty,
+      consoleRow: controller.centreShows.row,
       consoleTerminals: controller.consoleTerminals,
       windowTerminals: controller.windowTerminals,
       onAcknowledge: controller.acknowledgeSession,
@@ -805,6 +808,19 @@ mixin _SessionCardMaking<T extends StatefulWidget> on State<T> {
           remove,
         _ => null,
       },
+      // Both dead, in their places, while the centre shows another session:
+      // task 395, «запрет на выгрузку и удаление сессии, если она сейчас не
+      // в центре».
+      endsRefused: endsOnlyInCentre(
+        session,
+        centre: (
+          job: block.consoleJob,
+          tty: block.consoleTty,
+          row: block.consoleRow,
+        ),
+        consoleTerminals: block.consoleTerminals,
+        windowTerminals: block.windowTerminals,
+      ),
       onMove: movable && block.onMove != null
           ? (from) => _openMenu(session, from)
           : null,
@@ -2617,6 +2633,23 @@ bool showsInCentre(
         session.tty == tty &&
         (session.jobId == null || session.jobId == job));
 
+/// Whether the unload and the bin of [session] are refused now, task 395: it
+/// waits for the centre ([endsFromCentreOnly]) and [centre] shows another.
+/// The card dims them by it and the press asks it again, at the moment of
+/// the press.
+bool endsOnlyInCentre(
+  AgentSession session, {
+  required ({String? job, String? tty, String? row}) centre,
+  Set<String>? consoleTerminals,
+  Set<String>? windowTerminals,
+}) =>
+    endsFromCentreOnly(
+      session,
+      consoleTerminals: consoleTerminals,
+      windowTerminals: windowTerminals,
+    ) &&
+    !showsInCentre(session, job: centre.job, row: centre.row, tty: centre.tty);
+
 /// The mark of [session]'s row: what it is doing, as the mark column of the
 /// agents block draws it, and the To Do rows on a task taken to it. Null for
 /// a state word this build cannot name. [still] is the colour of the
@@ -2995,6 +3028,11 @@ List<Widget> _sessionButtons(
   void Function(AgentSession session)? onUnload,
   void Function(AgentSession session)? onRemove,
 
+  /// Whether [onUnload]'s and [onRemove]'s buttons are dead, with what to do
+  /// instead: the session waits for the centre, which shows another
+  /// ([endsOnlyInCentre]).
+  bool endsRefused = false,
+
   /// The menu of sections, opened under the button at this place on screen.
   void Function(Rect from)? onMove,
 
@@ -3178,9 +3216,11 @@ List<Widget> _sessionButtons(
       RowAction.sign(
         key: Key('row-unload-${session.id}'),
         sign: AgentMark(AgentSign.stop, color: theme.colorScheme.error),
-        tooltip: words.rowActionUnload,
+        tooltip: endsRefused
+            ? words.rowActionUnloadNotInCentre
+            : words.rowActionUnload,
         act: Act(OwnerAction.sessionUnload, session: session),
-        onPressed: () => onUnload(session),
+        onPressed: endsRefused ? null : () => onUnload(session),
       ),
     // The bin the owner chose for deleting a section, in the stop's red:
     // what it does is not undone either.
@@ -3188,9 +3228,11 @@ List<Widget> _sessionButtons(
       RowAction.sign(
         key: Key('row-remove-${session.id}'),
         sign: AgentMark(AgentSign.bin, color: theme.colorScheme.error),
-        tooltip: words.rowActionRemove,
+        tooltip: endsRefused
+            ? words.rowActionRemoveNotInCentre
+            : words.rowActionRemove,
         act: Act(OwnerAction.sessionRemove, session: session),
-        onPressed: () => onRemove(session),
+        onPressed: endsRefused ? null : () => onRemove(session),
       ),
   ];
 }
@@ -3439,7 +3481,13 @@ const String _descentMark = '›';
 /// `docs/records/2026-09-14-a-family-of-sessions-holds-together-design.md`.
 String _panelRowLabel(AgentSession session) => session.parentSessionId == null
     ? panelLabel(session)
-    : '$_descentMark ${session.name ?? agentVendorToJson(session.vendor)}';
+    : '$_descentMark ${panelRowName(session)}';
+
+/// The word on [session]'s row without the mark a child's opens with: what
+/// the questions that end a session name it by (task 395).
+String panelRowName(AgentSession session) => session.parentSessionId == null
+    ? panelLabel(session)
+    : session.name ?? agentVendorToJson(session.vendor);
 
 /// What separates two children of one parent, which is what their rows show:
 /// the name he typed, or the vendor when he typed none. The vendor in the

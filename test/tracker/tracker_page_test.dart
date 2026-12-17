@@ -166,6 +166,53 @@ void main() {
     );
   });
 
+  // Task 388: the brief the tracker gave a reviewer lies in a folder of the
+  // task's own, `briefs/<n>/`, which the list of its files does not show.
+  test("a brief's number is a link to its file in the task's folder", () {
+    final shown = page(
+      task([said('note', 'brief 3 of stage review given to app\n')]),
+      columns: 100,
+    );
+    expect(
+      shown.text,
+      contains(
+        "session app got the tracker's brief [3](briefs/3/brief.md) "
+        'for a review on stage “review”',
+      ),
+    );
+    expect(
+      drawn(shown, columns: 100),
+      contains(contains("session app got the tracker's brief 3")),
+    );
+    expect(trackerBriefGiven('brief 3 of stage design given to a: b'), (
+      number: 3,
+      stage: 'design',
+      by: 'a: b',
+      file: 'briefs/3/brief.md',
+    ));
+    expect(trackerBriefGiven('brief 0 of stage review given to app'), isNull);
+    // A round's result names its brief by a link too (review of task 388,
+    // round 1, finding 10): drawn, it reads as the number.
+    final result = page(
+      task([
+        said(
+          'note',
+          'findings of round 1 at stage review by a: codex\n'
+              'models: reviewer m\nbrief: 3\n',
+        ),
+      ]),
+      columns: 100,
+    );
+    expect(
+      result.text,
+      contains("by the tracker's brief [3](briefs/3/brief.md)"),
+    );
+    expect(
+      drawn(result, columns: 100),
+      contains(contains("by the tracker's brief 3")),
+    );
+  });
+
   test('a file no longer in the folder is named plain, deleted', () {
     final shown = page(
       task([
@@ -637,6 +684,18 @@ void main() {
       expect(
         trackerNoted(words, note, epic: false).split('\n').first,
         'Review, round 2 (codex): 2 defects, 1 not a defect, 1 unconfirmed  ',
+      );
+      // The tracker's brief the round reviewed by (task 388), a link.
+      expect(
+        trackerNoted(
+          ru,
+          'findings of round 1 at stage review by a: codex\n'
+          'models: reviewer m\nbrief: 3\n',
+          epic: false,
+        ),
+        'Ревью, круг 1 (codex): находок нет  \n'
+        'модели: ревьюер m  \n'
+        'по заданию трекера № [3](briefs/3/brief.md)',
       );
       // Corrected, with no findings and no models.
       expect(

@@ -6,10 +6,21 @@
 import '../core/model/load_pause.dart';
 import '../launch/launch_login.dart';
 
-/// How a periodic task's rule runs it.
+/// How a routine's rule runs it, in the order the form offers them: once
+/// first (the owner at the trial of task 393: «при создании "Один раз"
+/// пусть идёт первым пунктом»).
 enum RoutineRuleKind {
+  /// Once, at a moment: `once 2026-12-20 09:00` (task 393).
+  once,
+
   /// Every so many minutes, hours or days: `every 30m`.
   every,
+
+  /// At a time of day every day: `at 10:00 daily`, a choice of its own
+  /// rather than all seven days marked (the owner at the trial of task 393:
+  /// «если нужно каждый день можно вручную поставить все дни недели. но это
+  /// странно»).
+  daily,
 
   /// At a time of day on some days of the week: `at 10:00 mon,wed`.
   at,
@@ -17,9 +28,6 @@ enum RoutineRuleKind {
   /// At a time of day on a day of every month: `at 10:00 monthly 15` (task
   /// 335).
   month,
-
-  /// Once, at a moment: `once 2026-12-20 09:00` (task 393).
-  once,
 }
 
 /// The unit of an interval, as its rule writes it.
@@ -38,6 +46,10 @@ enum RoutineUnit {
 
 /// The days of the week as a rule names them, Monday first.
 const routineWeekdays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
+/// The days Days of the week starts with when chosen over all seven, which
+/// are Every day's: Monday to Friday.
+const routineWorkdays = {'mon', 'tue', 'wed', 'thu', 'fri'};
 
 /// The longest a month is: a month without the day chosen runs on its last.
 const routineMonthDays = 31;
@@ -70,10 +82,7 @@ final class RoutineRuleChoice {
 
   /// A rule of one run whose moment is the first whole hour an hour or
   /// more after [now]: the form's choice when the owner picks One time.
-  factory RoutineRuleChoice.onceAfter(
-    DateTime now, {
-    RoutineRuleChoice? from,
-  }) {
+  factory RoutineRuleChoice.onceAfter(DateTime now, {RoutineRuleChoice? from}) {
     final later = now.add(const Duration(hours: 1));
     final whole = DateTime(later.year, later.month, later.day, later.hour);
     final at = whole.isBefore(later)
@@ -89,7 +98,9 @@ final class RoutineRuleChoice {
     );
   }
 
-  /// A new task's: every 30 minutes.
+  /// The ground of a kind chosen anew: every 30 minutes. A new routine's
+  /// own is one run ([RoutineRuleChoice.onceAfter]; the owner at the trial
+  /// of task 393: «по умолчанию пусть будет «Один раз»»).
   static const fresh = RoutineRuleChoice(kind: RoutineRuleKind.every);
 
   final RoutineRuleKind kind;
@@ -146,12 +157,9 @@ final class RoutineRuleChoice {
           case ['monthly', final day]:
             final monthDay = routineMonthDay(day);
             if (monthDay == null) return null;
-            return at.copyWith(
-              kind: RoutineRuleKind.month,
-              monthDay: monthDay,
-            );
+            return at.copyWith(kind: RoutineRuleKind.month, monthDay: monthDay);
           case ['daily']:
-            return at;
+            return at.copyWith(kind: RoutineRuleKind.daily);
           case [final days]:
             final named = days.split(',');
             if (!named.every(routineWeekdays.contains)) return null;
@@ -190,6 +198,7 @@ final class RoutineRuleChoice {
   /// helper takes: [complete] says so.
   String get rule => switch (kind) {
     RoutineRuleKind.every => 'every $count${unit.name}',
+    RoutineRuleKind.daily => 'at $time daily',
     RoutineRuleKind.at when days.length == routineWeekdays.length =>
       'at $time daily',
     RoutineRuleKind.at =>
@@ -217,7 +226,9 @@ final class RoutineRuleChoice {
   bool get complete => switch (kind) {
     RoutineRuleKind.every => count >= 1,
     RoutineRuleKind.at => days.isNotEmpty,
-    RoutineRuleKind.month || RoutineRuleKind.once => true,
+    RoutineRuleKind.daily ||
+    RoutineRuleKind.month ||
+    RoutineRuleKind.once => true,
   };
 
   RoutineRuleChoice copyWith({

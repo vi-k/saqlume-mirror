@@ -541,4 +541,43 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
         else { return XCTFail("expected a failure") }
         XCTAssertEqual(issue.line, 2)
     }
+
+    // MARK: - Additions to a reviewer's brief (task 388)
+
+    // An addition's brief section goes after the base's; a stage it replaces
+    // keeps only the addition's: the core of the brief is the app's, and no
+    // `replace` reaches it.
+    func testAnAdditionAddsToTheBriefAndReplaceTakesOnlyTheAdditions() throws {
+        let base = try TrackerWorkflow.parse(
+            """
+            # Task
+            ## Design {id: design, gate}
+            Sketch it.
+            ### Brief {brief}
+            The owner's line.
+            ## Review {id: review, rounds: 3, findings}
+            Review it.
+            ### Brief {brief}
+            Read the bar.
+            ## Accept {id: accept, gate}
+            """
+        ).get()
+        let composed = try compose(
+            """
+            # Task
+            ## Design {id: design}
+            ### Brief {brief}
+            The project's line.
+            ## Review {id: review, rounds: 3, findings, replace}
+            Review it here.
+            ### Brief {brief}
+            Only this.
+            """, over: base
+        ).get()
+        let task = try XCTUnwrap(composed.cycles[.task])
+        XCTAssertEqual(task.stage("design")?.brief, "The owner's line.\n\nThe project's line.")
+        XCTAssertEqual(task.stage("design")?.text, "Sketch it.")
+        XCTAssertEqual(task.stage("review")?.brief, "Only this.")
+        XCTAssertEqual(task.stage("review")?.text, "Review it here.")
+    }
 }

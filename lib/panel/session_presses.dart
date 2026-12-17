@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
+import '../app/formatting.dart' show agentSessionStateLabel;
 import '../console/busy_question.dart' show busyPairs;
 import '../console/job_login.dart';
 import '../console/job_removal.dart';
 import '../core/model/agent_session.dart';
 import '../core/model/own_rules.dart' show isCodexWindow;
+import '../l10n/app_localizations.dart';
 import '../launch/launch_login.dart';
 import '../launch/new_session_rules.dart'
     show cutsTurnToSwitchLogin, switchesLoginNow;
@@ -18,7 +20,14 @@ import '../shared/dialogs/show_session_dialog.dart';
 import '../shared/dialogs/stop_dialog.dart';
 import '../shared/dialogs/wake_under_dialog.dart';
 import 'blocks/agent_sections.dart' show sameAgentFolder;
-import 'blocks/agents_block.dart' show isAtWork, panelLabel;
+import 'blocks/agents_block.dart'
+    show
+        endsOnlyInCentre,
+        isAtWork,
+        isCalling,
+        panelLabel,
+        panelRowName,
+        sessionMark;
 import 'compact_panel.dart' show openSession;
 import 'panel_host.dart';
 
@@ -80,6 +89,44 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
     bool Function(AgentSession session) going = _midTurn,
   }) => SessionTurn(sessionsController, () => going(seen.now));
 
+  /// The plate a question that ends [pressed] names it by (task 395): its row
+  /// as the panel shows it now ([AppController.agentRows], with the name
+  /// Claude Code lost), its sign, state word, folder and job. A job of
+  /// Claude Code by its job: a `/clear` gives it another conversation, and
+  /// the job is what goes. A codex row by the thread pressed, which is what
+  /// goes: the state word is the row's now only while it goes by that thread
+  /// still (review of the design, round 1, finding 1).
+  SessionPlateSource _plateOf(AgentSession pressed) {
+    final controller = sessionsController;
+    return SessionPlateSource(controller, (context) {
+      final rows = controller.agentRows;
+      final job = pressed.jobId;
+      final AgentSession row;
+      if (job != null) {
+        row = rows.where((row) => row.jobId == job).firstOrNull ?? pressed;
+      } else {
+        final now = rows.where((row) => row.id == pressed.id).firstOrNull;
+        row = now != null && now.threadId == pressed.threadId ? now : pressed;
+      }
+      final words = AppLocalizations.of(context)!;
+      final muted = controller.settings.mutedSessions.toSet();
+      return (
+        mark: sessionMark(
+          row,
+          Theme.of(context),
+          isMuted: muted.contains(row.id),
+          unseen: isCalling(row, muted: muted),
+        ),
+        name: panelRowName(row),
+        line: [
+          agentSessionStateLabel(words, row),
+          row.cwdBasename,
+          job ?? (row.vendor == AgentVendor.codex ? 'codex' : null),
+        ].nonNulls.join(' · '),
+      );
+    });
+  }
+
   /// What the session [seen] holds in the window's trackers, for a question
   /// that takes it away to name (task 193); none without trackers. By each
   /// conversation it went by while the question was up: a `/clear` gives a
@@ -121,11 +168,26 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
   Set<String> get _removing => _removingOf[sessionsController] ??= {};
   static final _removingOf = Expando<Set<String>>();
 
+  /// Whether [session] waits for the centre, which shows another now: the
+  /// second lock of task 395, behind the dead buttons of its card. The card
+  /// is built of the world as it was at its last frame, and the moment of
+  /// the press decides. Nothing happens, and the card stays.
+  bool _notInCentre(AgentSession session) {
+    final controller = sessionsController;
+    return endsOnlyInCentre(
+      session,
+      centre: controller.centreShows,
+      consoleTerminals: controller.consoleTerminals,
+      windowTerminals: controller.windowTerminals,
+    );
+  }
+
   /// «Удалить» on a row of a job, with its process or without. The card goes
   /// first, as for a stop. The row goes as the owner confirms, and comes back
   /// when Claude Code did not delete the job. Its console in the centre
   /// leaves the page of the session's project there (task 342).
   Future<void> removeSession(AgentSession session) async {
+    if (_notInCentre(session)) return;
     closeSessionCard();
     if (session.isThreadRow) return _removeThread(session);
     if (isCodexWindow(session)) return _removeCodexWindow(session);
@@ -153,6 +215,7 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
         turn: _turnOf(seen),
         held: _heldOf(seen),
         removed: _releaseHeldOf(seen),
+        plate: _plateOf(session),
       );
     } finally {
       seen.dispose();
@@ -178,6 +241,7 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
         turn: _turnOf(seen),
         held: _heldOf(seen, by: () => [seen.pressed]),
         removed: _releaseHeldOf(seen, following: false),
+        plate: _plateOf(session),
         remove: (_) async {
           controller.hideRemovedThread(thread);
           JobRemoval? removal;
@@ -237,6 +301,7 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
         turn: _turnOf(seen),
         held: _heldOf(seen, by: () => [seen.pressed]),
         removed: _releaseHeldOf(seen, following: false),
+        plate: _plateOf(session),
         first: () {
           if (tty != null) controller.holdCodexWindow(tty);
           return runAskedStopFlow(context, controller, session.id);
@@ -277,6 +342,7 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
   /// «Выгрузить» on a row at work, asked first: a turn going is cut off. The
   /// card goes first, as for a stop.
   Future<void> unloadSession(AgentSession session) async {
+    if (_notInCentre(session)) return;
     closeSessionCard();
     final job = session.jobId;
     final attach = session.attachCommand;
@@ -301,6 +367,7 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
                   controller.setSessionTracking(session.id, muted: muted),
         shown: () => controller.showStopped(session.id),
         takenBack: () => controller.forgetStopped(session.id),
+        plate: _plateOf(session),
       );
     } finally {
       seen.dispose();

@@ -23,6 +23,11 @@ import 'session_held_lines.dart';
 /// than only that it runs. [held] is what it holds
 /// in the trackers, named with what becomes of it; [removed] goes after a
 /// removal that went, to let that go (task 193).
+///
+/// [plate] names the session at the top, as its row does: the question is
+/// read at a glance, and a deletion of the wrong row shows at once (task
+/// 395, the owner's word of 2026-12-16, «нужно сделать так, чтобы можно было
+/// быстро прочитать»).
 Future<bool> runRemoveFlow(
   BuildContext context, {
   required String job,
@@ -33,6 +38,7 @@ Future<bool> runRemoveFlow(
   Future<bool> Function()? first,
   SessionHeld? held,
   Future<void> Function()? removed,
+  SessionPlateSource? plate,
 }) async {
   // Asked of the navigator, as the stop flow is: it outlives every section
   // the window shows.
@@ -41,7 +47,7 @@ Future<bool> runRemoveFlow(
     dialog: ActOf.sessionRemove,
     context: navigator.context,
     builder: (context) => _RemoveConfirmDialog(
-      job: job,
+      plate: plate,
       atWork: atWork,
       turn: turn,
       codex: codex,
@@ -93,6 +99,8 @@ Future<bool> runRemoveFlow(
 /// Claude Code did not stop ([takenBack]): the owner's word of 2026-10-30,
 /// «сразу делать то, что ожидаем. и только потом подтверждать (или
 /// отвергать)».
+///
+/// [plate] names the session at the top, as for a removal.
 Future<bool> runUnloadFlow(
   BuildContext context, {
   required String job,
@@ -103,13 +111,18 @@ Future<bool> runUnloadFlow(
   Future<void> Function(bool muted)? silence,
   void Function()? shown,
   void Function()? takenBack,
+  SessionPlateSource? plate,
 }) async {
   final navigator = Navigator.of(context, rootNavigator: true);
   final approved = await showAppDialog<bool>(
     dialog: ActOf.sessionUnload,
     context: navigator.context,
-    builder: (context) =>
-        _UnloadConfirmDialog(job: job, attach: attach, turn: turn, held: held),
+    builder: (context) => _UnloadConfirmDialog(
+      plate: plate,
+      attach: attach,
+      turn: turn,
+      held: held,
+    ),
   );
   if (approved != true || !navigator.mounted) return false;
   shown?.call();
@@ -143,15 +156,15 @@ Future<bool> runUnloadFlow(
 
 class _RemoveConfirmDialog extends StatelessWidget {
   const _RemoveConfirmDialog({
-    required this.job,
+    required this.plate,
     required this.atWork,
     required this.turn,
     required this.codex,
     required this.held,
   });
 
-  /// The job, or the name of the codex thread.
-  final String job;
+  /// The session it deletes, as its row names it.
+  final SessionPlateSource? plate;
 
   /// Its process is there: Claude Code stops it first, codex's window is
   /// closed first.
@@ -187,28 +200,31 @@ class _RemoveConfirmDialog extends StatelessWidget {
           child: Text(words.agentsRemoveSession),
         ),
       ],
+      // One line that says what goes, and only the lines that are about this
+      // session: the owner's word of 2026-12-16, «его читать невозможно»
+      // (task 395).
       children: [
+        SessionPlate(source: plate),
         if (codex) ...[
-          Text(words.removeCodexConfirmBody(job)),
-          SessionTurnLine(turn: turn, text: words.removeCodexConfirmMidTurn),
-          if (atWork) ...[
-            const SizedBox(height: 8),
-            Text(words.removeCodexConfirmAtWork),
-          ],
-          SessionHeldLines(held: held, letGo: true),
-        ] else ...[
-          Text(words.removeConfirmBody(job)),
+          Text(words.removeCodexDialogBody),
           SessionTurnLine(
             turn: turn,
-            text: words.removeConfirmMidTurn,
-            otherwise: atWork ? words.removeConfirmAtWork : null,
+            text: words.removeCodexDialogMidTurn,
+            loud: true,
           ),
-          SessionHeldLines(held: held, letGo: true),
-          const SizedBox(height: 8),
-          Text(words.removeConfirmKept),
+          if (atWork) _Quiet(words.removeCodexDialogWindow),
+          SessionHeldLines(held: held, letGo: true, brief: true),
+        ] else ...[
+          Text(words.removeDialogBody),
+          SessionTurnLine(
+            turn: turn,
+            text: words.removeDialogMidTurn,
+            otherwise: atWork ? words.removeDialogStopsFirst : null,
+            loud: true,
+          ),
+          SessionHeldLines(held: held, letGo: true, brief: true),
+          _Quiet(words.removeDialogKept),
         ],
-        const SizedBox(height: 12),
-        Text(words.removeConfirmUndo),
       ],
     );
   }
@@ -216,13 +232,14 @@ class _RemoveConfirmDialog extends StatelessWidget {
 
 class _UnloadConfirmDialog extends StatelessWidget {
   const _UnloadConfirmDialog({
-    required this.job,
+    required this.plate,
     required this.attach,
     required this.turn,
     required this.held,
   });
 
-  final String job;
+  /// The session it unloads, as its row names it.
+  final SessionPlateSource? plate;
   final SessionHeld? held;
 
   /// The command that brings the conversation back, in the alias of its
@@ -255,14 +272,34 @@ class _UnloadConfirmDialog extends StatelessWidget {
         ),
       ],
       children: [
-        Text(words.unloadConfirmBody(job)),
-        SessionTurnLine(turn: turn, text: words.unloadConfirmMidTurn),
-        SessionHeldLines(held: held, letGo: false),
-        const SizedBox(height: 8),
-        Text(words.unloadConfirmKept(attach)),
+        SessionPlate(source: plate),
+        Text(words.unloadDialogBody(attach)),
+        SessionTurnLine(
+          turn: turn,
+          text: words.unloadDialogMidTurn,
+          loud: true,
+        ),
+        SessionHeldLines(held: held, letGo: false, brief: true),
       ],
     );
   }
+}
+
+/// A line of a question that the owner may skip: what the deletion leaves
+/// or closes besides, after a gap, in the quiet colour.
+class _Quiet extends StatelessWidget {
+  const _Quiet(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Text(
+      text,
+      style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+    ),
+  );
 }
 
 /// What came of asking Claude Code about a job when it did not do it: its

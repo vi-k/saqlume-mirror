@@ -339,6 +339,18 @@ enum TrackerHistory {
             .contains { !$0.hasPrefix("160000 ") }
     }
 
+    /// Runs git in a folder of the project, not on the tracker's history:
+    /// plain git with the environment of the tracker's runs, no repository
+    /// named, no optional locks, killed past `seconds`. Not on the
+    /// history's queue: a slow project waits for nobody's commit. Without
+    /// a git the status is -1.
+    static func runInFolder(_ arguments: [String], folder: String, seconds: TimeInterval) -> TrackerGitRun {
+        guard let git = git() else { return TrackerGitRun(status: -1, output: Data(), error: "no git") }
+        return launch(
+            git, ["--no-optional-locks"] + arguments, folder: folder, environment: cleanEnvironment(),
+            deadline: Date().addingTimeInterval(seconds))
+    }
+
     private static func cleanEnvironment() -> [String: String] {
         environment().filter { !$0.key.hasPrefix("GIT_") }
     }
@@ -357,7 +369,7 @@ enum TrackerHistory {
     /// had grown to 35 of the CI runner's 45 minutes.
     private static func launch(
         _ tool: String, _ arguments: [String], folder: String, environment: [String: String],
-        input: String = "/dev/null"
+        input: String = "/dev/null", deadline: Date? = nil
     ) -> TrackerGitRun {
         let failed = TrackerGitRun(status: -1, output: Data(), error: "\(tool) could not start")
         var output: [Int32] = [-1, -1]
@@ -386,9 +398,22 @@ enum TrackerHistory {
         var said = [Data(), Data()]
         var polled = [output[0], errors[0]].map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
         var buffer = [UInt8](repeating: 0, count: 1 << 16)
+        var outstayed = false
         reading: while polled.contains(where: { $0.fd >= 0 }) {
-            if poll(&polled, nfds_t(polled.count), -1) < 0 {
+            var wait: Int32 = -1
+            if let deadline {
+                let left = deadline.timeIntervalSinceNow
+                wait = left > 0 ? Int32(min(left * 1000, Double(Int32.max)).rounded(.up)) : 0
+            }
+            let ready = poll(&polled, nfds_t(polled.count), wait)
+            if ready < 0 {
                 if errno == EINTR { continue }
+                break reading
+            }
+            if ready == 0 {
+                // Past the deadline: the child is killed, then reaped below.
+                outstayed = true
+                kill(pid, SIGKILL)
                 break reading
             }
             for index in polled.indices where polled[index].fd >= 0 && polled[index].revents != 0 {
@@ -409,6 +434,9 @@ enum TrackerHistory {
         // Killed by a signal is 128 and its number, as a shell says it:
         // never 0, nor the 1 that some runs read as an answer.
         guard let code = SpawnedProcess.wait(pid) else { return failed }
+        if outstayed {
+            return TrackerGitRun(status: -1, output: Data(), error: "\(tool) outstayed its time")
+        }
         let error = String(decoding: said[1], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return TrackerGitRun(status: code, output: said[0], error: error)
     }
@@ -1468,6 +1496,10 @@ enum TrackerHistory {
         }
         return entries
     }
+
+    /// The bytes of [hashes] as the history keeps them (task 388: a document
+    /// as the owner accepted it), as `blobContents` reads them.
+    static func blobs(_ root: String, _ hashes: [String]) -> [String: Data]? { blobContents(root, hashes) }
 
     /// The bytes of `blobs`, by blob, read by one `cat-file --batch`; a
     /// blob the history lacks is left out. Nil when git could not be run

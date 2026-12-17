@@ -34,12 +34,16 @@ struct TrackerStage: Equatable, Sendable {
     let typeTexts: [TrackerTaskType: String]
     let limits: TrackerStageLimit
     let acceptName: String?
+    /// The text of the stage's `### … {brief}` section (task 388): what the
+    /// owner and the project add to the core of a reviewer's brief, which
+    /// the app holds. Never part of the stage's text a session reads.
+    let brief: String
 
     init(
         id: String, name: String, gate: Bool, optional: Bool, gateOnEntry: Bool = false,
         text: String, line: Int, except: Set<TrackerTaskType> = [],
         typeTexts: [TrackerTaskType: String] = [:], limits: TrackerStageLimit = .none,
-        acceptName: String? = nil
+        acceptName: String? = nil, brief: String = ""
     ) {
         self.id = id
         self.name = name
@@ -52,6 +56,7 @@ struct TrackerStage: Equatable, Sendable {
         self.typeTexts = typeTexts
         self.limits = limits
         self.acceptName = gate ? acceptName : nil
+        self.brief = brief
     }
 }
 
@@ -175,7 +180,7 @@ struct TrackerCycle: Equatable, Sendable {
                 gateOnEntry: stage.gateOnEntry,
                 text: stage.text.isEmpty ? more : stage.text + "\n\n" + more, line: stage.line,
                 except: stage.except, typeTexts: stage.typeTexts, limits: stage.limits,
-                acceptName: stage.acceptName)
+                acceptName: stage.acceptName, brief: stage.brief)
         }
         return TrackerCycle(stages: kept, events: events, order: order)
     }
@@ -579,15 +584,18 @@ struct TrackerWorkflowScan {
         return TrackerWorkflowHeading(level: level, line: number, name: title, tags: tags)
     }
 
-    /// A `### name {type: …}` line: the heading of a type section, its line
-    /// and tags. A `###` without a type tag is text, as it always was, and
-    /// ends the type section before it.
+    /// A `### name {type: …}` line, the heading of a type section, or a
+    /// `### name {brief}` line, of the additions to a reviewer's brief (task
+    /// 388): its line and tags. A `###` without either tag is text, as it
+    /// always was, and ends the section before it.
     private static func typeHeading(_ line: String, number: Int)
         -> (line: Int, tags: [(key: String, value: String?)])?
     {
         guard line.hasPrefix("### ") else { return nil }
         let tags = titleAndTags(line.dropFirst(3)).tags
-        guard tags.contains(where: { $0.key == "type" }) else { return nil }
+        guard tags.contains(where: { $0.key == "type" || $0.key == TrackerWorkflowReading.briefTag }) else {
+            return nil
+        }
         return (number, tags)
     }
 
@@ -885,16 +893,20 @@ enum TrackerWorkflowReading {
         }
     }
 
+    /// The tag of a stage's section of additions to a reviewer's brief.
+    static let briefTag = "brief"
+
     /// A section's own text and the texts of its type sections by task type
     /// (task 104), each joined, several of one type by an empty line. Type
     /// sections count only where `typed` (a stage of the task cycle);
     /// elsewhere, and with no type it knows, a section warns and its lines
     /// stay in the text where they stand.
     static func texts(_ heading: TrackerWorkflowHeading, typed: Bool, warn: Warn)
-        -> (text: String, types: [TrackerTaskType: String])
+        -> (text: String, types: [TrackerTaskType: String], brief: String)
     {
         var own: [String] = []
         var parts: [TrackerTaskType: [String]] = [:]
+        var brief: [String] = []
         for chunk in heading.chunks {
             guard let opened = chunk.typed else {
                 own += chunk.lines
@@ -903,6 +915,16 @@ enum TrackerWorkflowReading {
             guard typed else {
                 warn(opened.line, strayTypeSection(line: opened.line).message)
                 own += chunk.lines
+                continue
+            }
+            // The additions to a reviewer's brief (task 388): a section of
+            // their own, whatever other tag it has.
+            if opened.tags.contains(where: { $0.key == briefTag }) {
+                for tag in opened.tags where tag.key != briefTag {
+                    warn(opened.line, "Unknown tag \"\(tag.key)\" is ignored.")
+                }
+                let text = TrackerWorkflowScan.joined(Array(chunk.lines.dropFirst()))
+                if !text.isEmpty { brief.append(text) }
                 continue
             }
             var types: [TrackerTaskType] = []
@@ -922,7 +944,8 @@ enum TrackerWorkflowReading {
         }
         return (
             TrackerWorkflowScan.joined(own),
-            parts.mapValues { $0.joined(separator: "\n\n") }
+            parts.mapValues { $0.joined(separator: "\n\n") },
+            brief.joined(separator: "\n\n")
         )
     }
 
@@ -1162,7 +1185,8 @@ private struct Parser {
                             rounds: tags.rounds, limit: tags.limit, findings: tags.findings)
                         : .none,
                     acceptName: TrackerWorkflowReading.accept(
-                        tags.accept, gate: tags.gate, line: heading.line, warn: { warn($0, $1) })))
+                        tags.accept, gate: tags.gate, line: heading.line, warn: { warn($0, $1) }),
+                    brief: texts.brief))
             draft = current
         }
         if let done = draft {

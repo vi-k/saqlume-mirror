@@ -80,7 +80,7 @@ extension HelperRouteKind {
              // cannot name is a change it would make misread.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion, .setOffer, .postReview, .finishRun, .runRoutine,
+             .askOwner, .setQuestion, .setOffer, .postReview, .reviewBrief, .finishRun, .runRoutine,
              .proposeEdit, .setEdit,
              // Numbers the owner reads off the status bar: a field this build
              // cannot name is a bridge built apart from the helper.
@@ -143,6 +143,8 @@ extension HelperRouteKind {
         case .proposeEdit, .setEdit: true
         // And hands the results of its rounds of review (task 269).
         case .postReview: true
+        // And asks for its reviewer's brief (task 388).
+        case .reviewBrief: true
         // And ends its run of a periodic task, or starts one (task 84).
         case .finishRun, .runRoutine: true
         // A heavy run of a Codex thread under the shared server is that
@@ -836,7 +838,7 @@ extension HelperRouteRequest {
                 payload, kind: kind, required: ["status"],
                 optional: [
                     "task", "epic", "release", "quote", "waits", "reason", "recommend", "recommend_reason",
-                    "outcome", "tracker_fields_known",
+                    "outcome", "files", "tracker_fields_known",
                 ])
             guard let status = TrackerStatus(rawValue: try string(payload["status"], maximum: 16)) else {
                 throw HelperRouteValidationError.invalidPayload
@@ -883,9 +885,15 @@ extension HelperRouteRequest {
             // stage handed over; the desk says when it is missing.
             let outcome = try nullable(payload["outcome"], stageOutcome)
             if outcome != nil, status != .review { throw HelperRouteValidationError.invalidPayload }
+            // files go with review of a task (task 388): the stage's documents.
+            let files = try nullable(payload["files"], gateFiles)
+            if files != nil {
+                guard status == .review, case .task = target else { throw HelperRouteValidationError.invalidPayload }
+            }
             return .setTask(
                 target, status: status, quote: quote, waits: waits, reason: reason, advice: advice,
-                outcome: outcome, fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false)
+                outcome: outcome, fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false,
+                files: files)
         case .takeRelease:
             try requireKeys(payload, kind: kind, required: ["release"])
             return .takeRelease(release: try itemNumber(payload["release"]))
@@ -1040,13 +1048,28 @@ extension HelperRouteRequest {
             // unread.
             try requireKeys(
                 payload, kind: kind, required: ["stage"],
-                optional: ["task", "epic", "release", "skip", "quote", "rework", "outcome", "tracker_fields_known"])
+                optional: [
+                    "task", "epic", "release", "skip", "quote", "rework", "outcome", "files", "tracker_fields_known",
+                ])
+            let target = try trackerTarget(payload)
+            let files = try nullable(payload["files"], gateFiles)
+            if files != nil {
+                guard case .task = target else { throw HelperRouteValidationError.invalidPayload }
+            }
             return .setStage(
-                try trackerTarget(payload), stage: try stageName(payload["stage"]),
+                target, stage: try stageName(payload["stage"]),
                 skip: try nullable(payload["skip"], skipReason),
                 rework: try nullable(payload["rework"], flag) ?? false,
                 outcome: try nullable(payload["outcome"], stageOutcome),
-                fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false)
+                fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false,
+                files: files)
+        case .reviewBrief:
+            try requireKeys(payload, kind: kind, required: ["task", "folder"], optional: ["files"])
+            let folder = try string(payload["folder"], maximum: 4_096)
+            guard folder.hasPrefix("/") else { throw HelperRouteValidationError.invalidPayload }
+            return .reviewBrief(
+                task: try itemNumber(payload["task"]), folder: folder,
+                files: try nullable(payload["files"], gateFiles))
         case .postReview:
             // The route reads the kinds of the fields; what they say, the
             // desk checks and names the field (`TrackerDesk.checked`).
@@ -1054,7 +1077,7 @@ extension HelperRouteRequest {
                 payload, kind: kind, required: ["task"],
                 optional: [
                     "round", "reviewer", "model", "effort", "judge", "author", "findings", "bar", "corrected",
-                    "no_round", "tracker_fields_known",
+                    "no_round", "brief", "tracker_fields_known",
                 ])
             let words: (String) throws -> String? = { key in
                 try nullable(payload[key]) { try string($0, maximum: 8 * 1_024) }
@@ -1069,6 +1092,7 @@ extension HelperRouteRequest {
                     bar: try nullable(payload["bar"], reviewBar),
                     corrected: try nullable(payload["corrected"], flag) ?? false,
                     noRound: try words("no_round"),
+                    brief: try nullable(payload["brief"], itemNumber),
                     fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false))
         case .addTask:
             // The schedule's script is its own key: the window's settings
@@ -1355,6 +1379,16 @@ extension HelperRouteRequest {
     }
 
     /// The tasks a task waits on (task 135): item numbers, at most 100.
+    /// The documents of a stage (task 388): names of the task's files, one
+    /// to `TrackerDesk.mostGateFiles`; which of them the task has, the desk
+    /// says by name.
+    private static func gateFiles(_ value: JSONValue?) throws -> [String] {
+        guard case let .array(values)? = value, !values.isEmpty, values.count <= TrackerDesk.mostGateFiles else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try values.map { try string($0, maximum: 1_024) }
+    }
+
     private static func waitTasks(_ value: JSONValue?) throws -> [Int] {
         guard case let .array(values)? = value, values.count <= 100 else {
             throw HelperRouteValidationError.invalidPayload

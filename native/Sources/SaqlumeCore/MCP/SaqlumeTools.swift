@@ -25,11 +25,11 @@ enum SaqlumeTools {
     /// its console shows, and its word that it may be ended.
     static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
 
-    /// The tracker's tools: one to read, twenty-one to write.
+    /// The tracker's tools: one to read, twenty-two to write.
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
         "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
-        "post_review", "finish_run", "run_routine", "propose_edit", "set_edit",
+        "post_review", "review_brief", "finish_run", "run_routine", "propose_edit", "set_edit",
     ]
 
     /// Every tool a call may name; the helper decides who may use which.
@@ -367,7 +367,8 @@ enum SaqlumeTools {
             + "decision you need of them (not post_task), set_question to close "
             + "such a question, add_epic for a new epic, move_task to move a "
             + "task into an epic or out of one, set_type for a task's kind, set_request to correct "
-            + "the request of a task or an epic, put_file for a design, plan or report, post_review "
+            + "the request of a task or an epic, put_file for a design, plan or report, review_brief for "
+            + "the brief of a reviewer, which the tracker writes, post_review "
             + "for the result of a round of review, and propose_edit and set_edit for an edit of a routine, "
             + "which its answer gives as base and edits.",
         properties: [
@@ -420,9 +421,41 @@ enum SaqlumeTools {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
             setOfferTool, askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
-            postReviewTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
+            postReviewTool, reviewBriefTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
         ]
     }
+
+    /// `review_brief` (task 388): the tracker's brief for the reviewer of
+    /// a task's stage, which the session does not write.
+    private static let reviewBriefTool = tool(
+        "review_brief",
+        "Gives the brief for the reviewer of the task you hold, on its design stage or its review stage: "
+            + "the tracker writes it, not you, so the review is not yours to steer. Name folder, the absolute "
+            + "path of the working copy the work is committed in (tracker_brief_folder); work not committed "
+            + "is refused (tracker_uncommitted), since the reviewer sees the commit alone. On design name "
+            + "files, the task's files that make the design, put with put_file first (tracker_brief_files, "
+            + "tracker_no_gate_file); on another stage it is refused (tracker_no_review_here). Each call is a "
+            + "new brief numbered on in the task, but one the same byte for byte as the stage's last, which "
+            + "is that one again. The answer gives brief, its number; id, its fingerprint; path, its text "
+            + "outside the tracker; and line: send the reviewer that line whole and nothing else, and pass "
+            + "brief with post_review. The reviewer repeats id and whatever else you sent it.",
+        properties: [
+            "task": taskNumber,
+            "folder": .object([
+                "type": .string("string"),
+                "description": .string("The absolute path of the working copy the work is committed in."),
+            ]),
+            "files": .object([
+                "type": .string("array"),
+                "items": .object(["type": .string("string")]),
+                "minItems": .number(1),
+                "maxItems": .number(Double(TrackerDesk.mostGateFiles)),
+                "description": .string(
+                    "On design, and only there: the names of the task's files that make the design."),
+            ]),
+        ],
+        required: ["task", "folder"]
+    )
 
     /// `propose_edit`: a session's edit of a routine, which waits for
     /// the owner's decision (task 334).
@@ -767,6 +800,10 @@ enum SaqlumeTools {
                 "With review, and only with it: what was done on the stage you hand over, one or two "
                     + "sentences in the owner's words; needed unless you call the owner with reason. The "
                     + "window shows it on the stage's card."),
+            "files": filesField(
+                "With review of a task at a gate, and only there: the stage's documents, files of the task "
+                    + "you put with put_file, such as the requirements or the design; not reports or a sheet. "
+                    + "The owner accepts them as they are then, and a reviewer reads them so (tracker_no_gate_file)."),
         ],
         required: ["status"]
     )
@@ -868,9 +905,24 @@ enum SaqlumeTools {
                     + "the stage over and have not reopened it since (tracker_stage_outcome). Not on a "
                     + "first stage, a step back or onto the stage you stand on. The window shows it on "
                     + "the stage's card."),
+            "files": filesField(
+                "In auto, with a step forward from a gate, and only there: the gate's documents, files of "
+                    + "the task you put with put_file; the owner never accepted them, and a reviewer reads them "
+                    + "so marked (tracker_no_gate_file)."),
         ],
         required: ["stage"]
     )
+
+    /// The documents of a stage (task 388), with what they are for.
+    private static func filesField(_ description: String) -> JSONValue {
+        .object([
+            "type": .string("array"),
+            "items": .object(["type": .string("string")]),
+            "minItems": .number(1),
+            "maxItems": .number(Double(TrackerDesk.mostGateFiles)),
+            "description": .string(description),
+        ])
+    }
 
     /// `post_review` (task 269): the result of a round of review, which the
     /// tracker counts rounds by and the project page's analytics read.
@@ -984,6 +1036,14 @@ enum SaqlumeTools {
                 "type": .string("string"),
                 "maxLength": .number(Double(TrackerReviewPost.longestReason)),
                 "description": .string("Why the round begun is none; with task alone."),
+            ]),
+            "brief": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string(
+                    "The number of the brief review_brief gave on review for this round: the feed marks a "
+                        + "result without one, and the next round counts its delta from its commit. A "
+                        + "correction without it keeps the brief of the result it corrects."),
             ]),
         ],
         required: ["task"]
@@ -1774,6 +1834,34 @@ enum SaqlumeTools {
         }
     }
 
+    /// [tools] as a helper that does not know the second group takes them
+    /// (`TrackerFields.briefs`, task 388): no `review_brief`, no `files` on
+    /// `set_task` and `set_stage`, no `brief` on `post_review`.
+    static func withoutBriefFields(_ tools: [JSONValue]) -> [JSONValue] {
+        tools.compactMap { tool in
+            guard case var .object(listed) = tool, case let .string(name)? = listed["name"] else { return tool }
+            if name == "review_brief" { return nil }
+            let gone = TrackerFields.briefFields.filter { $0.value.contains(name) }.map(\.key)
+            guard !gone.isEmpty, case var .object(schema)? = listed["inputSchema"],
+                case var .object(properties)? = schema["properties"]
+            else { return tool }
+            for field in gone { properties[field] = nil }
+            schema["properties"] = .object(properties)
+            listed["inputSchema"] = .object(schema)
+            return .object(listed)
+        }
+    }
+
+    /// The arguments of a call of [tool] without the second group's fields
+    /// when the helper did not say it [known] them: a model may still send
+    /// what an older schema showed it, and the helper would refuse the call.
+    static func briefArguments(of tool: String, _ given: [String: JSONValue], known: Bool) -> [String: JSONValue] {
+        guard !known else { return given }
+        var arguments = given
+        for (field, tools) in TrackerFields.briefFields where tools.contains(tool) { arguments[field] = nil }
+        return arguments
+    }
+
     /// The arguments of a call of [tool] as the helper is to be asked them,
     /// by whether it said it [known] the fields of task 322: the mark
     /// `tracker_fields_known` added when it did, the fields dropped when it
@@ -1812,7 +1900,13 @@ enum SaqlumeTools {
     /// owner, and the window gives them two minutes; every other route answers
     /// at once. The same as `scripts/saqlume-ask.py`.
     static func patience(of tool: String) -> Duration {
-        tool == "capture_screen" ? .seconds(130) : .seconds(10)
+        switch tool {
+        case "capture_screen": .seconds(130)
+        // git reads the copy and the project, and the package is written
+        // twice (task 388).
+        case "review_brief": .seconds(60)
+        default: .seconds(10)
+        }
     }
 
     /// What the agent can do about a refusal, where there is something.

@@ -300,7 +300,8 @@ enum TrackerChange: Equatable, Sendable {
     case agentStatus(
         number: Int, by: TrackerAgent, status: TrackerStatus, slug: String?, expecting: TrackerHeld?,
         workflow: TrackerWorkflowChoice? = nil, quote: String? = nil, waits: [Int] = [],
-        reason: String? = nil, advice: TrackerStageAdvice? = nil, outcome: TrackerStageOutcome = .unasked)
+        reason: String? = nil, advice: TrackerStageAdvice? = nil, outcome: TrackerStageOutcome = .unasked,
+        files: [String]? = nil)
     /// `set_stage` of a session: the item goes onto stage `stage` of its
     /// cycle in `workflow` by the stage rules (`TrackerStageRules.move`),
     /// stages passed over skipped for the reason `skip`. Only the holder
@@ -311,10 +312,16 @@ enum TrackerChange: Equatable, Sendable {
     /// (tasks 72 and 170). `rework` marks a step onto the gate the task
     /// waits at as the owner's asking to change the work there (task 269):
     /// its note says so, and a step anywhere else passes it over.
+    /// `review_brief` of a session (task 388): a brief for the reviewer of
+    /// the task's stage, of the working copy [folder] and, on design, the
+    /// task's files [files] (`issueBrief`).
+    case reviewBrief(
+        number: Int, by: TrackerAgent, folder: String, files: [String]?, workflow: TrackerWorkflowChoice,
+        language: AppLanguage.Resolved, expecting: TrackerHeld? = nil)
     case agentStage(
         number: Int, by: TrackerAgent, stage: String, skip: String?,
         workflow: TrackerWorkflowChoice, expecting: TrackerHeld? = nil, rework: Bool = false,
-        outcome: TrackerStageOutcome = .unasked)
+        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil)
     /// The owner's "Accept stage" (and "Accept" on a task's last stage):
     /// taken only while the item still waits at gate `stage` in the wait
     /// numbered `since` (`TrackerDocument.waitSince`), else `stageStale`
@@ -545,11 +552,12 @@ extension TrackerChange {
     var taskOnly: Int? {
         switch self {
         case let .setStatus(number, _, _, _), let .setWaits(number, _), let .setMode(number, _, _),
-            let .setTags(number, _), let .setType(number, _), let .agentStatus(number, _, _, _, _, _, _, _, _, _, _),
-            let .agentStage(number, _, _, _, _, _, _, _), let .acceptStage(number, _, _, _, _, _),
+            let .setTags(number, _), let .setType(number, _), let .agentStatus(number, _, _, _, _, _, _, _, _, _, _, _),
+            let .agentStage(number, _, _, _, _, _, _, _, _), let .acceptStage(number, _, _, _, _, _),
             let .stageLimit(number, _, _, _, _), let .returnToStage(number, _, _, _),
             let .agentUndefer(number, _, _, _), let .agentOffer(number, _, _, _, _, _, _, _),
-            let .agentReview(number, _, _, _, _), let .decideOffer(number, _, _, _, _),
+            let .agentReview(number, _, _, _, _), let .reviewBrief(number, _, _, _, _, _, _),
+            let .decideOffer(number, _, _, _, _),
             let .agentAsk(number, _, _, _, _), let .answerQuestion(number, _, _),
             let .agentEndQuestion(number, _, _, _, _), let .agentEditRequest(number, _, _, _, _),
             let .moveToRelease(number, _, _), let .setFoundIn(number, _, _):
@@ -621,8 +629,9 @@ extension TrackerChange {
         case .rekeyHolder, .rekeyHolders: "Hand #… to another session"
         case let .post(number, _, _, _): "Session post on #\(number)"
         case let .ownerSaid(number, _, _, _, _, _): "Owner's words in #\(number)"
-        case let .agentStatus(number, _, status, _, _, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
-        case let .agentStage(number, _, stage, _, _, _, _, _): "#\(number) on stage \(stage) by a session"
+        case let .agentStatus(number, _, status, _, _, _, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
+        case let .agentStage(number, _, stage, _, _, _, _, _, _): "#\(number) on stage \(stage) by a session"
+        case let .reviewBrief(number, _, _, _, _, _, _): "A reviewer's brief for #\(number)"
         case let .acceptStage(number, stage, _, _, _, _): "Stage \(stage) of #\(number) accepted"
         case let .closeRelease(number, _, _): "Close release #\(number) by a session"
         case let .takeRelease(number, _, _, _): "Release #\(number) led by a session"
@@ -882,6 +891,20 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// characters; the item and the stage.
     case stageOutcome(Int, String, tooLong: Bool)
     case badFileName
+    /// A name `files` gives as a document of the gate is no file of the
+    /// task's own (task 388): the task and the name.
+    case noGateFile(Int, String)
+    /// `review_brief` on a stage that is neither design nor one asking the
+    /// results of rounds (task 388): the task and its stage.
+    case noReviewHere(Int, String)
+    /// `review_brief` on design without the design's files.
+    case briefFiles(Int)
+    /// The folder `review_brief` names is no working copy of the project's
+    /// repository.
+    case briefFolder(String)
+    /// The working copy holds work not committed: the task, the paths and
+    /// how many more.
+    case uncommitted(Int, [String], more: Int)
     case fileTooLarge
     /// The file to copy is not a regular file.
     case notAFile
@@ -1085,6 +1108,11 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .badReview: "tracker_bad_review"
         case .stageOutcome: "tracker_stage_outcome"
         case .badFileName: "tracker_bad_file_name"
+        case .noGateFile: "tracker_no_gate_file"
+        case .noReviewHere: "tracker_no_review_here"
+        case .briefFiles: "tracker_brief_files"
+        case .briefFolder: "tracker_brief_folder"
+        case .uncommitted: "tracker_uncommitted"
         case .fileTooLarge: "tracker_file_too_large"
         case .notAFile, .noSuchFile: "tracker_not_a_file"
         case .outsideProject: "tracker_file_outside"
@@ -1430,6 +1458,22 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "underscores, start with a letter or a digit, and not be task.md, epic.md, "
                 + "release.md, notes.md or img-<number>.<extension>, nor end in "
                 + ".saqlume-taken-back or .saqlume-putting-back. Choose another name."
+        case let .noGateFile(number, name):
+            "Task #\(number) has no file \(name): files names the documents of the stage, files you put "
+                + "into the task with put_file, by the names put_file gave them. Put it first, or leave it out."
+        case let .noReviewHere(number, stage):
+            "Task #\(number) is on stage \(stage.isEmpty ? "none" : stage): a reviewer's brief is given on the "
+                + "design stage and on a stage of review rounds only."
+        case let .briefFiles(number):
+            "Task #\(number) is on the design stage: files names the files of the task that make the design, "
+                + "the ones the reviewer reviews. Put them with put_file first."
+        case let .briefFolder(folder):
+            "\(folder) is no working copy of this project's repository: name the folder of the copy the work "
+                + "is committed in, by its absolute path."
+        case let .uncommitted(number, paths, more):
+            "The copy holds work not committed, and the reviewer sees only the commit of task #\(number): "
+                + paths.joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")
+                + ". Commit it, or take it out of the copy, then ask again."
         case .fileTooLarge:
             "A file put into a task can be at most 20 MB, a text at most 1 MB."
         case .notAFile:
@@ -1893,6 +1937,9 @@ actor TrackerDesk {
     /// The last change wrote something: false when it found nothing to
     /// write (`perform`).
     private(set) var lastWrote = false
+    /// The brief the last change gave (`issueBrief`, task 388), a new one or
+    /// the stage's last again; nil after any other change.
+    var lastBrief: TrackerBriefIssued?
     /// The folders the change under way made for new items, relative to
     /// `.tracker/`, each with the item's file `makeItem` wrote into it:
     /// taken back when git refuses its commit.
@@ -2083,6 +2130,7 @@ actor TrackerDesk {
         lastEvents = []
         lastMade = nil
         lastWrote = false
+        lastBrief = nil
         madeFolders = []
         madeTexts = [:]
         decisionWritten = false
@@ -2664,13 +2712,13 @@ actor TrackerDesk {
             return try ownerSaid(
                 number: number, holder: holder, text: text, addressee: addressee, process: process,
                 workflow: workflow)
-        case let .agentStatus(number, by, status, slug, expecting, workflow, quote, waits, reason, advice, outcome):
+        case let .agentStatus(number, by, status, slug, expecting, workflow, quote, waits, reason, advice, outcome, files):
             if status == .waiting {
                 try agentWait(number: number, by: by, waits: waits, expecting: expecting, quote: quote)
             } else {
                 try agentStatus(
                     number: number, by: by, status: status, slug: slug, expecting: expecting,
-                    workflow: workflow, quote: quote, reason: reason, advice: advice, outcome: outcome)
+                    workflow: workflow, quote: quote, reason: reason, advice: advice, outcome: outcome, files: files)
             }
             return true
         case let .setWaits(number, waits):
@@ -2683,10 +2731,14 @@ actor TrackerDesk {
         case let .stageLimit(number, stage, since, action, workflow):
             try answerStop(number: number, stage: stage, since: since, action: action, workflow: workflow)
             return true
-        case let .agentStage(number, by, stage, skip, workflow, expecting, rework, outcome):
+        case let .reviewBrief(number, by, folder, files, workflow, language, expecting):
+            return try issueBrief(
+                number: number, by: by, folder: folder, files: files, workflow: workflow, language: language,
+                expecting: expecting)
+        case let .agentStage(number, by, stage, skip, workflow, expecting, rework, outcome, files):
             return try agentStage(
                 number: number, by: by, stage: stage, skip: skip, workflow: workflow, expecting: expecting,
-                rework: rework, outcome: outcome)
+                rework: rework, outcome: outcome, files: files)
         case let .acceptStage(number, stage, since, composition, workflow, skip):
             return try acceptStage(
                 number: number, stage: stage, since: since, composition: composition, workflow: workflow, skip: skip)
@@ -3625,8 +3677,18 @@ actor TrackerDesk {
             counts[key, default: .zero].reviewed = next
             notes.append(.round(next, stage: key, by: by.name))
         }
+        // The tracker's brief the round reviewed by (task 388): one it gave
+        // on review; a correction without one keeps the result's it
+        // corrects. A result with none is marked in the feed.
+        if let brief = post.brief, !doc.briefs.contains(where: { $0.number == brief && $0.stage == "review" }) {
+            throw TrackerRefusal.badReview(
+                "brief", "names no brief the tracker gave on review: ask review_brief for one")
+        }
+        let brief = post.brief ?? (post.corrected ? results.last?.brief : nil)
         if post.noRound == nil {
             let round = post.corrected ? results.last?.round ?? handed : counts[key]?.reviewed ?? begun
+            // The mark before the result: the result stays the feed's last.
+            if brief == nil { notes.append(.resultWithoutBrief(stage: key, by: by.name)) }
             notes.append(
                 .review(
                     TrackerReviewResult(
@@ -3634,7 +3696,8 @@ actor TrackerDesk {
                         models: TrackerReviewModels(
                             reviewer: post.model ?? "unknown", effort: post.effort, judge: post.judge,
                             author: post.author),
-                        bar: post.bar ?? [], findings: post.findings ?? [], corrected: post.corrected)))
+                        bar: post.bar ?? [], findings: post.findings ?? [], corrected: post.corrected,
+                        brief: brief)))
         }
         foldClock(number, into: &counts)
         changed.setStageCounts(counts, order: cycle.order)
@@ -3663,7 +3726,7 @@ actor TrackerDesk {
         var post = review
         if let reason = review.noRound {
             guard review.round == nil, review.reviewer == nil, review.model == nil, review.findings == nil,
-                review.bar == nil, !review.corrected
+                review.bar == nil, !review.corrected, review.brief == nil
             else { throw bad("no_round", "goes alone, with task only") }
             post.noRound = try word(reason, "no_round", longest: TrackerReviewPost.longestReason, spaces: true)
             return post
@@ -4720,7 +4783,7 @@ actor TrackerDesk {
     private func agentStatus(
         number: Int, by caller: TrackerAgent, status: TrackerStatus, slug: String?, expecting: TrackerHeld?,
         workflow: TrackerWorkflowChoice?, quote: String? = nil, reason: String? = nil,
-        advice: TrackerStageAdvice? = nil, outcome: TrackerStageOutcome = .unasked
+        advice: TrackerStageAdvice? = nil, outcome: TrackerStageOutcome = .unasked, files: [String]? = nil
     ) throws {
         let reason = reason.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
         let by = caller
@@ -4940,6 +5003,16 @@ actor TrackerDesk {
                 // at a limit stays the owner's.
                 if doc.over?.reason == .stuck { changed.setOver(nil) }
                 note = .readyForReview(by: by.name)
+                // The documents of the stage handed over (task 388): the
+                // owner accepts them, and a reviewer reads them so.
+                if isTask, let stage = stages.stage {
+                    try nameGateFiles(files, of: item, stage: stage, in: &changed, by: by.name, notes: &outcomeNotes)
+                    // A design handed over with no brief since it was
+                    // entered: no reviewer of the tracker's saw it.
+                    if stage == Self.designStage, !Self.briefSinceEntry(doc, stage: stage) {
+                        outcomeNotes.append(.handedWithoutBrief(stage: stage, by: by.name))
+                    }
+                }
             }
         case .done:
             // Closed, it goes into the archive, where nobody holds it: the
@@ -5707,7 +5780,7 @@ actor TrackerDesk {
     private func agentStage(
         number: Int, by caller: TrackerAgent, stage key: String, skip: String?,
         workflow: TrackerWorkflowChoice, expecting: TrackerHeld?, rework: Bool = false,
-        outcome: TrackerStageOutcome = .unasked
+        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil
     ) throws -> Bool {
         let by = caller
         let item = try item(number)
@@ -6151,6 +6224,7 @@ actor TrackerDesk {
         // The session's advice was on the handing over this step ends, on the
         // same stage too: a withdrawal (codex review of task 267, round 2).
         changed.advice = nil
+        if isTask { writeStart(into: &changed, entering: key, before: before) }
         if isTask {
             foldClock(number, into: &counts)
             // A task from before the limits leaving the stage it stood on
@@ -6229,6 +6303,23 @@ actor TrackerDesk {
             } else {
                 notes.append(.stageSkipped(skipped, by: by.name, reason: reason))
             }
+        }
+        // The documents of the gate a task leaves forward are recorded as
+        // passed (task 388): as the owner accepted them, by words now or by
+        // the press before (which recorded them then), or, in auto, as the
+        // session names them stepping on, which the owner never accepted.
+        if isTask, let left = before.stage, left != key, TrackerStageRules.isGate(left, in: cycle),
+            !TrackerStageRules.isBack(from: before, to: key, cycle: cycle)
+        {
+            if mode(of: item, doc) == .auto {
+                if files != nil {
+                    try nameGateFiles(files, of: item, stage: left, in: &changed, by: by.name, notes: &notes)
+                }
+                if left == Self.designStage, !Self.briefSinceEntry(doc, stage: left) {
+                    notes.append(.handedWithoutBrief(stage: left, by: by.name))
+                }
+            }
+            recordGateFiles(of: left, in: &changed, item: item, byOwner: passed != nil || doc.accepted == left)
         }
         notes.append(.stage(key, by: by.name))
         if started { notes.append(.nextStarted) }
@@ -7078,6 +7169,8 @@ actor TrackerDesk {
         var changed = doc
         changed.set("accepted", key)
         changed.acceptedSkips = skip.map { [$0] } ?? []
+        // The documents the gate named, as the owner accepted them (task 388).
+        if isTask, !last { recordGateFiles(of: key, in: &changed, item: item, byOwner: true) }
         // Accepted, the advice is answered: a second «Accept» after the
         // session that heard it went offers none (codex review of task 267,
         // round 2).
@@ -7389,7 +7482,7 @@ actor TrackerDesk {
 
     /// The header of the epic [item] belongs to, read anew; nil for an epic,
     /// a loose task or an epic whose header cannot be read.
-    private func epicDoc(of item: TrackerItem) -> TrackerDocument? {
+    func epicDoc(of item: TrackerItem) -> TrackerDocument? {
         guard !item.isEpic, let epic = item.epic, let lead = try? self.item(epic) else { return nil }
         return try? readHeader(of: lead).doc
     }
@@ -8670,7 +8763,7 @@ actor TrackerDesk {
 
     // MARK: Writing
 
-    private func writing<T>(into folder: String, _ body: () throws -> T) rethrows -> T {
+    func writing<T>(into folder: String, _ body: () throws -> T) rethrows -> T {
         inFlight[folder, default: 0] += 1
         defer {
             if let count = inFlight[folder], count > 1 {

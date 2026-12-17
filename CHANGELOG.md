@@ -20,6 +20,17 @@ and this project uses
   working: `periodic.md` is renamed `routine.md` in one commit of the
   tracker, a command gets its variables under both names, and
   `saqlume-run-periodic` stays beside `saqlume-run-routine`.
+- **The tracker writes the reviewer's brief.** A session no longer writes the
+  task for its reviewer: it takes the brief from the tracker with
+  `review_brief`, on Design and on Review, and gives the reviewer one line
+  that says where to read it. The brief holds the request, your words in the
+  task and its epic, your answers, the documents you accepted at the gates
+  and the range of commits; a round after the first is on the delta from the
+  last round's brief. Briefs lie numbered in the task's folder, the feed says
+  who got each, and a round's result names the brief it reviewed by; a result
+  without one, and a design handed over without one, are marked. A workflow's
+  stage may add to the brief under `### Reviewer's brief {brief}`; the
+  standard workflow is version 34.
 - **Commands in suggestions.** A session can suggest a command for you to
   run, written `! command`: a click runs it in the agent's console as if you
   had typed it there. In Codex too: before, the window did not know its

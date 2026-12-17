@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 33
+    static let version = 34
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -63,6 +63,9 @@ with ask_owner. When the request
 already says it all (say, fixing a typo): in interactive mode enter the stage,
 propose to the owner to skip it with ask_owner, optional, the reason and the
 judge's verdict, and hand over; in auto skip the stage and give the reason.
+Handing the gate over, name the requirements' document in files of set_task
+review; in auto, in files of set_stage stepping forward: a reviewer's brief
+takes it once the owner accepts.
 
 ## Design {id: design, gate, optional, except: bug}
 Work out how to do it: the approach, what it touches, the options and why
@@ -73,8 +76,13 @@ design: in interactive mode enter the stage, propose to the owner to skip it
 with ask_owner, optional, the reason and the judge's verdict, and hand over;
 in auto skip the stage and give the reason.
 
-Before the gate, give the design for review. A fresh reviewer, by the
-project's rules, gets the requirements, the design and the code it touches.
+Before the gate, give the design for review. Commit the work and take the
+reviewer's brief from the tracker: review_brief with folder, the copy of
+the work, and files, the design's documents. Give a fresh reviewer, by the
+project's rules, the line the answer names, whole, and nothing beside it:
+the brief holds the requirements, the owner's words and the documents, and
+the reviewer reads the code itself. With no review_brief, give it the
+requirements, the design and the code it touches, and say so in the feed.
 It holds the design against the requirements and looks for what is dear to
 fix later: a mechanism the system already has; two owners of one state; a
 failure, a restart, old data, two sessions at once; decisions that cannot
@@ -90,9 +98,12 @@ a line, "not a defect", with the point of the bar; where the bar says
 nothing, ask the owner "Is it a defect when …?" with ask_owner, optional,
 with the judge's verdict, and until they answer follow the judge. Write their answer into the project's rules as a point of
 the bar. For each question the judge advises an option and a line why. Fix the defects before the gate and put the
-reviewer's and the judge's reports into the task with put_file. A second
-round only when the fixes changed the approach; a third on the owner's
-word. Proposing to skip the stage, do no review.
+reviewer's and the judge's reports into the task with put_file; the
+reviewer's begins with the brief's fingerprint. A second round only when
+the fixes changed the approach; a third on the owner's word. Proposing to
+skip the stage, do no review. Handing the gate over, name the design's
+documents in files of set_task review; in auto, in files of set_stage
+stepping forward.
 
 At the gate put a sheet for the owner into the task with put_file, as a
 picture. It does not retell the design but shows what to choose and where a
@@ -217,10 +228,14 @@ Before you leave the trial, cover with tests what the owner looked at and
 what you changed here, and have the tests of what changed green.
 
 ## Review {id: review, rounds: 3, limit: 4h, findings}
-Give the work for review, by the project's rules, to a fresh agent without
-the history of your work, with the diff, the requirements and the design.
-The reviewer holds the work against them and looks for bugs and for what
-is missing. It puts each finding in three lines, with no weighing words:
+Commit the work and take the reviewer's brief from the tracker:
+review_brief with folder, the copy of the work. Give a fresh agent without
+the history of your work, by the project's rules, the line the answer
+names, whole, and nothing beside it: the brief holds the range of commits,
+the requirements, the owner's words and the documents of the gates. With
+no review_brief, give the diff, the requirements and the design, and say
+so in the feed. The reviewer holds the work against them and looks for
+bugs and for what is missing. It puts each finding in three lines, with no weighing words:
 what has to happen, step by step, and who does it; how often, and why so;
 what the user sees and loses and how they get out of it.
 
@@ -233,14 +248,15 @@ decides by the three lines whether it is a defect, checks only defects
 against the code or with a test, and gives a verdict and a
 recommendation, and a defect its severity: critical, important or
 minor, its own, not the reviewer's marks. Put the reviewer's and the
-judge's reports into the task with put_file.
+judge's reports into the task with put_file; the reviewer's begins with
+the brief's fingerprint.
 
 Once the findings are judged, before fixing, hand the round's result with
 post_review: the round set_stage named, who reviewed and on which model,
 each finding with its verdict, the point of the bar and its fate, a
 defect with its severity (critical, important, minor) and from_fix
-when a fix of an earlier round brought it in, and every point of the bar; a clean round is
-findings: []. The task goes on
+when a fix of an earlier round brought it in, every point of the bar, and
+the brief's number in brief; a clean round is findings: []. The task goes on
 from this stage only after it. When a verdict or a fate changes later,
 hand the last round again with corrected: true. A round begun that is
 none, such as a minor fix closed by a test, says why in no_round.
@@ -268,7 +284,8 @@ round comes out clean of such defects, and no_round does not stand in for
 it. A fix of a minor defect is closed by a test that fails on the old
 code, with no new round. A change of approach takes a new round too. It
 begins with set_stage onto this same stage. Rounds after the first go on
-the delta: only the fix and what it touched.
+the delta: only the fix and what it touched; the brief counts it from the
+last round's brief.
 
 A critical defect on the last round the limit allows (data lost, files
 spoiled, a feature stuck) means the approach is wrong: call the owner
@@ -451,6 +468,9 @@ ask_owner. Если в запросе уже всё сказано
 (например, исправить опечатку): в интерактивном режиме войди на этап,
 предложи владельцу пропустить его через ask_owner с optional, причиной
 и вердиктом судьи, и сдай; в авто пропусти этап и назови причину.
+Сдавая ворота, назови документ требований в files у set_task review,
+а в авто — в files у шага вперёд set_stage: принятый владельцем, его
+возьмёт задание ревьюеру.
 
 ## Проектирование {id: design, gate, optional, except: bug}
 Продумай, как это сделать: подход, что он затрагивает, какие были варианты
@@ -461,10 +481,14 @@ put_file: оно для агентов. Итог этапа — проектно
 предложи владельцу пропустить его через ask_owner с optional, причиной
 и вердиктом судьи, и сдай; в авто пропусти этап и назови причину.
 
-До ворот отдай проектное решение на ревью. Свежий ревьюер по правилам
-проекта получает требования, проектное решение и код, который оно
-затрагивает. Он сверяет решение с требованиями и ищет то, что дорого
-исправить потом: механизм, который в системе уже есть; два хозяина одного
+До ворот отдай проектное решение на ревью. Закоммить работу и возьми
+задание ревьюеру у трекера: review_brief с folder — копией работы —
+и files — документами решения. Свежему ревьюеру по правилам проекта
+отдай строку из ответа целиком и ничего к ней не добавляй: в задании
+требования, слова владельца и документы, а код ревьюер читает сам. Нет
+review_brief — отдай требования, проектное решение и код, который оно
+затрагивает, и скажи об этом в ленте. Ревьюер сверяет решение
+с требованиями и ищет то, что дорого исправить потом: механизм, который в системе уже есть; два хозяина одного
 состояния; сбой, перезапуск, старые данные, две сессии сразу; решения,
 которые потом не отменить (формат файла, протокол, общий API); путь проще.
 Каждую находку он описывает тремя строками, без оценок: что по шагам должно
@@ -477,9 +501,11 @@ put_file: оно для агентов. Итог этапа — проектно
 планки; планка молчит — спроси владельца «Считать ли дефектом, когда …?»
 через ask_owner с optional и вердиктом судьи и до ответа поступай по совету судьи. Ответ запиши пунктом планки в правила
 проекта. По каждому вопросу судья советует вариант и строку почему. Дефекты исправь до ворот, отчёты ревьюера и судьи
-положи в задачу через put_file. Второй круг — только если правки сменили
-подход; третий — по слову владельца. Предлагая пропустить этап, ревью
-не делай.
+положи в задачу через put_file; отчёт ревьюера начинается с отпечатка
+задания. Второй круг — только если правки сменили подход; третий — по слову
+владельца. Предлагая пропустить этап, ревью не делай. Сдавая ворота, назови
+документы решения в files у set_task review, а в авто — в files у шага
+вперёд set_stage.
 
 Владельцу на воротах положи лист — картинку через put_file. Он
 не пересказывает проектное решение, а показывает, что выбрать и где может
@@ -600,9 +626,13 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 правил здесь, и тесты изменённого должны быть зелёными.
 
 ## Ревью {id: review, rounds: 3, limit: 4h, findings}
-Отдай работу на ревью по правилам проекта свежему агенту без истории
-твоей работы — с диффом, требованиями и проектным решением. Ревьюер сверяет
-работу с ними, ищет ошибки и упущенное. Каждую находку он описывает тремя
+Закоммить работу и возьми задание ревьюеру у трекера: review_brief
+с folder — копией работы. Свежему агенту без истории твоей работы
+по правилам проекта отдай строку из ответа целиком и ничего к ней
+не добавляй: в задании диапазон коммитов, требования, слова владельца
+и документы ворот. Нет review_brief — отдай дифф, требования и проектное
+решение и скажи об этом в ленте. Ревьюер сверяет работу с ними, ищет
+ошибки и упущенное. Каждую находку он описывает тремя
 строками, без оценок: что по шагам должно случиться и кто это делает; как
 часто и почему так; что увидит и потеряет пользователь и как из этого
 выходит.
@@ -615,13 +645,15 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 дефект ли это, только дефекты проверяет по коду или тестом и даёт вердикт
 и рекомендацию, а дефекту — тяжесть: critical (критичный), important
 (важный) или minor (мелкий), свою, а не метки ревьюера. Отчёты
-ревьюера и судьи положи в задачу через put_file.
+ревьюера и судьи положи в задачу через put_file; отчёт ревьюера
+начинается с отпечатка задания.
 
 Когда находки рассужены, до правок, сдай итог круга через post_review:
 номер круга из ответа set_stage, кто ревьюил и на какой модели, каждую
 находку с вердиктом, пунктом планки и судьбой, дефект — с тяжестью
 (critical, important, minor) и с from_fix, если его внесла правка
-прошлого круга, и все пункты планки; чистый круг — findings: []. Дальше этапа задача идёт только после итога.
+прошлого круга, все пункты планки и номер задания в brief; чистый круг —
+findings: []. Дальше этапа задача идёт только после итога.
 Изменился потом вердикт или судьба находки — сдай последний круг заново
 с corrected: true. Начатый круг, которого не будет, например правка
 мелкого дефекта закрыта тестом, — no_round с причиной.
@@ -646,7 +678,8 @@ post_task; в архиве или нет её — offer_task с вердикто
 чистым по таким дефектам, и no_round его не заменяет. Правку мелкого
 дефекта закрывает тест, падающий на старом коде, без нового круга. Новый
 круг нужен и после смены подхода. Начинает его set_stage на этот же этап.
-Круги после первого — по дельте: только правка и то, что она задела.
+Круги после первого — по дельте: только правка и то, что она задела;
+задание считает её от задания прошлого круга.
 
 Критичный дефект на последнем разрешённом круге (потеря данных, порча
 файлов, вставшая функция) значит, что подход неверен: зови владельца

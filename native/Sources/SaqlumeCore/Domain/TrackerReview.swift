@@ -95,6 +95,9 @@ struct TrackerReviewResult: Equatable, Sendable {
     var bar: [String]
     var findings: [TrackerFinding]
     var corrected = false
+    /// The tracker's brief the round reviewed by (task 388); nil when the
+    /// session named none.
+    var brief: Int? = nil
 }
 
 /// A round of review begun that was none (`no_round`): why.
@@ -117,6 +120,8 @@ struct TrackerReviewPost: Equatable, Sendable {
     var bar: [String]?
     var corrected = false
     var noRound: String?
+    /// The number of the tracker's brief the round reviewed by (task 388).
+    var brief: Int? = nil
     /// The session's server of MCP showed it the fields of task 322
     /// (`TrackerFields`): a defect then needs its severity.
     var fieldsKnown = false
@@ -162,6 +167,7 @@ extension TrackerFormat {
         if let judge = result.models.judge { models += ", judge \(judge)" }
         if let author = result.models.author { models += ", author \(author)" }
         note += "models: \(models)\n"
+        if let brief = result.brief { note += "brief: \(brief)\n" }
         if !result.bar.isEmpty { note += "bar: \(result.bar.joined(separator: " "))\n" }
         for finding in result.findings {
             note += "- \(finding.verdict.rawValue) \(finding.rule ?? "-") \(finding.fate.rawValue)"
@@ -201,6 +207,8 @@ extension TrackerFormat {
         for line in lines {
             if line.hasPrefix("models: ") {
                 result.models = models(in: line.dropFirst("models: ".count)) ?? result.models
+            } else if line.hasPrefix("brief: "), let brief = Int(line.dropFirst("brief: ".count)), brief > 0 {
+                result.brief = brief
             } else if line.hasPrefix("bar: ") {
                 result.bar = line.dropFirst("bar: ".count).split(separator: " ").map(String.init)
             } else if let finding = finding(in: line) {

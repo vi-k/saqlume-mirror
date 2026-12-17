@@ -783,6 +783,20 @@ final class AppController extends ChangeNotifier {
         ?.id;
   }
 
+  /// What the centre shows now, as `showsInCentre` of the agents block reads
+  /// it: the console's job, the terminal it or the centre's terminal runs on,
+  /// and the row of the launch or of the codex thread standing for it. One
+  /// owner for the panel, the cards of the status line and the presses that
+  /// end a session only in the centre, task 395.
+  ({String? job, String? tty, String? row}) get centreShows {
+    final console = centreConsole;
+    return (
+      job: console.job,
+      tty: console.tty ?? centreTerminalTty,
+      row: centreLaunchRow ?? centreThreadRow,
+    );
+  }
+
   /// Where in the section to put the owner, when the panel said. Read by the
   /// page that holds that place and cleared the moment it has shown it: an
   /// address is an instruction to scroll once, not a state to be in.

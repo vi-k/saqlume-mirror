@@ -1858,6 +1858,7 @@ extension TrackerDesk {
             }
         }
         doc.set("order", String(order))
+        if row.kind == .task { reopenStart(of: row, in: &doc) }
         let out = TrackerFormat.appending(
             entry(note: .reopened),
             to: TrackerFormat.replacingHeader(in: text, with: doc))

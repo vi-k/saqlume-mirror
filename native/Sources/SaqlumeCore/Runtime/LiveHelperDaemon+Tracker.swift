@@ -2543,6 +2543,7 @@ extension LiveHelperDaemon {
         // heard while this one waits, returns at once, and a reader after it
         // must find the revision published.
         await noteRoutineChange(project: project)
+        await sweepBriefCopies(project: project)
     }
 
     /// Stops every watch, which nothing else frees, and every feed.

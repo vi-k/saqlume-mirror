@@ -13,6 +13,7 @@ import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/app/fallback_agents.dart';
 import 'package:saqlume/app/formatting.dart';
+import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/job_login.dart';
 import 'package:saqlume/console/job_removal.dart';
 import 'package:saqlume/console/terminal_row.dart';
@@ -121,6 +122,12 @@ void main() {
 
     /// The To Do the trackers come with: the app's own when left out.
     TodoBook? todo,
+
+    /// What the centre shows once the snapshot is in: the console of this
+    /// job, or a terminal of the window on this tty. A card's unload and bin
+    /// take a press only for the session the centre shows (task 395).
+    String? centreJob,
+    String? centreTty,
   }) async {
     tester.view.physicalSize = withCentre
         ? const Size(1200, 880)
@@ -165,6 +172,16 @@ void main() {
     await tester.pumpAndSettle();
     if (snapshot != null) {
       helper.publish(snapshot);
+      await tester.pumpAndSettle();
+    }
+    if (centreJob != null) {
+      controller.showConsole(centreJob);
+      await tester.pumpAndSettle();
+    }
+    if (centreTty != null) {
+      controller
+        ..reportWindowTerminals({'centre-terminal': centreTty})
+        ..showTerminal('centre-terminal');
       await tester.pumpAndSettle();
     }
     return controller;
@@ -9980,7 +9997,7 @@ void main() {
       await tester.tap(find.byKey(const Key('row-remove-t')));
       await tester.pumpAndSettle();
       expect(find.text('Delete the conversation?'), findsOneWidget);
-      expect(find.textContaining('Codex will delete'), findsOneWidget);
+      expect(find.textContaining('Codex deletes'), findsOneWidget);
       expect(find.textContaining('worktree'), findsNothing);
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pumpAndSettle();
@@ -10028,7 +10045,7 @@ void main() {
       expect(find.byKey(const Key('row-stop-$id')), findsNothing);
       await tester.tap(find.byKey(const Key('row-remove-$id')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Codex will delete'), findsOneWidget);
+      expect(find.textContaining('Codex deletes'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pumpAndSettle();
 
@@ -10353,6 +10370,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(
           agents: [
             atWork(),
@@ -10395,6 +10413,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(
           agents: [
             atWork(),
@@ -10433,6 +10452,7 @@ void main() {
         await open(
           tester,
           withCentre: true,
+          centreJob: job,
           snapshot: snapshotJson(agents: [atWork()]),
           host: host,
         );
@@ -10442,7 +10462,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Unload the conversation?'), findsOneWidget);
-        expect(find.textContaining('middle of a turn'), findsOneWidget);
+        expect(find.textContaining('mid-turn'), findsOneWidget);
         expect(find.textContaining('claude attach 975e0f1b'), findsOneWidget);
         final cancel = find.widgetWithText(TextButton, 'Cancel');
         expect(tester.widget<TextButton>(cancel).autofocus, isTrue);
@@ -10468,6 +10488,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(
           agents: [
             agentSessionJson(
@@ -10496,6 +10517,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(
           agents: [
             agentSessionJson(
@@ -10526,6 +10548,7 @@ void main() {
       final controller = await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [atWork()]),
         host: host,
       );
@@ -10555,6 +10578,7 @@ void main() {
       final controller = await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [atWork()]),
         host: host,
       );
@@ -10582,6 +10606,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(
           agents: [atWork()],
           settings: settingsJson(mutedSessions: [id]),
@@ -10606,6 +10631,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [atWork()]),
         host: host,
       );
@@ -10638,6 +10664,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(
           agents: [
             {...atWork(), 'cwd': '~/dev/kj'},
@@ -10671,6 +10698,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(
           agents: [
             agentSessionJson(
@@ -10704,6 +10732,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [atWork()]),
         host: host,
       );
@@ -10713,16 +10742,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(holding.askedOf.last.jobId, job);
-      expect(find.text('The session holds:'), findsOneWidget);
-      expect(find.text('epic 186 “Owner words”'), findsOneWidget);
-      expect(
-        find.text('task 170 “Exact accept word”, stage “Design”'),
-        findsOneWidget,
-      );
-      expect(
-        find.text('They will be let go: another session can take them.'),
-        findsOneWidget,
-      );
+      expect(find.text(_heldLetGoBrief), findsOneWidget);
       expect(holding.released, isEmpty, reason: 'not before the press');
 
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
@@ -10750,6 +10770,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [row('conv-1')]),
         host: host,
       );
@@ -10764,7 +10785,7 @@ void main() {
       // is heard of.
       holding.notifyListeners();
       await tester.pump();
-      expect(find.text('epic 186 “Owner words”'), findsOneWidget);
+      expect(find.text(_heldLetGoBrief), findsOneWidget);
       // The row gone before Claude Code answered: the conversation it went
       // by is not forgotten.
       helper.publish(snapshotJson(agents: []));
@@ -10794,6 +10815,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [row('conv-1')]),
         host: host,
       );
@@ -10837,6 +10859,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [row('conv-1')]),
         host: host,
       );
@@ -10885,6 +10908,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [row('conv-1')]),
         host: host,
       );
@@ -10896,7 +10920,7 @@ void main() {
         snapshotJson(agents: [row('conv-2', rowId: 'claude:501:400:2')]),
       );
       await tester.pumpAndSettle();
-      expect(find.text('epic 186 “Owner words”'), findsOneWidget);
+      expect(find.text(_heldLetGoBrief), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pumpAndSettle();
 
@@ -10922,6 +10946,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [row('conv-1')]),
         host: host,
       );
@@ -10936,7 +10961,7 @@ void main() {
       helper.publish(snapshotJson(agents: [row('conv-2')]));
       await tester.pumpAndSettle();
 
-      expect(find.text('epic 186 “Owner words”'), findsOneWidget);
+      expect(find.text(_heldLetGoBrief), findsOneWidget);
     });
 
     testWidgets('the process the job left, listed a cycle more by its '
@@ -10953,6 +10978,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(
           agents: [
             agentSessionJson(
@@ -11000,6 +11026,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(
           agents: [
             agentSessionJson(
@@ -11066,6 +11093,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [row(oldId, job, 'conv-1')]),
         host: host,
       );
@@ -11113,6 +11141,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [row('conv-1')]),
         host: host,
       );
@@ -11154,6 +11183,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [row('working')]),
         host: _RecordingHost(),
       );
@@ -11182,6 +11212,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [row('waitingInput')]),
         host: _RecordingHost(),
       );
@@ -11204,6 +11235,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(
           agents: [
             agentSessionJson(
@@ -11236,6 +11268,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [atWork()]),
         host: host,
       );
@@ -11256,6 +11289,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [atWork()]),
         host: _RecordingHost()..holding = holding,
       );
@@ -11265,16 +11299,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text(
-          'The session holds task 170 “Exact accept word” at stage “Design”.',
-        ),
+        find.text('Holds task 170 “Exact accept word”: it will be let go.'),
         findsOneWidget,
       );
-      expect(
-        find.text('The task will be let go: another session can take it.'),
-        findsOneWidget,
-      );
-      expect(find.text('The session holds:'), findsNothing);
     });
 
     testWidgets('the question names what a tracker read after it came up '
@@ -11284,6 +11311,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [atWork()]),
         host: host,
       );
@@ -11296,7 +11324,7 @@ void main() {
       holding.put(_heldItems);
       await tester.pump();
 
-      expect(find.text('epic 186 “Owner words”'), findsOneWidget);
+      expect(find.text(_heldLetGoBrief), findsOneWidget);
     });
 
     testWidgets('the unload names what the session holds and keeps it', (
@@ -11308,6 +11336,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(agents: [atWork()]),
         host: host,
       );
@@ -11316,8 +11345,7 @@ void main() {
       await tester.tap(find.byKey(const Key('row-unload-$id')));
       await tester.pumpAndSettle();
 
-      expect(find.text('The session holds:'), findsOneWidget);
-      expect(find.text(_heldStays), findsOneWidget);
+      expect(find.text(_heldStaysBrief), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Unload'));
       await tester.pumpAndSettle();
 
@@ -11341,6 +11369,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreJob: job,
         snapshot: snapshotJson(
           agents: [agentSessionJson(id: 't', name: 'term', vendor: 'claude')],
         ),
@@ -11432,6 +11461,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreTty: 'ttys004',
         snapshot: snapshotJson(agents: [window()]),
       );
 
@@ -11449,6 +11479,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreTty: 'ttys004',
         snapshot: snapshotJson(agents: [window(threadId: null)]),
       );
 
@@ -11465,6 +11496,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreTty: 'ttys004',
         snapshot: snapshotJson(agents: [window()]),
         host: host,
       );
@@ -11475,16 +11507,10 @@ void main() {
       expect(find.text('Delete the conversation?'), findsOneWidget);
       // Mid-turn, as a job of Claude Code's (task 193).
       expect(
-        find.text(
-          'The session is in the middle of a turn: the answer it began is '
-          'lost.',
-        ),
+        find.text('The session is mid-turn: the answer it began is lost.'),
         findsOneWidget,
       );
-      expect(
-        find.text('Its Codex window is open: saqlume closes it first.'),
-        findsOneWidget,
-      );
+      expect(find.text('Its Codex window closes.'), findsOneWidget);
       expect(routes(), isEmpty, reason: 'nothing asked before the yes');
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pumpAndSettle();
@@ -11507,6 +11533,7 @@ void main() {
       final controller = await open(
         tester,
         withCentre: true,
+        centreTty: 'ttys004',
         snapshot: snapshotJson(
           agents: [
             {...window(), 'cwd': '~/dev/kj'},
@@ -11549,6 +11576,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreTty: 'ttys004',
         snapshot: snapshotJson(agents: [window(threadId: null)]),
         host: _RecordingHost()..holding = holding,
       );
@@ -11577,6 +11605,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreTty: 'ttys004',
         snapshot: snapshotJson(agents: [window(threadId: null)]),
         host: _RecordingHost()..holding = holding,
       );
@@ -11610,6 +11639,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreTty: 'ttys004',
         snapshot: snapshotJson(agents: [window()]),
         host: host,
       );
@@ -11645,7 +11675,13 @@ void main() {
       final host = _RecordingHost()..answer = answer;
       final below = agentSessionJson(id: 'z', name: 'zeta', state: 'working');
       final both = snapshotJson(agents: [window(), below]);
-      await open(tester, withCentre: true, snapshot: both, host: host);
+      await open(
+        tester,
+        withCentre: true,
+        centreTty: 'ttys004',
+        snapshot: both,
+        host: host,
+      );
 
       await mouseOver(tester);
       await tester.tap(find.byKey(const Key('row-remove-$id')));
@@ -11682,6 +11718,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreTty: 'ttys004',
         snapshot: snapshotJson(agents: [window(), below]),
         host: host,
       );
@@ -11714,6 +11751,7 @@ void main() {
       await open(
         tester,
         withCentre: true,
+        centreTty: 'ttys004',
         snapshot: snapshotJson(agents: [window()]),
         host: host,
       );
@@ -11734,6 +11772,412 @@ void main() {
   /// a conversation nobody can name: a row of its own, its tab and nothing
   /// else. The owner's choice of 2026-10-15, option 1 of point 2 in
   /// `docs/records/2026-10-15-what-a-claude-viewer-shows-design.md`.
+  /// Task 395: the unload and the bin of a live session take a press only
+  /// while the centre shows it. The owner's word of 2026-12-16, «давай
+  /// сделаем запрет на выгрузку и удаление сессии, если она сейчас не
+  /// в центре», after a bin meant for one row took the next one's session
+  /// mid-turn.
+  group('the unload and the bin only in the centre', () {
+    const id = 'job-claude-501-975e0f1b';
+    const job = '975e0f1b';
+    const centred = 'aaaa0001';
+
+    Map<String, Object?> live({String? tty, bool? own}) => agentSessionJson(
+      id: id,
+      name: 'kj',
+      vendor: 'claude',
+      state: 'working',
+      jobId: job,
+      tty: tty,
+      own: own,
+    );
+    final inCentre = agentSessionJson(
+      id: 'job-claude-501-$centred',
+      name: 'saqlume-2',
+      vendor: 'claude',
+      state: 'waitingInput',
+      jobId: centred,
+    );
+
+    Future<TestGesture> mouseOver(WidgetTester tester, String name) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(_row(name)));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      return mouse;
+    }
+
+    Finder plateSays(String text) => find.descendant(
+      of: find.byKey(const ValueKey('session-plate')),
+      matching: find.text(text),
+    );
+
+    bool takes(WidgetTester tester, String key) =>
+        tester.widget<RowAction>(find.byKey(Key(key))).onPressed != null;
+    Finder said(String word) => find.descendant(
+      of: find.byType(AgentHoverCard),
+      matching: find.byTooltip(word),
+    );
+
+    testWidgets('a session the centre does not show has both dead, saying '
+        'what to do, and a press asks nothing', (tester) async {
+      final host = _RecordingHost();
+      await open(
+        tester,
+        withCentre: true,
+        centreJob: centred,
+        host: host,
+        snapshot: snapshotJson(agents: [live(), inCentre]),
+      );
+
+      await mouseOver(tester, 'kj');
+      expect(takes(tester, 'row-unload-$id'), isFalse);
+      expect(takes(tester, 'row-remove-$id'), isFalse);
+      expect(
+        said('Open the session in the centre to unload it'),
+        findsOneWidget,
+      );
+      expect(
+        said('Open the session in the centre to delete it'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('row-remove-$id')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('row-unload-$id')));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(host.removals, isEmpty);
+      expect(host.unloads, isEmpty);
+    });
+
+    testWidgets('the centre coming to the session brings both to life in '
+        'the open card, and going away takes them', (tester) async {
+      final controller = await open(
+        tester,
+        withCentre: true,
+        centreJob: centred,
+        snapshot: snapshotJson(agents: [live(), inCentre]),
+      );
+
+      await mouseOver(tester, 'kj');
+      expect(takes(tester, 'row-remove-$id'), isFalse);
+
+      controller.showConsole(job);
+      await tester.pumpAndSettle();
+      expect(takes(tester, 'row-unload-$id'), isTrue);
+      expect(takes(tester, 'row-remove-$id'), isTrue);
+      expect(said('Delete the conversation'), findsOneWidget);
+
+      controller.showConsole(centred);
+      await tester.pumpAndSettle();
+      expect(takes(tester, 'row-unload-$id'), isFalse);
+      expect(takes(tester, 'row-remove-$id'), isFalse);
+    });
+
+    testWidgets('a press on a card the centre left before its frame does '
+        'nothing: the moment of the press decides', (tester) async {
+      final host = _RecordingHost();
+      final controller = await open(
+        tester,
+        withCentre: true,
+        centreJob: job,
+        host: host,
+        snapshot: snapshotJson(agents: [live(), inCentre]),
+      );
+
+      await mouseOver(tester, 'kj');
+      expect(takes(tester, 'row-remove-$id'), isTrue);
+      // No frame between: the card still holds the live buttons.
+      controller.showConsole(centred);
+      await tester.tap(find.byKey(const Key('row-remove-$id')));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+
+      controller.showConsole(job);
+      await tester.pumpAndSettle();
+      controller.showConsole(centred);
+      await tester.tap(find.byKey(const Key('row-unload-$id')));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(host.removals, isEmpty);
+      expect(host.unloads, isEmpty);
+    });
+
+    // The owner's answer of 2026-12-16, «Корзиной с любого ряда, как сейчас».
+    testWidgets('an unloaded conversation keeps its bin from any row', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        withCentre: true,
+        centreJob: centred,
+        snapshot: snapshotJson(
+          agents: [inCentre],
+          unloadedSessions: [unloadedSessionJson(own: true)],
+        ),
+      );
+
+      await mouseOver(tester, 'dartboard');
+      const unloaded = 'job-claude-501-bb0b8993';
+      expect(takes(tester, 'row-remove-$unloaded'), isTrue);
+      await tester.tap(find.byKey(const Key('row-remove-$unloaded')));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete the conversation?'), findsOneWidget);
+      // At once that it is the unloaded one: the owner's word of 2026-12-16,
+      // «удаление выгруженной сессии сразу должно быть видно, чтобы не
+      // перепутать». No process to stop.
+      expect(plateSays('unloaded · dartboard · bb0b8993'), findsOneWidget);
+      expect(find.text(_processRuns), findsNothing);
+    });
+
+    // The owner's answer of 2026-12-16, «Работают, как сейчас»; while the
+    // window has not said its terminals, every terminal counts as its own.
+    testWidgets("a foreign job in another program's terminal keeps both, "
+        'once the window has said its terminals', (tester) async {
+      final controller = await open(
+        tester,
+        withCentre: true,
+        centreJob: centred,
+        snapshot: snapshotJson(
+          agents: [
+            live(tty: 'ttys011', own: false),
+            inCentre,
+          ],
+        ),
+      );
+
+      await mouseOver(tester, 'kj');
+      expect(takes(tester, 'row-remove-$id'), isFalse);
+
+      controller.reportConsoleTerminals(['ttys020']);
+      await tester.pumpAndSettle();
+      expect(takes(tester, 'row-unload-$id'), isTrue);
+      expect(takes(tester, 'row-remove-$id'), isTrue);
+    });
+
+    // The owner's word of 2026-12-16, «нужно сделать так, чтобы можно было
+    // быстро прочитать»: the session by its name, state, folder and job,
+    // as its row says them, and a turn that begins meanwhile said then.
+    testWidgets('the questions name the session on a plate, as its row '
+        'does', (tester) async {
+      await open(
+        tester,
+        withCentre: true,
+        centreJob: job,
+        snapshot: snapshotJson(agents: [live(), inCentre]),
+      );
+
+      final mouse = await mouseOver(tester, 'kj');
+      await tester.tap(find.byKey(const Key('row-remove-$id')));
+      await tester.pumpAndSettle();
+      expect(plateSays('kj'), findsOneWidget);
+      expect(plateSays('working · saqlume · 975e0f1b'), findsOneWidget);
+      expect(
+        find.text(
+          'Claude Code deletes the conversation and its worktree, if it '
+          'has one. This cannot be undone.',
+        ),
+        findsOneWidget,
+      );
+
+      helper.publish(
+        snapshotJson(
+          agents: [
+            {...live(), 'state': 'waitingInput'},
+            inCentre,
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        plateSays('waiting for input · saqlume · 975e0f1b'),
+        findsOneWidget,
+      );
+      expect(find.text(_processRuns), findsOneWidget);
+      // What else Claude Code does is a quiet line, as the mock drew it,
+      // and the plate's sign is a sign of the mock's size, in the middle
+      // of the plate's two lines (the owner's trial of task 395).
+      expect(
+        tester.widget<Text>(find.text(_processRuns)).style?.color,
+        Theme.of(tester.element(find.text(_processRuns)))
+            .colorScheme
+            .onSurfaceVariant,
+      );
+      final sign = find.descendant(
+        of: find.byKey(const ValueKey('session-plate')),
+        matching: find.byType(FittedBox),
+      );
+      expect(tester.getSize(sign), const Size.square(22));
+      expect(
+        tester.getCenter(sign).dy,
+        moreOrLessEquals(
+          tester.getCenter(find.byKey(const ValueKey('session-plate'))).dy,
+          epsilon: 1,
+        ),
+      );
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      await mouse.moveTo(tester.getCenter(_row('kj')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('row-unload-$id')));
+      await tester.pumpAndSettle();
+      expect(find.text('Unload the conversation?'), findsOneWidget);
+      expect(plateSays('kj'), findsOneWidget);
+      expect(
+        plateSays('waiting for input · saqlume · 975e0f1b'),
+        findsOneWidget,
+      );
+    });
+
+    // What goes is the thread pressed: a window that went on to another
+    // keeps the plate on the one deleted (review of the design, round 1).
+    testWidgets('a codex window gone on to another thread while the bin '
+        'asks keeps the plate on the thread pressed', (tester) async {
+      Map<String, Object?> window(String thread, String name, String state) =>
+          agentSessionJson(
+            id: 'w',
+            name: name,
+            state: state,
+            tty: 'ttys004',
+            threadId: thread,
+          );
+      await open(
+        tester,
+        withCentre: true,
+        centreTty: 'ttys004',
+        snapshot: snapshotJson(
+          agents: [
+            window('01a174fc-989c-7ec3-8e47-77cae6358bc1', 'bubble', 'working'),
+          ],
+        ),
+      );
+
+      await mouseOver(tester, 'bubble');
+      await tester.tap(find.byKey(const Key('row-remove-w')));
+      await tester.pumpAndSettle();
+      expect(plateSays('bubble'), findsOneWidget);
+      expect(plateSays('working · saqlume · codex'), findsOneWidget);
+      expect(find.text('Its Codex window closes.'), findsOneWidget);
+
+      helper.publish(
+        snapshotJson(
+          agents: [
+            window('01a174fc-989c-7ec3-8e47-77cae6358bc2', 'other', 'idle'),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(plateSays('bubble'), findsOneWidget);
+      expect(plateSays('working · saqlume · codex'), findsOneWidget);
+      expect(plateSays('other'), findsNothing);
+    });
+
+    // The card over the name in the window's line of state is the row's,
+    // and refuses as it does.
+    testWidgets("the line of state's card refuses as the row's does", (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 880);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final controller = AppController(
+        client: HelperClient(
+          transport: helper,
+          delay: helper.waitBeforeReconnect,
+        ),
+        clock: () => DateTime.parse(fixedCapturedAt),
+        speaksToHost: false,
+      );
+      addTearDown(controller.dispose);
+      unawaited(controller.start());
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: Material(
+            child: SessionHeldCards(
+              controller: controller,
+              host: _RecordingHost(),
+              child: Builder(
+                builder: (context) => ListenableBuilder(
+                  listenable: controller,
+                  builder: (context, _) => Wrap(
+                    children: [
+                      ...?SessionCardsScope.of(context)
+                          ?.partsOf(id)
+                          ?.actions
+                          ?.build(context),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      helper.publish(snapshotJson(agents: [live(), inCentre]));
+      await tester.pumpAndSettle();
+      controller.showConsole(centred);
+      await tester.pumpAndSettle();
+      expect(takes(tester, 'row-unload-$id'), isFalse);
+      expect(takes(tester, 'row-remove-$id'), isFalse);
+
+      controller.showConsole(job);
+      await tester.pumpAndSettle();
+      expect(takes(tester, 'row-unload-$id'), isTrue);
+      expect(takes(tester, 'row-remove-$id'), isTrue);
+    });
+
+    testWidgets("a codex window waits for the centre in the window's "
+        "terminal only, not in another program's", (tester) async {
+      Map<String, Object?> window(String id, String name, String tty) =>
+          agentSessionJson(
+            id: id,
+            name: name,
+            state: 'working',
+            tty: tty,
+            threadId: '01a174fc-989c-7ec3-8e47-77cae6358bc1',
+          );
+      final controller = await open(
+        tester,
+        withCentre: true,
+        centreJob: centred,
+        snapshot: snapshotJson(
+          agents: [
+            window('w', 'bubble', 'ttys004'),
+            window('e', 'elsewhere', 'ttys011'),
+            inCentre,
+          ],
+        ),
+      );
+      controller.reportWindowTerminals({'t1': 'ttys004'});
+      await tester.pumpAndSettle();
+
+      final mouse = await mouseOver(tester, 'bubble');
+      expect(takes(tester, 'row-remove-w'), isFalse);
+      Future<void> moveTo(String name) async {
+        await mouse.moveTo(tester.getCenter(_row(name)));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+      }
+
+      await moveTo('elsewhere');
+      expect(takes(tester, 'row-remove-e'), isTrue);
+
+      controller.showTerminal('t1');
+      await tester.pumpAndSettle();
+      await moveTo('bubble');
+      expect(takes(tester, 'row-remove-w'), isTrue);
+    });
+  });
+
   group('a tab that shows background conversations', () {
     const id = 'viewer-claude-501-51840-1792034400000000';
 
@@ -21348,10 +21792,14 @@ AgentSign _viewSign(WidgetTester tester) => tester
 /// What the questions of task 193 say of a session's turn and of what it
 /// holds.
 const _midTurnRemoved =
-    'The session is in the middle of a turn: Claude Code stops it, and the '
-    'answer it began is lost.';
-const _processRuns =
-    "The session's process is running: Claude Code stops it first.";
+    'The session is mid-turn: Claude Code stops it, and the answer it began '
+    'is lost.';
+const _processRuns = 'Claude Code stops its process first.';
+
+/// The one line the questions that delete and unload a session name what it
+/// holds in (task 395), for [_heldItems].
+const _heldLetGoBrief = 'Holds: epic 186, task 170. They will be let go.';
+const _heldStaysBrief = "Holds: epic 186, task 170. They stay the session's.";
 const _heldStays =
     "They stay the session's: bring the conversation back, and the session "
     'goes on with them.';

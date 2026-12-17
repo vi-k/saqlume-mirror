@@ -1722,15 +1722,14 @@ class _CompactPanelState extends State<CompactPanel>
   /// and the press of the row.
   late final _todoSessions = TodoSessions(
     shown: () {
-      final controller = widget.controller;
-      final centre = controller.centreConsole;
+      final centre = widget.controller.centreShows;
       final session = _sessionRows()
           .where(
             (session) => showsInCentre(
               session,
               job: centre.job,
-              row: controller.centreLaunchRow ?? controller.centreThreadRow,
-              tty: centre.tty ?? controller.centreTerminalTty,
+              row: centre.row,
+              tty: centre.tty,
             ),
           )
           .firstOrNull;
@@ -2056,13 +2055,9 @@ class _CompactPanelState extends State<CompactPanel>
           colours: widget.controller.settings.sectionColours,
           sectionSides: _sectionSides,
           ownerTerminal: snapshot?.ownerTerminal,
-          consoleJob: widget.controller.centreConsole.job,
-          consoleTty:
-              widget.controller.centreConsole.tty ??
-              widget.controller.centreTerminalTty,
-          consoleRow:
-              widget.controller.centreLaunchRow ??
-              widget.controller.centreThreadRow,
+          consoleJob: widget.controller.centreShows.job,
+          consoleTty: widget.controller.centreShows.tty,
+          consoleRow: widget.controller.centreShows.row,
           consoleTerminals: widget.controller.consoleTerminals,
           windowTerminals: widget.controller.windowTerminals,
           // The two things the owner does to a row go to the helper.

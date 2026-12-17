@@ -26,25 +26,35 @@ final class SessionTurn {
 
 /// [text] after a gap while [turn] says a turn is going; [otherwise], when
 /// given, when it does not; nothing else. Without a [turn], as if none were
-/// going.
+/// going. [loud] draws [text] in the colour of an error and [otherwise] in
+/// the quiet one: the questions that end a session say a turn lost so, and
+/// what else they do as a line the eye may skip (task 395).
 class SessionTurnLine extends StatelessWidget {
   const SessionTurnLine({
     super.key,
     required this.turn,
     required this.text,
     this.otherwise,
+    this.loud = false,
   });
 
   final SessionTurn? turn;
   final String text;
   final String? otherwise;
+  final bool loud;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     Widget line(bool going) => switch (going ? text : otherwise) {
       final said? => Padding(
         padding: const EdgeInsets.only(top: 8),
-        child: Text(said),
+        child: Text(
+          said,
+          style: loud
+              ? TextStyle(color: going ? scheme.error : scheme.onSurfaceVariant)
+              : null,
+        ),
       ),
       null => const SizedBox.shrink(),
     };
@@ -63,11 +73,22 @@ class SessionTurnLine extends StatelessWidget {
 /// «Сессия держит:» and a line an item. None while it holds nothing. Task
 /// 193: the owner deleted a session mid-turn that held #170, and the
 /// question said nothing of it.
+///
+/// [brief] says it all in one quiet line, «Держит эпик 107 «…» — его
+/// отпустят», «Держит: эпик 107, задачу 395 — их отпустят»: the questions
+/// that delete and unload a session, which the owner found too long to read
+/// (task 395, «сейчас диалог с удалением слишком громоздкий»).
 class SessionHeldLines extends StatelessWidget {
-  const SessionHeldLines({super.key, required this.held, required this.letGo});
+  const SessionHeldLines({
+    super.key,
+    required this.held,
+    required this.letGo,
+    this.brief = false,
+  });
 
   final SessionHeld? held;
   final bool letGo;
+  final bool brief;
 
   @override
   Widget build(BuildContext context) {
@@ -80,6 +101,7 @@ class SessionHeldLines extends StatelessWidget {
         if (items.isEmpty) return const SizedBox.shrink();
         final words = AppLocalizations.of(context)!;
         final one = items.length == 1 ? items.single : null;
+        if (brief) return _brief(context, words, items, one);
         return Column(
           key: const ValueKey('session-held-lines'),
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -120,6 +142,39 @@ class SessionHeldLines extends StatelessWidget {
     );
   }
 
+  /// The one quiet line of [brief].
+  Widget _brief(
+    BuildContext context,
+    AppLocalizations words,
+    List<TrackerHeldItem> items,
+    TrackerHeldItem? one,
+  ) {
+    final theme = Theme.of(context);
+    final String said;
+    if (one != null) {
+      final name = _name(words, one, object: true);
+      said = letGo
+          ? words.sessionHeldBriefLetGoOne(name, one.kind.name)
+          : words.sessionHeldBriefStaysOne(name, one.kind.name);
+    } else {
+      final names = [
+        for (final item in items)
+          words.sessionHeldBriefShort(item.kind.name, item.number),
+      ].join(', ');
+      said = letGo
+          ? words.sessionHeldBriefLetGoMany(names)
+          : words.sessionHeldBriefStaysMany(names);
+    }
+    return Padding(
+      key: const ValueKey('session-held-lines'),
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(
+        said,
+        style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+      ),
+    );
+  }
+
   /// [item] by its kind, number and title; as the object of a sentence
   /// when [object], which some languages say otherwise.
   static String _name(
@@ -135,4 +190,87 @@ class SessionHeldLines extends StatelessWidget {
     ),
     null => words.sessionHeldRelease(item.number),
   };
+}
+
+/// What the plate at the top of a question that ends a session names: the
+/// sign of its row, its name as the row has it, and under it «state · folder
+/// · job». Task 395: a bin meant for one row took the next one's session,
+/// and the question named it by a job id nobody reads.
+typedef SessionPlateFacts = ({Widget? mark, String name, String line});
+
+/// Where the plate reads what it names ([facts]), asked again whenever
+/// [changes] tells: a turn that begins while the question is up changes the
+/// state word. A session gone from the list keeps the plate as the press
+/// found it; null names nothing, and no plate is drawn.
+final class SessionPlateSource {
+  const SessionPlateSource(this.changes, this.facts);
+
+  final Listenable changes;
+  final SessionPlateFacts? Function(BuildContext context) facts;
+}
+
+/// The session a question ends, as its row shows it: the sign, the name in
+/// bold, and «state · folder · job» quietly under it.
+class SessionPlate extends StatelessWidget {
+  const SessionPlate({super.key, required this.source});
+
+  final SessionPlateSource? source;
+
+  @override
+  Widget build(BuildContext context) {
+    final source = this.source;
+    if (source == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: source.changes,
+      builder: (context, _) {
+        final facts = source.facts(context);
+        if (facts == null) return const SizedBox.shrink();
+        final theme = Theme.of(context);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: DecoratedBox(
+            key: const ValueKey('session-plate'),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                children: [
+                  if (facts.mark case final mark?) ...[
+                    SizedBox.square(
+                      dimension: 22,
+                      child: FittedBox(child: mark),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          facts.name,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          facts.line,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }

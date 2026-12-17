@@ -177,6 +177,10 @@ class _CentrePagesState extends State<CentrePages> {
   /// The files open beside each row's console.
   late ValueListenable<Map<String, FileTabs>> _tabs;
 
+  /// The pages of the open html tabs, which live while their tabs are open
+  /// (task 394).
+  final _htmlPages = HtmlPages();
+
   /// The History drawer as the window keeps it; the shown row's is
   /// [WindowLayout.historyDrawerOf].
   late ValueListenable<HistoryDrawerPlace> _drawer;
@@ -503,6 +507,7 @@ class _CentrePagesState extends State<CentrePages> {
   void _watchTabs() {
     _tabs = widget.window.watch((layout) => layout.fileTabs)
       ..addListener(_tabsChanged);
+    _htmlPages.keep(_tabs.value);
     _drawer = widget.window.watch((layout) => layout.historyDrawer);
     _panes = widget.window.watch((layout) => layout.sessionPanes);
     _drawerColours = widget.window.watch((layout) => layout.drawerColours);
@@ -939,6 +944,8 @@ class _CentrePagesState extends State<CentrePages> {
   /// A file shown over the console takes the keys away from it, and the
   /// console back takes them again.
   void _tabsChanged() {
+    // The pages of html tabs closed go.
+    _htmlPages.keep(_tabs.value);
     // The items a session holds changed: its offers may be none now.
     _forgetDoneOffers();
     // A tab left, or closed, is fleeting no more.
@@ -1463,10 +1470,14 @@ class _CentrePagesState extends State<CentrePages> {
                           else if (consoleLinkIsTabPage(shown))
                             // An html file, as Safari shows it (task 394).
                             // Keyed by its path: a platform view is made
-                            // anew only for its own key.
+                            // anew only for its own key. Its page lives
+                            // while its tab is open.
                             HtmlPageView(
                               key: ValueKey(shown),
                               path: shown,
+                              tab: files == null
+                                  ? null
+                                  : htmlTabKey(files, shown),
                               onDismiss: _escOn(files, shown),
                             )
                           else

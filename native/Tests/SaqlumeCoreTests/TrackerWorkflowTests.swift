@@ -1134,6 +1134,10 @@ final class TrackerWorkflowTests: XCTestCase {
                 design: [
                     "Before the gate, give the design for review",
                     "It holds the design against the requirements",
+                    // Task 388: the tracker's brief, the line whole.
+                    "review_brief with folder, the copy of the work, and files, the design's documents",
+                    "the line the answer names, whole, and nothing beside it",
+                    "name the design's documents in files of set_task review",
                     "A check of the design the project's rules ask for is the review below",
                     "the owner's questions with their options, the requirements, the design and the code it touches to a fresh judge",
                     "checks only defects against the design and the code",
@@ -1164,7 +1168,10 @@ final class TrackerWorkflowTests: XCTestCase {
             .ru: Words(
                 design: [
                     "До ворот отдай проектное решение на ревью",
-                    "Он сверяет решение с требованиями",
+                    "Ревьюер сверяет решение с требованиями",
+                    "review_brief с folder — копией работы — и files — документами решения",
+                    "отдай строку из ответа целиком и ничего к ней не добавляй",
+                    "назови документы решения в files у set_task review",
                     "Проверка проектного решения, которой просят правила проекта, — это ревью ниже",
                     "вопросы владельцу с вариантами, требования, проектное решение и код, который оно затрагивает, отдай свежему судье",
                     "только дефекты проверяет по проектному решению и коду",
@@ -1219,6 +1226,43 @@ final class TrackerWorkflowTests: XCTestCase {
             XCTAssertTrue(try text("acceptance").contains(word.acceptance), "\(language) acceptance")
             XCTAssertFalse(flat(TrackerWorkflowStandard.text(language)).contains(word.gone), "\(language)")
         }
+    }
+
+    // Task 388: the review and the gates of requirements and design name
+    // the tracker's brief, its number in the result and the documents.
+    func testTheStagesNameTheTrackersBrief() throws {
+        let words: [AppLanguage.Resolved: [String: [String]]] = [
+            .en: [
+                "review": [
+                    "take the reviewer's brief from the tracker: review_brief with folder",
+                    "the line the answer names, whole, and nothing beside it",
+                    "the brief's number in brief",
+                    "With no review_brief, give the diff",
+                ],
+                "requirements": ["name the requirements' document in files of set_task review"],
+            ],
+            .ru: [
+                "review": [
+                    "возьми задание ревьюеру у трекера: review_brief с folder",
+                    "отдай строку из ответа целиком и ничего к ней не добавляй",
+                    "номер задания в brief",
+                    "Нет review_brief — отдай дифф",
+                ],
+                "requirements": ["назови документ требований в files у set_task review"],
+            ],
+        ]
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let task = try XCTUnwrap(workflow.cycles[.task])
+            for (id, phrases) in try XCTUnwrap(words[language]) {
+                let text = try XCTUnwrap(task.stages.first { $0.id == id }).text
+                    .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                for phrase in phrases {
+                    XCTAssertTrue(text.contains(phrase), "\(language) \(id): \(phrase)")
+                }
+            }
+        }
+        XCTAssertEqual(TrackerWorkflowStandard.version, 34)
     }
 
     // The last stage is every type's: a task closes there, so a type without
@@ -1409,5 +1453,54 @@ final class TrackerWorkflowTests: XCTestCase {
             workflow.warnings.contains(
                 TrackerWorkflowIssue(line: 4, message: "A code block is not closed; the rest of the file reads as code.")),
             "\(workflow.warnings)")
+    }
+
+    // MARK: - Additions to a reviewer's brief (task 388)
+
+    // A `### … {brief}` section holds what the owner and the project add to
+    // the core of a reviewer's brief: never the stage's text, whatever a
+    // type section around it says; a plain `###` ends it.
+    func testABriefSectionIsTheStagesAdditionsAndNotItsText() {
+        let text = """
+            # Task
+            ## Review {id: review, rounds: 3, findings}
+            Review it.
+            ### Reviewer's brief {brief}
+            Read the bar first.
+            ### Bug {type: bug}
+            Red first.
+            ### Задание ревьюеру {brief, type: bug}
+            And the logs.
+            ### Step
+            One step.
+            ## Accept {id: accept, gate}
+            Hand it over.
+            """
+        let workflow = parsed(text)
+        let review = workflow.cycles[.task]!.stage("review")!
+        XCTAssertEqual(review.text, "Review it.\n### Step\nOne step.")
+        XCTAssertEqual(review.brief, "Read the bar first.\n\nAnd the logs.")
+        XCTAssertEqual(review.typeTexts, [.bug: "Red first."])
+        XCTAssertEqual(workflow.cycles[.task]!.variant(for: .bug).stage("review")?.brief, review.brief)
+        XCTAssertEqual(workflow.cycles[.task]!.stage("accept")?.brief, "")
+        // Its type tag is no tag of a brief section.
+        XCTAssertTrue(workflow.warnings.contains { $0.line == 8 }, "\(workflow.warnings)")
+    }
+
+    func testABriefSectionOutsideATaskStageStaysInTheText() {
+        let workflow = parsed(
+            """
+            # Task
+            ## Accept {id: accept, gate}
+            Do it.
+            # Epic
+            ## Work {id: work}
+            Work.
+            ### Brief {brief}
+            Stays.
+            """)
+        let work = workflow.cycles[.epic]!.stage("work")!
+        XCTAssertEqual(work.text, "Work.\n### Brief {brief}\nStays.")
+        XCTAssertEqual(work.brief, "")
     }
 }

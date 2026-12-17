@@ -120,6 +120,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case proposeEdit = "propose_edit"
     case setEdit = "set_edit"
     case postReview = "post_review"
+    case reviewBrief = "review_brief"
     case takeLoadPlace = "take_load_place"
     case loadPlaceLocked = "load_place_locked"
     case loadPlaceMissed = "load_place_missed"
@@ -184,7 +185,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion, .setOffer, .postReview, .finishRun, .runRoutine,
+             .askOwner, .setQuestion, .setOffer, .postReview, .reviewBrief, .finishRun, .runRoutine,
              .proposeEdit, .setEdit,
              // The owner's stop reads the process table for the run's tree
              // and waits for the wrapper's line to be written before the
@@ -738,7 +739,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     case setTask(
         TrackerTarget, status: TrackerStatus, quote: String? = nil, waits: [Int] = [],
         reason: String? = nil, advice: TrackerStageAdvice? = nil, outcome: String? = nil,
-        fieldsKnown: Bool = false)
+        fieldsKnown: Bool = false, files: [String]? = nil)
     /// A session moves a task or an epic it holds (or a task of the epic it
     /// leads) onto stage `stage` of its workflow; the optional stages passed
     /// over are skipped for the reason `skip`. The owner's words that pass
@@ -746,10 +747,13 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// `rework` (task 269): the step onto the gate the task waits at is the
     /// owner's asking to change the work there. `outcome` and `fieldsKnown`
     /// as with `setTask` (task 322): the line of what was done on the stage
-    /// the step leaves.
+    /// the step leaves. `files`, with review of a task (`setTask`) or a step
+    /// forward from a gate in auto (`setStage`), are the documents of the
+    /// stage, files of the task (task 388): what the owner accepts there and
+    /// a reviewer reads.
     case setStage(
         TrackerTarget, stage: String, skip: String?, rework: Bool = false, outcome: String? = nil,
-        fieldsKnown: Bool = false)
+        fieldsKnown: Bool = false, files: [String]? = nil)
     /// A session adds a task, last in `epic` or at the top level. With
     /// `project`, a path of another project's folder, the task goes into
     /// that project's tracker, deferred (task 93). `quote`, with deferred or
@@ -823,6 +827,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A session hands the result of a round of review of task `task`, or
     /// why the round was none (task 269); the desk checks the fields.
     case postReview(task: Int, review: TrackerReviewPost)
+    /// A session asks for a brief for the reviewer of task `task`'s stage
+    /// (task 388): of the working copy `folder`, an absolute path, and on
+    /// design of the task's files `files` that make the design.
+    case reviewBrief(task: Int, folder: String, files: [String]?)
     /// A heavy run asks the load desk for a place, and keeps its connection
     /// for the events that follow (`take_load_place`, task 148).
     case takeLoadPlace(LoadPlaceRequest)
@@ -956,6 +964,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .proposeEdit: .proposeEdit
         case .setEdit: .setEdit
         case .postReview: .postReview
+        case .reviewBrief: .reviewBrief
         case .finishRun: .finishRun
         case .runRoutine: .runRoutine
         case .setRequest: .setRequest

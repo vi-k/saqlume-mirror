@@ -53,6 +53,21 @@ void main() {
     expect(RoutineRuleChoice.parse('  ')?.rule, 'every 30m');
   });
 
+  test('every day is a kind of its own, and all seven days named read as '
+      'days of the week (task 393)', () {
+    expect(
+      RoutineRuleChoice.parse('at 09:00 daily')?.kind,
+      RoutineRuleKind.daily,
+    );
+    final all = RoutineRuleChoice.parse('at 08:00 mon,tue,wed,thu,fri,sat,sun');
+    expect(all?.kind, RoutineRuleKind.at);
+    expect(all?.copyWith(kind: RoutineRuleKind.daily).rule, 'at 08:00 daily');
+    expect(
+      const RoutineRuleChoice(kind: RoutineRuleKind.daily, days: {}).complete,
+      isTrue,
+    );
+  });
+
   test('a time of day on no day and an interval of none are not complete', () {
     const at = RoutineRuleChoice(kind: RoutineRuleKind.at, days: {});
     expect(at.complete, isFalse);

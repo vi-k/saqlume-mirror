@@ -26,6 +26,17 @@ enum TrackerFields {
     /// The tools whose calls carry the mark.
     static let tools: Set<String> = ["set_stage", "set_task", "post_review"]
 
+    /// The second group (task 388), told apart from the first: a helper
+    /// may know task 322's fields and not these. The tool `review_brief`,
+    /// `files` of `set_task` and `set_stage`, `brief` of `post_review`;
+    /// a server shows them, the tool too, only when the helper names them.
+    static let briefs = ["review_brief", "files", "brief"]
+
+    /// The tools whose calls carry a field of the second group, by field.
+    static let briefFields: [String: Set<String>] = [
+        "files": ["set_task", "set_stage"], "brief": ["post_review"],
+    ]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

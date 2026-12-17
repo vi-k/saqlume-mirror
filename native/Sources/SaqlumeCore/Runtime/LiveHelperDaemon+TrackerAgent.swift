@@ -50,7 +50,7 @@ extension LiveHelperDaemon {
     func setTaskStatus(
         _ target: TrackerTarget, status: TrackerStatus, slug: String?, quote: String? = nil,
         waits: [Int] = [], reason: String? = nil, advice: TrackerStageAdvice? = nil,
-        outcome: TrackerStageOutcome = .unasked, context: RequestContext
+        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = target.number
         let agent = try await trackerAgent(context)
@@ -75,7 +75,8 @@ extension LiveHelperDaemon {
                     heard: heardPrompts(heardBy: agent.holder, process: agent.process))
                 : .agentStatus(
                     number: number, by: agent, status: status, slug: slug, expecting: held, workflow: workflow,
-                    quote: quote, waits: waits, reason: reason, advice: advice, outcome: outcome),
+                    quote: quote, waits: waits, reason: reason, advice: advice, outcome: outcome,
+                    files: files),
             number: number, place: place, answering: agent
         )
         var payload: [String: JSONValue] = [
@@ -164,7 +165,7 @@ extension LiveHelperDaemon {
     /// answer says where the item stands now and the stage's text.
     func setStage(
         _ target: TrackerTarget, stage: String, skip: String?, rework: Bool = false,
-        outcome: TrackerStageOutcome = .unasked, context: RequestContext
+        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = target.number
         let agent = try await trackerAgent(context)
@@ -175,7 +176,7 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .agentStage(
                 number: number, by: agent, stage: stage, skip: skip, workflow: workflow, expecting: held,
-                rework: rework, outcome: outcome),
+                rework: rework, outcome: outcome, files: files),
             number: number, place: place
         )
         var payload: [String: JSONValue] = [
@@ -251,6 +252,94 @@ extension LiveHelperDaemon {
             if let reviewed = limits.reviewed { payload["reviewed"] = .number(Double(reviewed)) }
         }
         return HelperRouteResponse(type: "tracker_reviewed", payload: payload)
+    }
+
+    /// `review_brief` (task 388): the tracker gives the holder of a task, or
+    /// its epic's lead, a brief for the reviewer of its stage
+    /// (`TrackerDesk.issueBrief`), in the user's language, and lays its
+    /// copy outside `.tracker`, where the reviewer reads it: the task's
+    /// folder holds its whole feed. The answer names the brief, the path of
+    /// its text, the line to send the reviewer and its fingerprint.
+    func reviewBrief(task number: Int, folder: String, files: [String]?, context: RequestContext) async throws
+        -> HelperRouteResponse
+    {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(.task(number), in: place.index)
+        let held = try await heldElsewhere(number, by: agent, place: place)
+        let workflow = trackerWorkflow(project: place.index.project)
+        let language = shared.settings().language.resolved(
+            preferring: dependencies.preferredLanguages.preferredLanguages)
+        let written = try await agentWrite(
+            .reviewBrief(
+                number: number, by: agent, folder: folder, files: files, workflow: workflow, language: language,
+                expecting: held),
+            number: number, place: place
+        )
+        guard let brief = written.brief else { throw TrackerRefusal.writeFailed("no brief was given") }
+        let source = place.index.project + "/" + TrackerScan.folderName + "/" + brief.folder
+        let copy = Self.briefCopy(base: baseDirectory.path, project: place.index.project, task: number, brief: brief.number)
+        try Self.layBriefCopy(from: source, to: copy)
+        let path = copy + "/" + TrackerBriefPackage.brief
+        return HelperRouteResponse(type: "tracker_brief", payload: [
+            "number": .number(Double(number)),
+            "brief": .number(Double(brief.number)),
+            "id": .string(brief.id),
+            "path": .string(path),
+            "line": .string(TrackerBrief.line(path: path, language: language)),
+        ])
+    }
+
+    /// Where the reviewer reads brief [brief] of task [task]: under the
+    /// helper's folder, by the project's last name and a digest of its path.
+    nonisolated static func briefCopy(base: String, project: String, task: Int, brief: Int) -> String {
+        briefCopies(base: base, project: project) + "/\(task)/\(brief)"
+    }
+
+    /// The folder of project [project]'s copies of briefs, a folder a task.
+    nonisolated static func briefCopies(base: String, project: String) -> String {
+        let name = (project as NSString).lastPathComponent
+        let digest = TrackerBriefPackage.sha256(Data(project.utf8)).prefix(12)
+        return base + "/briefs/\(name)-\(digest)"
+    }
+
+    /// Takes away the copies of briefs of [project]'s tasks that closed or
+    /// went into the archive (task 388): heard on every revision, whoever
+    /// wrote it. An index with no items, a tracker unread, takes nothing.
+    func sweepBriefCopies(project: String) async {
+        let folder = Self.briefCopies(base: baseDirectory.path, project: project)
+        guard FileManager.default.fileExists(atPath: folder), let desk = trackerState.desks[project] else { return }
+        let index = await desk.index()
+        guard !index.items.isEmpty else { return }
+        Self.sweepBriefCopies(in: folder) { number in
+            guard let status = index.item(number)?.status else { return false }
+            return status != .done && status != .dropped
+        }
+    }
+
+    /// Takes away the folders of [folder] named by a task's number for
+    /// which [stays] is false; any other name is left.
+    nonisolated static func sweepBriefCopies(in folder: String, stays: (Int) -> Bool) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: folder)) ?? [] {
+            guard let number = Int(name), String(number) == name, !stays(number) else { continue }
+            try? fm.removeItem(atPath: folder + "/" + name)
+        }
+    }
+
+    /// Lays the copy [copy] of the package [source] unless it lies there
+    /// whole already: built anew when it is missing or differs by a byte,
+    /// through a folder beside it and one `rename`.
+    nonisolated static func layBriefCopy(from source: String, to copy: String) throws {
+        let package = TrackerDesk.files(under: source)
+        guard !package.isEmpty, TrackerBriefPackage.isWhole(package) else {
+            throw TrackerRefusal.writeFailed("the brief's package in the task is not whole")
+        }
+        if TrackerDesk.files(under: copy) == package { return }
+        let fm = FileManager.default
+        try? fm.removeItem(atPath: copy)
+        try fm.createDirectory(atPath: copy.parentPath, withIntermediateDirectories: true)
+        try TrackerDesk.writeWhole(package, at: copy, failed: TrackerRefusal.writeFailed("could not lay the brief's copy"))
     }
 
     /// `take_release`: the caller becomes the release's lead, as `take_task
@@ -1334,6 +1423,8 @@ struct TrackerAgentWrite: Sendable {
     var wrote = false
     /// The caller's own event, its answer (`agentWrite`'s `answering`).
     var answer: TrackerStageEvent? = nil
+    /// The brief the change gave (`TrackerDesk.lastBrief`, task 388).
+    var brief: TrackerBriefIssued? = nil
 }
 
 extension TrackerDesk {
@@ -1374,7 +1465,7 @@ extension TrackerDesk {
         let text = isRegular ? (try? String(contentsOfFile: file, encoding: .utf8)) ?? "" : ""
         return TrackerAgentWrite(
             index: index, revision: revision, item: item, folder: folder, doc: TrackerFormat.parse(text),
-            archived: false, events: lastEvents, wrote: lastWrote
+            archived: false, events: lastEvents, wrote: lastWrote, brief: lastBrief
         )
     }
 

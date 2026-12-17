@@ -509,4 +509,29 @@ final class TrackerWorkflowMarkdownTests: XCTestCase {
         let read = try TrackerWorkflow.parse(text).get()
         XCTAssertEqual(read.cycles[.task]?.stage("build")?.typeTexts[.bug], "```\n" + body + "\n```")
     }
+
+    // MARK: - Additions to a reviewer's brief (task 388)
+
+    func testABriefSectionIsWrittenBackAndReadsAsItWas() throws {
+        let workflow = try TrackerWorkflow.parse(
+            """
+            # Task
+            ## Review {id: review, rounds: 3, findings}
+            Review it.
+            ### Bug {type: bug}
+            Red first.
+            ### Mine {brief}
+            Read the bar.
+            ## Accept {id: accept, gate}
+            """
+        ).get()
+        for language in [AppLanguage.Resolved.en, .ru] {
+            let text = TrackerWorkflowMarkdown.render(workflow, language: language, note: nil)
+            XCTAssertEqual(occurrences("Read the bar.", in: text), 1, text)
+            XCTAssertTrue(text.contains(language == .ru ? "### Задание ревьюеру {brief}" : "### Reviewer's brief {brief}"), text)
+            let read = try TrackerWorkflow.parse(text).get()
+            XCTAssertEqual(read.cycles[.task]?.stage("review")?.brief, "Read the bar.")
+            assertSame(read, workflow)
+        }
+    }
 }

@@ -598,14 +598,17 @@ extension LiveHelperDaemon {
                 return try await takeRoutine(number, context: context)
             }
             return try await setTaskStatus(target, status: .working, slug: slug, context: context)
-        case let .setTask(target, status, quote, waits, reason, advice, outcome, known):
+        case let .setTask(target, status, quote, waits, reason, advice, outcome, known, files):
             return try await setTaskStatus(
                 target, status: status, slug: nil, quote: quote, waits: waits, reason: reason,
-                advice: advice, outcome: TrackerStageOutcome(text: outcome, asked: known), context: context)
-        case let .setStage(target, stage, skip, rework, outcome, known):
+                advice: advice, outcome: TrackerStageOutcome(text: outcome, asked: known), files: files,
+                context: context)
+        case let .setStage(target, stage, skip, rework, outcome, known, files):
             return try await setStage(
                 target, stage: stage, skip: skip, rework: rework,
-                outcome: TrackerStageOutcome(text: outcome, asked: known), context: context)
+                outcome: TrackerStageOutcome(text: outcome, asked: known), files: files, context: context)
+        case let .reviewBrief(task, folder, files):
+            return try await reviewBrief(task: task, folder: folder, files: files, context: context)
         case let .postReview(task, review):
             return try await postReview(task: task, review: review, context: context)
         case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .stopLoadRun,

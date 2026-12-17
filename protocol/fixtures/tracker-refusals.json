@@ -76,12 +76,16 @@
     "routine_task_open_here",
     "tracker_after_elsewhere",
     "tracker_bad_review",
+    "tracker_brief_files",
+    "tracker_brief_folder",
     "tracker_deferred",
     "tracker_file_outside",
     "tracker_fix_unreviewed",
     "tracker_gate",
     "tracker_gate_skip",
     "tracker_no_accept",
+    "tracker_no_gate_file",
+    "tracker_no_review_here",
     "tracker_no_round",
     "tracker_no_verdict",
     "tracker_not_deferred",
@@ -105,6 +109,7 @@
     "tracker_stage_outcome",
     "tracker_stage_skip",
     "tracker_taken",
+    "tracker_uncommitted",
     "tracker_waiting"
   ]
 }
