@@ -478,6 +478,46 @@ extension HtmlPageTests {
   }
 }
 
+/// A press in a page reaches Flutter: the owner on 2026-12-17, «меню
+/// (правая кнопка мыши) не уходит при нажатии в поле страницы».
+extension HtmlPageTests {
+  /// A press of any button in a page goes to Dart at its point in Flutter's
+  /// view, from the top left; one beside the page, or on Flutter's drawing
+  /// over it, does not: Flutter hears it itself.
+  func testAPressInAPageGoesToFlutterAtItsPoint() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    let flutter = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+    window.contentView = flutter
+    let pages = HtmlPages(make: { LoadRecorder($0) })
+    let page = pages.page(for: try arguments("/work/a.html", key: "a"))
+    page.frame = NSRect(x: 100, y: 50, width: 150, height: 100)
+    flutter.addSubview(page)
+    let menu = NSView(frame: NSRect(x: 200, y: 120, width: 60, height: 40))
+    flutter.addSubview(menu)
+    var pressed: [CGPoint] = []
+    pages.pressed = { pressed.append($0) }
+
+    func press(_ type: NSEvent.EventType, at point: NSPoint) throws {
+      pages.heard(
+        try XCTUnwrap(
+          NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+            pressure: 1)))
+    }
+    try press(.leftMouseDown, at: NSPoint(x: 120, y: 60))
+    try press(.rightMouseDown, at: NSPoint(x: 150, y: 100))
+    try press(.otherMouseDown, at: NSPoint(x: 110, y: 140))
+    try press(.leftMouseDown, at: NSPoint(x: 20, y: 20))
+    try press(.leftMouseDown, at: NSPoint(x: 220, y: 130))
+
+    XCTAssertEqual(
+      pressed, [CGPoint(x: 120, y: 140), CGPoint(x: 150, y: 100), CGPoint(x: 110, y: 60)])
+  }
+}
+
 /// A page that records what it loads and what it runs, and loads nothing.
 private final class LoadRecorder: PageWebView {
   var loads: [URL] = []

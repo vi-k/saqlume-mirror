@@ -305,6 +305,12 @@ struct EphemeralArguments: Sendable {
     /// only a reader that knows the vendor can say what it means.
     let namesPrint: Bool
 
+    /// Whether the run was started the way Claude Code starts one to print one
+    /// answer: `-p` or `--print` stands among its arguments. A spelling like
+    /// `namesPrint`, and apart from it because the words differ: `--prompt`
+    /// is agy's and no flag of Claude Code's, which starts no session with it.
+    let namesClaudePrint: Bool
+
     /// Which of Claude Code's credential stores this run signs in with, as the
     /// environment the process was started with says: the two variables that
     /// pick it, and the rest of the environment goes no further than the read.
@@ -363,6 +369,7 @@ struct EphemeralArguments: Sendable {
         second: String? = nil,
         model: String? = nil,
         namesPrint: Bool = false,
+        namesClaudePrint: Bool = false,
         namesListen: Bool = false,
         namesBackground: Bool = false,
         login: ClaudeLogin = .unnamed,
@@ -378,6 +385,7 @@ struct EphemeralArguments: Sendable {
         self.second = second
         self.model = model
         self.namesPrint = namesPrint
+        self.namesClaudePrint = namesClaudePrint
         self.namesListen = namesListen
         self.namesBackground = namesBackground
         self.login = login
@@ -836,24 +844,30 @@ struct DarwinEphemeralArgumentReader: EphemeralArgumentReading {
         while offset < buffer.count, buffer[offset] != 0 { offset += 1 }
         while offset < buffer.count, buffer[offset] == 0 { offset += 1 }
 
-        func next() -> String? {
+        /// The string at `offset` and past its zero, an empty one too; nothing
+        /// once the buffer is spent.
+        func string() -> String? {
+            guard offset < buffer.count else { return nil }
             let start = offset
             while offset < buffer.count, buffer[offset] != 0 { offset += 1 }
-            guard start < offset else { return nil }
             let value = String(decoding: buffer[start..<offset], as: UTF8.self)
             offset += 1
             return value
         }
 
+        // Counted, not ended: an empty argument is one, and `claude --help`
+        // gives one to turn the tools off (`--tools ""`). Read as the end of
+        // the list, it hid `-p` after it and the whole environment (review of
+        // task 398, 2026-12-17).
         var all: [String] = []
-        while all.count < Int(argumentCount), let argument = next() {
+        while all.count < Int(argumentCount), let argument = string() {
             all.append(argument)
         }
-        // Straight on from where the arguments stopped. An argument list that
-        // ended early ended on an empty string, and `next` does not move past
-        // one, so nothing of the command line is ever read as the environment.
+        // Straight on from the last of `argc` arguments, so nothing of the
+        // command line is ever read as the environment. The environment, unlike
+        // the arguments, ends on an empty string.
         var environment: [String] = []
-        while let variable = next() {
+        while let variable = string(), !variable.isEmpty {
             environment.append(variable)
         }
         return EphemeralArguments(
@@ -862,6 +876,7 @@ struct DarwinEphemeralArgumentReader: EphemeralArgumentReading {
             second: all.count >= 3 ? all[2] : nil,
             model: model(inArguments: all),
             namesPrint: namesPrint(inArguments: all),
+            namesClaudePrint: namesClaudePrint(inArguments: all),
             namesListen: namesListen(inArguments: all),
             namesBackground: namesBackground(inArguments: all),
             login: ClaudeLogin(environment: environment),
@@ -990,6 +1005,14 @@ struct DarwinEphemeralArgumentReader: EphemeralArgumentReading {
     /// as and is never a flag.
     static func namesPrint(inArguments arguments: [String]) -> Bool {
         arguments.dropFirst().contains(where: printFlags.contains)
+    }
+
+    /// The spellings `claude --help` gives its one-shot run, compared whole the
+    /// same way: `--prompt-suggestions` is a setting of a run, not the run.
+    static let claudePrintFlags: Set<String> = ["-p", "--print"]
+
+    static func namesClaudePrint(inArguments arguments: [String]) -> Bool {
+        arguments.dropFirst().contains(where: claudePrintFlags.contains)
     }
 
     /// A value is a model's name or it is nothing. Absent beats wrong here: the

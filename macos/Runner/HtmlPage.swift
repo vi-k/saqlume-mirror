@@ -30,8 +30,14 @@ enum HtmlPage {
     pages.leave = { [weak channel] url in
       channel?.invokeMethod("open", arguments: url.absoluteString)
     }
+    pages.pressed = { [weak channel] point in
+      channel?.invokeMethod("press", arguments: ["x": point.x, "y": point.y])
+    }
+    pages.hearPresses()
     pages.placed = { [weak channel] key, place, anchor in
-      channel?.invokeMethod("place", arguments: ["key": key, "place": place, "anchor": anchor])
+      var arguments: [String: Any] = ["key": key, "place": place]
+      arguments["anchor"] = anchor
+      channel?.invokeMethod("place", arguments: arguments)
     }
     self.channel = channel
   }
@@ -366,6 +372,41 @@ final class HtmlPages: NSObject, WKNavigationDelegate, WKUIDelegate {
   /// Where a page's place goes, with its tab's key: Dart, which keeps it in
   /// the window's layout through a restart ([HtmlPage.register]).
   var placed: ((String, Int, String?) -> Void)?
+
+  /// Where a press of a mouse button in a page goes, at its point in
+  /// Flutter's view, from its top left: Dart, which tells Flutter of it as a
+  /// press there. Flutter never hears a press that lands in a page, and its
+  /// menus stayed open over it: the owner on 2026-12-17, «меню (правая
+  /// кнопка мыши) не уходит при нажатии в поле страницы».
+  var pressed: ((CGPoint) -> Void)?
+
+  private var presses: Any?
+
+  /// Hears every press of a mouse button in the app's windows, for
+  /// [pressed]; the press itself goes on where it went.
+  func hearPresses() {
+    guard presses == nil else { return }
+    presses = NSEvent.addLocalMonitorForEvents(
+      matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    ) { [weak self] event in
+      self?.heard(event)
+      return event
+    }
+  }
+
+  /// Tells [pressed] of [event] when it lands in a page: the view under it is
+  /// a page or inside one, not Flutter's drawing over a page, a menu.
+  func heard(_ event: NSEvent) {
+    guard
+      let pressed, let window = event.window, let flutter = window.contentView,
+      let under = flutter.hitTest(
+        flutter.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow),
+      pages.values.contains(where: { under.isDescendant(of: $0) })
+    else { return }
+    var point = flutter.convert(event.locationInWindow, from: nil)
+    if !flutter.isFlipped { point.y = flutter.bounds.height - point.y }
+    pressed(point)
+  }
 
   /// The page for [page]: the one its tab had, taken out of the view it was
   /// in, while it shows the same file; a new one, loading it, else.

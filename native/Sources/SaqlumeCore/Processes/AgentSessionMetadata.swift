@@ -29,8 +29,12 @@ enum AgentSessionOrigin: String, Codable, Equatable, Sendable {
     /// stops whenever it parks on a long command of its own, so `kj`'s
     /// `agy -p` called him twice in three minutes (2026-09-25).
     ///
-    /// The flag only for agy, because it is a spelling and not a meaning:
-    /// `codex -p` names a profile, and Claude Code is asked through its own file.
+    /// The flag read per vendor, because it is a spelling and not a meaning:
+    /// `codex -p` names a profile. Claude Code is asked through its own file
+    /// first, but `claude -p` writes none (2.1.351): a codex reviewer under
+    /// `solo` ran one and the panel called the owner to it (2026-12-17). A
+    /// file that names a program wins either way; one that names the owner
+    /// cannot stand for a run that prints one answer and exits.
     /// codex says it with the subcommand instead — `exec`, its short `e`, and
     /// `review` run one turn and exit. Read as the owner's, that one `Stop`
     /// called him from under `solo` to a run already on its way out
@@ -38,6 +42,7 @@ enum AgentSessionOrigin: String, Codable, Equatable, Sendable {
     static func origin(of vendor: AgentVendor, arguments: EphemeralArguments?) -> AgentSessionOrigin {
         switch vendor {
         case .agy where arguments?.namesPrint == true: .program
+        case .claude where arguments?.namesClaudePrint == true: .program
         case .codex where arguments?.first.map(codexRunsWithoutATerminal.contains) == true: .program
         case .agy, .claude, .codex: .owner
         }

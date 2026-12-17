@@ -7,6 +7,7 @@ AgentRecognizerTests.testAnAdHocSignatureIsNeverTakenForAnAgent — reads code s
 AgentRecognizerTests.testAnAppBundleWithoutASealedResourceDirectoryStillReportsItsIdentity — reads code signatures through Security.framework; Linux has none, its stand-in trusts nothing (task 109)
 AgentRecognizerTests.testSecurityProviderDistinguishesInvalidCodeFromOperationalFailure — reads code signatures through Security.framework; Linux has none, its stand-in trusts nothing (task 109)
 AgentRecognizerTests.testTheKernelIsNotTakenForAProcessThatIsNoLongerTheOneAskedAbout — asks the real macOS process table (libproc); Linux reads none yet (task 109)
+EphemeralArgumentClassifierTests.testAClaudeRunStartedToPrintIsAProgramsSessionByWhatItWasStartedWith — reads a live process's arguments through libproc; Linux reads none yet (task 109)
 EphemeralArgumentClassifierTests.testARunWithoutAnAccountOfItsOwnSaysNothing — reads a live process's arguments through libproc; Linux reads none yet (task 109)
 EphemeralArgumentClassifierTests.testReadsNothingFromAProcessThatIsGone — reads a live process's arguments through libproc; Linux reads none yet (task 109)
 EphemeralArgumentClassifierTests.testReadsNothingWhenTheIdentityNoLongerMatches — reads a live process's arguments through libproc; Linux reads none yet (task 109)

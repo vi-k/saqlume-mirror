@@ -137,6 +137,43 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
 
         XCTAssertTrue(arguments.namesPrint)
     }
+
+    /// `claude -p` writes no session file, so its command line is the only
+    /// witness of who started it. Found 2026-12-17: a codex reviewer under
+    /// `solo` ran `claude -p --model opus`, and the panel called the owner to
+    /// a session in `wt27c` he could not answer. Claude Code spells its one-shot
+    /// run `-p` and `--print`; `--prompt` is agy's word and no flag of claude's.
+    func testAClaudeRunStartedToPrintIsAProgramsSessionByWhatItWasStartedWith() throws {
+        let cases: [([String], AgentSessionOrigin)] = [
+            (["-p", "the prompt"], .program),
+            (["--model", "opus", "--print", "the prompt"], .program),
+            // `claude --help` turns the tools off with an empty value.
+            (["--tools", "", "-p", "the prompt"], .program),
+            (["--prompt", "the prompt"], .owner),
+            (["--prompt-suggestions", "true"], .owner),
+            (["the prompt"], .owner),
+        ]
+        for (flags, expected) in cases {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", "read line", "claude"] + flags
+            process.standardInput = Pipe()
+            try process.run()
+            defer {
+                process.terminate()
+                process.waitUntilExit()
+            }
+            let identity = try liveIdentity(of: process.processIdentifier)
+
+            let arguments = try DarwinEphemeralArgumentReader().arguments(of: identity)
+
+            XCTAssertEqual(
+                AgentSessionOrigin.origin(of: .claude, arguments: arguments),
+                expected,
+                flags.joined(separator: " ")
+            )
+        }
+    }
     #endif
 
     // MARK: - The account a run signs in with
@@ -239,6 +276,25 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
 
         XCTAssertEqual(arguments.accountSlot, "c2")
         XCTAssertEqual(arguments.model, "claude-haiku-4-5-20251001")
+    }
+
+    /// An empty argument is an argument: `claude --tools "" -p` is how its own
+    /// help turns the tools off. Read as the end of the list, it hid the flag
+    /// after it and the environment after that, and the run called the owner
+    /// as his own session (review of task 398, 2026-12-17).
+    func testAnEmptyArgumentIsReadPastAndSoIsTheEnvironment() {
+        let buffer = procargs(
+            path: "/Users/owner/.local/bin/claude",
+            arguments: ["claude", "--tools", "", "-p", "--model", "opus", ""],
+            environment: ["CLAUDE_SECURESTORAGE_CONFIG_DIR=/Users/owner/.claude-auth-2"]
+        )
+
+        let arguments = DarwinEphemeralArgumentReader.arguments(in: buffer)
+
+        XCTAssertTrue(arguments.namesClaudePrint)
+        XCTAssertEqual(arguments.model, "opus")
+        XCTAssertEqual(arguments.accountSlot, "c2")
+        XCTAssertEqual(AgentSessionOrigin.origin(of: .claude, arguments: arguments), .program)
     }
 
     #if os(macOS)

@@ -263,6 +263,72 @@ void main() {
     ]);
   });
 
+  // The owner on 2026-12-17: «меню (правая кнопка мыши) не уходит при нажатии
+  // в поле страницы». A press in the native page never comes to Flutter: the
+  // native side tells of it.
+  testWidgets('a press in the page closes a menu and is no tap', (
+    tester,
+  ) async {
+    final pages = HtmlPages()..listen(open: (_) {});
+    addTearDown(pages.dispose);
+    final menu = MenuController();
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              MenuAnchor(
+                controller: menu,
+                menuChildren: [
+                  MenuItemButton(onPressed: () {}, child: const Text('item')),
+                ],
+                child: const Text('tab'),
+              ),
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => taps++,
+                  child: const HtmlPageView(path: '/work/a.html', exists: _no),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    menu.open();
+    await tester.pump();
+    expect(find.text('item'), findsOneWidget);
+
+    Future<void> press(Object? arguments) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        HtmlPages.channelName,
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('press', arguments),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    // Not a point: nothing is pressed.
+    await press({'x': 700});
+    expect(menu.isOpen, isTrue);
+
+    await press({'x': 700.0, 'y': 500.0});
+    expect(menu.isOpen, isFalse);
+    expect(find.text('item'), findsNothing);
+    expect(taps, 0);
+
+    // The next one is heard as well: the press before it is over.
+    menu.open();
+    await tester.pump();
+    await press({'x': 700, 'y': 400});
+    expect(menu.isOpen, isFalse);
+    await tester.pump(const Duration(seconds: 1));
+    expect(taps, 0);
+  });
+
   testWidgets('another file makes another page', (tester) async {
     await show(tester, '/work/a.html');
     await show(tester, '/work/b.html');
@@ -425,3 +491,5 @@ void _freshness() {
     );
   });
 }
+
+bool _no(String path) => false;

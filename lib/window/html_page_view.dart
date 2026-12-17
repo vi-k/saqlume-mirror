@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -147,6 +148,7 @@ class HtmlPages {
     this._watcher,
     this._exists = pathExists,
     this.settle = const Duration(milliseconds: 200),
+    this._dispatch,
   });
 
   static const channelName = 'saqlume/html-pages';
@@ -165,6 +167,13 @@ class HtmlPages {
   /// gives its own.
   final FolderWatcher? _watcher;
   final bool Function(String path) _exists;
+
+  /// Where a press in a page goes: Flutter's pointer events unless a case
+  /// gives its own.
+  final void Function(PointerEvent event)? _dispatch;
+
+  /// The pointer of the next press in a page, apart from the platform's.
+  var _pointer = 1 << 30;
 
   /// How long the files are quiet before the pages load anew: an editor's
   /// save, and a build writing several files, load a page once.
@@ -200,6 +209,11 @@ class HtmlPages {
         case MethodCall(method: 'open', arguments: final String address):
           if (Uri.tryParse(address) case final address?) open(address);
         case MethodCall(
+          method: 'press',
+          arguments: {'x': final num x, 'y': final num y},
+        ):
+          _pressed(Offset(x.toDouble(), y.toDouble()));
+        case MethodCall(
           method: 'place',
           arguments: {'key': final String key, 'place': final int at},
         ):
@@ -218,6 +232,37 @@ class HtmlPages {
       return null;
     });
   }
+
+  /// A press of a mouse button in a page at [position] in the window: Flutter
+  /// hears it as a press there, which it never does from the page itself, and
+  /// a menu or a field open over the window lets go as for a press anywhere
+  /// outside it — the owner on 2026-12-17, «меню (правая кнопка мыши)
+  /// не уходит при нажатии в поле страницы». The press is cancelled at once:
+  /// nothing under the page counts it as a tap.
+  void _pressed(Offset position) {
+    final pointer = _pointer++;
+    final dispatch = _dispatch ?? GestureBinding.instance.handlePointerEvent;
+    dispatch(
+      PointerDownEvent(
+        pointer: pointer,
+        kind: PointerDeviceKind.touch,
+        device: _device,
+        position: position,
+      ),
+    );
+    dispatch(
+      PointerCancelEvent(
+        pointer: pointer,
+        kind: PointerDeviceKind.touch,
+        device: _device,
+        position: position,
+      ),
+    );
+  }
+
+  /// The device of the presses in pages: a touch, which no mouse tracks
+  /// hovering where it went.
+  static const _device = 0x5A51;
 
   /// Stops hearing the native side and watching the folders.
   void dispose() {

@@ -116,6 +116,17 @@ final class AgentSessionMetadataTests: XCTestCase {
             AgentSessionOrigin.origin(of: .codex, arguments: EphemeralArguments(namesPrint: true)),
             .owner
         )
+        XCTAssertEqual(
+            AgentSessionOrigin.origin(
+                of: .codex, arguments: EphemeralArguments(namesPrint: true, namesClaudePrint: true)),
+            .owner,
+            "codex -p names a profile"
+        )
+        XCTAssertEqual(
+            AgentSessionOrigin.origin(of: .claude, arguments: EphemeralArguments(namesPrint: true)),
+            .owner,
+            "--prompt is agy's word"
+        )
     }
 
     /// `solo` ran two `codex exec` side by side to ask them about a name, and
