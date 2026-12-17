@@ -19,11 +19,11 @@ final class RoutineBookTests: XCTestCase {
     }
 
     private func world(
-        _ minutes: Double, window: Bool = true, asleep: Bool = false, print: Bool = true,
+        _ minutes: Double, window: Bool = true, woke: Double? = nil, print: Bool = true,
         owns: Bool = true, session: RoutineSessionFacts? = nil
     ) -> RoutineWorld {
         RoutineWorld(
-            now: at(minutes), zone: zone, windowOpen: window, asleep: asleep,
+            now: at(minutes), zone: zone, windowOpen: window, wokeAt: woke.map(at),
             printMatches: print, ownsCommand: owns, session: session)
     }
 
@@ -95,7 +95,7 @@ final class RoutineBookTests: XCTestCase {
     // MARK: - Missed runs
 
     func testADueLongPastIsOneMissedLineThenOneCatchUp() {
-        let begin = begun(RoutineBook.tick(task(), world(252, asleep: true)))
+        let begin = begun(RoutineBook.tick(task(), world(252, woke: 251.9)))
         XCTAssertEqual(begin?.missed, RoutineRunLine(
             id: "84-5", started: "2026-12-13T03:00:00+00:00", ended: "2026-12-13T07:12:00+00:00",
             by: .schedule, outcome: .missed, report: "", why: "asleep"))
@@ -225,8 +225,146 @@ final class RoutineBookTests: XCTestCase {
         XCTAssertEqual(why(.limit, 11), "agent limit")
         XCTAssertEqual(why(.failed, 11), "turn failed")
         XCTAssertEqual(tick(nil, 11), .none, "it is still on its way")
-        XCTAssertEqual(why(nil, 12.1), "session not started", "silent, it did not start")
+        XCTAssertEqual(why(nil, 12.1), "run not taken", "it is there, and silent")
         XCTAssertEqual(why(.failed, 12.1), "turn failed", "a late tick says the same")
+    }
+
+    // MARK: - The Mac's sleep (task 399)
+
+    private let session = RoutineStartedSession(holder: "claude abc", process: nil, turnFailure: nil)
+
+    private func facts(
+        busy: Bool = false, _ turn: RoutineTurnFailure? = nil, seconds: Int = 0
+    ) -> RoutineSessionFacts {
+        RoutineSessionFacts(alive: true, busySeconds: seconds, busy: busy, turnFailure: turn, started: session)
+    }
+
+    private func nudge(_ kind: RoutineNudge.Kind) -> RoutineStep {
+        .nudge(RoutineNudge(run: "84-5", session: session, kind: kind))
+    }
+
+    func testASessionStartsOnlyAfterAMinuteAwake() throws {
+        let due = task(.agent)
+        XCTAssertEqual(RoutineBook.tick(due, world(5, woke: 4.5)), .none)
+        XCTAssertEqual(RoutineBook.tick(due, world(5, window: false, woke: 4.5)), .none)
+        let begin = begun(RoutineBook.tick(due, world(5, woke: 4)))
+        XCTAssertEqual(begin?.run.phase, .launching)
+        XCTAssertEqual(begin?.missed?.why, "asleep")
+        XCTAssertEqual(begun(RoutineBook.tick(task(), world(5, woke: 4.9)))?.run.phase, .command, "a command waits for none")
+        // One run only: its moment stays till it goes.
+        var once = due
+        once.rule = try RoutineRule.parse("once 2026-12-13 03:00", zone: "UTC").get()
+        XCTAssertEqual(RoutineBook.tick(once, world(5, woke: 4.5)), .none)
+        XCTAssertEqual(begun(RoutineBook.tick(once, world(5, woke: 4)))?.run.phase, .launching)
+    }
+
+    /// The wait is no lateness: a run due a moment after the Mac woke, or a
+    /// minute before, misses nothing.
+    func testTheWaitForTheMacToStayAwakeIsNoMiss() {
+        XCTAssertNil(begun(RoutineBook.tick(task(.agent), world(2.4, woke: 0.5)))?.missed)
+        XCTAssertNil(begun(RoutineBook.tick(task(.agent), world(1.9, woke: -0.1)))?.missed)
+        XCTAssertEqual(begun(RoutineBook.tick(task(.agent), world(4.5, woke: 2.5)))?.missed?.why, "asleep")
+    }
+
+    func testRunNowStartsItsSessionHoweverShortTheMacIsAwake() {
+        for by in [RoutineTrigger.owner, .trigger] {
+            XCTAssertEqual(
+                begun(RoutineBook.startNow(task(.agent), by: by, world(5, woke: 4.9))!)?.run.phase, .launching)
+            let waiting = task(.agent, run: run(.waiting, by: by, started: 4))
+            XCTAssertEqual(begun(RoutineBook.tick(waiting, world(5, woke: 4.9)))?.run.phase, .launching)
+        }
+    }
+
+    func testARunWaitingForTheWindowWaitsForTheMacToStayAwakeToo() {
+        let waiting = task(.agent, run: run(.waiting))
+        XCTAssertEqual(RoutineBook.tick(waiting, world(1.5, woke: 1)), .none)
+        let begin = begun(RoutineBook.tick(waiting, world(2.9, woke: 1)))
+        XCTAssertEqual(begin?.run.phase, .launching)
+        XCTAssertNil(begin?.missed, "the window was not closed for that long")
+        XCTAssertEqual(begun(RoutineBook.tick(waiting, world(60, woke: 58)))?.missed?.why, "window closed")
+    }
+
+    func testASessionAfterACommandWaitsForTheMacToStayAwake() {
+        func phase(_ by: RoutineTrigger, woke: Double?) -> RoutinePhase? {
+            let end = RoutineEnd(outcome: .found, report: "2", at: at(5))
+            guard case let .handOver(begin, _)? = RoutineBook.commandEnded(
+                task(.commandThenAgent, run: run(.command, by: by)), end, world(5, woke: woke))
+            else { return nil }
+            return begin.run.phase
+        }
+        XCTAssertEqual(phase(.schedule, woke: nil), .launching)
+        XCTAssertEqual(phase(.schedule, woke: 4.5), .waiting)
+        XCTAssertEqual(phase(.owner, woke: 4.5), .launching)
+        let handed = task(.commandThenAgent, run: run(.waiting, phaseStarted: 5))
+        XCTAssertEqual(RoutineBook.tick(handed, world(5.2, woke: 4.5)), .none)
+        XCTAssertEqual(begun(RoutineBook.tick(handed, world(5.5, woke: 4.5)))?.run.phase, .launching)
+    }
+
+    /// The morning of 2026-12-17: the Mac slept over a session at its first
+    /// turn, and the two minutes were counted through the sleep.
+    func testSleepSpendsNoneOfTheTimeToTakeARun() {
+        let launching = task(.agent, run: run(.launching))
+        XCTAssertEqual(RoutineBook.tick(launching, world(10, woke: 9.9, session: facts(busy: true))), .none)
+        XCTAssertEqual(RoutineBook.tick(launching, world(11.9, woke: 9.9, session: facts(busy: true))), .none)
+        XCTAssertEqual(
+            failed(RoutineBook.tick(launching, world(12, woke: 9.9, session: facts(busy: true))))?.why, "run not taken")
+        XCTAssertEqual(failed(RoutineBook.tick(launching, world(12, woke: 9.9)))?.why, "session not started")
+    }
+
+    func testASessionThatEndedItsTurnHearsItsFirstWordsAgainOnce() {
+        let launching = task(.agent, run: run(.launching))
+        func tick(_ minutes: Double, woke: Double? = nil, nudged: Double? = nil, busy: Bool = false) -> RoutineStep {
+            var world = world(minutes, woke: woke, session: facts(busy: busy))
+            world.nudgedAt = nudged.map(at)
+            return RoutineBook.tick(launching, world)
+        }
+        XCTAssertEqual(tick(0.5), .none, "its turn may be still to begin")
+        XCTAssertEqual(tick(1, busy: true), .none)
+        XCTAssertEqual(tick(1), nudge(.take))
+        XCTAssertEqual(tick(2.9, nudged: 1), .none, "once")
+        XCTAssertEqual(failed(tick(3.1, nudged: 1))?.why, "run not taken")
+        // A sleep after it lets it be told once more, the Mac awake.
+        XCTAssertEqual(tick(10, woke: 9.5, nudged: 1), .none)
+        XCTAssertEqual(tick(10.5, woke: 9.5, nudged: 1), nudge(.take))
+        XCTAssertEqual(tick(11.5, woke: 9.5, nudged: 10.5), .none)
+        XCTAssertEqual(failed(tick(12.6, woke: 9.5, nudged: 10.5))?.why, "run not taken")
+        // Never typed, its prompt taken: the patience ends it all the same.
+        XCTAssertEqual(failed(RoutineBook.tick(launching, world(2.1)))?.why, "session not started")
+    }
+
+    func testAFirstTurnTheSleepCutIsToldAgainAndAnErrorOfItsOwnIsNot() {
+        let launching = task(.agent, run: run(.launching))
+        func tick(_ turn: RoutineTurnFailure, _ minutes: Double, woke: Double?, nudged: Double? = nil) -> RoutineStep {
+            var world = world(minutes, woke: woke, session: facts(turn))
+            world.nudgedAt = nudged.map(at)
+            return RoutineBook.tick(launching, world)
+        }
+        XCTAssertEqual(tick(.failed, 10, woke: 9.5), .none, "the Mac may sleep again")
+        XCTAssertEqual(tick(.failed, 10.5, woke: 9.5), nudge(.take))
+        XCTAssertEqual(failed(tick(.failed, 11.5, woke: 9.5, nudged: 10.5))?.why, "turn failed")
+        XCTAssertEqual(failed(tick(.failed, 1, woke: nil))?.why, "turn failed")
+        XCTAssertEqual(failed(tick(.limit, 10, woke: 9.5))?.why, "agent limit")
+        XCTAssertEqual(failed(tick(.login, 10, woke: 9.5))?.why, "login failed")
+    }
+
+    func testATurnOfARunTakenCutBySleepGoesOn() {
+        let agent = task(.agent, run: run(.agent))
+        func tick(
+            _ turn: RoutineTurnFailure?, _ minutes: Double, woke: Double?, nudged: Double? = nil, seconds: Int = 0
+        ) -> RoutineStep {
+            var world = world(minutes, woke: woke, session: facts(turn, seconds: seconds))
+            world.nudgedAt = nudged.map(at)
+            return RoutineBook.tick(agent, world)
+        }
+        XCTAssertEqual(tick(.failed, 20, woke: 19.5), .none)
+        XCTAssertEqual(tick(.failed, 20.5, woke: 19.5), nudge(.goOn))
+        XCTAssertEqual(tick(.failed, 24.5, woke: 19.5), nudge(.goOn), "the words did not go till now")
+        XCTAssertEqual(failed(tick(.failed, 24.6, woke: 19.5))?.why, "turn failed", "an error of its own")
+        XCTAssertEqual(failed(tick(.failed, 21.5, woke: 19.5, nudged: 20.5))?.why, "turn failed")
+        XCTAssertEqual(tick(.failed, 31, woke: 30, nudged: 20.5), nudge(.goOn), "once for each sleep")
+        XCTAssertEqual(tick(nil, 20.5, woke: 19.5), .none, "a turn over waits for the owner, as before")
+        XCTAssertEqual(failed(tick(.limit, 20, woke: 19.5))?.why, "agent limit")
+        XCTAssertEqual(failed(tick(.login, 20, woke: 19.5))?.why, "login failed")
     }
 
     func testASessionSpendsItsLimitOnlyBusy() {

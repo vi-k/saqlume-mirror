@@ -1075,7 +1075,7 @@ enum SaqlumeTools {
                 "minimum": .number(1),
                 "description": .string(
                     "The number of the brief judge_brief gave for the judge of this round, on the report of "
-                        + "the brief named in brief: the feed marks a result with findings without one. A "
+                        + "the brief named in brief: the feed marks a result without one. A "
                         + "correction without it keeps the one of the result it corrects."),
             ]),
         ],

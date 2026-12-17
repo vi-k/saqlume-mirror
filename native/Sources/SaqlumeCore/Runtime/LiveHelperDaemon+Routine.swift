@@ -52,7 +52,8 @@ extension LiveHelperDaemon {
             window: RoutineWindowPort(
                 isOpen: { [weak self] in await self?.routineWindowOpen() ?? false },
                 launch: { [weak self] order in await self?.askWindowToLaunch(order) },
-                end: { [weak self] order in await self?.endRoutineSession(order) ?? false }),
+                end: { [weak self] order in await self?.endRoutineSession(order) ?? false },
+                say: { [weak self] order in await self?.askWindowToSay(order) ?? false }),
             prints: RoutinePrints(
                 url: Self.routinePrintsURL(in: base), formerURL: Self.formerRoutinePrintsURL(in: base)),
             clock: dependencies.clock, monotonic: dependencies.monotonicClock,
@@ -191,7 +192,8 @@ extension LiveHelperDaemon {
 
     /// `app_call routine_launch`: the window starts the run's session
     /// without a dialog. Unanswered, the run waits in `launching` and fails
-    /// `session not started` after its patience; refused, at once: its
+    /// `session not started` after its patience, or `run not taken` when the
+    /// session is there; refused, at once: its
     /// `refused` says why (`folder_not_trusted`, anything else is a session
     /// that did not start).
     func askWindowToLaunch(_ order: RoutineLaunch) async -> RoutineWhy? {
@@ -214,6 +216,19 @@ extension LiveHelperDaemon {
         case .string("folder_not_trusted")?: .folderNotTrusted
         default: .sessionNotStarted
         }
+    }
+
+    /// `app_call routine_say`: the window types [order]'s words into the
+    /// run's session (task 399); false when they did not go, or it did not
+    /// answer.
+    func askWindowToSay(_ order: RoutineSay) async -> Bool {
+        guard let appCalls = socket?.appCalls else { return false }
+        var arguments: [String: JSONValue] = [
+            "project": .string(order.project), "number": .number(Double(order.number)),
+            "run": .string(order.run), "holder": .string(order.holder), "text": .string(order.text),
+        ]
+        if let process = order.process { arguments["process"] = Self.processObject(process) }
+        return (try? await appCalls.call("routine_say", arguments: arguments, timeout: Self.routineCallTimeout)) != nil
     }
 
     /// Ends a run's session: the window's `routine_end` while it is open;

@@ -1383,6 +1383,8 @@ final class FixtureOwnerCommands: OwnerShellCommandReading, @unchecked Sendable 
     private var waiting: [String: [ConversationSaid]] = [:]
     /// The turns the cases' readings stood at, in their order.
     private(set) var turns: [TurnMoment] = []
+    /// Whether a hook asked for each of them, not a cycle.
+    private(set) var atEvents: [Bool] = []
 
     /// The owner ran [command] at [at] in the session [sessionID] of [vendor].
     func ran(_ command: String, at: Date, vendor: AgentVendor, sessionID: String) {
@@ -1397,9 +1399,12 @@ final class FixtureOwnerCommands: OwnerShellCommandReading, @unchecked Sendable 
         }
     }
 
-    func newSaid(vendor: AgentVendor, sessionID: String, after floor: Date?, turn: TurnMoment) -> [ConversationSaid] {
+    func newSaid(
+        vendor: AgentVendor, sessionID: String, after floor: Date?, turn: TurnMoment, atEvent: Bool
+    ) -> [ConversationSaid] {
         lock.withLock {
             turns.append(turn)
+            atEvents.append(atEvent)
             let said = waiting.removeValue(forKey: "\(vendor.rawValue):\(sessionID)") ?? []
             return said.filter { said in floor.map { said.at > $0 } ?? true }
         }
@@ -1411,14 +1416,17 @@ final class FixtureOwnerCommands: OwnerShellCommandReading, @unchecked Sendable 
 final class FixtureCodexTurnFailures: CodexTurnFailureReading, @unchecked Sendable {
     private let lock = NSLock()
     private var waiting: [String: [CodexTurnFailure]] = [:]
+    /// Whether a hook asked for each reading, not a cycle.
+    private(set) var atEvents: [Bool] = []
 
     /// A turn of [threadID] ended on [text] at [at].
     func failed(_ text: String, at: Date, threadID: String) {
         lock.withLock { waiting[threadID.lowercased(), default: []].append(.init(text: text, at: at)) }
     }
 
-    func newFailures(threadID: String, after floor: Date?) -> [CodexTurnFailure] {
+    func newFailures(threadID: String, after floor: Date?, atEvent: Bool) -> [CodexTurnFailure] {
         lock.withLock {
+            atEvents.append(atEvent)
             let said = waiting.removeValue(forKey: threadID.lowercased()) ?? []
             return said.filter { failure in floor.map { failure.at > $0 } ?? true }
         }

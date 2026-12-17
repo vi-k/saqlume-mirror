@@ -152,6 +152,9 @@ final class RoutineDeskTests: XCTestCase {
         var stops = true
         private(set) var launches: [RoutineLaunch] = []
         private(set) var ends: [RoutineSessionEnd] = []
+        /// Whether the words for a session go into its console.
+        var says = true
+        private(set) var said: [RoutineSay] = []
         var port: RoutineWindowPort {
             RoutineWindowPort(
                 isOpen: { self.lock.withLock { self.open } },
@@ -165,6 +168,12 @@ final class RoutineDeskTests: XCTestCase {
                     self.lock.withLock {
                         self.ends.append(order)
                         return self.stops
+                    }
+                },
+                say: { order in
+                    self.lock.withLock {
+                        self.said.append(order)
+                        return self.says
                     }
                 })
         }
@@ -236,6 +245,12 @@ final class RoutineDeskTests: XCTestCase {
     /// true.
     private func eventually(_ condition: () -> Bool) async {
         for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    /// Waits for a run's end to be written whole: its line of the history
+    /// goes before the header and the feed.
+    private func runWritten() async {
+        await eventually { !self.runs().isEmpty && self.header().routineRun == nil }
     }
 
     // MARK: - Cases
@@ -336,7 +351,7 @@ final class RoutineDeskTests: XCTestCase {
         commands.endAtOnce = RoutineCommandResult(
             outcome: .found, report: "2 письма", state: Data(#"{"n":2}"#.utf8), log: "1-1")
         _ = await desk.tick(RoutineTickFacts(windowOpen: false))
-        await eventually { !self.runs().isEmpty }
+        await runWritten()
         XCTAssertNil(header().routineRun)
         XCTAssertEqual(runs().map(\.outcome), [.found])
         XCTAssertEqual(runs().first?.report, "2 письма")
@@ -357,7 +372,7 @@ final class RoutineDeskTests: XCTestCase {
         _ = await desk.tick(RoutineTickFacts(windowOpen: true))
         commands.end("1-1", RoutineCommandResult(
             outcome: .found, report: "2 письма", state: Data(#"{"seen":2}"#.utf8), log: "1-1"))
-        await eventually { !self.runs().isEmpty }
+        await runWritten()
         XCTAssertEqual(runs().map(\.outcome), [.failed])
         XCTAssertEqual(runs().first?.report, "2 письма", "what the command found is not lost")
         XCTAssertEqual(runs().first?.log, "1-1")
@@ -871,11 +886,102 @@ final class RoutineDeskTests: XCTestCase {
         var facts = RoutineTickFacts(windowOpen: true)
         facts.started = { _ in RoutineStartedSession(holder: "claude abc", process: nil, turnFailure: nil) }
         await desk.tick(facts)
+        await desk.settleNudges()
         XCTAssertTrue(runs().isEmpty, "it is still on its way")
-        clock.pass(60)
-        await desk.tick(facts)
-        XCTAssertEqual(runs().map(\.why), ["session not started"])
+        for _ in 1...3 {
+            clock.pass(60)
+            await desk.tick(facts)
+            await desk.settleNudges()
+        }
+        XCTAssertEqual(window.said.count, 1)
+        XCTAssertEqual(runs().map(\.why), ["run not taken"])
         XCTAssertEqual(window.ends.map(\.holder), ["claude abc"])
+    }
+
+    /// Codex's error of a turn no one tells the desk of: its turn is over
+    /// when it is busy no more, and it hears its first words again, as the
+    /// window's. Words that did not go are tried at the next tick.
+    func testACodexSessionAtRestHearsItsFirstWordsAgain() async throws {
+        let desk = try await makeTask(handedRun(startedAgo: 30))
+        let holder = "codex 01a164ad"
+        func facts(busy: Bool) -> RoutineTickFacts {
+            var facts = RoutineTickFacts(windowOpen: true) { [holder] in (true, busy && $0 == holder, nil) }
+            facts.started = { [holder] _ in RoutineStartedSession(holder: holder, process: nil, turnFailure: nil) }
+            return facts
+        }
+        await desk.tick(facts(busy: true))
+        clock.pass(60)
+        await desk.tick(facts(busy: true))
+        await desk.settleNudges()
+        XCTAssertEqual(window.said, [])
+        clock.sleep(600)
+        await cycle(desk, 10, facts(busy: true))
+        window.says = false
+        await cycle(desk, 110, facts(busy: false))
+        await desk.settleNudges()
+        XCTAssertEqual(window.said.map(\.holder), [holder])
+        XCTAssertEqual(
+            window.said.first?.text, "Saqlume: " + RoutineDesk.prompt(run: "1-1", number: 1))
+        XCTAssertTrue(LiveHelperDaemon.isWindowsLine(window.said.first?.text ?? ""))
+        XCTAssertTrue(runs().isEmpty)
+    }
+
+    /// A run its session took, its turn cut by the Mac's sleep: told to go
+    /// on once the Mac has been awake for a minute, once for the sleep.
+    func testATurnCutBySleepIsToldToGoOn() async throws {
+        let begun = start.addingTimeInterval(-60)
+        let desk = try await makeTask([
+            "status: open", "rule: every 1h", "runner: agent", "agent: claude",
+            "next: \(stamp(start.addingTimeInterval(36000)))", "runs: 1",
+            "run: 1-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
+            "session: claude abc",
+        ])
+        let going = RoutineTickFacts(windowOpen: true) { _ in (true, true, nil) }
+        let cut = RoutineTickFacts(windowOpen: true) { _ in (true, false, "server_error") }
+        await cycle(desk, 60, going)
+        clock.sleep(900)
+        await cycle(desk, 45, cut)
+        clock.sleep(27)
+        await cycle(desk, 55, cut)
+        await desk.settleNudges()
+        XCTAssertEqual(window.said, [], "a short sleep starts the minute anew")
+        XCTAssertTrue(runs().isEmpty)
+        await cycle(desk, 60, cut)
+        await desk.settleNudges()
+        XCTAssertEqual(window.said.map(\.text), [RoutineDesk.words(
+            RoutineNudge(
+                run: "1-1", session: RoutineStartedSession(holder: "claude abc", process: nil, turnFailure: nil),
+                kind: .goOn),
+            number: 1)])
+        await cycle(desk, 300, going)
+        XCTAssertEqual(window.said.count, 1)
+        XCTAssertTrue(runs().isEmpty)
+        await cycle(desk, 60, cut)
+        XCTAssertEqual(runs().map(\.why), ["turn failed"], "an error with no sleep")
+    }
+
+    /// The command's end between two looks of the cycle sees the sleep too.
+    func testACommandEndingOnAMacJustAwakeLeavesItsSessionWaiting() async throws {
+        let desk = try await makeTask([
+            "status: open", "rule: every 1h", "runner: command_then_agent", "command: tool/mail.sh", "agent: claude",
+            "next: \(stamp(start.addingTimeInterval(-30)))", "runs: 0",
+        ])
+        prints.set(
+            project: project, number: 1,
+            print: RoutineSettings.print(runner: .commandThenAgent, command: "tool/mail.sh", script: nil))
+        window.open = true
+        let facts = RoutineTickFacts(windowOpen: true)
+        await desk.tick(facts)
+        XCTAssertEqual(commands.orders.map(\.id), ["1-1"])
+        clock.sleep(600)
+        await desk.commandEnded(
+            key: RunKey(project: project, run: "1-1"), number: 1,
+            result: RoutineCommandResult(outcome: .found, report: "2 письма", log: "1-1"))
+        XCTAssertEqual(header().routineRun?.phase, .waiting)
+        XCTAssertEqual(window.launches, [])
+        await cycle(desk, 125, facts)
+        XCTAssertEqual(window.launches.map(\.run), ["1-1"])
+        XCTAssertEqual(runs().map(\.why), [])
     }
 
     /// Run 1-1, handed over by its command and asked of the window
@@ -887,6 +993,50 @@ final class RoutineDeskTests: XCTestCase {
             "agent: claude", "runs: 1", "run: 1-1 schedule \(begun) \(begun) launching \(begun)",
             "run_report: {\"report\":\"2 новых письма\"}",
         ]
+    }
+
+    // MARK: - The Mac's sleep and a run's session (task 399)
+
+    /// The sampling cycle for [seconds] of the Mac awake: a look every five.
+    private func cycle(_ desk: RoutineDesk, _ seconds: TimeInterval, _ facts: RoutineTickFacts) async {
+        var left = seconds
+        while left > 0 {
+            let step = min(5, left)
+            clock.pass(step)
+            left -= step
+            await desk.tick(facts)
+        }
+    }
+
+    /// The morning of 2026-12-17, as the Mac's power log has it: the lid is
+    /// shut, the Mac wakes for less than a minute at a time, and the session
+    /// started in one such moment goes on with its request after the next.
+    /// The run was ended there as `session not started`, its session alive.
+    func testARunIsNotStartedWhileTheMacWakesForMoments() async throws {
+        let due = start.addingTimeInterval(600)
+        let desk = try await makeTask([
+            "status: open", "rule: every 96h", "runner: agent", "agent: claude", "next: \(stamp(due))", "runs: 0",
+        ])
+        window.open = true
+        var facts = RoutineTickFacts(windowOpen: true) { _ in (true, true, nil) }
+        facts.started = { _ in RoutineStartedSession(holder: "claude abc", process: nil, turnFailure: nil) }
+        await cycle(desk, 60, facts)
+        // Asleep over the due moment; awake 45 s, asleep 9 min 33 s.
+        clock.sleep(1067)
+        await cycle(desk, 45, facts)
+        XCTAssertEqual(window.launches.map(\.run), [])
+        clock.sleep(573)
+        for nap in [130.0, 170, 200] {
+            await cycle(desk, 27, facts)
+            clock.sleep(nap)
+        }
+        await cycle(desk, 55, facts)
+        XCTAssertEqual(window.launches.map(\.run), [], "not a minute without sleep yet")
+        XCTAssertEqual(runs().map(\.why), [])
+        await cycle(desk, 70, facts)
+        XCTAssertEqual(window.launches.map(\.run), ["1-2"])
+        XCTAssertEqual(runs().map(\.why), ["asleep"])
+        XCTAssertEqual(header().routineRun?.phase, .launching)
     }
 
     /// The session of a launch among the rows: the run's agent, its project
@@ -1389,7 +1539,7 @@ extension RoutineDeskTests {
         let standing = await desk.standing
         XCTAssertEqual(standing, [])
         commands.end("1-1", RoutineCommandResult(outcome: .failed, report: "", why: "signal 15", log: "1-1"))
-        await eventually { !self.runs().isEmpty }
+        await runWritten()
         let line = try XCTUnwrap(runs().last)
         XCTAssertEqual(line.outcome, .nothing, "the owner's stop is no failure of the command")
         XCTAssertEqual(line.why, "stopped by owner")

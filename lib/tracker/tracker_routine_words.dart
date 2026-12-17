@@ -154,6 +154,7 @@ String routineWhyWords(AppLocalizations words, String why) {
     'timeout' => 'timeout',
     'session gone' => 'sessionGone',
     'session not started' => 'sessionNotStarted',
+    'run not taken' => 'runNotTaken',
     'asleep' => 'asleep',
     'window closed' => 'windowClosed',
     'helper down' => 'helperDown',

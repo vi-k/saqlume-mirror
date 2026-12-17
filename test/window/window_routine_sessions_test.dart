@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
@@ -10,11 +12,14 @@ import 'package:saqlume/launch/launch_login.dart';
 import 'package:saqlume/launch/launch_memory.dart';
 import 'package:saqlume/window/window_routine_sessions.dart';
 
+import '../support/claude_screens.dart';
+import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_launch_store.dart';
 import '../support/fake_native_host.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/window_app.dart';
+import '../support/window_consoles.dart';
 
 /// A periodic run's session the helper asks for (task 84): started past
 /// the dialog and out of sight, the centre left as the owner has it. See
@@ -167,6 +172,64 @@ void main() {
     await tester.pump();
     expect(pty.written.last, "\x05\x15codex -m 'gpt-6-luna'\r");
     await opened.consoles.conductor.releaseAll();
+  });
+
+  // The run's console was never shown, and is the first the limit lets go:
+  // the words go in through one brought up unseen (task 399).
+  testWidgets("words for a run's session with no console go through one "
+      'brought up unseen', (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    const job = '7a1b2c3d';
+    final opened = await openWindow(
+      tester,
+      helper,
+      world: world,
+      snapshot: snapshotJson(
+        agents: [
+          agentSessionJson(
+            id: 'run',
+            vendor: 'claude',
+            state: 'waitingInput',
+            conversationId: 'conv-r',
+            jobId: job,
+            own: true,
+          ),
+        ],
+        liveSessions: ['claude conv-r'],
+      ),
+    );
+    final conductor = opened.consoles.conductor;
+    expect(conductor.consoleShowing(job), isNull);
+
+    bool? said;
+    unawaited(
+      opened.controller.routineCalls!
+          .say(
+            const RoutineSayOrder(
+              project: project,
+              number: 7,
+              run: '7-3',
+              holder: 'claude conv-r',
+              text: 'Saqlume: go on',
+            ),
+          )
+          .then((answer) => said = answer),
+    );
+    await tester.pump();
+    await ttyIn(tester, conductor.consoleShowing(job)!);
+    expect(world.spawns.single.arguments, ['attach', job]);
+    expect(conductor.shown, isNull, reason: 'unseen');
+    expect(said, isNull);
+
+    world.ptys.single.say(claudePrompt);
+    for (var turn = 0; turn < 30; turn++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(world.ptys.single.written.join(), contains('Saqlume: go on'));
+    expect(said, isTrue);
+    expect(conductor.shown, isNull, reason: 'still unseen');
+    await hostAsks(tester, 'beforeQuit');
   });
 
   testWidgets('the window gone, nobody answers', (tester) async {

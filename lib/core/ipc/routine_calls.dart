@@ -1,7 +1,7 @@
 import '../model/agent_session.dart';
 
 // What the helper asks the window to do for a periodic task's run (task
-// 84): start its session without a dialog, and end it. See «Запуск сессией
+// 84): start its session without a dialog, type into it, and end it. See «Запуск сессией
 // агента» of `docs/records/2026-12-13-periodic-tasks-design.md`.
 
 /// `app_call routine_launch`: run [run] of periodic task [number] of
@@ -84,13 +84,7 @@ final class RoutineEndOrder {
         run: _text(arguments, 'run'),
         holder: _text(arguments, 'holder'),
         idle: arguments['idle'] == true,
-        process: switch (arguments['process']) {
-          {'pid': final num pid, 'start_time': final num start} => (
-            pid: pid.toInt(),
-            startTime: start.toInt(),
-          ),
-          _ => null,
-        },
+        process: _process(arguments),
       );
 
   final String project;
@@ -100,6 +94,42 @@ final class RoutineEndOrder {
   /// `claude <id>` or `codex <thread>`.
   final String holder;
   final bool idle;
+
+  /// The holder's process, when the helper knows it.
+  final ({int pid, int startTime})? process;
+}
+
+/// `app_call routine_say`: [text] typed into the session [holder] of run
+/// [run], whose turn the Mac's sleep cut or ended without taking the run
+/// (task 399).
+final class RoutineSayOrder {
+  const RoutineSayOrder({
+    required this.project,
+    required this.number,
+    required this.run,
+    required this.holder,
+    required this.text,
+    this.process,
+  });
+
+  /// The order [arguments] give; a [FormatException] for anything else.
+  factory RoutineSayOrder.fromCall(Map<String, Object?> arguments) =>
+      RoutineSayOrder(
+        project: _text(arguments, 'project'),
+        number: _number(arguments),
+        run: _text(arguments, 'run'),
+        holder: _text(arguments, 'holder'),
+        text: _text(arguments, 'text'),
+        process: _process(arguments),
+      );
+
+  final String project;
+  final int number;
+  final String run;
+
+  /// `claude <id>` or `codex <thread>`.
+  final String holder;
+  final String text;
 
   /// The holder's process, when the helper knows it.
   final ({int pid, int startTime})? process;
@@ -115,7 +145,21 @@ abstract interface class RoutineCalls {
   /// Takes [order] on: false when the window cannot end that session, and
   /// the helper ends its process itself.
   bool end(RoutineEndOrder order);
+
+  /// Types [order]'s words into its session and sends them; false when they
+  /// did not go: a turn going, the owner asked or their words in the
+  /// prompt, no console to type into.
+  Future<bool> say(RoutineSayOrder order);
 }
+
+({int pid, int startTime})? _process(Map<String, Object?> arguments) =>
+    switch (arguments['process']) {
+      {'pid': final num pid, 'start_time': final num start} => (
+        pid: pid.toInt(),
+        startTime: start.toInt(),
+      ),
+      _ => null,
+    };
 
 String _text(Map<String, Object?> arguments, String key) =>
     switch (arguments[key]) {

@@ -926,6 +926,62 @@ final class SessionSummaryTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// What codex sent the owner while its turn went on stands in the
+    /// conversation as a `message`, read in a cycle, before any hook; read
+    /// again, as after a restart, it is not said twice; and it ends no turn:
+    /// the summary's answer is the `Stop`'s alone, and the text before the
+    /// message is not the one right before the answer (task 400).
+    func testACodexMessageMidTurnStandsInTheConversationAndEndsNoTurn() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        func hook(_ event: String, prompt: String? = nil, answer: String? = nil, at: TimeInterval) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .codex, event: event, sessionID: Self.sessionA,
+                cwdBasename: "project", timestamp: Self.now.addingTimeInterval(at), prompt: prompt, answer: answer
+            )), context: .unknown)
+        }
+        func wrote(_ kind: ConversationSaid.Kind, _ text: String, at: TimeInterval) {
+            fixture.ownerCommands.wrote(
+                kind, text, at: Self.now.addingTimeInterval(at), vendor: .codex, sessionID: Self.sessionA
+            )
+        }
+        let long = "Проверил обе сборки, теперь сравниваю их размеры."
+        let asked = "Какой вид взять?\n- Короткий\n- Полный"
+        try await hook("UserPromptSubmit", prompt: "собери", at: 0)
+        wrote(.between, long, at: 1)
+        wrote(.message, asked, at: 2.5)
+        await running.daemon.takeOwnerCommands(vendor: .codex, sessionID: Self.sessionA)
+        let before = running.daemon.sessionSummaries.summary(vendor: .codex, ids: [Self.sessionA])?.answers
+        XCTAssertEqual(before?.count ?? 0, 0, "no answer yet")
+        wrote(.message, asked, at: 2.5)
+        XCTAssertEqual(fixture.ownerCommands.atEvents.last, false)
+        try await hook("Stop", answer: "Готово.", at: 4)
+        // The hook's own readings look for a file missed before at once.
+        XCTAssertEqual(fixture.ownerCommands.atEvents.last, true)
+        XCTAssertEqual(fixture.codexTurnFailures.atEvents.last, true)
+
+        let answer = try await running.daemon.handle(
+            .describeConversation(key: "codex:\(Self.sessionA.lowercased())")
+        )
+        guard case let .array(entries)? = answer.payload["entries"] else { return XCTFail("no entries") }
+        XCTAssertEqual(entries.map { entry -> [JSONValue?] in
+            guard case let .object(entry) = entry else { return [] }
+            return [entry["kind"], entry["text"]]
+        }, [
+            [.string("prompt"), .string("собери")],
+            [.string("aside"), .string(long)],
+            [.string("message"), .string(asked)],
+            [.string("answer"), .string("Готово.")],
+        ])
+        XCTAssertEqual(
+            running.daemon.sessionSummaries.summary(vendor: .codex, ids: [Self.sessionA])?.answers?.map(\.text),
+            ["Готово."]
+        )
+        await running.runtime.shutdown()
+    }
+
     /// A turn the guard sent back is one turn with the one that follows:
     /// its next `Stop` gives the summary the whole turn's answer in the place
     /// of the first, whichever of the `Stop` and the guard's word came

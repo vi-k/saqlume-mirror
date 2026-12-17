@@ -197,9 +197,13 @@ extension LiveHelperDaemon {
                 // The error the turn before ended on stands before the
                 // prompt that follows it.
                 if event.vendor == .codex {
-                    takeCodexTurnFailures(threadID: event.sessionID, cwdBasename: event.cwdBasename)
+                    takeCodexTurnFailures(
+                        threadID: event.sessionID, cwdBasename: event.cwdBasename, atEvent: true
+                    )
                 }
-                takeOwnerCommands(vendor: event.vendor, sessionID: event.sessionID, turn: Self.turnMoment(of: event))
+                takeOwnerCommands(
+                    vendor: event.vendor, sessionID: event.sessionID, turn: Self.turnMoment(of: event), atEvent: true
+                )
             }
             if event.subagentID == nil, event.event == HookEvent.stopSentBack {
                 noteSentBack(stoppedAt: event.timestamp, vendor: event.vendor, sessionID: event.sessionID)

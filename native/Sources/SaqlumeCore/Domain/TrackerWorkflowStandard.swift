@@ -256,7 +256,7 @@ the tracker's tasks, and the judge reads the code itself. With no
 judge_brief, say so in the feed and give it the findings, the code, the
 project's bar and the tracker's tasks: the open and the deferred by number
 and title (describe_tracker), and what the archive holds on the findings'
-words. A clean report needs no judge. A finding a task already covers the
+words. A report with no findings goes to the judge too. A finding a task already covers the
 judge names by that task's number. For each finding it first
 decides by the three lines whether it is a defect, checks only defects
 against the code or with a test, and gives a verdict and a
@@ -668,7 +668,7 @@ judge_brief с report — файлом отчёта. Отдай судье ст�
 о задаче и задачи трекера, а код судья читает сам. Нет judge_brief — скажи
 об этом в ленте и отдай находки, код, планку проекта и задачи трекера:
 открытые и отложенные с номером и заголовком (describe_tracker) и что
-нашлось в архиве по словам находок. Отчёту без находок судья не нужен.
+нашлось в архиве по словам находок. Отчёт без находок тоже отдай судье.
 Находку, которую уже покрывает задача, судья называет номером этой задачи.
 По каждой находке он сначала по трём строкам решает,
 дефект ли это, только дефекты проверяет по коду или тестом и даёт вердикт

@@ -251,6 +251,20 @@ final class TrackerJudgeBriefDeskTests: XCTestCase {
         XCTAssertEqual(off?.routeFailureCode, "tracker_no_review_here")
     }
 
+    /// A project without a history of versions has no commit to clone: the
+    /// judge looks in place, as its reviewer did (review of task 389,
+    /// finding 3).
+    func testTheJudgeOfAProjectWithoutAHistoryLooksInPlace() async throws {
+        let desk = try await working("review", entered: "design, build, review")
+        _ = try await reviewed(desk)
+        _ = try await desk.apply(judge())
+        XCTAssertTrue(text(2, "reviewer/brief.md").contains("Проект без истории версий"))
+        XCTAssertTrue(text(2).contains("Проект без истории версий: смотри его папку на месте"), text(2))
+        for word in ["git rev-parse HEAD", "клон", "прошлый коммит"] {
+            XCTAssertFalse(text(2).contains(word), word)
+        }
+    }
+
     // MARK: The round's result
 
     private let finding = TrackerFinding(title: "Находка", verdict: .notDefect, rule: nil, fate: .none)
@@ -288,13 +302,14 @@ final class TrackerJudgeBriefDeskTests: XCTestCase {
         XCTAssertTrue(text(3).contains("ревью работы, круг 1\n"), text(3))
     }
 
-    /// A result with findings and no judge's brief is marked before it; a
-    /// clean round has nothing to judge.
-    func testAResultWithFindingsAndNoJudgesBriefIsMarked() async throws {
+    /// A result with no judge's brief is marked before it, and a clean one
+    /// too: that the report held no findings is the session's word alone
+    /// (review of task 389, finding 2).
+    func testAResultWithNoJudgesBriefIsMarkedACleanOneToo() async throws {
         let desk = try await working("review", entered: "design, build, review", more: [("rounds", "review 1")])
         _ = try await reviewed(desk)
         _ = try await desk.apply(result(1, brief: 1, judge: nil, findings: []))
-        XCTAssertFalse(notes().contains(mark), "\(notes())")
+        XCTAssertEqual(notes().suffix(2).first, mark)
         _ = try await desk.apply(result(1, brief: 1, judge: nil, corrected: true))
         XCTAssertEqual(notes().suffix(2).first, mark)
         XCTAssertNotNil(TrackerFormat.reviewResult(in: try XCTUnwrap(doc().entries.last)), "the result stays the last")

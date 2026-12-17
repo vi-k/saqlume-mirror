@@ -676,8 +676,10 @@ report; a press opens the run's log, or the console of its session while it
 lives. A closed task in the archive keeps the same list, read only; a run whose
 log is no longer kept says **log deleted**. saqlume's helper keeps the
 schedule, so commands run while the window is closed, and a session waits until
-the window is open. Runs missed while the Mac slept or saqlume did not run make
-one line, **missed**, and one run that catches up. The routine's folder holds
+the window is open and the Mac has been awake for a minute: a Mac with its lid
+shut wakes for moments, too short for a session. **Run now** waits for no such
+minute. Runs missed while the Mac slept or saqlume did not run make one line,
+**missed**, and one run that catches up. The routine's folder holds
 `routine.md`, `runs.jsonl` with the last 500 runs and `state.json`, the task's
 memory that its runs read and write; the logs, the last 30 a task, lie in
 `~/Library/Caches/com.saqlume.Saqlume.helper/routine-runs/`.
@@ -711,7 +713,9 @@ takes the one the project's sessions use; when they use different ones, the one
 you last started Claude Code with there from saqlume, or else the latest
 session's. A session that cannot sign in, or whose first turn breaks off, is
 ended and its run fails within about a minute, saying why; for a login, pick
-another in the task's settings or sign in to that one again. A Codex session
+another in the task's settings or sign in to that one again. A session that
+ended its turn without taking its run is asked once more, and one whose turn
+the Mac's sleep cut is told to go on. A Codex session that took its run and
 whose turn broke off looks like one whose turn ended, and the run waits for
 you.
 

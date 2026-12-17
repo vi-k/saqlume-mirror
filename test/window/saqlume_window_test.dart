@@ -9838,6 +9838,53 @@ void main() {
       await opened.consoles.conductor.releaseAll();
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+    // The owner on 2026-12-17: «общая проблема - меню не закрывается при
+    // Ctrl-Tab», nor for ⌘1 to ⌘3: the centre goes to another place, and the
+    // menu of the one before it stays over it.
+    testWidgets('closes a menu open over the window, and so do the keys of '
+        'the pages', (tester) async {
+      final opened = await openOn(
+        tester,
+        WindowLayout.initial
+            .showing(DashboardSection.overview, job: 'aaaa0001')
+            .withFileOpened(a, notes)
+            .withFileShown(a, null),
+      );
+      opened.window.showFileTab(a, notes);
+      await tester.pumpAndSettle();
+      final ofTab = find.text('Show in Finder');
+      final ofBar = find.byKey(const ValueKey('status-bar-item-limits'));
+      Future<void> menuOf(Finder anchor, Finder item) async {
+        await tester.tap(anchor, buttons: kSecondaryMouseButton);
+        await tester.pumpAndSettle();
+        expect(item, findsOneWidget);
+      }
+
+      final tab = find.text('notes.md').first;
+      final bar = find.byKey(const ValueKey('window-status-bar'));
+
+      await menuOf(tab, ofTab);
+      await controlTab(tester);
+      expect(opened.window.layout.fileTabs[a]?.shown, isNull);
+      expect(ofTab, findsNothing);
+
+      // A menu of another part of the window, from the same keys.
+      await menuOf(bar, ofBar);
+      await controlTab(tester);
+      expect(opened.window.layout.fileTabs[a]?.shown, notes);
+      expect(ofBar, findsNothing);
+
+      await menuOf(bar, ofBar);
+      await hostSays(tester, 'openSection', {
+        'section': 'settings',
+        'by': 'viewMenu',
+      });
+      await tester.pumpAndSettle();
+      expect(opened.controller.section, DashboardSection.settings);
+      expect(ofBar, findsNothing);
+      await opened.consoles.conductor.releaseAll();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     // The review of task 293: a file's tab reached by Control-Tab keeps the
     // Conversation under it, as a press on the tab does.
     testWidgets('from the Conversation to a file, which closed shows the '

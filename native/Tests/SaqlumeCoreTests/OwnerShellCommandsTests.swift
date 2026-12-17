@@ -328,6 +328,93 @@ final class OwnerShellCommandsTests: XCTestCase {
         )
     }
 
+    /// What codex sends the owner while its turn goes on, a message or a
+    /// question with its ways (`send_message_to_user_async`,
+    /// `request_user_input_async`), it writes as an event alone, `delivery`
+    /// `async`: each is said once, with the ways, and neither the texts
+    /// beside it nor the turn's answer is said twice (task 400). The lines
+    /// are codex 0.166.0's and 0.174.0's, their words and ids replaced.
+    func testWhatCodexSendsTheOwnerMidTurnIsSaidOnce() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/codex/rollout-async-messages.jsonl")
+        XCTAssertEqual(codexReader(file).newSaid(vendor: .codex, sessionID: thread, after: nil, turn: .answered), [
+            ConversationSaid(kind: .between, text: "Читаю правила.", at: moment("2026-11-05T06:09:22.403Z")),
+            ConversationSaid(kind: .message, text: "Какой вид взять?\n- Короткий\n- Полный",
+                             at: moment("2026-11-05T06:09:24.344Z")),
+            ConversationSaid(kind: .message, text: "Первая часть готова, продолжаю.",
+                             at: moment("2026-12-07T06:29:32.354Z")),
+        ])
+    }
+
+    /// A thread of codex's older history (`legacy`) has the same message as
+    /// an `agent_message` event, its words in `message`; an event of the
+    /// same kind without `delivery` is a text its item says too (the shape
+    /// is `AgentMessageEvent`'s of codex 0.178.0).
+    func testAnOlderHistorysMessageIsSaidAndItsPlainEventIsNot() throws {
+        let file = root.appendingPathComponent("rollout-2026-12-17T10-45-40-\(thread).jsonl")
+        func event(_ text: String, phase: String, async: Bool) -> [String: Any] {
+            var payload: [String: Any] = [
+                "type": "agent_message", "message": text, "phase": phase, "memory_citation": NSNull(),
+            ]
+            if async { payload["delivery"] = "async" }
+            return payload
+        }
+        try write([
+            codexLine(type: "event_msg", payload: event("Читаю.", phase: "commentary", async: false),
+                      at: "2026-12-17T10:00:01Z"),
+            codexLine(type: "event_msg", payload: event("Нужен доступ.", phase: "final_answer", async: true),
+                      at: "2026-12-17T10:00:02Z"),
+            codexLine(type: "event_msg", payload: event(" \n", phase: "final_answer", async: true),
+                      at: "2026-12-17T10:00:03Z"),
+            // The owner's words with the mark in them are not codex's.
+            codexLine(type: "event_msg", payload: ["type": "user_message", "message": "где", "delivery": "async"],
+                      at: "2026-12-17T10:00:04Z"),
+            codexLine(type: "event_msg", payload: event("Готово.", phase: "final_answer", async: false),
+                      at: "2026-12-17T10:00:09Z"),
+        ], to: file)
+        XCTAssertEqual(
+            codexReader(file).newSaid(vendor: .codex, sessionID: thread, after: nil, turn: .going),
+            [ConversationSaid(kind: .message, text: "Нужен доступ.", at: moment("2026-12-17T10:00:02Z"))]
+        )
+    }
+
+    /// codex names a new thread's file only after its first hook, and the
+    /// next event of the session finds it at once: a turn of ten seconds,
+    /// whose answer would hide what was said before it, keeps its message
+    /// (the review of task 400, finding 2).
+    func testAnEventFindsAFileTheFirstLookMissed() throws {
+        let file = root.appendingPathComponent("rollout-2026-12-17T10-00-00-\(thread).jsonl")
+        let found = LockedBox<URL?>(nil)
+        let start = moment("2026-12-17T10:00:00Z")
+        let now = LockedBox(start)
+        let reader = DarwinOwnerShellCommands(
+            home: root, folders: { [] },
+            rollouts: { [thread] _ in found.value.map { [thread: $0] } ?? [:] },
+            clock: { now.value }
+        )
+        func said(_ turn: TurnMoment, atEvent: Bool) -> [String] {
+            reader.newSaid(vendor: .codex, sessionID: thread, after: start, turn: turn, atEvent: atEvent).map(\.text)
+        }
+        XCTAssertEqual(said(.answered, atEvent: true), [])
+        try write([
+            codexLine(type: "event_msg", payload: [
+                "type": "agent_message", "message": "Нужен доступ.", "phase": "final_answer", "delivery": "async",
+            ], at: "2026-12-17T10:00:02Z"),
+        ], to: file)
+        found.change { $0 = file }
+        now.change { $0 = start.addingTimeInterval(5) }
+        XCTAssertEqual(said(.going, atEvent: false), [], "a cycle waits")
+        now.change { $0 = start.addingTimeInterval(10) }
+        XCTAssertEqual(said(.answered, atEvent: true), ["Нужен доступ."])
+    }
+
+    private func codexReader(_ file: URL) -> DarwinOwnerShellCommands {
+        DarwinOwnerShellCommands(
+            home: root, folders: { [] }, rollouts: { [thread] _ in [thread: file] },
+            clock: { Date(timeIntervalSince1970: 0) }
+        )
+    }
+
     private func claudeAnswer(
         _ id: String, _ blocks: [[String: Any]], at: String, sidechain: Bool = false, apiError: Bool = false
     ) -> String {

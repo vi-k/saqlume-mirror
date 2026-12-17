@@ -21,6 +21,7 @@ final class TrackerJudgeBriefTests: XCTestCase {
         XCTAssertTrue(text.contains("папку `.tracker` проекта не открывай"))
         XCTAssertTrue(text.contains("`tasks.md`"))
         XCTAssertTrue(text.contains("прошлый коммит называет задание ревьюеру"))
+        XCTAssertTrue(text.contains("проверь `git rev-parse HEAD`"))
         XCTAssertTrue(text.contains("Первая строка отчёта — «Задание {{id}}»"))
         XCTAssertTrue(text.contains("«Сверх задания»"))
         XCTAssertFalse(text.contains("`previous/`"))
@@ -42,6 +43,17 @@ final class TrackerJudgeBriefTests: XCTestCase {
         second.hasPrevious = true
         XCTAssertTrue(TrackerJudgeBrief.text(second, additions: "", language: .ru).contains("— в `previous/`"))
         XCTAssertTrue(TrackerJudgeBrief.text(second, additions: "", language: .en).contains("is in `previous/`"))
+    }
+
+    /// A closed task covers nothing: the workflow offers the finding to the
+    /// owner, naming it (review of task 389, finding 5).
+    func testAFindingOfAClosedTaskIsOffered() {
+        let ru = TrackerJudgeBrief.text(facts(), additions: "", language: .ru)
+        XCTAssertTrue(ru.contains("`task` — вне рамок этой задачи и покрыта открытой или отложенной из `tasks.md`"), ru)
+        XCTAssertTrue(ru.contains("`offer` — вне рамок, и задачи нет или она закрыта"), ru)
+        let en = TrackerJudgeBrief.text(facts(), additions: "", language: .en)
+        XCTAssertTrue(en.contains("`task`, beyond this task and covered by an open or a deferred one of `tasks.md`"), en)
+        XCTAssertTrue(en.contains("`offer`, beyond it, with no task or a closed one"), en)
     }
 
     func testTheFingerprintGoesInLastAndTheAdditionsStayAsWritten() {

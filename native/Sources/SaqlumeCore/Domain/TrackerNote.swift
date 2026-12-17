@@ -99,7 +99,7 @@ enum TrackerNote: Equatable, Sendable {
     /// The tracker gave the session brief [number] for the judge of the
     /// report of the reviewer's brief [on].
     case judgeBriefGiven(Int, on: Int, by: String)
-    /// A round's result with findings handed with no judge's brief named.
+    /// A round's result handed with no judge's brief named.
     case resultWithoutJudgeBrief(stage: String, by: String)
     /// A stage handed over, or passed in auto, with no judge's brief given
     /// since the session entered it.

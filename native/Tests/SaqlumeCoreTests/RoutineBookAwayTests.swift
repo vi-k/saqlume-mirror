@@ -23,11 +23,11 @@ final class RoutineBookAwayTests: XCTestCase {
     }
 
     private func world(
-        _ minutes: Double, gate: AwayHold? = nil, window: Bool = true, asleep: Bool = false,
+        _ minutes: Double, gate: AwayHold? = nil, window: Bool = true, woke: Double? = nil,
         print: Bool = true, owns: Bool = true, seconds: Int? = nil
     ) -> RoutineWorld {
         var world = RoutineWorld(
-            now: at(minutes), zone: zone, windowOpen: window, asleep: asleep, printMatches: print,
+            now: at(minutes), zone: zone, windowOpen: window, wokeAt: woke.map(at), printMatches: print,
             ownsCommand: owns)
         world.away = gate
         world.commandSeconds = seconds
@@ -104,7 +104,7 @@ final class RoutineBookAwayTests: XCTestCase {
     }
 
     func testAMissInSleepThenIdleIsOneMissedAndOneCatchUpWaiting() {
-        let begin = begun(RoutineBook.tick(task(), world(200, gate: .ownerHere, asleep: true)))
+        let begin = begun(RoutineBook.tick(task(), world(200, gate: .ownerHere, woke: 199.9)))
         XCTAssertEqual(begin?.missed?.outcome, .missed)
         XCTAssertEqual(begin?.missed?.why, RoutineWhy.asleep.rawValue)
         XCTAssertEqual(begin?.run.by, .catchUp)
@@ -114,7 +114,24 @@ final class RoutineBookAwayTests: XCTestCase {
 
     func testSleepWhileWaitingWritesNoNewLines() {
         let waiting = task(run: run(.away, started: 0.5, phaseStarted: 0.5), runs: 5)
-        XCTAssertEqual(RoutineBook.tick(waiting, world(600, gate: .ownerHere, asleep: true)), .none)
+        XCTAssertEqual(RoutineBook.tick(waiting, world(600, gate: .ownerHere, woke: 599.9)), .none)
+    }
+
+    /// The gate opens on a Mac just awake: the run waits on in phase `away`
+    /// for its minute without sleep (task 399), and the owner's word starts
+    /// it at once.
+    func testLeavingAwayForASessionWaitsForTheMacToStayAwake() {
+        let waiting = task(.agent, run: run(.away, started: 0.5, phaseStarted: 0.5), runs: 5)
+        XCTAssertEqual(RoutineBook.tick(waiting, world(41, woke: 40.5)), .none)
+        XCTAssertEqual(begun(RoutineBook.tick(waiting, world(41.5, woke: 40.5)))?.run.phase, .launching)
+        XCTAssertEqual(
+            begun(RoutineBook.startNow(waiting, by: .owner, world(41, woke: 40.5)))?.run.phase, .launching)
+        let command = task(run: waiting.run, runs: 5)
+        XCTAssertEqual(begun(RoutineBook.tick(command, world(41, woke: 40.5)))?.run.phase, .command)
+        // Its gate shut, it opens and waits at once, the miss said as sleep.
+        let due = begun(RoutineBook.tick(task(.agent), world(30, gate: .ownerHere, woke: 29.9)))
+        XCTAssertEqual(due?.run.phase, .away)
+        XCTAssertEqual(due?.missed?.why, "asleep")
     }
 
     func testLeavingAwayWithAChangedCommandFails() {

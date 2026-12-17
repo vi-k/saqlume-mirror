@@ -22,6 +22,9 @@ enum TrackerJudgeBrief {
         /// The package holds the design as the stage's brief before gave
         /// it (`previous/`); on the design stage.
         var hasPrevious = false
+        /// The reviewer's brief names a commit; false in a project without
+        /// a history of versions, where both look at the folder in place.
+        var hasHistory = true
     }
 
     /// The files of the package besides `TrackerBriefPackage`'s own.
@@ -120,13 +123,17 @@ enum TrackerJudgeBrief {
                     "## Что судить", "",
                     "- Находки ревьюера — отчёт `report.md`, как он лёг в задачу. Суди каждую и только их: своих находок не добавляй.",
                     "- Что ревьюеру велели — его задание № \(facts.on), `reviewer/brief.md`, с файлами рядом. Оно для ревьюера: сам ревью не делай.",
-                    "- Репозиторий, ветка и коммит названы там же, в разделе «Что ревьюить». Сделай свой клон, как там сказано, проверь `git rev-parse HEAD` и читай код сам. В папке репозитория ничего не меняй.",
+                    facts.hasHistory
+                        ? "- Репозиторий, ветка и коммит названы там же, в разделе «Что ревьюить». Сделай свой клон, как там сказано, проверь `git rev-parse HEAD` и читай код сам. В папке репозитория ничего не меняй."
+                        : "- Проект без истории версий: смотри его папку на месте, она названа там же, в разделе «Что ревьюить», и читай код сам. Ничего в ней не меняй.",
                 ]
                 : [
                     "## What to judge", "",
                     "- The reviewer's findings are the report `report.md`, as it was put into the task. Judge each of them and nothing else: add no findings of your own.",
                     "- What the reviewer was told is their brief \(facts.on), `reviewer/brief.md`, with its files beside it. It is the reviewer's: do not do the review yourself.",
-                    "- The repository, the branch and the commit are named there, in “What to review”. Make a clone of your own as it says, check `git rev-parse HEAD` and read the code yourself. Change nothing in the repository's folder.",
+                    facts.hasHistory
+                        ? "- The repository, the branch and the commit are named there, in “What to review”. Make a clone of your own as it says, check `git rev-parse HEAD` and read the code yourself. Change nothing in the repository's folder."
+                        : "- A project without a history of versions: look at its folder in place, it is named there, in “What to review”, and read the code yourself. Change nothing in it.",
                 ]
             if facts.stage == "design" {
                 lines.append(
@@ -154,6 +161,11 @@ enum TrackerJudgeBrief {
                     : (ru
                         ? "внесённой правкой прошлого круга не считай ни одну: прошлой редакции решения нет"
                         : "count none as brought in by a fix of an earlier round: there is no earlier state of the design")
+            } else if !facts.hasHistory {
+                from =
+                    ru
+                    ? "внесённой правкой прошлого круга не считай ни одну: сравнить не с чем"
+                    : "count none as brought in by a fix of an earlier round: there is nothing to compare with"
             } else {
                 from =
                     ru
@@ -163,28 +175,32 @@ enum TrackerJudgeBrief {
             let proof =
                 facts.stage == "design"
                 ? (ru ? "по решению и коду" : "by the design and the code") : (ru ? "по коду" : "by the code")
+            let rules =
+                facts.hasHistory
+                ? (ru ? "в правилах проекта в клоне" : "in the project's rules in the clone")
+                : (ru ? "в правилах проекта в его папке" : "in the project's rules in its folder")
             return ru
                 ? """
                     ## Как судить
 
                     Каждую находку называй её номером из отчёта ревьюера. По каждой реши:
-                    1. Дефект ли это для пользователя — по трём строкам находки и планке проекта: её называют дополнения ниже, а без них поищи её в правилах проекта в клоне (`AGENTS.md`, `CLAUDE.md`). Назови пункт планки. Планки нет или она молчит — дефект то, что пользователь увидит или потеряет, и скажи, что планка молчит.
+                    1. Дефект ли это для пользователя — по трём строкам находки и планке проекта: её называют дополнения ниже, а без них поищи её \(rules) (`AGENTS.md`, `CLAUDE.md`). Назови пункт планки. Планки нет или она молчит — дефект то, что пользователь увидит или потеряет, и скажи, что планка молчит.
                     2. Только дефекты проверь \(proof): так ли это на самом деле.
                     3. Вердикт: `defect` — дефект, и он подтвердился; `not_defect` — не дефект; `unconfirmed` — был бы дефектом, но не подтвердился, и почему.
                     4. Дефекту — тяжесть: `critical`, `important` или `minor`. Она твоя: метки ревьюера не в счёт.
                     5. Дефекту — \(from).
-                    6. Совет, что с ней делать, и строка почему: `fix` — исправить в этой задаче; `task` — вне рамок этой задачи и покрыта другой из `tasks.md`, с её номером (по одному заголовку не уверен — так и напиши); `offer` — вне рамок, и задачи нет: предложить владельцу; `none` — ничего. Решит исполнитель.
+                    6. Совет, что с ней делать, и строка почему: `fix` — исправить в этой задаче; `task` — вне рамок этой задачи и покрыта открытой или отложенной из `tasks.md`, с её номером (по одному заголовку не уверен — так и напиши); `offer` — вне рамок, и задачи нет или она закрыта (назови её номер в причине): предложить владельцу; `none` — ничего. Решит исполнитель.
                     """
                 : """
                     ## How to judge
 
                     Name each finding by its number in the reviewer's report. Decide of each:
-                    1. Whether it is a defect for the user, by the finding's three lines and the project's bar: the additions below name it, and without them look for it in the project's rules in the clone (`AGENTS.md`, `CLAUDE.md`). Name the bar's point. With no bar, or one that is silent, a defect is what the user sees or loses, and say that the bar is silent.
+                    1. Whether it is a defect for the user, by the finding's three lines and the project's bar: the additions below name it, and without them look for it \(rules) (`AGENTS.md`, `CLAUDE.md`). Name the bar's point. With no bar, or one that is silent, a defect is what the user sees or loses, and say that the bar is silent.
                     2. Check only the defects, \(proof): whether it is so.
                     3. The verdict: `defect`, a defect, and confirmed; `not_defect`, no defect; `unconfirmed`, it would be a defect but was not confirmed, and why.
                     4. A defect's severity: `critical`, `important` or `minor`. It is yours: the reviewer's marks do not count.
                     5. Of a defect, \(from).
-                    6. What you advise to do with it, and a line why: `fix`, fix it in this task; `task`, beyond this task and covered by another of `tasks.md`, with its number (when its title alone leaves you unsure, say so); `offer`, beyond it, with no task: offer it to the owner; `none`, nothing. The session decides.
+                    6. What you advise to do with it, and a line why: `fix`, fix it in this task; `task`, beyond this task and covered by an open or a deferred one of `tasks.md`, with its number (when its title alone leaves you unsure, say so); `offer`, beyond it, with no task or a closed one (name its number in the reason): offer it to the owner; `none`, nothing. The session decides.
                     """
         }
 

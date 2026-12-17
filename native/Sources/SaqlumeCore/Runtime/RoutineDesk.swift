@@ -17,9 +17,6 @@ import Foundation
 actor RoutineDesk {
     /// How often the tick decides, on the monotonic clock.
     static let step: TimeInterval = 60
-    /// A gap of the wall clock past the monotonic one longer than this, between
-    /// two ticks, is the Mac asleep.
-    static let sleepNoticed: TimeInterval = 60
 
     private let trackers: @Sendable (String) async throws -> TrackerDesk
     private let commands: any RoutineCommandPort
@@ -61,7 +58,17 @@ actor RoutineDesk {
     /// How long each session run has been busy, in seconds, since this
     /// helper began counting.
     private var busy: [RunKey: Int] = [:]
-    private var lastTick: (wall: Date, monotonic: TimeInterval)?
+    private var lastTick: TimeInterval?
+    /// The two clocks when last held against each other (`noticeSleep`).
+    private var lastLook: (wall: Date, monotonic: TimeInterval)?
+    /// When the Mac was last seen back from sleep, on the monotonic clock.
+    private var woke: TimeInterval?
+    /// When each run's session was last told to go on (task 399), on the
+    /// monotonic clock; a new helper counts anew.
+    private var nudged: [RunKey: TimeInterval] = [:]
+    /// The words on their way to a run's session: a console may have to come
+    /// up for them, and the cycle does not wait for it.
+    private var nudging: [RunKey: Task<Void, Never>] = [:]
     /// The gate of runs for while the owner is away and the facts behind it,
     /// as the sampling cycle last said (task 152).
     private var away = AwayWorld.unread
@@ -337,23 +344,34 @@ actor RoutineDesk {
     @discardableResult
     func tick(_ facts: RoutineTickFacts) async -> Bool {
         count(facts)
-        let wall = clock()
+        noticeSleep()
         let now = monotonic()
-        var asleep = false
-        if let last = lastTick {
-            guard now - last.monotonic >= Self.step else { return false }
-            asleep = wall.timeIntervalSince(last.wall) - (now - last.monotonic) > Self.sleepNoticed
-        }
-        lastTick = (wall, now)
+        if let last = lastTick, now - last < Self.step { return false }
+        lastTick = now
         await adopt()
         for key in running.keys { remember(key, whole: true) }
         for project in pointer.keys.sorted() {
             for number in (pointer[project] ?? [:]).keys.sorted() {
-                await decide(project: project, number: number, facts: facts, asleep: asleep)
+                await decide(project: project, number: number, facts: facts)
             }
         }
         return true
     }
+
+    /// Holds the two clocks against each other: the wall clock runs through
+    /// the Mac's sleep and the monotonic one does not. At every cycle, not at
+    /// the tick alone: the Mac wakes and sleeps several times in a minute
+    /// with its lid shut (task 399).
+    private func noticeSleep() {
+        let look = (wall: clock(), monotonic: monotonic())
+        defer { lastLook = look }
+        guard let last = lastLook else { return }
+        let slept = look.wall.timeIntervalSince(last.wall) - (look.monotonic - last.monotonic)
+        if slept > LiveHelperDaemon.shortestSleepWorthNoticing { woke = look.monotonic }
+    }
+
+    /// [moment] of the monotonic clock on the wall clock as it stands now.
+    private func wall(_ moment: TimeInterval) -> Date { clock().addingTimeInterval(moment - monotonic()) }
 
     /// The time since the last count is work of every command that went at
     /// its usual pace: lowered, a command takes several times as long, and
@@ -374,23 +392,22 @@ actor RoutineDesk {
         }
     }
 
-    private func decide(project: String, number: Int, facts: RoutineTickFacts, asleep: Bool) async {
+    private func decide(project: String, number: Int, facts: RoutineTickFacts) async {
         guard let entry = pointer[project]?[number], let doc = header(project, entry),
             let task = RoutineTask(doc, number: number)
         else { return }
         let world = world(
-            project: project, number: number, folder: entry.folder, doc: doc, task: task, facts: facts,
-            asleep: asleep)
+            project: project, number: number, folder: entry.folder, doc: doc, task: task, facts: facts)
         let step = RoutineBook.tick(task, world)
         await carry(step, project: project, number: number, doc: doc, world: world)
     }
 
     private func world(
         project: String, number: Int, folder: String, doc: TrackerDocument, task: RoutineTask,
-        facts: RoutineTickFacts, asleep: Bool
+        facts: RoutineTickFacts
     ) -> RoutineWorld {
         var world = RoutineWorld(
-            now: clock(), zone: zone(), windowOpen: facts.windowOpen, asleep: asleep,
+            now: clock(), zone: zone(), windowOpen: facts.windowOpen, wokeAt: woke.map(wall),
             printMatches: printMatches(project: project, number: number, folder: folder, doc: doc))
         world.awaitsAllow = prints.awaitsAllow(project: project, number: number)
         world.allowedAfterWaiting = allowedAfterWaiting.contains(TaskKey(project: project, number: number))
@@ -398,21 +415,24 @@ actor RoutineDesk {
         world.sessionsSeen = facts.sessionsSeen
         if let run = task.run {
             let key = RunKey(project: project, run: run.id)
+            world.nudgedAt = nudged[key].map(wall)
             world.ownsCommand = running[key] != nil || finishing.contains(key) || unwritten.contains(key)
             if run.phase == .command { world.commandSeconds = working[key].map { Int($0) } }
             if run.phase == .agent, let holder = doc.session {
                 let seen = facts.session(holder)
                 if seen.busy { busy[key, default: 0] += Int(Self.step) }
                 world.session = RoutineSessionFacts(
-                    alive: seen.alive, busySeconds: busy[key] ?? 0,
-                    turnFailure: seen.turnFailure.flatMap(Self.turnFailure))
+                    alive: seen.alive, busySeconds: busy[key] ?? 0, busy: seen.busy,
+                    turnFailure: seen.turnFailure.flatMap(Self.turnFailure),
+                    started: RoutineStartedSession(
+                        holder: holder, process: doc.sessionProcess, turnFailure: seen.turnFailure))
             }
             if run.phase == .launching, let order = Self.launch(run.id, project: project, number: number, doc: doc),
                 let started = facts.started(order)
             {
                 world.session = RoutineSessionFacts(
-                    alive: true, busySeconds: 0, turnFailure: started.turnFailure.flatMap(Self.turnFailure),
-                    started: started)
+                    alive: true, busySeconds: 0, busy: facts.session(started.holder).busy,
+                    turnFailure: started.turnFailure.flatMap(Self.turnFailure), started: started)
             }
         }
         return world
@@ -446,7 +466,46 @@ actor RoutineDesk {
             await start(begin, project: project, number: number, doc: doc)
         case let .fail(failure):
             await fail(failure, project: project, number: number, doc: doc, world: world)
+        case let .nudge(nudge):
+            tell(nudge, project: project, number: number, phase: doc.routineRun?.phase)
         }
+    }
+
+    // MARK: - A session told to go on (task 399)
+
+    /// Types [nudge] into its session through the window, the cycle not
+    /// waiting. Words that did not go — a turn going, the owner's words in
+    /// the prompt, no window — count for nothing: a later tick tries again.
+    private func tell(_ nudge: RoutineNudge, project: String, number: Int, phase: RoutinePhase?) {
+        let key = RunKey(project: project, run: nudge.run)
+        guard nudging[key] == nil else { return }
+        let order = RoutineSay(
+            project: project, number: number, run: nudge.run, holder: nudge.session.holder,
+            process: nudge.session.process, text: Self.words(nudge, number: number))
+        nudging[key] = Task {
+            defer { nudging[key] = nil }
+            // The session may have taken the run, or ended it, since.
+            guard let entry = pointer[project]?[number], let doc = header(project, entry),
+                doc.routineRun?.id == nudge.run, doc.routineRun?.phase == phase
+            else { return }
+            if await window.say(order) { nudged[key] = monotonic() }
+        }
+    }
+
+    /// The window's words, not the owner's (`LiveHelperDaemon.isWindowsLine`).
+    static func words(_ nudge: RoutineNudge, number: Int) -> String {
+        let words = switch nudge.kind {
+        case .take: prompt(run: nudge.run, number: number)
+        case .goOn:
+            "the Mac slept and cut your turn off. Go on with run \(nudge.run) of routine \(number), "
+                + "and end it with finish_run."
+        }
+        return LiveHelperDaemon.windowsMark + words
+    }
+
+    /// Returns once no words are on their way: for the cases.
+    func settleNudges() async {
+        for task in nudging.values { await task.value }
     }
 
     // MARK: - Beginning a run
@@ -581,7 +640,9 @@ actor RoutineDesk {
             }
             return
         }
-        let world = RoutineWorld(now: clock(), zone: zone(), windowOpen: await window.isOpen())
+        noticeSleep()
+        let world = RoutineWorld(
+            now: clock(), zone: zone(), windowOpen: await window.isOpen(), wokeAt: woke.map(wall))
         let at = min(result.at ?? world.now, world.now)
         var launches: RoutineRunState?
         let written: Bool
@@ -637,6 +698,7 @@ actor RoutineDesk {
             let finish = RoutineBook.finish(task, end, zone: zone())
         else { throw TrackerRefusal.routineNotRunning(number) }
         busy[RunKey(project: project, run: run)] = nil
+        nudged[RunKey(project: project, run: run)] = nil
         let desk = try await trackers(project)
         _ = try await desk.apply(.routine(
             number: number, change: .finish(run: run, finish, state: state, note: Self.note(finish, denied: false))))
@@ -684,6 +746,7 @@ actor RoutineDesk {
             goesOn = !ended && holder.hasPrefix(AgentVendor.codex.rawValue + " ")
         }
         busy[key] = nil
+        nudged[key] = nil
         guard task.run != nil else {
             await failAtOnce(failure.begin, why: failure.why, project: project, number: number, doc: doc)
             return
@@ -759,6 +822,7 @@ actor RoutineDesk {
     @discardableResult
     func gate(_ world: AwayWorld, facts: RoutineTickFacts) async -> Bool {
         count(facts)
+        noticeSleep()
         let opened = away.hold != nil && world.hold == nil
         away = world
         for key in running.keys.sorted(by: { ($0.project, $0.run) < ($1.project, $1.run) }) {
@@ -776,7 +840,7 @@ actor RoutineDesk {
                     if plan?.reasons.contains(.owner) != true { wants = true }
                 }
                 if opened, phase == .away {
-                    await decide(project: project, number: number, facts: facts, asleep: false)
+                    await decide(project: project, number: number, facts: facts)
                 }
             }
         }
@@ -1086,7 +1150,8 @@ actor RoutineDesk {
     func decideNow(project: String, number: Int, facts: RoutineTickFacts) async {
         await adopt()
         refresh(project: project)
-        await decide(project: project, number: number, facts: facts, asleep: false)
+        noticeSleep()
+        await decide(project: project, number: number, facts: facts)
     }
 
     // MARK: - The snapshot
@@ -1300,6 +1365,18 @@ struct RoutineWindowPort: Sendable {
     /// session's process by SIGTERM without, a Codex thread's turn through
     /// Codex's server first. False when its turn may go on.
     var end: @Sendable (RoutineSessionEnd) async -> Bool
+    /// `app_call routine_say`: type into a run's session at rest; false when
+    /// the words did not go (task 399).
+    var say: @Sendable (RoutineSay) async -> Bool
+}
+
+struct RoutineSay: Equatable, Sendable {
+    let project: String
+    let number: Int
+    let run: String
+    let holder: String
+    let process: ProcessIdentity?
+    let text: String
 }
 
 struct RoutineLaunch: Equatable, Sendable {

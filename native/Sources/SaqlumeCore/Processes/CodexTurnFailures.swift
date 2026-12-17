@@ -19,8 +19,17 @@ protocol CodexTurnFailureReading: Sendable {
     /// The errors the turns of codex's thread [threadID] ended on since the
     /// last time it was asked about, each later than [floor]; the first
     /// time, those of the file's end later than [floor], or than the
-    /// reader's own start when [floor] is none.
-    func newFailures(threadID: String, after floor: Date?) -> [CodexTurnFailure]
+    /// reader's own start when [floor] is none. [atEvent] says the session's
+    /// own hook asks, not a cycle: its prompt is written right after, and an
+    /// error before it that is not read now is lost.
+    func newFailures(threadID: String, after floor: Date?, atEvent: Bool) -> [CodexTurnFailure]
+}
+
+extension CodexTurnFailureReading {
+    /// The errors of the thread's turns, as a cycle asks (`newFailures`).
+    func newFailures(threadID: String, after floor: Date?) -> [CodexTurnFailure] {
+        newFailures(threadID: threadID, after: floor, atEvent: false)
+    }
 }
 
 /// The errors read from the files of codex's threads, the file the table of
@@ -58,8 +67,9 @@ final class DarwinCodexTurnFailures: CodexTurnFailureReading, @unchecked Sendabl
     /// The most read at once: a file grown more since is read from that much
     /// before its end.
     static let mostRead = DarwinOwnerShellCommands.mostRead
-    /// How long a thread whose file was not found waits before it is looked
-    /// for again: each look is a question to codex's table.
+    /// How long a thread whose file was not found waits before a cycle looks
+    /// for it again: each look is a question to codex's table. An event of
+    /// the session looks at once (`DarwinOwnerShellCommands.lookAgain`).
     static let lookAgain = DarwinOwnerShellCommands.lookAgain
 
     /// What marks a line worth taking apart, as codex writes it, without a
@@ -90,10 +100,10 @@ final class DarwinCodexTurnFailures: CodexTurnFailureReading, @unchecked Sendabl
         born = clock()
     }
 
-    func newFailures(threadID: String, after floor: Date?) -> [CodexTurnFailure] {
+    func newFailures(threadID: String, after floor: Date?, atEvent: Bool) -> [CodexTurnFailure] {
         let key = threadID.lowercased()
         return lock.withLock {
-            guard var place = places[key] ?? locate(threadID, key: key) else { return [] }
+            guard var place = places[key] ?? locate(threadID, key: key, atEvent: atEvent) else { return [] }
             guard let read = ConversationTail.markedLines(
                 place.url, from: place.offset, mark: Self.mark,
                 firstLook: Self.firstLook, mostRead: Self.mostRead
@@ -113,9 +123,9 @@ final class DarwinCodexTurnFailures: CodexTurnFailureReading, @unchecked Sendabl
     }
 
     /// The thread's file, not read yet. Under the lock.
-    private func locate(_ threadID: String, key: String) -> Place? {
+    private func locate(_ threadID: String, key: String, atEvent: Bool) -> Place? {
         let now = clock()
-        if let looked = missed[key], now.timeIntervalSince(looked) < Self.lookAgain { return nil }
+        if !atEvent, let looked = missed[key], now.timeIntervalSince(looked) < Self.lookAgain { return nil }
         // A table that cannot be read now is asked again next time.
         guard let found = rollouts([threadID]) else { return nil }
         guard let url = found[threadID], ConversationTail.isFile(url) else {

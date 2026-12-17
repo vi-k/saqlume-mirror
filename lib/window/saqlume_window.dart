@@ -70,6 +70,7 @@ import '../panel/compact_panel.dart';
 import '../panel/panel_host.dart';
 import '../project/git_watch.dart';
 import '../shared/dialogs/show_session_dialog.dart';
+import '../shared/open_menus.dart';
 import '../todo/todo_book.dart';
 import '../todo/todo_pane.dart';
 import '../todo/todo_text.dart';
@@ -95,6 +96,7 @@ import 'old_versions_strip.dart';
 import 'panel_tab.dart';
 import 'quit_plaque.dart';
 import 'recent_stops.dart';
+import 'run_session_teller.dart';
 import 'sleeper_waker.dart';
 import 'status_bar.dart';
 import 'stop_switcher.dart';
@@ -251,7 +253,21 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     tracker: _tracker,
     rows: _rows,
     launch: launchUnasked,
+    teller: RunSessionTeller(sessions: () => _tracker.sessions, wake: _wakeRun),
   );
+
+  /// Claude Code's console on the job of [holder], brought up unseen if it
+  /// is not there, and held ([RunSessionTeller]). Codex's terminal
+  /// stays by itself.
+  SleeperWake? _wakeRun(String holder) {
+    final job = trackerHolderRows(
+      holder,
+      _rows(),
+    ).where((row) => row.unloaded == null).firstOrNull?.jobId;
+    if (job == null) return null;
+    final owed = TrackerOwed(holder: holder, serial: 0, jobId: job);
+    return wakeInConsoles(widget.consoles, owed).wake;
+  }
 
   /// The file tabs under a tracker folder the helper renamed, moved after it.
   late final TrackerTabsFollower _trackerTabs;
@@ -1114,7 +1130,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// The first press of a round sets [_switcherWait] going: Control held
   /// past it shows the whole round ([StopSwitcher]); a quick Control-Tab
   /// there and back does not flash it.
+  ///
+  /// A menu open over the window goes first: it is of what the centre leaves
+  /// ([closeOpenMenus]).
   void _turnCentre({required bool back}) {
+    closeOpenMenus(context);
     final first = !_recent.turning;
     if (first) {
       _switchFrom = _sceneNow();
@@ -1401,8 +1421,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   ///
   /// The page itself every time, a file open over it kept as its tab
   /// ([_pageItself]): over that file the key shows the page, and only the
-  /// next goes back.
+  /// next goes back. An open menu goes, as for Control-Tab.
   void _pagePressed(DashboardSection section, {DashboardAnchor? anchor}) {
+    closeOpenMenus(context);
     final controller = widget.controller;
     final fileOver =
         widget.window.layout.fileTabs[pageFilesKey(section)]?.shown != null;

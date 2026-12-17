@@ -539,7 +539,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         XCTAssertTrue(text(1).contains("Ревью полное"), text(1))
         _ = try await desk.apply(result(1, brief: 1))
         XCTAssertEqual(TrackerFormat.reviewResults(in: doc()).last?.brief, 1)
-        XCTAssertFalse(notes().contains { $0.hasPrefix("result of stage review without") })
+        XCTAssertFalse(notes().contains { $0.hasPrefix("result of stage review without the tracker's brief") })
 
         _ = try await desk.apply(step("review"))
         let second = commit("w2")
@@ -547,7 +547,8 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         XCTAssertTrue(text(2).contains("круг 2\n"), text(2))
         XCTAssertTrue(text(2).contains("`git diff \(first) \(second)`"), text(2))
         _ = try await desk.apply(result(2, brief: nil))
-        XCTAssertEqual(notes().suffix(2).first, "result of stage review without the tracker's brief by a")
+        // Before the mark of no judge's brief (task 389) and the result.
+        XCTAssertEqual(notes().suffix(3).first, "result of stage review without the tracker's brief by a")
         // A correction without a brief keeps the one it corrects: none here.
         _ = try await desk.apply(result(2, brief: 2, corrected: true))
         _ = try await desk.apply(result(2, brief: nil, corrected: true))

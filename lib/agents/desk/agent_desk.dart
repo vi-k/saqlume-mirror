@@ -154,6 +154,8 @@ final class AgentDesk {
         answer = await _routineLaunch(call.arguments);
       case 'routine_end':
         answer = _routineEnd(call.arguments);
+      case 'routine_say':
+        answer = await _routineSay(call.arguments);
       default:
         answer = (result: null, error: 'unknown_call');
     }
@@ -213,6 +215,29 @@ final class AgentDesk {
     if (window == null) return (result: null, error: 'no_window');
     if (!window.end(order)) return (result: null, error: 'request_failed');
     return (result: const {}, error: null);
+  }
+
+  /// `routine_say`: `{}` once the words went with Enter; refused, the
+  /// helper asks again at a later tick.
+  Future<({Map<String, Object?>? result, String? error})> _routineSay(
+    Map<String, Object?> arguments,
+  ) async {
+    final RoutineSayOrder order;
+    try {
+      order = RoutineSayOrder.fromCall(arguments);
+    } on FormatException catch (error) {
+      _note('agent desk: periodic words unread: ${error.message}');
+      return (result: null, error: 'request_failed');
+    }
+    final window = _routine();
+    if (window == null) return (result: null, error: 'no_window');
+    final said = await window.say(order);
+    _note(
+      'agent desk: periodic run ${order.run} of ${order.project}: '
+      'its session ${said ? 'told to go on' : 'took no words'}',
+    );
+    if (!said) return (result: null, error: 'request_failed');
+    return (result: const <String, Object?>{}, error: null);
   }
 
   ({Map<String, Object?>? result, String? error}) _toldOfPrompt(

@@ -87,6 +87,23 @@ final class CodexTurnFailuresTests: XCTestCase {
         XCTAssertEqual(late.newFailures(threadID: thread, after: nil), [])
     }
 
+    /// An event of the session finds at once a file the look before missed:
+    /// its prompt would hide the error before it (the review of task 400,
+    /// finding 2).
+    func testAnEventFindsAFileTheFirstLookMissed() throws {
+        let found = LockedBox<URL?>(nil)
+        let reader = DarwinCodexTurnFailures(
+            home: root,
+            rollouts: { [thread] _ in found.value.map { [thread: $0] } ?? [:] },
+            clock: { Date(timeIntervalSince1970: 0) }
+        )
+        XCTAssertEqual(reader.newFailures(threadID: thread, after: nil, atEvent: true), [])
+        try write([Self.failed(at: "2026-10-26T15:55:03.462Z")])
+        found.change { $0 = self.file }
+        XCTAssertEqual(reader.newFailures(threadID: thread, after: nil), [], "a cycle waits")
+        XCTAssertEqual(reader.newFailures(threadID: thread, after: nil, atEvent: true).count, 1)
+    }
+
     /// The file is the one the table of threads names, asked for once; a
     /// thread the table has no file for is asked about again only a while
     /// later, and a file gone is looked for again.

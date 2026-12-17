@@ -165,6 +165,7 @@ void main() {
       'timeout',
       'session gone',
       'session not started',
+      'run not taken',
       'asleep',
       'window closed',
       'helper down',

@@ -636,6 +636,7 @@ class _ConversationViewState extends State<ConversationView> {
         case ConversationEntryKind.answer ||
             ConversationEntryKind.interim ||
             ConversationEntryKind.aside ||
+            ConversationEntryKind.message ||
             ConversationEntryKind.question ||
             ConversationEntryKind.unanswered ||
             ConversationEntryKind.failure ||
@@ -2032,6 +2033,7 @@ class _ConversationViewState extends State<ConversationView> {
         ConversationEntryKind.answer ||
         ConversationEntryKind.interim ||
         ConversationEntryKind.aside ||
+        ConversationEntryKind.message ||
         ConversationEntryKind.question ||
         ConversationEntryKind.unanswered ||
         ConversationEntryKind.suggestions ||
@@ -2548,6 +2550,7 @@ class _HistoryMap extends StatefulWidget {
     ConversationEntryKind.answer ||
     ConversationEntryKind.interim ||
     ConversationEntryKind.aside ||
+    ConversationEntryKind.message ||
     ConversationEntryKind.question ||
     ConversationEntryKind.unanswered ||
     ConversationEntryKind.suggestions ||
@@ -3600,6 +3603,7 @@ class ConversationToEnd extends StatelessWidget {
         );
       case ConversationEntryKind.answer ||
           ConversationEntryKind.interim ||
+          ConversationEntryKind.message ||
           ConversationEntryKind.question:
         final asked = entry.kind == ConversationEntryKind.question;
         final said = asked
@@ -3851,6 +3855,7 @@ class ConversationToEnd extends StatelessWidget {
         case ConversationEntryKind.answer ||
             ConversationEntryKind.interim ||
             ConversationEntryKind.aside ||
+            ConversationEntryKind.message ||
             ConversationEntryKind.question ||
             ConversationEntryKind.task ||
             ConversationEntryKind.now) {
@@ -4504,6 +4509,7 @@ Object _sessionWaysList(DateTime at) => (sessionWaysAt: at);
       case ConversationEntryKind.answer ||
           ConversationEntryKind.interim ||
           ConversationEntryKind.aside ||
+          ConversationEntryKind.message ||
           ConversationEntryKind.question ||
           ConversationEntryKind.unanswered ||
           ConversationEntryKind.failure ||

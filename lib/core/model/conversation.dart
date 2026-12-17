@@ -89,6 +89,12 @@ enum ConversationEntryKind {
   /// (the owner's answer on task 340), with its time, «время у серых
   /// ставь» (the owner on the trial of task 340).
   aside,
+
+  /// What the agent sent the owner on purpose while its turn went on: a
+  /// message of codex's, or a question of its with the ways under it, a
+  /// list, answered in words as any prompt is. Shown as an answer is, and
+  /// no end of the turn (task 400).
+  message,
   question,
   task,
   now,
@@ -173,7 +179,9 @@ enum HistoryFilter {
 /// other text of the turn quiet ([ConversationEntryKind.aside]). A text
 /// right before an answer that says the same is the answer said once: the
 /// turn ended right after it, before a call, and the helper wrote it as
-/// both. A turn still at work has no answer yet: all its texts quiet.
+/// both. A turn still at work has no answer yet: all its texts quiet. A
+/// [ConversationEntryKind.message] sent mid-turn is white by itself, and
+/// the text before it is not the one right before the answer.
 ///
 /// [entries] itself when nothing changes.
 List<ConversationEntry> turnTextsInPlace(List<ConversationEntry> entries) {
@@ -183,6 +191,7 @@ List<ConversationEntry> turnTextsInPlace(List<ConversationEntry> entries) {
   bool bound(ConversationEntryKind kind) =>
       kind == ConversationEntryKind.prompt ||
       kind == ConversationEntryKind.answer ||
+      kind == ConversationEntryKind.message ||
       kind == ConversationEntryKind.decision ||
       kind == ConversationEntryKind.question ||
       kind == ConversationEntryKind.failure ||

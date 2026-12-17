@@ -266,15 +266,15 @@ extension LiveHelperDaemon {
     /// it: the one right before it, written before a call, when it is the
     /// longer, as the page shows it white (`turnTextsInPlace` in
     /// `lib/core/model/conversation.dart`). None when it says the same as
-    /// the answer, is the shorter or none was written, or a question or an
-    /// error stands after it.
+    /// the answer, is the shorter or none was written, or a question, an
+    /// error or a message sent mid-turn stands after it.
     nonisolated static func textsBefore(_ answer: String, in turn: [ConversationEntry]) -> [String] {
         guard let said = SessionSummary.answerText(answer)?.trimmingCharacters(in: .whitespacesAndNewlines) else {
             return []
         }
         for entry in turn.reversed() {
             switch entry.kind {
-            case .question, .failure, .cut: return []
+            case .question, .failure, .cut, .message: return []
             case .aside, .interim:
                 let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 return text != said && text.count > said.count ? [entry.text] : []
@@ -333,13 +333,21 @@ extension LiveHelperDaemon {
     /// 340). Each is an `aside`: the window shows the one right before the
     /// turn's answer as an answer when it is the longer (`turnTextsInPlace`
     /// in `lib/core/model/conversation.dart`); the last text of a turn
-    /// [turn] cut short is its answer. A text the book already has from before a restart of
-    /// the helper is not said again.
-    func takeOwnerCommands(vendor: AgentVendor, sessionID: String, turn: TurnMoment = .going) {
+    /// [turn] cut short is its answer. What codex sent the owner while its
+    /// turn went on is a `message` (task 400). A text the book already has
+    /// from before a restart of the helper is not said again.
+    ///
+    /// [atEvent] says a hook of the session asks, not a cycle: a file not
+    /// found before is looked for at once (`DarwinOwnerShellCommands.lookAgain`).
+    func takeOwnerCommands(
+        vendor: AgentVendor, sessionID: String, turn: TurnMoment = .going, atEvent: Bool = false
+    ) {
         let floor = sessionConversations.lastSaid(
-            vendor: vendor, sessionID: sessionID, of: [.prompt, .answer, .interim, .aside]
+            vendor: vendor, sessionID: sessionID, of: [.prompt, .answer, .interim, .aside, .message]
         )
-        let read = dependencies.ownerCommands.newSaid(vendor: vendor, sessionID: sessionID, after: floor, turn: turn)
+        let read = dependencies.ownerCommands.newSaid(
+            vendor: vendor, sessionID: sessionID, after: floor, turn: turn, atEvent: atEvent
+        )
         for said in read {
             let kind: ConversationEntryKind
             let text: String
@@ -352,6 +360,9 @@ extension LiveHelperDaemon {
                 text = said.text
             case .unanswered:
                 kind = .answer
+                text = said.text
+            case .message:
+                kind = .message
                 text = said.text
             }
             guard said.kind == .command || !sessionConversations.hasSaid(
@@ -418,12 +429,12 @@ extension LiveHelperDaemon {
     /// row's own mark of a failure is not this task's (task 153). A word of
     /// the session's after the error, its next prompt, is the newer one, and
     /// the tracker keeps it. [cwdBasename] is the session's, as its row or
-    /// its event names it.
-    func takeCodexTurnFailures(threadID: String, cwdBasename: String) {
+    /// its event names it; [atEvent] is as in `takeOwnerCommands`.
+    func takeCodexTurnFailures(threadID: String, cwdBasename: String, atEvent: Bool = false) {
         let floor = sessionConversations.lastSaid(
             vendor: .codex, sessionID: threadID, of: [.prompt, .answer, .failure]
         )
-        let failures = dependencies.codexTurnFailures.newFailures(threadID: threadID, after: floor)
+        let failures = dependencies.codexTurnFailures.newFailures(threadID: threadID, after: floor, atEvent: atEvent)
         for failure in failures where !sessionConversations.endsOn(
             failure.text, kind: .failure, inTheSecondOf: failure.at, vendor: .codex, sessionID: threadID
         ) {

@@ -47,7 +47,8 @@ extension TrackerDesk {
         other[TrackerJudgeBrief.tasks] = Data(TrackerJudgeBrief.tasks(judgeRows(), language: language).utf8)
         for (path, data) in given { other[TrackerJudgeBrief.reviewer + "/" + path] = data }
         var facts = TrackerJudgeBrief.Facts(
-            task: number, title: doc.title ?? item.title, stage: name, number: 0, on: on.number)
+            task: number, title: doc.title ?? item.title, stage: name, number: 0, on: on.number,
+            hasHistory: on.commit != nil)
         if isDesign {
             // The design as the brief before gave it: what a fix brought in
             // shows against it, as the last round's commit does on review.

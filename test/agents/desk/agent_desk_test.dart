@@ -169,6 +169,33 @@ void main() {
       },
     );
 
+    test('words for its session are said once the window typed them '
+        '(task 399)', () async {
+      final window = _Routine();
+      deskWith(routine: window);
+      final say = {
+        'project': '/Users/me/mail',
+        'number': 7,
+        'run': '7-3',
+        'holder': 'claude abc',
+        'text': 'Saqlume: go on',
+        'process': {'pid': 42, 'start_time': 1000},
+      };
+      expect(await helper.callTheWindow('routine_say', say), {});
+      final order = window.said.single;
+      expect(order.holder, 'claude abc');
+      expect(order.text, 'Saqlume: go on');
+      expect(order.process, (pid: 42, startTime: 1000));
+      window.saying = false;
+      expect(await helper.callTheWindow('routine_say', say), {
+        'error': 'request_failed',
+      });
+      expect(await helper.callTheWindow('routine_say', {...say, 'text': ''}), {
+        'error': 'request_failed',
+      });
+      expect(window.said, hasLength(2), reason: 'no words, nothing asked');
+    });
+
     test('with no window up both are no_window', () async {
       deskWith();
       expect(await helper.callTheWindow('routine_launch', launch), {
@@ -740,7 +767,9 @@ final class _Routine implements RoutineCalls {
   final launches = <RoutineLaunchOrder>[];
   final ends = <RoutineEndOrder>[];
   String? refusal;
+  final said = <RoutineSayOrder>[];
   var ending = true;
+  var saying = true;
 
   @override
   Future<String?> launch(RoutineLaunchOrder order) async {
@@ -752,5 +781,11 @@ final class _Routine implements RoutineCalls {
   bool end(RoutineEndOrder order) {
     ends.add(order);
     return ending;
+  }
+
+  @override
+  Future<bool> say(RoutineSayOrder order) async {
+    said.add(order);
+    return saying;
   }
 }

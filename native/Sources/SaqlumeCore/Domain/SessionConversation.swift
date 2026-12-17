@@ -31,6 +31,11 @@ enum ConversationEntryKind: String, Codable, Equatable, Sendable {
     /// two: «если перед ним ответ больше его по длине, то тоже белый» (the
     /// owner on its trial).
     case aside
+    /// What the agent sent the owner on purpose while its turn went on: a
+    /// message of codex's or a question with its ways, a line each
+    /// (`ConversationSaid.Kind.message`, task 400). Shown as an answer is,
+    /// and no end of the turn. A window built before it passes it over.
+    case message
     case question
     case task
     case now

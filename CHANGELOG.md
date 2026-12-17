@@ -36,8 +36,7 @@ and this project uses
   holds the report, the reviewer's whole brief, the summary of the task and
   the tracker's tasks by number and title. The judge's report ends with a
   table of its verdicts. A round's result names the judge's brief too; a
-  result with findings without one, and a design handed over without one, are
-  marked. A workflow's stage may add to it under `### Judge's brief {judge}`,
+  result without one, and a design handed over without one, are marked. A workflow's stage may add to it under `### Judge's brief {judge}`,
   the place to name your bar. The standard workflow is version 35.
 - **Commands in suggestions.** A session can suggest a command for you to
   run, written `! command`: a click runs it in the agent's console as if you
@@ -920,6 +919,23 @@ and this project uses
   window is hidden.
 
 ### Fixed
+
+- **A routine on a Mac that sleeps.** With its lid shut a Mac wakes for less
+  than a minute at a time, and a routine's session started in such a moment was
+  cut by the next sleep and its run failed as **its session did not start**,
+  though it was alive. Now a run by schedule starts its session once the Mac
+  has been awake for a minute, sleep takes nothing from the time the session
+  has to take its run, and a session whose turn the sleep cut is told to go on.
+  **Run now** starts at once, as before. A session that is there and did not
+  take its run is named so.
+
+- **What Codex sends you mid-turn is in the Conversation.** Codex can send
+  you a message, or a question with its options, and go on working: its
+  console showed it, the Conversation did not. Now it stands there as an
+  answer does, a few seconds after it was sent, the options of a question a
+  line each. The turn goes on: a question is answered in words, as any
+  prompt. And what Codex wrote in the first seconds of a new conversation is
+  no longer lost when its first turn is a short one.
 
 - **A new task you have not created survives a quit.** A new task, epic or
   periodic task written in its tab and not created yet was lost at Command-Q,

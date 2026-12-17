@@ -7,10 +7,12 @@ import '../launch/new_session_flow.dart';
 import '../launch/new_session_rules.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart';
+import 'run_session_teller.dart';
 
 /// The window's answers to the helper's calls of a periodic run (task 84):
 /// its session started as ▶ starts one, past the dialog and out of sight
-/// ([launch] is `launchUnasked` of the window), and ended by the session
+/// ([launch] is `launchUnasked` of the window), told to go on after the
+/// Mac's sleep ([RunSessionTeller], task 399), and ended by the session
 /// alone ([TrackerBook.endRunSession]). See «Запуск сессией агента» of
 /// `docs/records/2026-12-13-periodic-tasks-design.md`.
 final class WindowRoutineSessions implements RoutineCalls {
@@ -19,6 +21,7 @@ final class WindowRoutineSessions implements RoutineCalls {
     required this._tracker,
     required this._rows,
     required this._launch,
+    required this._teller,
   });
 
   final LaunchController _launches;
@@ -28,6 +31,8 @@ final class WindowRoutineSessions implements RoutineCalls {
   /// whose login a run's session starts under when it names none.
   final List<AgentSession> Function() _rows;
   final void Function(NewSessionLaunch launch) _launch;
+
+  final RunSessionTeller _teller;
 
   @override
   Future<String?> launch(RoutineLaunchOrder order) async {
@@ -76,6 +81,9 @@ final class WindowRoutineSessions implements RoutineCalls {
         ),
         null => null,
       }, idle: order.idle);
+
+  @override
+  Future<bool> say(RoutineSayOrder order) => _teller.say(order);
 }
 
 /// The login a periodic run's Claude Code session in [folder] starts

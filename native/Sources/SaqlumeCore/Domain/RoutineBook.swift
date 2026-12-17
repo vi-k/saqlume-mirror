@@ -9,8 +9,18 @@ enum RoutineBook {
     /// A due moment further back than this is missed, not late: a tick
     /// comes every minute.
     static let missedAfter: TimeInterval = 120
-    /// The longest a session may take to take its run.
+    /// The longest a session may take to take its run, the Mac awake: sleep
+    /// starts it anew (task 399).
     static let launchPatience: TimeInterval = 120
+    /// How long the Mac has to be awake, without a moment of sleep, before a
+    /// run's session is started or told to go on. Shut, its lid wakes it for
+    /// three-quarters of a minute at a time, and a session started then is
+    /// cut by the next sleep (task 399, the morning of 2026-12-17).
+    static let awakeForASession: TimeInterval = 60
+    /// How long after the Mac woke an error of a session's turn is taken for
+    /// the sleep's: a request cut by it is repeated for minutes before it
+    /// fails, and the error names no sleep.
+    static let sleepCutsTurns: TimeInterval = 300
 
     /// What a tick does with [task] in [world].
     static func tick(_ task: RoutineTask, _ world: RoutineWorld) -> RoutineStep {
@@ -32,19 +42,26 @@ enum RoutineBook {
         }
         var runs = task.runs
         var missed: RoutineRunLine? = nil
+        // Its gate shut, the run opens and waits in phase `away`, whatever
+        // the Mac did.
+        let opensAway = task.whenAway && world.away != nil
+        if task.runner == .agent, !opensAway, !world.awakeForASession { return .none }
         var by = RoutineTrigger.schedule
-        if world.now.timeIntervalSince(next) > missedAfter {
+        var late = world.now.timeIntervalSince(next)
+        // The wait for the Mac to stay awake is no lateness of its own.
+        if task.runner == .agent { late -= world.heldBySleep(since: next) }
+        if late > missedAfter {
             // A moment of one run passed while its command waited for the
             // owner's Allow: late, and no run was missed.
             if !(rule.isOnce && world.allowedAfterWaiting) {
                 runs += 1
                 missed = missedLine(
                     task, counter: runs, from: next, world,
-                    why: world.asleep ? .asleep : .helperDown)
+                    why: world.slept(since: next) ? .asleep : .helperDown)
             }
             by = .catchUp
         }
-        if task.whenAway, world.away != nil {
+        if opensAway {
             // The gate is shut: the run opens now and waits, so that it is
             // seen, no missed line piles up, and sleep or a new helper
             // cannot lose it.
@@ -187,7 +204,8 @@ enum RoutineBook {
                 report: end.report,
                 next: end.next.map { RoutineFormat.stamp($0, zone: world.zone) },
                 reason: end.nextReason)
-            let phase: RoutinePhase = world.windowOpen ? .launching : .waiting
+            // Not awake for long enough, it waits as for a closed window.
+            let phase: RoutinePhase = world.windowOpen && world.mayStartSession(run.by) ? .launching : .waiting
             return .handOver(
                 RoutineBegin(run: run.entering(phase, at: world.now), runs: task.runs, missed: nil),
                 report)
@@ -232,14 +250,14 @@ enum RoutineBook {
             if worked > TimeInterval(task.limit) { return fail(.timeout, kill: true) }
             return .none
         case .waiting:
-            guard world.windowOpen else { return .none }
+            guard world.windowOpen, world.mayStartSession(run.by) else { return .none }
             var entered = run.entering(.launching, at: world.now)
             var runs = task.runs
             var missed: RoutineRunLine? = nil
             // From its start, not its due: a run that waited in phase `away`
             // started when it left it.
             if task.runner == .agent, run.by != .catchUp,
-                world.now.timeIntervalSince(run.started) > missedAfter
+                world.now.timeIntervalSince(run.started) - world.heldBySleep(since: run.started) > missedAfter
             {
                 runs += 1
                 missed = missedLine(task, counter: runs, from: run.due, world, why: .windowClosed)
@@ -250,16 +268,34 @@ enum RoutineBook {
             return .begin(RoutineBegin(run: entered, runs: runs, missed: missed))
         case .launching:
             // Its session is there and its first turn ended with an error:
-            // it will not take the run (task 366).
-            if let turn = world.session?.turnFailure { return fail(turn.why, end: true) }
-            if inPhase > launchPatience { return fail(.sessionNotStarted, end: true) }
+            // it will not take the run (task 366), unless the Mac's sleep
+            // cut the turn (task 399).
+            if let turn = world.session?.turnFailure, !world.cutBySleep(turn) { return fail(turn.why, end: true) }
+            // Its turn over and the run not taken, it hears its first words
+            // again: once, and once more after each sleep.
+            if let session = world.session, let started = session.started, !session.busy, inPhase >= awakeForASession,
+                world.awakeForASession, world.nudgeIsDue
+            {
+                return .nudge(RoutineNudge(run: run.id, session: started, kind: .take))
+            }
+            let since = [run.phaseStarted, world.wokeAt, world.nudgedAt].compactMap { $0 }.max() ?? run.phaseStarted
+            if world.now.timeIntervalSince(since) > launchPatience {
+                return fail(world.session == nil ? .sessionNotStarted : .runNotTaken, end: true)
+            }
             return .none
         case .agent:
             // A helper just started has looked at no session yet: its run's
             // is not gone for that (task 321).
             guard world.sessionsSeen else { return .none }
             guard let session = world.session, session.alive else { return fail(.sessionGone) }
-            if let turn = session.turnFailure { return fail(turn.why, end: true) }
+            if let turn = session.turnFailure {
+                // Cut by the Mac's sleep, the turn goes on once it stays
+                // awake (task 399).
+                guard world.cutBySleep(turn) else { return fail(turn.why, end: true) }
+                if let started = session.started, world.awakeForASession {
+                    return .nudge(RoutineNudge(run: run.id, session: started, kind: .goOn))
+                }
+            }
             if session.busySeconds > task.limit { return fail(.timeout, end: true) }
             return .none
         case .away:
@@ -275,6 +311,7 @@ enum RoutineBook {
         _ run: RoutineRunState, _ task: RoutineTask, by: RoutineTrigger, due: Date, _ world: RoutineWorld
     ) -> RoutineStep? {
         if world.awaitsAllow, !world.printMatches, task.runner != .agent { return nil }
+        if task.runner == .agent, !world.mayStartSession(by) { return nil }
         let phase: RoutinePhase
         switch task.runner {
         case .command, .commandThenAgent: phase = .command
@@ -371,8 +408,11 @@ struct RoutineWorld: Equatable, Sendable {
     var zone: TimeZone
     /// The app runs and takes snapshots: a session can be started.
     var windowOpen: Bool
-    /// The tick saw the Mac sleep since its last tick.
-    var asleep: Bool = false
+    /// When the helper last saw the Mac back from sleep, however short; nil
+    /// when it saw none.
+    var wokeAt: Date? = nil
+    /// When the session of the run going on was last told to go on.
+    var nudgedAt: Date? = nil
     /// The command and runner in the header are the ones the owner saved.
     var printMatches: Bool = true
     /// The command is one a session set, which the owner has not allowed
@@ -398,17 +438,53 @@ struct RoutineWorld: Equatable, Sendable {
     var commandSeconds: Int? = nil
 
     init(
-        now: Date, zone: TimeZone, windowOpen: Bool, asleep: Bool = false,
+        now: Date, zone: TimeZone, windowOpen: Bool, wokeAt: Date? = nil,
         printMatches: Bool = true, ownsCommand: Bool = false,
         session: RoutineSessionFacts? = nil
     ) {
         self.now = now
         self.zone = zone
         self.windowOpen = windowOpen
-        self.asleep = asleep
+        self.wokeAt = wokeAt
         self.printMatches = printMatches
         self.ownsCommand = ownsCommand
         self.session = session
+    }
+
+    /// The Mac has been awake long enough for a run's session.
+    var awakeForASession: Bool {
+        wokeAt.map { now.timeIntervalSince($0) >= RoutineBook.awakeForASession } ?? true
+    }
+
+    /// Whether a session of a run begun [by] may start now: one by the
+    /// owner's word or a trigger goes at once, whatever the Mac did.
+    func mayStartSession(_ by: RoutineTrigger) -> Bool {
+        (by != .schedule && by != .catchUp) || awakeForASession
+    }
+
+    /// Whether the Mac slept after [moment].
+    func slept(since moment: Date) -> Bool { wokeAt.map { $0 > moment } ?? false }
+
+    /// How much of the time since [moment] a session waited for the Mac to
+    /// stay awake: the minute itself and the one to the next tick.
+    func heldBySleep(since moment: Date) -> TimeInterval {
+        guard let wokeAt else { return 0 }
+        let until = min(now, wokeAt + RoutineBook.awakeForASession + RoutineDesk.step)
+        return max(0, until.timeIntervalSince(max(moment, wokeAt)))
+    }
+
+    /// Whether [turn]'s error is the Mac's sleep cutting it: it came soon
+    /// after the Mac woke, and no one was told to go on since. An error
+    /// after that is one of its own.
+    func cutBySleep(_ turn: RoutineTurnFailure) -> Bool {
+        guard turn == .failed, let wokeAt else { return false }
+        return now.timeIntervalSince(wokeAt) <= RoutineBook.sleepCutsTurns && nudgeIsDue
+    }
+
+    /// Whether the session has not been told to go on since the Mac woke.
+    var nudgeIsDue: Bool {
+        guard let nudgedAt else { return true }
+        return wokeAt.map { $0 > nudgedAt } ?? false
     }
 }
 
@@ -417,10 +493,12 @@ struct RoutineSessionFacts: Equatable, Sendable {
     var alive: Bool
     /// How long it has been busy in this run, by the helper's busy clock.
     var busySeconds: Int
+    /// A turn of it goes now.
+    var busy = false
     /// Its last turn ended with an error (Claude's `StopFailure`); Codex
     /// sends none.
     var turnFailure: RoutineTurnFailure? = nil
-    /// Who it is, for a session that has not taken its run: the tracker
+    /// Who it is: for a session that has not taken its run the tracker
     /// names no holder yet.
     var started: RoutineStartedSession? = nil
 }
@@ -466,6 +544,22 @@ enum RoutineStep: Equatable, Sendable {
     case begin(RoutineBegin)
     /// End the run as failed: stop what runs, then `RoutineBook.finish`.
     case fail(RoutineFailure)
+    /// Type to the run's session, whose turn is over (task 399).
+    case nudge(RoutineNudge)
+}
+
+/// What a run's session is told after its turn ended or was cut.
+struct RoutineNudge: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        /// Its first words again: it has not taken the run.
+        case take
+        /// To go on with the run it took.
+        case goOn
+    }
+
+    var run: String
+    var session: RoutineStartedSession
+    var kind: Kind
 }
 
 struct RoutineBegin: Equatable, Sendable {
@@ -548,6 +642,8 @@ enum RoutineWhy: String, Sendable, CaseIterable {
     case timeout
     case sessionGone = "session gone"
     case sessionNotStarted = "session not started"
+    /// Its session is there and did not take the run (task 399).
+    case runNotTaken = "run not taken"
     /// Claude does not trust the project's folder yet: `claude --bg` asks
     /// there whether to trust it before the session starts (Claude Code
     /// 2.1.341 and later; before it, the session started and would not wake

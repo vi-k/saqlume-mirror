@@ -173,6 +173,49 @@ void main() {
     expect(identical(turnTextsInPlace(plain), plain), isTrue);
   });
 
+  // What codex sends the owner while its turn goes on (task 400): shown as
+  // an answer is, and no end of a turn: the texts round it stay quiet, the
+  // answers of the summary do not start at it, and the owner's prompts are
+  // shown without it.
+  test('a message sent mid-turn looks as an answer and ends no turn', () {
+    ConversationEntry entry(ConversationEntryKind kind, String text, int s) =>
+        ConversationEntry(
+          kind: kind,
+          text: text,
+          at: DateTime.utc(2026, 12, 17, 10, 0, s),
+        );
+    const long = 'Проверил обе сборки, теперь сравниваю их размеры.';
+    const asked = 'Какой вид взять?\n- Короткий\n- Полный';
+    expect(
+      conversationEntriesFromJson(const {
+        'entries': [
+          {'kind': 'message', 'text': asked, 'at': '2026-12-17T10:00:02Z'},
+        ],
+      }),
+      [entry(ConversationEntryKind.message, asked, 2)],
+    );
+    final read = [
+      entry(ConversationEntryKind.prompt, 'собери', 0),
+      entry(ConversationEntryKind.aside, long, 1),
+      entry(ConversationEntryKind.message, asked, 2),
+      entry(ConversationEntryKind.answer, 'Готово.', 3),
+    ];
+    expect(turnTextsInPlace(read), read);
+    expect(ConversationShow.answers.indexIn(read), 3);
+    expect(HistoryFilter.all.shows(ConversationEntryKind.message), isTrue);
+    expect(HistoryFilter.prompts.shows(ConversationEntryKind.message), isFalse);
+    expect(HistoryFilter.tasks.shows(ConversationEntryKind.message), isFalse);
+
+    ({String text, List<MdFrame> frames}) page(ConversationEntryKind kind) =>
+        conversationPage([
+          entry(kind, asked, 2),
+        ], time: (at) => '${at.second}');
+    final message = page(ConversationEntryKind.message);
+    final answer = page(ConversationEntryKind.answer);
+    expect(message.text, answer.text);
+    expect(message.frames, answer.frames);
+  });
+
   // «время у серых ставь» (the owner on the trial of task 340): a quiet
   // text has its time, as an answer has.
   test('a quiet text of a turn has its time', () {

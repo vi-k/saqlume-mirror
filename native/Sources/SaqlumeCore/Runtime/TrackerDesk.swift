@@ -3728,10 +3728,9 @@ actor TrackerDesk {
             let round = post.corrected ? results.last?.round ?? handed : counts[key]?.reviewed ?? begun
             // The mark before the result: the result stays the feed's last.
             if brief == nil { notes.append(.resultWithoutBrief(stage: key, by: by.name)) }
-            // A clean round has nothing to judge.
-            if judgeBrief == nil, !(post.findings ?? []).isEmpty {
-                notes.append(.resultWithoutJudgeBrief(stage: key, by: by.name))
-            }
+            // A clean round too: that the report held no findings is the
+            // session's word alone.
+            if judgeBrief == nil { notes.append(.resultWithoutJudgeBrief(stage: key, by: by.name)) }
             notes.append(
                 .review(
                     TrackerReviewResult(

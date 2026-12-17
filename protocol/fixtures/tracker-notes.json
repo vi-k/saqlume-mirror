@@ -146,6 +146,7 @@
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: timeout"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: session gone"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: session not started"},
+  {"note": "run", "on": "periodic", "text": "run 84-3 failed: run not taken"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: folder not trusted"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: asleep"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: window closed"},
