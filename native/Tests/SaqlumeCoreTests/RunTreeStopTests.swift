@@ -16,14 +16,14 @@ import os
 /// a model checker run under `set -m` — and left it on every core.
 final class RunTreeStopTests: XCTestCase {
     private var folder: String!
-    private var runner: PeriodicCommandRunner!
+    private var runner: RoutineCommandRunner!
     private var strays: [pid_t] = []
 
     override func setUpWithError() throws {
         folder = NSTemporaryDirectory() + "run-tree-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: folder + "/project", withIntermediateDirectories: true)
         let path = TerminalPath(shell: "/bin/sh", patience: 1) { _, _, _ in TerminalPath.mark + "/usr/bin:/bin" }
-        runner = PeriodicCommandRunner(root: folder + "/logs", path: path, shell: "/bin/sh", keeper: { PeriodicKeeperTests.keeper })
+        runner = RoutineCommandRunner(root: folder + "/logs", path: path, shell: "/bin/sh", keeper: { RoutineKeeperTests.keeper })
     }
 
     override func tearDownWithError() throws {
@@ -48,7 +48,7 @@ final class RunTreeStopTests: XCTestCase {
         let ended = expectation(description: "ended")
         let command = "set -m; (trap '' TERM; exec sleep 300) & echo $! > '\(note)'; wait"
         let start = try XCTUnwrap(runner.start(
-            PeriodicCommandOrder(project: folder + "/project", number: 1, id: "1-1", command: command)
+            RoutineCommandOrder(project: folder + "/project", number: 1, id: "1-1", command: command)
         ) { _ in ended.fulfill() })
         XCTAssertTrue(waitFor(5) { (try? String(contentsOfFile: note, encoding: .utf8))?.isEmpty == false })
         let child = try XCTUnwrap(pid_t(String(contentsOfFile: note, encoding: .utf8)

@@ -150,8 +150,8 @@ struct LoadDeskHolder: Codable, Equatable, Sendable {
     var cores: Double? = nil
     /// The class when it is not `default` (task 152): nil on the wire else.
     var `class`: LoadClass? = nil
-    /// The periodic task whose run it is.
-    var periodic: LoadPeriodic? = nil
+    /// The routine whose run it is.
+    var routine: LoadRoutine? = nil
     /// Why it was told to stop, when it was.
     var stoppingBy: LoadStopBy? = nil
     /// The owner may pause it (task 152); nil on the wire else.
@@ -178,13 +178,13 @@ struct LoadDeskStanding: Codable, Equatable, Sendable {
     var stopping: Bool = false
     var sessionName: String? = nil
     var `class`: LoadClass? = nil
-    var periodic: LoadPeriodic? = nil
+    var routine: LoadRoutine? = nil
     /// The resident memory of its tree as it stopped.
     var memoryMB: Int? = nil
 
     private enum CodingKeys: String, CodingKey {
         case token, session, cwd, label, command, since, stoodAt, by, position, stopping, sessionName
-        case `class`, periodic
+        case `class`, routine
         case memoryMB = "memoryMb"
     }
 }
@@ -203,8 +203,8 @@ struct LoadDeskWaiter: Codable, Equatable, Sendable {
     var sessionName: String? = nil
     /// The class when it is not `default` (task 152).
     var `class`: LoadClass? = nil
-    /// The periodic task whose run it is.
-    var periodic: LoadPeriodic? = nil
+    /// The routine whose run it is.
+    var routine: LoadRoutine? = nil
 }
 
 /// A place whose file is locked by a run the desk does not count: a perl

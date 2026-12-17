@@ -3,11 +3,16 @@ import CryptoKit
 #endif
 import Foundation
 
-/// A row's kind. A periodic task's is written `task` with
-/// `"periodic_task":true` (task 84): a build from before it reads such a row
-/// as a task's rather than refusing the whole index, which would bring back
-/// an older one and lose the rows archived since.
-enum TrackerArchiveKind: String, Sendable, Codable { case task, epic, release, periodic }
+/// A row's kind. A routine's is written `task` with `"routine_task":true`
+/// (task 84, `"periodic_task"` before task 393, read still): a build from
+/// before it reads such a row as a task's rather than refusing the whole
+/// index, which would bring back an older one and lose the rows archived
+/// since.
+enum TrackerArchiveKind: String, Sendable, Codable {
+    case task, epic, release
+    // The word of an archive's line until the format's step of task 393.
+    case routine
+}
 
 enum TrackerArchiveStatus: String, Sendable, Codable { case done, dropped, closed }
 
@@ -72,9 +77,13 @@ struct TrackerArchiveRow: Equatable, Sendable {
     /// the later has the greater. Nil with [heldBy] nil, and for a row from
     /// before the key (the first review of task 182, finding 6).
     var closeOrder: Int? = nil
-    /// The periodic task whose run added the task (`periodic` of its
-    /// header, task 84); nil for any other.
-    var periodic: Int? = nil
+    /// The routine whose run added the task (`routine` of its header, task
+    /// 84); nil for any other.
+    var routine: Int? = nil
+    /// A routine's row: its rule ran once (task 393). Kept as
+    /// `routine_once` only when true: every row from before it is of a
+    /// rule that repeats.
+    var once = false
 }
 
 /// The archive index: rows by number, read and written as JSON lines with
@@ -129,16 +138,17 @@ struct TrackerArchive: Equatable, Sendable {
         guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
             let number = integer(object["number"]), number > 0,
             let written = (object["kind"] as? String).flatMap(TrackerArchiveKind.init(rawValue:)),
-            written != .periodic,
+            written != .routine,
             let status = (object["status"] as? String).flatMap(TrackerArchiveStatus.init(rawValue:)),
             let title = object["title"] as? String,
             let path = object["path"] as? String,
             let commit = object["commit"] as? String
         else { return nil }
-        let kind = written == .task && object["periodic_task"] as? Bool == true ? .periodic : written
+        let kind = written == .task && (object["routine_task"] ?? object["periodic_task"]) as? Bool == true
+            ? .routine : written
         switch (kind, status) {
         case (.task, .done), (.task, .dropped), (.epic, .closed), (.release, .closed): break
-        case (.periodic, .done), (.periodic, .dropped): break
+        case (.routine, .done), (.routine, .dropped): break
         default: return nil
         }
         guard let epic = optional(object["epic"], integer),
@@ -173,8 +183,13 @@ struct TrackerArchive: Equatable, Sendable {
         // Task 182's key: one of another shape reads as none, the row as it
         // was before the key.
         if let held = object["held_by"] as? String, !held.isEmpty { row.heldBy = held }
-        // Task 84's: one of another shape reads as none.
-        if kind == .task, let origin = integer(object["periodic"]), origin > 0 { row.periodic = origin }
+        // Task 84's: one of another shape reads as none. Each under its name
+        // before task 393 too.
+        if kind == .task, let origin = integer(object["routine"] ?? object["periodic"]), origin > 0 {
+            row.routine = origin
+        }
+        // Task 393's: one of another shape reads as a rule that repeats.
+        if kind == .routine, (object["routine_once"] ?? object["periodic_once"]) as? Bool == true { row.once = true }
         if let before = object["held_before"].flatMap(strings) {
             row.heldBefore = before.filter { !$0.isEmpty }
         }
@@ -264,9 +279,10 @@ struct TrackerArchive: Equatable, Sendable {
     private static func render(_ rows: [TrackerArchiveRow]) -> Data {
         var text = ""
         for row in rows {
-            let kind = row.kind == .periodic ? TrackerArchiveKind.task : row.kind
+            let kind = row.kind == .routine ? TrackerArchiveKind.task : row.kind
             text += "{\"number\":\(row.number),\"kind\":\(Self.quoted(kind.rawValue))"
-            if row.kind == .periodic { text += ",\"periodic_task\":true" }
+            if row.kind == .routine { text += ",\"routine_task\":true" }
+            if row.kind == .routine, row.once { text += ",\"routine_once\":true" }
             text += ",\"status\":\(Self.quoted(row.status.rawValue)),\"title\":\(Self.quoted(row.title))"
             text += ",\"epic\":\(row.epic.map(String.init) ?? "null")"
             text += ",\"release\":\(row.release.map(String.init) ?? "null"),\"path\":\(Self.quoted(row.path))"
@@ -288,7 +304,7 @@ struct TrackerArchive: Equatable, Sendable {
             if let held = row.heldBy { text += ",\"held_by\":\(Self.quoted(held))" }
             if !row.heldBefore.isEmpty { text += ",\"held_before\":\(Self.list(row.heldBefore))" }
             if let order = row.closeOrder { text += ",\"close_order\":\(order)" }
-            if let origin = row.periodic { text += ",\"periodic\":\(origin)" }
+            if let origin = row.routine { text += ",\"routine\":\(origin)" }
             text += "}\n"
         }
         return Data(text.utf8)

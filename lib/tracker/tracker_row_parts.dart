@@ -86,8 +86,13 @@ Color trackerTypeColour(TrackerTaskType type, Brightness ground) =>
 /// violet, worn by no other sign or state, so that a periodic task stands
 /// out from the grey of a list's signs. «Б. Фиолетовый палитры» (the owner,
 /// 2026-12-14).
-Color trackerPeriodicColour(Brightness ground) =>
+Color trackerRoutineColour(Brightness ground) =>
     sectionHueColour(SectionHue.violet, ground);
+
+/// A periodic task's sign by its rule (task 393): a routine of one run's
+/// alarm clock, a repeating one's two arrows round.
+AgentSign trackerRoutineSign({required bool once}) =>
+    once ? AgentSign.alarm : AgentSign.repeat;
 
 /// The sign of what tracker [item] is where it stands by its name with no
 /// column of kinds, as in Ctrl-Tab's list: a periodic task's alarm clock
@@ -98,8 +103,11 @@ Color trackerPeriodicColour(Brightness ground) =>
   Brightness ground,
 ) {
   if (item == null || item.isEpic || item.isRelease) return null;
-  if (item.isPeriodic) {
-    return (sign: AgentSign.alarm, colour: trackerPeriodicColour(ground));
+  if (item.isRoutine) {
+    return (
+      sign: trackerRoutineSign(once: item.routineOnce),
+      colour: trackerRoutineColour(ground),
+    );
   }
   return switch (item.type) {
     final type? => (
@@ -376,7 +384,8 @@ class TrackerNumbered extends StatelessWidget {
     this.type,
     this.tint,
     this.epic,
-    this.periodic,
+    this.routine,
+    this.once = false,
   });
 
   final int number;
@@ -403,19 +412,24 @@ class TrackerNumbered extends StatelessWidget {
   final Color? epic;
 
   /// A periodic task's colour: the row is a periodic task's, and its column,
-  /// there whether or not [typed], shows its alarm clock in it (task 324).
-  final Color? periodic;
+  /// there whether or not [typed], shows its sign in it (task 324).
+  final Color? routine;
+
+  /// A periodic task's rule runs once (task 393): the alarm clock in its
+  /// column, the arrows for a repeating one.
+  final bool once;
 
   @override
   Widget build(BuildContext context) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (typed || epic != null || periodic != null)
+      if (typed || epic != null || routine != null)
         TrackerTypeMark(
           key: ValueKey('tracker-type-$number'),
           type: type,
           epic: epic,
-          periodic: periodic,
+          routine: routine,
+          once: once,
           style: style,
           dim: dim,
         ),
@@ -639,7 +653,7 @@ class TrackerTags extends StatelessWidget {
 /// colour ([trackerTypeColour]), the kind's name under the pointer, or the
 /// column empty for a task of none; for an epic, its peak in [epic], its
 /// colour, «Эпик» under the pointer (task 245); for a periodic task, its
-/// alarm clock in [periodic], «Периодическая задача» under the pointer
+/// alarm clock in [routine], «Периодическая задача» under the pointer
 /// (task 324). A line of [style] high, so that the sign stands in the
 /// middle of the title's first line.
 class TrackerTypeMark extends StatelessWidget {
@@ -649,14 +663,19 @@ class TrackerTypeMark extends StatelessWidget {
     required this.style,
     this.dim = false,
     this.epic,
-    this.periodic,
+    this.routine,
+    this.once = false,
   });
 
   final TrackerTaskType? type;
   final TextStyle? style;
   final bool dim;
   final Color? epic;
-  final Color? periodic;
+  final Color? routine;
+
+  /// A periodic task's rule runs once: its alarm clock, not the arrows
+  /// (task 393).
+  final bool once;
 
   @override
   Widget build(BuildContext context) {
@@ -665,7 +684,7 @@ class TrackerTypeMark extends StatelessWidget {
     final brightness = Theme.of(context).brightness;
     // An epic's peak and a periodic task's alarm clock: the sign of what the
     // item is, in its own colour, where a task wears its kind's.
-    final own = switch ((epic, periodic)) {
+    final own = switch ((epic, routine)) {
       (final Color colour, _) => (
         sign: AgentSign.peak,
         colour: colour,
@@ -673,9 +692,9 @@ class TrackerTypeMark extends StatelessWidget {
         key: 'tracker-epic-sign',
       ),
       (null, final Color colour) => (
-        sign: AgentSign.alarm,
+        sign: trackerRoutineSign(once: once),
         colour: colour,
-        tip: words.trackerPeriodicSign,
+        tip: words.trackerRoutineSign,
         key: 'tracker-periodic-mark',
       ),
       _ => null,
@@ -828,7 +847,8 @@ class TrackerTypeSign extends StatelessWidget {
     this.onChange,
     this.size = trackerTypeSignSize,
     this.cell = BlockAction.size,
-    this.periodic = false,
+    this.routine = false,
+    this.once = false,
   });
 
   final TrackerTaskType? type;
@@ -836,7 +856,11 @@ class TrackerTypeSign extends StatelessWidget {
 
   /// A periodic task's: its alarm clock in its colour, which takes no
   /// press, for a periodic task has no kind to turn (task 324).
-  final bool periodic;
+  final bool routine;
+
+  /// A periodic task's rule runs once: its alarm clock, not the arrows
+  /// (task 393).
+  final bool once;
   final String keyPrefix;
   final double size;
   final Size cell;
@@ -846,7 +870,7 @@ class TrackerTypeSign extends StatelessWidget {
     final words = AppLocalizations.of(context)!;
     final brightness = Theme.of(context).brightness;
     final type = this.type;
-    final onChange = periodic ? null : this.onChange;
+    final onChange = routine ? null : this.onChange;
     // A sign's box may stand past its [cell] by its margin, its ink within
     // the cell (`TrackerGrid.headingSign`): not squeezed to the cell.
     final sign = SizedBox.fromSize(
@@ -857,11 +881,11 @@ class TrackerTypeSign extends StatelessWidget {
         maxWidth: max(size, cell.width),
         maxHeight: max(size, cell.height),
         child: Center(
-          child: periodic
+          child: routine
               ? AgentMark(
-                  AgentSign.alarm,
+                  trackerRoutineSign(once: once),
                   size: size,
-                  color: trackerPeriodicColour(brightness),
+                  color: trackerRoutineColour(brightness),
                 )
               : Opacity(
                   opacity: type == null ? 0.35 : 1,
@@ -878,11 +902,11 @@ class TrackerTypeSign extends StatelessWidget {
       ),
     );
     final key = ValueKey(
-      '$keyPrefix-${periodic ? 'periodic' : type?.name ?? 'none'}',
+      '$keyPrefix-${routine ? 'periodic' : type?.name ?? 'none'}',
     );
     return Tooltip(
-      message: periodic
-          ? words.trackerPeriodicSign
+      message: routine
+          ? words.trackerRoutineSign
           : onChange != null
           ? words.trackerTypeTip(type?.name ?? 'none')
           : type == null

@@ -24,7 +24,7 @@ Act? trackerAct(TrackerChange change) => switch (change) {
   ),
   TrackerAddEpic() => const Act(OwnerAction.itemAdd, what: ActOf.epic),
   TrackerNewRelease() => const Act(OwnerAction.itemAdd, what: ActOf.release),
-  TrackerAddPeriodic() => const Act(OwnerAction.itemAdd, what: ActOf.periodic),
+  TrackerAddRoutine() => const Act(OwnerAction.itemAdd, what: ActOf.routine),
   TrackerEdit(:final number, :final title, :final body) => Act(
     OwnerAction.itemEdit,
     item: number,
@@ -169,30 +169,35 @@ Act? trackerAct(TrackerChange change) => switch (change) {
     item: number,
     option: option,
   ),
-  TrackerPeriodicSettings(:final number) => Act(
-    OwnerAction.periodicPress,
+  TrackerRoutineSettings(:final number) => Act(
+    OwnerAction.routinePress,
     item: number,
     what: ActOf.settings,
   ),
-  TrackerPeriodicNextOnce(:final number) => Act(
-    OwnerAction.periodicPress,
+  TrackerRoutineNextOnce(:final number) => Act(
+    OwnerAction.routinePress,
     item: number,
     what: ActOf.nextOnce,
   ),
-  TrackerPeriodicPause(:final number) => Act(
-    OwnerAction.periodicPress,
+  TrackerRoutineOnceAt(:final number) => Act(
+    OwnerAction.routinePress,
+    item: number,
+    what: ActOf.onceAt,
+  ),
+  TrackerRoutinePause(:final number) => Act(
+    OwnerAction.routinePress,
     item: number,
     what: ActOf.pause,
     on: true,
   ),
-  TrackerPeriodicResume(:final number) => Act(
-    OwnerAction.periodicPress,
+  TrackerRoutineResume(:final number) => Act(
+    OwnerAction.routinePress,
     item: number,
     what: ActOf.pause,
     on: false,
   ),
-  TrackerPeriodicClose(:final number, :final status) => Act(
-    OwnerAction.periodicPress,
+  TrackerRoutineClose(:final number, :final status) => Act(
+    OwnerAction.routinePress,
     item: number,
     what: ActOf.close,
     to: status,

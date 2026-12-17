@@ -318,7 +318,7 @@ typedef TrackerNewDraft = ({
   int? epic,
   int? release,
   int? foundIn,
-  PeriodicFormText? periodic,
+  RoutineFormText? routine,
 });
 
 /// [draft] as [TrackerDrafts.keepNew] writes it.
@@ -332,17 +332,17 @@ Map<String, Object?> _newDraftJson(TrackerNewDraft draft) => {
   'epic': draft.epic,
   'release': ?draft.release,
   'found_in': ?draft.foundIn,
-  if (draft.periodic case final periodic?)
-    'periodic': {
-      'runner': periodic.runner.wire,
-      'agent': periodic.agent,
-      'rule': periodic.rule,
-      'command': periodic.command,
-      'login': periodic.login,
-      'model': periodic.model,
-      'limit': periodic.limit,
-      'away': periodic.away,
-      if (periodic.onReturn case final way?) 'on_return': way.wire,
+  if (draft.routine case final routine?)
+    'routine': {
+      'runner': routine.runner.wire,
+      'agent': routine.agent,
+      'rule': routine.rule,
+      'command': routine.command,
+      'login': routine.login,
+      'model': routine.model,
+      'limit': routine.limit,
+      'away': routine.away,
+      if (routine.onReturn case final way?) 'on_return': way.wire,
     },
 };
 
@@ -353,10 +353,11 @@ TrackerNewDraft? _newDraftOf(Map<String, Object?> json) {
   int? number(Object? value) => value is int ? value : null;
   final title = json['title'], body = json['body'];
   if (title is! String || body is! String) return null;
-  final periodic = switch (json['periodic']) {
+  // `periodic`: kept by a build before task 393.
+  final routine = switch (json['routine'] ?? json['periodic']) {
     final Map<String, Object?> settings => (
       runner:
-          PeriodicRunner.fromWire(settings['runner']) ?? PeriodicRunner.agent,
+          RoutineRunner.fromWire(settings['runner']) ?? RoutineRunner.agent,
       agent: text(settings['agent']),
       rule: text(settings['rule']),
       command: text(settings['command']),
@@ -381,7 +382,7 @@ TrackerNewDraft? _newDraftOf(Map<String, Object?> json) {
     epic: number(json['epic']),
     release: number(json['release']),
     foundIn: number(json['found_in']),
-    periodic: periodic,
+    routine: routine,
   );
 }
 

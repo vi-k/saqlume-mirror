@@ -561,7 +561,7 @@ final class LoadRunClientTests: XCTestCase {
 
     /// A periodic command is the helper's to end: the wrapper neither says
     /// anything nor wakes it, however long the helper is away.
-    func testAPeriodicCommandWaitsForItsHelper() throws {
+    func testARoutineCommandWaitsForItsHelper() throws {
         takesAndCounts()
         let run = start(counting)
         let pid = try commandPID()
@@ -577,9 +577,18 @@ final class LoadRunClientTests: XCTestCase {
 
     /// The command goes on under the next helper (task 357): its wrapper
     /// holds the place and looks for that one past the time another gives up.
-    func testInsideAPeriodicCommandTheNextHelperIsLookedForWithoutEnd() throws {
+    func testInsideARoutineCommandTheNextHelperIsLookedForWithoutEnd() throws {
+        try insideARoutine("SAQLUME_ROUTINE_RUN")
+    }
+
+    /// As the command of a helper before task 393 tells its run.
+    func testInsideARoutineCommandOfBeforeTheNextHelperIsLookedForWithoutEnd() throws {
+        try insideARoutine("SAQLUME_PERIODIC_RUN")
+    }
+
+    private func insideARoutine(_ variable: String) throws {
         takesAndCounts()
-        let run = start(counting, environment: ["SAQLUME_PERIODIC_RUN": "84-1"])
+        let run = start(counting, environment: [variable: "84-1"])
         _ = try commandPID()
         XCTAssertTrue(helper.wait { helper.requests("load_place_locked").count == 1 })
         helper.shutdown()
@@ -1021,7 +1030,8 @@ final class LoadRunClientTests: XCTestCase {
         let placesPath = places.path
         var environment = ProcessInfo.processInfo.environment
         for name in environment.keys where name.hasPrefix("SAQLUME_RUN_") || name == "CODEX_THREAD_ID"
-            || name == "CHECK_QUEUE_DIR" || name == "SAQLUME_PERIODIC_RUN" || name == "CODEX_SANDBOX" {
+            || name == "CHECK_QUEUE_DIR" || name == "SAQLUME_PERIODIC_RUN" || name == "SAQLUME_ROUTINE_RUN"
+            || name == "CODEX_SANDBOX" {
             environment[name] = nil
         }
         environment["TMPDIR"] = temporary.path

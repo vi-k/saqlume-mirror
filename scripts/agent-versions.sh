@@ -14,7 +14,9 @@
 # зовёт с --summary.
 #
 # Claude Code: каждая версия — бинарь ~/.local/share/claude/versions/<версия>,
-# активная — цель симлинка ~/.local/bin/claude. Держит версию сессия,
+# активная — цель симлинка ~/.local/bin/claude. С 2.1.349 версия — ссылка
+# на бинарь в бандле versions/bundles/<версия>@<хэш>/claude.app: держат
+# и удаляют тогда бандл, а каталог bundles сам версией не считается. Держит версию сессия,
 # запущенная до обновления; имя, каталог и статус сессии — в
 # ~/.claude/sessions/<pid>.json. Сессию, переведённую в фон, держит её
 # прежний терминал: его json хранит parkedJobId, статус в нём застыл в миг
@@ -233,22 +235,39 @@ holders() { # PID процессов, держащих файл или ката�
 
 # ── Claude Code ───────────────────────────────────────────────────────────
 
+claude_files() { # claude_files путь — что занимает версия: бандл, на который
+  # ведёт её ссылка (с 2.1.349), иначе она сама
+  local dest
+  if [ -L "$1" ]; then
+    dest=$(readlink "$1")
+    dest=${dest#"$CLAUDE_DIR/"}
+    case $dest in
+      bundles/*/claude.app/Contents/MacOS/claude)
+        printf '%s\n' "$CLAUDE_DIR/${dest%%/claude.app/*}"
+        return ;;
+    esac
+  fi
+  printf '%s\n' "$1"
+}
+
 claude_report() {
   claude_active=$(basename "$(readlink "$CLAUDE_LINK")")
   claude_free=()
   echo "${H}${B}Claude Code:${b} $(t активна active) ${B}$claude_active${b}, $(t 'в npm latest' 'npm latest') ${B}${claude_latest:-?}${b}${N}"
-  local f v pids pid
+  local f v files pids pid
   for f in "$CLAUDE_DIR"/*; do
     [ -e "$f" ] || continue
     v=$(basename "$f")
-    pids=$(holders "$f")
+    [ "$v" = bundles ] && [ ! -L "$f" ] && continue
+    files=$(claude_files "$f")
+    pids=$(holders "$files")
     if [ "$v" = "$claude_active" ]; then
-      printf "  ${G}${B}%-10s${b} %5s  $(t 'активная, сессий:' 'active, sessions:') %s${N}\n" "$v" "$(size "$f")" "$(echo "$pids" | grep -c .)"
+      printf "  ${G}${B}%-10s${b} %5s  $(t 'активная, сессий:' 'active, sessions:') %s${N}\n" "$v" "$(size "$files")" "$(echo "$pids" | grep -c .)"
     elif [ -n "$pids" ]; then
-      printf "  ${Y}${B}%-10s${b} %5s  $(t 'старая, держат:' 'old, held by:')${N}\n" "$v" "$(size "$f")"
+      printf "  ${Y}${B}%-10s${b} %5s  $(t 'старая, держат:' 'old, held by:')${N}\n" "$v" "$(size "$files")"
       describe_all $pids
     else
-      printf "  ${C}${B}%-10s${b} %5s  $(t 'старая, свободна' 'old, free')${N}\n" "$v" "$(size "$f")"
+      printf "  ${C}${B}%-10s${b} %5s  $(t 'старая, свободна' 'old, free')${N}\n" "$v" "$(size "$files")"
       claude_free+=("$v")
     fi
   done
@@ -326,7 +345,7 @@ fi
 
 if [ $mode = summary ]; then
   for v in "${claude_free[@]+"${claude_free[@]}"}"; do
-    printf 'claude %s %s\n' "$v" "$(du -sk "$CLAUDE_DIR/$v" | cut -f1)" >&3
+    printf 'claude %s %s\n' "$v" "$(du -sk "$(claude_files "$CLAUDE_DIR/$v")" | cut -f1)" >&3
   done
   for v in "${daemon_free[@]+"${daemon_free[@]}"}"; do
     printf 'codex-server %s %s\n' "${v%%-*}" "$(du -sk "$DAEMON_DIR/releases/$v" | cut -f1)" >&3
@@ -336,19 +355,29 @@ fi
 
 # ── Уборка ────────────────────────────────────────────────────────────────
 
-remove() { # remove путь — снести, если всё ещё свободен
-  if [ -n "$(holders "$1")" ]; then
-    echo "    ${Y}$(t "пропущено: $(basename "$1") успел занять процесс" "skipped: a process took $(basename "$1") meanwhile")${N}"
-    return
-  fi
-  rm -rf "$1" && echo "    ${G}$(t удалено: removed:)${N} $1"
+remove() { # remove путь... — снести все, если все ещё свободны
+  local p
+  for p in "$@"; do
+    if [ -n "$(holders "$p")" ]; then
+      echo "    ${Y}$(t "пропущено: $(basename "$p") успел занять процесс" "skipped: a process took $(basename "$p") meanwhile")${N}"
+      return
+    fi
+  done
+  for p in "$@"; do
+    rm -rf "$p" && echo "    ${G}$(t удалено: removed:)${N} $p"
+  done
 }
 
 if [ ${#claude_free[@]} -gt 0 ] || [ ${#daemon_free[@]} -gt 0 ]; then
   echo
   echo "${H}${B}$(t 'Свободные старые версии:' 'Free old versions:')${b}${N}"
   for v in "${claude_free[@]+"${claude_free[@]}"}"; do
-    offer "$(t удалить delete) Claude Code $v ($(size "$CLAUDE_DIR/$v"))" remove "$CLAUDE_DIR/$v"
+    files=$(claude_files "$CLAUDE_DIR/$v")
+    if [ "$files" = "$CLAUDE_DIR/$v" ]; then
+      offer "$(t удалить delete) Claude Code $v ($(size "$files"))" remove "$files"
+    else
+      offer "$(t удалить delete) Claude Code $v ($(size "$files"))" remove "$files" "$CLAUDE_DIR/$v"
+    fi
   done
   for v in "${daemon_free[@]+"${daemon_free[@]}"}"; do
     offer "$(t 'удалить сервер Codex' 'delete Codex server') ${v%%-*} ($(size "$DAEMON_DIR/releases/$v"))" \

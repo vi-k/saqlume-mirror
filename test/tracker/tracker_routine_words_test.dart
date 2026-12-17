@@ -1,0 +1,424 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:saqlume/core/model/load_pause.dart';
+import 'package:saqlume/core/model/routine_task.dart';
+import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/tracker/tracker_offers.dart'
+    show trackerRoutineRefusals;
+import 'package:saqlume/tracker/tracker_routine_words.dart';
+
+void main() {
+  setUpAll(initializeDateFormatting);
+  final words = lookupAppLocalizations(const Locale('en'));
+  final at = DateTime.utc(2026, 12, 14, 9);
+
+  RoutineRunLine failed(String why) => RoutineRunLine(
+    id: '7-3',
+    started: at,
+    ended: at,
+    outcome: RoutineOutcome.failed,
+    why: why,
+  );
+
+  test('a run failed says why, and a folder Claude Code does not trust what '
+      'to do about it (task 84)', () {
+    expect(
+      routineOutcomeWords(words, failed('exit 3')),
+      words.trackerRoutineFailed('exit 3'),
+    );
+    expect(
+      routineOutcomeWords(words, failed('folder not trusted')),
+      words.trackerRoutineNotTrusted,
+    );
+  });
+
+  test('a run whose session could not sign in says where to look, beside '
+      'what its command found (task 366)', () {
+    expect(
+      routineOutcomeWords(words, failed('login failed')),
+      'failed: its session could not sign in; check the login in the '
+      "routine's settings",
+    );
+    final found = RoutineRunLine(
+      id: '7-3',
+      started: at,
+      ended: at,
+      outcome: RoutineOutcome.failed,
+      report: '2 letters',
+      why: 'login failed',
+    );
+    expect(
+      routineRunOutcomeWords(lookupAppLocalizations(const Locale('ru')), found),
+      'сбой: 2 letters (сессия не вошла в аккаунт; проверь вход '
+      'в настройках сценария)',
+    );
+  });
+
+  test('a run that stands says why after its rule, and a lowered one that '
+      'it goes quietly (task 152)', () {
+    String line({
+      List<LoadPauseBy>? by,
+      bool lowered = false,
+      RoutinePhase? phase = RoutinePhase.command,
+    }) => routineRuleLine(
+      words,
+      RoutineTaskSummary(
+        project: '/p',
+        number: 349,
+        title: 'Models',
+        status: RoutineStatus.open,
+        runner: RoutineRunner.command,
+        rule: 'every 10m',
+        when: 'away',
+        next: at,
+        phase: phase,
+        paused: by == null ? null : RoutinePause(by: by, since: at),
+        lowered: lowered,
+      ),
+      now: at,
+    );
+    const rule = 'every 10 min';
+    const whole = '$rule · when you\'re away';
+    expect(line(), whole);
+    // In the place of the condition: beside it a narrow panel cut the reason.
+    expect(line(lowered: true), '$rule · running quietly');
+    expect(line(by: [LoadPauseBy.hot]), '$rule · the Mac is hot');
+    expect(line(by: [LoadPauseBy.onBattery]), '$rule · on battery');
+    expect(line(by: [LoadPauseBy.ownerBack]), '$rule · you\'re back');
+    expect(line(by: const []), '$rule · waits for a place');
+    // The pill says it all of one the owner paused.
+    expect(line(by: [LoadPauseBy.owner, LoadPauseBy.hot]), whole);
+    // What a summary says of a run over is no news.
+    expect(line(phase: null, lowered: true), isNot(contains('quietly')));
+  });
+
+  RoutineRunLine ended(
+    RoutineOutcome outcome, {
+    String report = '',
+    String? why,
+  }) => RoutineRunLine(
+    id: '7-4',
+    started: at,
+    ended: at,
+    outcome: outcome,
+    report: report,
+    why: why,
+  );
+
+  test('a session failing after its command found something keeps what '
+      'the command found beside why (review round 3)', () {
+    final run = ended(
+      RoutineOutcome.failed,
+      report: '2 letters',
+      why: 'session not started',
+    );
+    final said = routineOutcomeWords(words, run);
+    expect(said, contains('2 letters'));
+    expect(said, contains(routineWhyWords(words, 'session not started')));
+    expect(routineRunOutcomeWords(words, run), said);
+    final untrusted = routineOutcomeWords(
+      words,
+      ended(
+        RoutineOutcome.failed,
+        report: '2 letters',
+        why: 'folder not trusted',
+      ),
+    );
+    expect(untrusted, contains('2 letters'));
+    expect(untrusted, contains(words.trackerRoutineNotTrusted));
+  });
+
+  test('the helper\'s codes of why are said in words, an exit as it is, '
+      'and a missed run says why too (the trial of task 84)', () {
+    expect(
+      routineOutcomeWords(words, failed('command changed')),
+      words.trackerRoutineFailed(words.trackerRoutineWhy('commandChanged')),
+    );
+    expect(
+      routineOutcomeWords(words, failed('timeout')),
+      'failed: the time limit ran out',
+    );
+    expect(routineOutcomeWords(words, failed('signal 9')), 'failed: signal 9');
+    expect(
+      routineOutcomeWords(words, failed('something new')),
+      'failed: something new',
+    );
+    expect(
+      routineOutcomeWords(words, ended(RoutineOutcome.missed, why: 'asleep')),
+      'missed: the Mac was asleep',
+    );
+    expect(routineOutcomeWords(words, ended(RoutineOutcome.missed)), 'missed');
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    for (final why in [
+      'timeout',
+      'session gone',
+      'session not started',
+      'asleep',
+      'window closed',
+      'helper down',
+      'helper restarted',
+      'mac restarted',
+      'command gone',
+      'command changed',
+      'closed by owner',
+      'agent limit',
+      'turn failed',
+      'bad result',
+    ]) {
+      for (final language in [words, ru]) {
+        final said = routineWhyWords(language, why);
+        expect(said, isNot(why), reason: why);
+        expect(said, isNot('?'), reason: why);
+      }
+    }
+  });
+
+  test('a run on the list of runs says how it ended beside its report '
+      '(the trial of task 84)', () {
+    expect(
+      routineRunOutcomeWords(
+        words,
+        ended(RoutineOutcome.found, report: 'one letter'),
+      ),
+      'found: one letter',
+    );
+    expect(
+      routineRunOutcomeWords(
+        words,
+        ended(RoutineOutcome.nothing, report: 'no letters'),
+      ),
+      'nothing new: no letters',
+    );
+    expect(
+      routineRunOutcomeWords(words, ended(RoutineOutcome.stopped)),
+      'condition met',
+    );
+    expect(
+      routineRunOutcomeWords(words, failed('timeout')),
+      'failed: the time limit ran out',
+    );
+  });
+
+  test('a rule of one unit says it without the one (the trial of task 84)', () {
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    expect(routineRuleWords(ru, 'every 1h'), 'каждый час');
+    expect(routineRuleWords(ru, 'every 1d'), 'каждый день');
+    expect(routineRuleWords(ru, 'every 1m'), 'каждую минуту');
+    expect(routineRuleWords(ru, 'every 21h'), 'каждый 21 час');
+    expect(routineRuleWords(ru, 'every 2h'), 'каждые 2 часа');
+    expect(routineRuleWords(words, 'every 1h'), 'every hour');
+  });
+
+  test('a day of the month is said with its time, and a rule with no such day '
+      'as it is written (task 335)', () {
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    const said = [
+      '1st 2nd 3rd 4th 5th 6th 7th 8th 9th 10th',
+      '11th 12th 13th 14th 15th 16th 17th 18th 19th 20th',
+      '21st 22nd 23rd 24th 25th 26th 27th 28th 29th 30th 31st',
+    ];
+    for (final (index, en) in said.join(' ').split(' ').indexed) {
+      final day = index + 1;
+      final rule = 'at 09:00 monthly $day';
+      expect(routineRuleWords(words, rule), 'every $en at 09:00');
+      expect(routineRuleWords(ru, rule), 'каждое $day-е в 09:00');
+    }
+    for (final rule in [
+      'at 09:00 monthly 32',
+      'at 09:00 monthly 0',
+      'at 09:00 monthly last',
+      'at 09:00 monthly 1 15',
+    ]) {
+      expect(routineRuleWords(words, rule), rule);
+    }
+    const code = 'routine_rule_bad_month_day';
+    expect(trackerRoutineRefusals, contains(code));
+    expect(
+      words.trackerRoutineRefused(code),
+      'The day of the month is one number from 1 to 31.',
+    );
+    expect(ru.trackerRoutineRefused(code), 'Число месяца — одно, от 1 до 31.');
+    const far = 'routine_shift_out_of_range';
+    expect(words.trackerRoutineRefused(far), contains('at most 90 days'));
+    expect(ru.trackerRoutineRefused(far), contains('чем на 90 дней'));
+  });
+
+  test('a time passed is said as due, and a run going hides it '
+      '(the trial of task 84)', () {
+    RoutineTaskSummary task(DateTime next, {RoutinePhase? phase}) =>
+        RoutineTaskSummary(
+          project: '/p',
+          number: 7,
+          title: 'Mail',
+          status: RoutineStatus.open,
+          runner: RoutineRunner.command,
+          rule: 'every 2h',
+          next: next,
+          phase: phase,
+        );
+    final ahead = at.add(const Duration(minutes: 30));
+    final passed = at.subtract(const Duration(minutes: 30));
+    expect(
+      routineRuleLine(words, task(ahead), now: at),
+      'every 2 h · next 09:30',
+    );
+    expect(
+      routineRuleLine(words, task(passed), now: at),
+      'every 2 h · due 08:30',
+    );
+    expect(
+      routineRuleLine(
+        words,
+        task(passed, phase: RoutinePhase.command),
+        now: at,
+      ),
+      'every 2 h',
+    );
+  });
+
+  // Task 393: a routine of one run.
+  test('a rule of one run is its moment, with its year when another; passed '
+      'with no run it is due, with no next beside it', () {
+    final now = DateTime(2026, 12, 14, 9);
+    expect(routineRuleWords(words, 'once 2026-12-14 21:00', now: now), '21:00');
+    expect(
+      routineRuleWords(words, 'once 2026-12-20 09:00', now: now),
+      isNot(contains('2026')),
+    );
+    expect(
+      routineRuleWords(words, 'once 2027-01-05 09:00', now: now),
+      contains('2027'),
+    );
+    expect(
+      routineRuleWords(words, 'once 2026-02-30 09:00', now: now),
+      'once 2026-02-30 09:00',
+      reason: 'a date the calendar lacks is said as it is written',
+    );
+    RoutineTaskSummary once(
+      DateTime next, {
+      RoutineStatus status = RoutineStatus.open,
+      RoutinePhase? phase,
+    }) => RoutineTaskSummary(
+      project: '/p',
+      number: 7,
+      title: 'Release',
+      status: status,
+      runner: RoutineRunner.agent,
+      rule:
+          'once ${next.year}-12-14 ${next.hour.toString().padLeft(2, '0')}:00',
+      next: next,
+      phase: phase,
+      once: true,
+    );
+    expect(
+      routineRuleLine(words, once(DateTime(2026, 12, 14, 21)), now: now),
+      '21:00',
+    );
+    expect(
+      routineRuleLine(words, once(DateTime(2026, 12, 14, 8)), now: now),
+      'due 08:00',
+    );
+    expect(
+      routineRuleLine(
+        words,
+        once(DateTime(2026, 12, 14, 8), phase: RoutinePhase.command),
+        now: now,
+      ),
+      '08:00',
+    );
+  });
+
+  test('a routine of one run that stopped waits for the owner; a repeating '
+      'one\'s condition came', () {
+    RoutineTaskSummary stopped({required bool once}) => RoutineTaskSummary(
+      project: '/p',
+      number: 7,
+      title: 'Release',
+      status: RoutineStatus.stopped,
+      runner: RoutineRunner.agent,
+      once: once,
+    );
+    expect(
+      RoutineRowState.of(stopped(once: true), at),
+      RoutineRowState.waitingForYou,
+    );
+    expect(
+      RoutineRowState.of(stopped(once: false), at),
+      RoutineRowState.conditionMet,
+    );
+  });
+
+  test('a run the owner stopped says so on both lists, not a failure '
+      '(task 152)', () {
+    final stopped = RoutineRunLine(
+      id: '7-5',
+      started: at,
+      ended: at,
+      outcome: RoutineOutcome.nothing,
+      why: 'stopped by owner',
+    );
+    expect(routineOutcomeWords(words, stopped), 'you stopped it');
+    expect(routineRunOutcomeWords(words, stopped), 'you stopped it');
+    expect(
+      routineWhyWords(words, 'stopped by owner'),
+      words.trackerRoutineWhy('stoppedByOwner'),
+    );
+  });
+
+  test('a run interrupted says why and how many in a row; a task for while '
+      'the owner is away says so, its due time or why it does not go '
+      '(task 152)', () {
+    RoutineRunLine interrupted(String why, int count) => RoutineRunLine(
+      id: '7-5',
+      started: at,
+      ended: at,
+      outcome: RoutineOutcome.nothing,
+      why: why,
+      interrupted: count,
+    );
+    expect(
+      routineOutcomeWords(words, interrupted('owner back', 1)),
+      words.trackerRoutineInterrupted(words.trackerRoutineWhy('ownerBack')),
+    );
+    expect(
+      routineOutcomeWords(words, interrupted('yielded', 3)),
+      words.trackerRoutineInterruptedTimes(
+        words.trackerRoutineWhy('yielded'),
+        3,
+      ),
+    );
+    expect(
+      routineRunOutcomeWords(words, interrupted('hot', 1)),
+      routineOutcomeWords(words, interrupted('hot', 1)),
+    );
+
+    final now = at.add(const Duration(hours: 1));
+    final waiting = RoutineTaskSummary(
+      project: '/p',
+      number: 152,
+      title: 'Models',
+      status: RoutineStatus.open,
+      runner: RoutineRunner.command,
+      rule: 'every 2h',
+      when: 'away',
+      phase: RoutinePhase.away,
+      due: at,
+    );
+    final rule =
+        '${routineRuleWords(words, 'every 2h')} · '
+        '${words.trackerRoutineWhenAway}';
+    expect(
+      routineRuleLine(words, waiting, now: now),
+      '$rule · ${routineNextWords(words, at, now: now)}',
+    );
+    expect(
+      routineRuleLine(words, waiting, now: now, awayHold: 'on battery'),
+      '$rule · ${words.trackerRoutineHold('onBattery')}',
+    );
+    expect(
+      routineRuleLine(words, waiting, now: now, awayHold: 'owner here'),
+      '$rule · ${routineNextWords(words, at, now: now)}',
+    );
+  });
+}

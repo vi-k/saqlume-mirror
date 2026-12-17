@@ -66,6 +66,7 @@ import 'consent_plaque.dart';
 import 'consent_request.dart';
 import 'file_tabs_bar.dart';
 import 'history_drawer.dart';
+import 'html_page_view.dart';
 import 'image_file_view.dart';
 import 'quit_plaque.dart';
 import 'tab_act.dart';
@@ -1459,6 +1460,15 @@ class _CentrePagesState extends State<CentrePages> {
                                   ? _pictureZooms.remove(shown)
                                   : _pictureZooms[shown] = zoom,
                             )
+                          else if (consoleLinkIsTabPage(shown))
+                            // An html file, as Safari shows it (task 394).
+                            // Keyed by its path: a platform view is made
+                            // anew only for its own key.
+                            HtmlPageView(
+                              key: ValueKey(shown),
+                              path: shown,
+                              onDismiss: _escOn(files, shown),
+                            )
                           else
                             _HeldFile(
                               key: ValueKey(shown),
@@ -2518,7 +2528,8 @@ final class _SessionHeld implements HeldTasks {
         (
           kind: held.kind,
           type: held.type,
-          periodic: held.periodic,
+          routine: held.routine,
+          once: held.once,
           number: held.number,
           title: held.title,
           label: held.label,

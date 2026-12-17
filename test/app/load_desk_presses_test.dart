@@ -183,7 +183,7 @@ void main() {
       String run = '13-3',
       Map<String, Object?>? loadDesk,
     }) => snapshotJson(loadDesk: loadDesk)
-      ..['periodic_tasks'] = [
+      ..['routine_tasks'] = [
         {
           'project': '/p',
           'number': 13,
@@ -203,54 +203,54 @@ void main() {
 
     test('is shown at once, and the snapshot confirms it', () async {
       helper
-        ..reply('periodic_pause_run', {'paused': true})
-        ..hold('periodic_pause_run');
+        ..reply('routine_pause_run', {'paused': true})
+        ..hold('routine_pause_run');
       final controller = await connected(null);
       await publish(shown());
 
-      final pressed = controller.periodicPauseRun(
+      final pressed = controller.routinePauseRun(
         '/p',
         13,
         '13-3',
         paused: true,
       );
-      expect(controller.periodicTasks.single.paused?.by, [LoadPauseBy.owner]);
+      expect(controller.routineTasks.single.paused?.by, [LoadPauseBy.owner]);
       // A snapshot taken before the press came through says nothing yet.
       await publish(shown());
-      expect(controller.periodicTasks.single.paused, isNotNull);
+      expect(controller.routineTasks.single.paused, isNotNull);
 
-      helper.letGo('periodic_pause_run');
+      helper.letGo('routine_pause_run');
       await pressed;
-      expect(controller.periodicTasks.single.paused, isNotNull);
+      expect(controller.routineTasks.single.paused, isNotNull);
       expect(beats.live(_limit), 1);
 
       await publish(shown(by: ['owner']));
       expect(beats.live(_limit), 0);
       // The snapshot speaks for itself now.
       await publish(shown());
-      expect(controller.periodicTasks.single.paused, isNull);
+      expect(controller.routineTasks.single.paused, isNull);
     });
 
     test('a refusal takes it back and reaches the caller', () async {
-      helper.refuse('periodic_pause_run', code: 'cannot_pause', message: 'no');
+      helper.refuse('routine_pause_run', code: 'cannot_pause', message: 'no');
       final controller = await connected(null);
       await publish(shown());
       await expectLater(
-        controller.periodicPauseRun('/p', 13, '13-3', paused: true),
+        controller.routinePauseRun('/p', 13, '13-3', paused: true),
         throwsA(isA<HelperProtocolException>()),
       );
-      expect(controller.periodicTasks.single.paused, isNull);
+      expect(controller.routineTasks.single.paused, isNull);
     });
 
     test('let go on, it goes, or waits for a place under the queue', () async {
-      helper.reply('periodic_pause_run', {'paused': false});
+      helper.reply('routine_pause_run', {'paused': false});
       final controller = await connected(null);
       await publish(shown(by: ['owner']));
-      await controller.periodicPauseRun('/p', 13, '13-3', paused: false);
-      expect(controller.periodicTasks.single.paused, isNull);
+      await controller.routinePauseRun('/p', 13, '13-3', paused: false);
+      expect(controller.routineTasks.single.paused, isNull);
       // No snapshot showed it: the mark is taken back.
       beats.fire(_limit);
-      expect(controller.periodicTasks.single.paused, isNotNull);
+      expect(controller.routineTasks.single.paused, isNotNull);
 
       await publish(
         shown(
@@ -259,7 +259,7 @@ void main() {
             standing: [
               {
                 ...standing(),
-                'periodic': {
+                'routine': {
                   'project': '/p',
                   'number': 13,
                   'title': 'Mail',
@@ -270,17 +270,17 @@ void main() {
           ),
         ),
       );
-      await controller.periodicPauseRun('/p', 13, '13-3', paused: false);
-      expect(controller.periodicTasks.single.paused?.by, isEmpty);
+      await controller.routinePauseRun('/p', 13, '13-3', paused: false);
+      expect(controller.routineTasks.single.paused?.by, isEmpty);
     });
 
     test('a run gone takes its mark with it', () async {
-      helper.reply('periodic_pause_run', {'paused': true});
+      helper.reply('routine_pause_run', {'paused': true});
       final controller = await connected(null);
       await publish(shown());
-      await controller.periodicPauseRun('/p', 13, '13-3', paused: true);
+      await controller.routinePauseRun('/p', 13, '13-3', paused: true);
       await publish(shown(run: '13-4'));
-      expect(controller.periodicTasks.single.paused, isNull);
+      expect(controller.routineTasks.single.paused, isNull);
       expect(beats.live(_limit), 0);
     });
   });

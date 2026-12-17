@@ -4,9 +4,9 @@ import 'device_lease.dart';
 import 'host_sample.dart';
 import 'incident.dart';
 import 'load_desk.dart';
-import 'periodic_task.dart';
 import 'protocol_values.dart';
 import 'rate_limits.dart';
+import 'routine_task.dart';
 import 'settings.dart';
 import 'sleep_state.dart';
 import 'telegram_channel_state.dart';
@@ -284,7 +284,7 @@ class Snapshot {
     this.liveSessions,
     this.sleepingSessions = const {},
     this.trackerOwed = const [],
-    this.periodicTasks = const [],
+    this.routineTasks = const [],
 
     this.rateLimits = const [],
     this.codexRateLimits,
@@ -399,7 +399,7 @@ class Snapshot {
   /// window's block, banners and overdue mark read them, for a task may live
   /// in a folder the window does not watch. Empty from a helper that
   /// predates them; an entry this build cannot read is left out.
-  final List<PeriodicTaskSummary> periodicTasks;
+  final List<RoutineTaskSummary> routineTasks;
 
   /// The Claude Code limits each login last reported, the shared login first.
   /// Empty from a helper that predates them; an entry this build cannot read
@@ -526,12 +526,12 @@ class Snapshot {
       })
         ?TrackerOwed.tryFromJson(item),
     ]),
-    periodicTasks: List.unmodifiable([
-      for (final item in switch (json['periodic_tasks']) {
+    routineTasks: List.unmodifiable([
+      for (final item in switch (json['routine_tasks']) {
         final List<Object?> list => list,
         _ => const <Object?>[],
       })
-        ?PeriodicTaskSummary.tryFromJson(item),
+        ?RoutineTaskSummary.tryFromJson(item),
     ]),
 
     rateLimits: List.unmodifiable([

@@ -133,7 +133,7 @@ final class TrackerPlacing {
   /// live epic, else by its status; none is In progress. A release stands
   /// in none of these blocks, nor does a periodic task: none too.
   TrackerShelf? shelfOf(TrackerItem item) {
-    if (item.isRelease || item.isPeriodic) return null;
+    if (item.isRelease || item.isRoutine) return null;
     if (item.isEpic) return trackerEpicShelf(item);
     final epic = epicOf(item);
     return epic == null ? _shelfByStatus(item) : trackerEpicShelf(epic);

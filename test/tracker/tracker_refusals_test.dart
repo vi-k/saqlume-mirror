@@ -27,7 +27,7 @@ void main() {
 
   test('a press is refused in the owner\'s words, each code in its own', () {
     for (final words in [ru, en]) {
-      final unknown = words.trackerPeriodicRefused('no such code');
+      final unknown = words.trackerRoutineRefused('no such code');
       final missed = <String>[
         for (final code in of('window'))
           if ([raw, unknown, _fallback(words)].contains(said(words, code)) ||
@@ -176,9 +176,9 @@ void main() {
       ),
       (
         '#12 is an epic, a release or a periodic task, not a task',
-        '#12 — эпик, выпуск или периодическая задача, а ждать можно только '
+        '#12 — эпик, выпуск или сценарий, а ждать можно только '
             'обычную задачу. Назови другой номер.',
-        '#12 is an epic, a release or a periodic task, and only a plain task '
+        '#12 is an epic, a release or a routine, and only a plain task '
             'can be waited on. Name another number.',
       ),
       (

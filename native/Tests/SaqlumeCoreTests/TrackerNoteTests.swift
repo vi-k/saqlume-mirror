@@ -102,12 +102,12 @@ final class TrackerNoteTests: XCTestCase {
             Sample(.questionEnded(TrackerQuestionOutcome(question: 3, end: .lapsed(.deleted)))),
             Sample(
                 .edit(
-                    PeriodicEdit(
+                    RoutineEdit(
                         number: 2, by: who, reason: "чаще не нужно", base: "0f",
-                        title: PeriodicEditChange(was: "Почта", now: "Почта вечером"))),
+                        title: RoutineEditChange(was: "Почта", now: "Почта вечером"))),
                 on: "periodic"),
-            Sample(.editEnded(PeriodicEditOutcome(edit: 2, end: .replaced(by: 3))), on: "periodic"),
-            Sample(.editEnded(PeriodicEditOutcome(edit: 2, end: .lapsed)), on: "periodic"),
+            Sample(.editEnded(RoutineEditOutcome(edit: 2, end: .replaced(by: 3))), on: "periodic"),
+            Sample(.editEnded(RoutineEditOutcome(edit: 2, end: .lapsed)), on: "periodic"),
             Sample(.requestEdited(by: who, reason: "по словам владельца", from: "Было.", to: "Стало.")),
             Sample(.file("9.png", by: who)),
             Sample(.title("1.2", by: who), on: "release"), Sample(.title("1.2", by: nil), on: "release"),
@@ -132,10 +132,10 @@ final class TrackerNoteTests: XCTestCase {
         samples += TrackerReleaseLeaving.allCases.flatMap {
             [Sample(.handingStale(14, $0), on: "release"), Sample(.acceptanceWithdrawn(14, $0), on: "release")]
         }
-        samples += PeriodicEditDecision.allCases.flatMap {
+        samples += RoutineEditDecision.allCases.flatMap {
             [
-                Sample(.editEnded(PeriodicEditOutcome(edit: 2, end: .owner($0))), on: "periodic"),
-                Sample(.editEnded(PeriodicEditOutcome(edit: 2, end: .onWord(by: who, $0, quote: word))), on: "periodic"),
+                Sample(.editEnded(RoutineEditOutcome(edit: 2, end: .owner($0))), on: "periodic"),
+                Sample(.editEnded(RoutineEditOutcome(edit: 2, end: .onWord(by: who, $0, quote: word))), on: "periodic"),
             ]
         }
         // Every verdict, fate and severity of a finding, at least once.
@@ -158,18 +158,18 @@ final class TrackerNoteTests: XCTestCase {
                                 reviewer: "первая", effort: "вовсю", judge: "вторая", author: "третья"),
                             bar: ["Д1"], findings: findings, corrected: corrected))))
         }
-        func run(_ note: PeriodicRunNote) -> Sample { Sample(.run(note), on: "periodic") }
-        samples += [PeriodicOutcome.found, .stopped, .failed].map {
-            run(PeriodicRunNote(end: .init(id: "84-3", outcome: $0, report: "2 письма")))
+        func run(_ note: RoutineRunNote) -> Sample { Sample(.run(note), on: "periodic") }
+        samples += [RoutineOutcome.found, .stopped, .failed].map {
+            run(RoutineRunNote(end: .init(id: "84-3", outcome: $0, report: "2 письма")))
         }
-        let whys = PeriodicWhy.allCases.map(\.rawValue) + [PeriodicWhy.exit(2), PeriodicWhy.signal(9)]
-        samples += whys.map { run(PeriodicRunNote(end: .init(id: "84-3", outcome: .failed, why: $0))) }
+        let whys = RoutineWhy.allCases.map(\.rawValue) + [RoutineWhy.exit(2), RoutineWhy.signal(9)]
+        samples += whys.map { run(RoutineRunNote(end: .init(id: "84-3", outcome: .failed, why: $0))) }
         samples += [
-            run(PeriodicRunNote(end: .init(id: "84-3", outcome: .failed, report: "2 письма", why: "timeout"))),
-            run(PeriodicRunNote(denied: true)), run(PeriodicRunNote(lapsedShift: true)),
-            run(PeriodicRunNote(codexGoesOn: true)),
+            run(RoutineRunNote(end: .init(id: "84-3", outcome: .failed, report: "2 письма", why: "timeout"))),
+            run(RoutineRunNote(denied: true)), run(RoutineRunNote(lapsedShift: true)),
+            run(RoutineRunNote(codexGoesOn: true)),
             run(
-                PeriodicRunNote(
+                RoutineRunNote(
                     end: .init(id: "84-3", outcome: .failed, report: "строка\nвторая", why: "timeout"), denied: true,
                     lapsedShift: true, codexGoesOn: true)),
         ]

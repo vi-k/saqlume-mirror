@@ -87,7 +87,7 @@ final class LoadPauseLiveTests: XCTestCase {
     /// The run ends while it stands — its task closed: its command hears
     /// TERM and cleans up whole, whatever settles meanwhile.
     func testAStandingRunThatIsEndedCleansUpWhole() async throws {
-        handler.label(LoadPeriodic(project: "/p", number: 1, title: "t", run: "1-1", away: true))
+        handler.label(LoadRoutine(project: "/p", number: 1, title: "t", run: "1-1", away: true))
         let shell = Process()
         shell.executableURL = URL(fileURLWithPath: "/bin/bash")
         let trap = "trap 'for i in 1 2 3 4 5 6 7 8 9 10; do echo >> \(root.path)/steps-cleaned; sleep 0.1; done; exit 0' TERM"
@@ -193,7 +193,7 @@ private final class LiveDesk: HelperRequestHandling, @unchecked Sendable {
     private let lock = NSLock()
     private var pending: [UInt64: AsyncStream<LoadEvent>] = [:]
     private var watch: Task<Void, Never>?
-    private var periodic: LoadPeriodic?
+    private var routine: LoadRoutine?
 
     init(desk: LoadDesk) async {
         self.desk = desk
@@ -210,7 +210,7 @@ private final class LiveDesk: HelperRequestHandling, @unchecked Sendable {
     func settle() async { await desk.settled(await freezer.settle { [desk] in await desk.freezeWorld() }) }
 
     /// The periodic run every request is of from now on.
-    func label(_ run: LoadPeriodic) { lock.withLock { periodic = run } }
+    func label(_ run: LoadRoutine) { lock.withLock { routine = run } }
 
     deinit { watch?.cancel() }
 
@@ -223,7 +223,7 @@ private final class LiveDesk: HelperRequestHandling, @unchecked Sendable {
         case let .takeLoadPlace(place):
             let ask = LoadAsk(
                 label: place.label, command: place.command, cwd: place.cwd, root: context.callerIdentity,
-                loadClass: place.loadClass, periodic: lock.withLock { periodic }, pauses: place.pauses, keeper: context.callerIdentity)
+                loadClass: place.loadClass, routine: lock.withLock { routine }, pauses: place.pauses, keeper: context.callerIdentity)
             let (answer, events) = await desk.take(LoadTake(ask: ask), connection: connection)
             lock.withLock { pending[connection.raw] = events }
             return HelperRouteResponse(type: LoadPlaceWire.type, payload: LoadPlaceWire.payload(answer))

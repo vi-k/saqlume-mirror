@@ -169,7 +169,10 @@ public actor MCPServer {
             await learning?.value
             return MCPFrame.result(id: id, ["tools": .array(shownTools)])
         case "tools/call":
-            guard case let .string(name)? = params["name"], SaqlumeTools.allNames.contains(name) else {
+            guard case let .string(called)? = params["name"],
+                  case let name = SaqlumeTools.formerNames[called] ?? called,
+                  SaqlumeTools.allNames.contains(name)
+            else {
                 return MCPFrame.error(id: id, code: MCPFrame.invalidParams, message: "Unknown tool")
             }
             let given: [String: JSONValue]

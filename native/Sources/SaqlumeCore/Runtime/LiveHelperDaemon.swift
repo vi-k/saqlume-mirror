@@ -860,7 +860,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var isStoppingForUninstall = false
     /// The desk whose commands go out with saqlume (task 357), kept past
     /// `stopTrackers` for that.
-    var removedDesk: PeriodicDesk?
+    var removedDesk: RoutineDesk?
     var initialHookSetup: Task<Void, Never>?
     /// The bridge inside the bundle as the helper last saw it, so that a
     /// bundle rebuilt under a running helper is noticed for the price of one
@@ -1266,7 +1266,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         await restoreClaudeRowConversations(from: mode)
         await restoreCodexWindowThreads(from: mode)
         await restoreTrackerProjects(from: mode)
-        await readPeriodicTasks()
+        await readRoutineTasks()
         await restoreRateLimits(from: mode)
         await startDeviceLeases(in: mode, journal: mode)
         await runRetentionCycle()

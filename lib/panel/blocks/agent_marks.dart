@@ -1032,6 +1032,8 @@ class _SignPainter extends CustomPainter {
     AgentSign.alarm: (middle: Offset(140, 126.9), scale: 196 / 166),
     AgentSign.debt: (middle: Offset(142.5, 118.5), scale: 196 / 158),
     AgentSign.sparkles: (middle: Offset(137.9, 121.4), scale: 196 / 193),
+    // A repeating routine's sign (task 393).
+    AgentSign.repeat: (middle: Offset(140, 121), scale: 196 / 222.5),
   };
 
   /// A four-pointed star of [AgentSign.sparkles] at [at], its points

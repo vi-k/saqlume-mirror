@@ -46,8 +46,10 @@
 		7C0A5E9D2B4F4E19A3C6D801 /* ConsentPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A5E9D2B4F4E19A3C6D802 /* ConsentPanel.swift */; };
 		7C0A5E9D2B4F4E19A3C6D803 /* ConsentPanelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A5E9D2B4F4E19A3C6D804 /* ConsentPanelTests.swift */; };
 		7C0A5E9D2B4F4E19A3C6D811 /* ScreenCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A5E9D2B4F4E19A3C6D812 /* ScreenCapture.swift */; };
+		A394C0DE0000000000000001 /* HtmlPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A394C0DE0000000000000002 /* HtmlPage.swift */; };
 		7C0A5E9D2B4F4E19A3C6D821 /* CodeEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A5E9D2B4F4E19A3C6D822 /* CodeEditors.swift */; };
 		7C0A5E9D2B4F4E19A3C6D813 /* ScreenCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A5E9D2B4F4E19A3C6D814 /* ScreenCaptureTests.swift */; };
+		A394C0DE0000000000000003 /* HtmlPageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A394C0DE0000000000000004 /* HtmlPageTests.swift */; };
 		5A1E0C0D2B7F4E19A3C6D803 /* SingleInstanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1E0C0D2B7F4E19A3C6D804 /* SingleInstanceTests.swift */; };
 		C0A5E1F14B7D4C2E9A3F6B11 /* ConsoleTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A5E1F24B7D4C2E9A3F6B11 /* ConsoleTerminal.swift */; };
 		C0A5E1F34B7D4C2E9A3F6B11 /* ConsoleTerminalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A5E1F44B7D4C2E9A3F6B11 /* ConsoleTerminalTests.swift */; };
@@ -121,8 +123,10 @@
 		7C0A5E9D2B4F4E19A3C6D802 /* ConsentPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsentPanel.swift; sourceTree = "<group>"; };
 		7C0A5E9D2B4F4E19A3C6D804 /* ConsentPanelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsentPanelTests.swift; sourceTree = "<group>"; };
 		7C0A5E9D2B4F4E19A3C6D812 /* ScreenCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCapture.swift; sourceTree = "<group>"; };
+		A394C0DE0000000000000002 /* HtmlPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HtmlPage.swift; sourceTree = "<group>"; };
 		7C0A5E9D2B4F4E19A3C6D822 /* CodeEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeEditors.swift; sourceTree = "<group>"; };
 		7C0A5E9D2B4F4E19A3C6D814 /* ScreenCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCaptureTests.swift; sourceTree = "<group>"; };
+		A394C0DE0000000000000004 /* HtmlPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HtmlPageTests.swift; sourceTree = "<group>"; };
 		5A1E0C0D2B7F4E19A3C6D804 /* SingleInstanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SingleInstanceTests.swift; sourceTree = "<group>"; };
 		C0A5E1F24B7D4C2E9A3F6B11 /* ConsoleTerminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleTerminal.swift; sourceTree = "<group>"; };
 		C0A5E1F44B7D4C2E9A3F6B11 /* ConsoleTerminalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleTerminalTests.swift; sourceTree = "<group>"; };
@@ -155,6 +159,7 @@
 				5A1E0C0D2B7F4E19A3C6D804 /* SingleInstanceTests.swift */,
 				7C0A5E9D2B4F4E19A3C6D804 /* ConsentPanelTests.swift */,
 				7C0A5E9D2B4F4E19A3C6D814 /* ScreenCaptureTests.swift */,
+				A394C0DE0000000000000004 /* HtmlPageTests.swift */,
 				3DCAD05514A7D1022F6CAE7B /* NativeControlChannelTests.swift */,
 				D5A83F620C7B49E1A2649B08 /* TerminalsTests.swift */,
 				E1A0C0DE5A1E4F11B0E1A004 /* EmulatorsTests.swift */,
@@ -228,6 +233,7 @@
 				5A1E0C0D2B7F4E19A3C6D802 /* SingleInstance.swift */,
 				7C0A5E9D2B4F4E19A3C6D802 /* ConsentPanel.swift */,
 				7C0A5E9D2B4F4E19A3C6D812 /* ScreenCapture.swift */,
+				A394C0DE0000000000000002 /* HtmlPage.swift */,
 				7C0A5E9D2B4F4E19A3C6D822 /* CodeEditors.swift */,
 				D16A7D2276EEA8BA59C8685C /* NativeControlChannel.swift */,
 				5E93D1A0C4B7482AB1E60D33 /* AppWindow.swift */,
@@ -442,6 +448,7 @@
 				5A1E0C0D2B7F4E19A3C6D803 /* SingleInstanceTests.swift in Sources */,
 				7C0A5E9D2B4F4E19A3C6D803 /* ConsentPanelTests.swift in Sources */,
 				7C0A5E9D2B4F4E19A3C6D813 /* ScreenCaptureTests.swift in Sources */,
+				A394C0DE0000000000000003 /* HtmlPageTests.swift in Sources */,
 				027DA6393DADD449880170B0 /* NativeControlChannelTests.swift in Sources */,
 				9C4E1B7D06A24F31B85D2A66 /* TerminalsTests.swift in Sources */,
 				E1A0C0DE5A1E4F11B0E1A003 /* EmulatorsTests.swift in Sources */,
@@ -460,6 +467,7 @@
 				5A1E0C0D2B7F4E19A3C6D801 /* SingleInstance.swift in Sources */,
 				7C0A5E9D2B4F4E19A3C6D801 /* ConsentPanel.swift in Sources */,
 				7C0A5E9D2B4F4E19A3C6D811 /* ScreenCapture.swift in Sources */,
+				A394C0DE0000000000000001 /* HtmlPage.swift in Sources */,
 				7C0A5E9D2B4F4E19A3C6D821 /* CodeEditors.swift in Sources */,
 				20A61113F23FDA130A5C6259 /* NativeControlChannel.swift in Sources */,
 				1A7C0E4B93D2415680FA22C1 /* AppWindow.swift in Sources */,

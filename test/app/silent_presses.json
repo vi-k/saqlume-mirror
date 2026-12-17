@@ -95,12 +95,12 @@
   ],
   "lib/panel/blocks/load_desk_block.dart": [
     "CompactRow.onTap: _openSession(known)",
-    "CompactRow.onTap: periodic != null ? _openTask(periodic) : _openSession(known)"
+    "CompactRow.onTap: routine != null ? _openTask(routine) : _openSession(known)"
   ],
   "lib/panel/blocks/todo_block.dart": [
     "MenuItemButton.onPressed: tracker.connected ? () => unawaited(_startTracker(project, todo: todo)…"
   ],
-  "lib/panel/blocks/tracker_periodic_block.dart": [
+  "lib/panel/blocks/tracker_routine_block.dart": [
     "PlainPress.onPressed: open == null ? null : () => open(project, task.number)",
     "TrackerOffersPill.onPressed: open == null ? null : () { widget.tracker?.askOffers( trackerTabPath(p…"
   ],
@@ -203,7 +203,7 @@
   "lib/tracker/tracker_offers.dart": [
     "TextButton.onPressed: onPressed"
   ],
-  "lib/tracker/tracker_periodic_tab.dart": [
+  "lib/tracker/tracker_routine_tab.dart": [
     "TrackerBarButton.onTap: onSettings",
     "TrackerBarButton.onTap: onSettings",
     "TrackerBarButton.onTap: onSettings",
@@ -215,12 +215,13 @@
     "PlainPress.onPressed: path != null && open != null ? () => open(path) : null",
     "PlainPress.onPressed: console",
     "OutlinedButton.icon.onPressed: enabled ? () async { final picked = await showTimePicker( context: con…",
+    "OutlinedButton.icon.onPressed: enabled ? () async { final picked = await showDatePicker( context: con…",
     "FilterChip.onSelected: enabled ? (on) => form.changeChoice( (now) => now.copyWith( days: on ?…",
     "Checkbox.onChanged: enabled ? (on) => form.setAway(on ?? false) : null",
     "TextButton.onPressed: enabled ? () async { final file = await choose( choices.startingAt ?? …",
     "ChoiceChip.onSelected: enabled ? (_) => form.setModel('') : null",
     "ChoiceChip.onSelected: enabled ? (_) => form.setModel(model) : null",
-    "FilledButton.onPressed: _save",
+    "FilledButton.onPressed: _form.problem(words) == null ? _save : null",
     "FilledButton.onPressed: _set"
   ],
   "lib/tracker/tracker_pill.dart": [

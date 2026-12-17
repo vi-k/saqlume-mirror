@@ -49,12 +49,13 @@ import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_pill.dart' show TrackerPill;
 import 'package:saqlume/tracker/tracker_row_parts.dart'
-    show trackerPeriodicColour;
+    show trackerRoutineColour;
 import 'package:saqlume/tracker/tracker_rows.dart' show TrackerHeldCards;
 import 'package:saqlume/tracker/tracker_task_view.dart' show TrackerTaskView;
 import 'package:saqlume/window/centre.dart';
 import 'package:saqlume/window/file_tabs_bar.dart';
 import 'package:saqlume/window/history_drawer.dart';
+import 'package:saqlume/window/html_page_view.dart';
 import 'package:saqlume/window/image_file_view.dart';
 import 'package:saqlume/window/tracker_held_tabs.dart'
     show trackerHolderTabs, trackerTasksHeld;
@@ -793,6 +794,58 @@ void main() {
       expect(find.byType(MarkdownView), findsOneWidget);
       expect(find.byType(ImageFileView), findsNothing);
     });
+
+    // Task 394: «html во вкладке через WKWebView, сначала проба». A page is
+    // a platform view, made anew for another file.
+    testWidgets(
+      'Cmd-click on a page opens it in a tab, a page of its own per file',
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      (tester) async {
+        final made = <Object?>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform_views,
+          (call) async {
+            if (call.method == 'create') {
+              made.add(
+                const StandardMessageCodec().decodeMessage(
+                  ByteData.sublistView(
+                    (call.arguments as Map)['params'] as Uint8List,
+                  ),
+                ),
+              );
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform_views,
+            null,
+          ),
+        );
+        final first = '${room.path}/a.html';
+        final second = '${room.path}/b.html';
+        File(first).writeAsStringSync('<p>a</p>');
+        File(second).writeAsStringSync('<p>b</p>');
+        final (_, consoles) = await console(tester);
+
+        await cmdClick(tester, consoles, first);
+        expect(find.byType(HtmlPageView), findsOneWidget);
+        expect(find.byType(MarkdownView), findsNothing);
+        expect(find.byType(ConsoleView), findsNothing);
+        expect(
+          window.layout.fileTabs['job:975e0f1b'],
+          FileTabs(files: [first], shown: first),
+        );
+
+        await cmdClick(tester, consoles, second);
+        expect(
+          tester.widget<HtmlPageView>(find.byType(HtmlPageView)).path,
+          second,
+        );
+        expect(made.map((params) => (params! as Map)['path']), [first, second]);
+      },
+    );
 
     // The owner on 2026-11-21: «можем текстовые файлы (txt) тоже открывать
     // у себя?», and of the kinds, «txt и log».
@@ -2399,8 +2452,8 @@ void main() {
         'images': 0,
         'header_broken': false,
         'duplicate': false,
-        'is_periodic': true,
-        'periodic': {
+        'is_routine': true,
+        'routine': {
           'status': 'open',
           'runner': 'agent',
           'rule': 'daily 09:00',
@@ -2439,10 +2492,11 @@ void main() {
       final mark = tester.widget<AgentMark>(
         find.descendant(of: sign, matching: find.byType(AgentMark)),
       );
-      expect(mark.sign, AgentSign.alarm);
+      // A repeating one's arrows (task 393).
+      expect(mark.sign, AgentSign.repeat);
       expect(
         mark.color,
-        trackerPeriodicColour(Theme.of(tester.element(sign)).brightness),
+        trackerRoutineColour(Theme.of(tester.element(sign)).brightness),
       );
       expect(
         find.descendant(of: sign, matching: find.byType(PlainPress)),
@@ -3113,8 +3167,8 @@ void main() {
             {
               ..._offersItem(revision, {1: 'edit'}),
               'status': null,
-              'is_periodic': true,
-              'periodic': {
+              'is_routine': true,
+              'routine': {
                 'status': 'open',
                 'runner': 'agent',
                 'edit_open': {

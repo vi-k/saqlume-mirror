@@ -54,7 +54,7 @@ enum PanelTab {
     CompactBlockKind.todo ||
     CompactBlockKind.trackerWorking ||
     CompactBlockKind.trackerReleases ||
-    CompactBlockKind.trackerPeriodic ||
+    CompactBlockKind.trackerRoutine ||
     CompactBlockKind.trackerDeferred ||
     CompactBlockKind.trackerArchive => todo,
     CompactBlockKind.files ||

@@ -12,7 +12,7 @@ import 'package:saqlume/agents/desk/run_book.dart';
 import 'package:saqlume/agents/desk/run_journal.dart';
 import 'package:saqlume/agents/desk/screen_capture.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
-import 'package:saqlume/core/ipc/periodic_calls.dart';
+import 'package:saqlume/core/ipc/routine_calls.dart';
 import 'package:saqlume/core/model/settings.dart';
 
 import '../../support/fake_helper.dart';
@@ -66,7 +66,7 @@ void main() {
     DateTime? buildAt,
     bool mayRecord = true,
     PrivacyPromptBook? privacyPrompts,
-    PeriodicCalls? periodic,
+    RoutineCalls? routine,
   }) {
     final desk = AgentDesk(
       client: client,
@@ -89,7 +89,7 @@ void main() {
       settled: () async => steps.add('settled'),
       note: notes.add,
       privacyPrompts: privacyPrompts,
-      periodic: () => periodic,
+      routine: () => routine,
     );
     desk.start();
     addTearDown(desk.dispose);
@@ -123,16 +123,16 @@ void main() {
       'number': 7,
       'run': '7-3',
       'agent': 'codex',
-      'prompt': 'Run 7-3 of periodic task 7',
+      'prompt': 'Run 7-3 of routine 7',
       'login': null,
       'model': 'gpt-6-luna',
     };
 
     test('its session is the window\'s to start, and a refusal goes back '
         'as its word', () async {
-      final window = _Periodic();
-      deskWith(periodic: window);
-      expect(await helper.callTheWindow('periodic_launch', launch), {});
+      final window = _Routine();
+      deskWith(routine: window);
+      expect(await helper.callTheWindow('routine_launch', launch), {});
       final order = window.launches.single;
       expect(order.run, '7-3');
       expect(order.agent.name, 'codex');
@@ -141,7 +141,7 @@ void main() {
       expect(order.name, 'mail#7·3');
 
       window.refusal = 'folder_not_trusted';
-      expect(await helper.callTheWindow('periodic_launch', launch), {
+      expect(await helper.callTheWindow('routine_launch', launch), {
         'refused': 'folder_not_trusted',
       });
     });
@@ -149,8 +149,8 @@ void main() {
     test(
       'its end the window takes on, or the helper ends the process',
       () async {
-        final window = _Periodic();
-        deskWith(periodic: window);
+        final window = _Routine();
+        deskWith(routine: window);
         final end = {
           'project': '/Users/me/mail',
           'number': 7,
@@ -159,11 +159,11 @@ void main() {
           'idle': true,
           'process': {'pid': 42, 'start_time': 1000},
         };
-        expect(await helper.callTheWindow('periodic_end', end), {});
+        expect(await helper.callTheWindow('routine_end', end), {});
         expect(window.ends.single.idle, isTrue);
         expect(window.ends.single.process, (pid: 42, startTime: 1000));
         window.ending = false;
-        expect(await helper.callTheWindow('periodic_end', end), {
+        expect(await helper.callTheWindow('routine_end', end), {
           'error': 'request_failed',
         });
       },
@@ -171,14 +171,11 @@ void main() {
 
     test('with no window up both are no_window', () async {
       deskWith();
-      expect(await helper.callTheWindow('periodic_launch', launch), {
+      expect(await helper.callTheWindow('routine_launch', launch), {
         'error': 'no_window',
       });
       expect(
-        await helper.callTheWindow('periodic_launch', {
-          ...launch,
-          'agent': 'x',
-        }),
+        await helper.callTheWindow('routine_launch', {...launch, 'agent': 'x'}),
         {'error': 'request_failed'},
       );
     });
@@ -739,20 +736,20 @@ Uint8List _pngHeader(int width, int height) {
 }
 
 /// The window's side of a periodic run: what it was asked.
-final class _Periodic implements PeriodicCalls {
-  final launches = <PeriodicLaunchOrder>[];
-  final ends = <PeriodicEndOrder>[];
+final class _Routine implements RoutineCalls {
+  final launches = <RoutineLaunchOrder>[];
+  final ends = <RoutineEndOrder>[];
   String? refusal;
   var ending = true;
 
   @override
-  Future<String?> launch(PeriodicLaunchOrder order) async {
+  Future<String?> launch(RoutineLaunchOrder order) async {
     launches.add(order);
     return refusal;
   }
 
   @override
-  bool end(PeriodicEndOrder order) {
+  bool end(RoutineEndOrder order) {
     ends.add(order);
     return ending;
   }

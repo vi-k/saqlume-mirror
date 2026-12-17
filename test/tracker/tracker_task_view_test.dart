@@ -43,7 +43,7 @@ import 'package:saqlume/panel/blocks/section_colours.dart'
 import 'package:saqlume/panel/compact_block.dart' show loudIn, tintedGround;
 import 'package:saqlume/shared/app_buttons.dart' show PlainPress;
 import 'package:saqlume/shared/sign_beside.dart';
-import 'package:saqlume/tracker/periodic_rule_choice.dart';
+import 'package:saqlume/tracker/routine_rule_choice.dart';
 import 'package:saqlume/tracker/tracker_bar.dart' show TrackerBarButton;
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart'
@@ -54,10 +54,10 @@ import 'package:saqlume/tracker/tracker_item_block.dart'
     show trackerItemBlock, trackerItemPaint;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_page.dart';
-import 'package:saqlume/tracker/tracker_periodic_tab.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
+import 'package:saqlume/tracker/tracker_routine_tab.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
-    show trackerPeriodicColour, trackerTypeSign;
+    show trackerRoutineColour, trackerTypeSign;
 import 'package:saqlume/tracker/tracker_rows.dart'
     show TrackerCardParts, TrackerCardsOf, TrackerCardsScope;
 import 'package:saqlume/tracker/tracker_stage_pills.dart'
@@ -5138,35 +5138,44 @@ void main() {
     expect(inEpic, 'tracker-new:$_project#d2@8');
     expect(epic, 'tracker-new:$_project#d3@epic');
     // The + of the Periodic block opens a periodic task's (task 323).
-    final periodic = trackerNewTabPath(_project, 'd7', periodic: true);
-    expect(periodic, 'tracker-new:$_project#d7@periodic');
-    expect(trackerNewTabOf(periodic), (
+    final routine = trackerNewTabPath(_project, 'd7', routine: true);
+    expect(routine, 'tracker-new:$_project#d7@routine');
+    expect(trackerNewTabOf(routine), (
       project: _project,
       id: 'd7',
       epic: null,
       isEpic: false,
-      periodic: true,
+      routine: true,
+    ));
+    // A build before task 393 wrote a routine's tab as a periodic task's:
+    // the tab it left open is still the routine's.
+    expect(trackerNewTabOf('tracker-new:$_project#d8@periodic'), (
+      project: _project,
+      id: 'd8',
+      epic: null,
+      isEpic: false,
+      routine: true,
     ));
     expect(trackerNewTabOf(task), (
       project: _project,
       id: 'd1',
       epic: null,
       isEpic: false,
-      periodic: false,
+      routine: false,
     ));
     expect(trackerNewTabOf(inEpic), (
       project: _project,
       id: 'd2',
       epic: 8,
       isEpic: false,
-      periodic: false,
+      routine: false,
     ));
     expect(trackerNewTabOf(epic), (
       project: _project,
       id: 'd3',
       epic: null,
       isEpic: true,
-      periodic: false,
+      routine: false,
     ));
     // A project with a # of its own is cut at the last.
     expect(trackerNewTabOf(trackerNewTabPath('/a#b', 'd4'))?.project, '/a#b');
@@ -5176,14 +5185,14 @@ void main() {
       id: 'd5',
       epic: 8,
       isEpic: false,
-      periodic: false,
+      routine: false,
     ));
     expect(trackerNewTabOf(trackerNewTabPath('/a@b#c', 'd6')), (
       project: '/a@b#c',
       id: 'd6',
       epic: null,
       isEpic: false,
-      periodic: false,
+      routine: false,
     ));
     for (final broken in [
       'tracker-new:$_project#',
@@ -5193,6 +5202,7 @@ void main() {
       'tracker-new:$_project#d1@x',
       'tracker-new:$_project#d1@-8',
       'tracker-new:$_project#d1@periodics',
+      'tracker-new:$_project#d1@routines',
       'tracker:$_project#13',
       'tracker-archive:$_project',
     ]) {
@@ -5204,7 +5214,7 @@ void main() {
       task,
       inEpic,
       epic,
-      periodic,
+      routine,
       trackerTabPath(_project, 1),
     ]) {
       expect(isTrackerTab(tab), isTrue, reason: tab);
@@ -5220,8 +5230,8 @@ void main() {
     expect(trackerTabLabel(ru, null, task), 'Новая задача');
     expect(trackerTabLabel(ru, null, inEpic), 'Новая задача в #8');
     expect(trackerTabLabel(ru, null, epic), 'Новый эпик');
-    expect(trackerTabLabel(en, null, periodic), 'New periodic task');
-    expect(trackerTabLabel(ru, null, periodic), 'Новая периодическая задача');
+    expect(trackerTabLabel(en, null, routine), 'New routine');
+    expect(trackerTabLabel(ru, null, routine), 'Новый сценарий');
   });
 
   testWidgets("a tab of an archived task stays open, its folder's files "
@@ -6468,11 +6478,11 @@ void main() {
       File(log).writeAsStringSync('one letter\n');
       final (:opened, book: _) = await pumpArchived(
         tester,
-        rowKeys: {'kind': 'periodic'},
+        rowKeys: {'kind': 'routine'},
         itemKeys: {
           'status': null,
-          'is_periodic': true,
-          'periodic': {
+          'is_routine': true,
+          'routine': {
             'status': 'done',
             'rule': 'every 30m',
             'runner': 'command',
@@ -7163,7 +7173,8 @@ void main() {
         block: held.block,
         open: () {},
         turnType: null,
-        periodic: false,
+        routine: false,
+        once: false,
         stages: held.stages,
         progress: held.progress,
         epic: null,
@@ -9273,12 +9284,12 @@ void main() {
   group('a periodic task (task 84)', () {
     /// Periodic task 13: its header with [more] over an open one run by a
     /// command every 30 minutes, its next run ahead.
-    Map<String, Object?> periodicItem([Map<String, Object?> more = const {}]) =>
+    Map<String, Object?> routineItem([Map<String, Object?> more = const {}]) =>
         {
           ..._item(),
           'status': null,
-          'is_periodic': true,
-          'periodic': {
+          'is_routine': true,
+          'routine': {
             'status': 'open',
             'rule': 'every 30m',
             'next': '2026-12-14T09:30:00+05:00',
@@ -9292,14 +9303,14 @@ void main() {
 
     /// Its tab's answer: two runs, the older one's log gone, the newer
     /// one's at [log].
-    Map<String, Object?> periodicTask(
+    Map<String, Object?> routineTask(
       String log, {
       Map<String, Object?> more = const {},
       bool commandChanged = false,
       String? script,
     }) => {
       ...task(entries: const []),
-      'item': periodicItem(more),
+      'item': routineItem(more),
       'runs': [
         {
           'id': '13-1',
@@ -9325,7 +9336,7 @@ void main() {
       'script_print': ?(script == null ? null : 'print of $script'),
     };
 
-    Future<({List<String> opened, TrackerBook book})> pumpPeriodic(
+    Future<({List<String> opened, TrackerBook book})> pumpRoutine(
       WidgetTester tester, {
       Map<String, Object?> more = const {},
       bool commandChanged = false,
@@ -9333,16 +9344,16 @@ void main() {
     }) {
       final log = '${scratch.path}/13-2.log';
       File(log).writeAsStringSync('one letter\n');
-      helper.reply('periodic_run', const {});
+      helper.reply('routine_run', const {});
       return pumpTab(
         tester,
-        answer: periodicTask(
+        answer: routineTask(
           log,
           more: more,
           commandChanged: commandChanged,
           script: script,
         ),
-        list: _list(items: [periodicItem(more)]),
+        list: _list(items: [routineItem(more)]),
       );
     }
 
@@ -9350,20 +9361,21 @@ void main() {
     // alarm clock, which takes no press.
     testWidgets('its header wears its violet alarm clock, and its plate '
         'the clock with no kind to turn', (tester) async {
-      final (opened: _, :book) = await pumpPeriodic(tester);
+      final (opened: _, :book) = await pumpRoutine(tester);
       final sign = tester.widget<AgentMark>(_key('tracker-periodic-sign'));
-      expect(sign.sign, AgentSign.alarm);
-      expect(sign.color, trackerPeriodicColour(Brightness.light));
+      // A repeating one's arrows (task 393).
+      expect(sign.sign, AgentSign.repeat);
+      expect(sign.color, trackerRoutineColour(Brightness.light));
 
       final words = lookupAppLocalizations(const Locale('en'));
       final held = trackerTabHeld(words, book, trackerTabPath(_project, 13))!;
-      expect(held.periodic, isTrue);
+      expect(held.routine, isTrue);
       expect(held.turns, isFalse, reason: 'a periodic task has no kind');
     });
 
     testWidgets('its bar says its rule, command and limit, and its runs '
         'stand over the feed, the newest first', (tester) async {
-      final (:opened, book: _) = await pumpPeriodic(tester);
+      final (:opened, book: _) = await pumpRoutine(tester);
 
       expect(_key('tracker-periodic-sign'), findsOneWidget);
       expect(
@@ -9424,14 +9436,14 @@ void main() {
     });
 
     testWidgets('its buttons send the owner\'s changes', (tester) async {
-      await pumpPeriodic(tester);
+      await pumpRoutine(tester);
       expect(_key('tracker-periodic-resume'), findsNothing);
       expect(_key('tracker-periodic-allow'), findsNothing);
 
       await tester.tap(_key('tracker-periodic-pause'));
       await tester.pumpAndSettle();
       expect(changes().last, {
-        'kind': 'periodic',
+        'kind': 'routine',
         'number': 13,
         'action': 'pause',
       });
@@ -9441,7 +9453,7 @@ void main() {
       expect(
         [
           for (final request in helper.requests)
-            if (request.type == 'periodic_run') request.payload,
+            if (request.type == 'routine_run') request.payload,
         ],
         [
           {'project': _project, 'number': 13},
@@ -9453,7 +9465,7 @@ void main() {
       await tester.tap(_key('tracker-periodic-close-dropped'));
       await tester.pumpAndSettle();
       expect(changes().last, {
-        'kind': 'periodic',
+        'kind': 'routine',
         'number': 13,
         'action': 'close',
         'status': 'dropped',
@@ -9462,14 +9474,14 @@ void main() {
 
     testWidgets('its run is paused and goes on from the bar, as the snapshot '
         'has it (task 152)', (tester) async {
-      helper.reply('periodic_pause_run', const {'paused': true});
-      await pumpPeriodic(
+      helper.reply('routine_pause_run', const {'paused': true});
+      await pumpRoutine(
         tester,
         more: {'run': '13-3', 'phase': 'command', 'when': 'away'},
       );
       Map<String, Object?> live(Map<String, Object?> more) =>
           _snapshot(1)
-            ..['periodic_tasks'] = [
+            ..['routine_tasks'] = [
               {
                 'project': _project,
                 'number': 13,
@@ -9492,7 +9504,7 @@ void main() {
       expect(find.text('running quietly'), findsOneWidget);
       // The schedule's own Pause stays beside it.
       expect(_key('tracker-periodic-pause'), findsOneWidget);
-      helper.hold('periodic_pause_run');
+      helper.hold('routine_pause_run');
       await tester.ensureVisible(_key('tracker-periodic-pause-run'));
       await tester.tap(_key('tracker-periodic-pause-run'));
       await tester.pumpAndSettle();
@@ -9500,8 +9512,8 @@ void main() {
       expect(_headingPill(tester).words, 'RUN PAUSED');
       expect(_key('tracker-periodic-pause-run'), findsNothing);
       expect(_key('tracker-periodic-go-on'), findsOneWidget);
-      await answered(tester, () async => helper.letGo('periodic_pause_run'));
-      expect(helper.requests.last.type, 'periodic_pause_run');
+      await answered(tester, () async => helper.letGo('routine_pause_run'));
+      expect(helper.requests.last.type, 'routine_pause_run');
       expect(helper.requests.last.payload, {
         'project': _project,
         'number': 13,
@@ -9523,7 +9535,7 @@ void main() {
       );
       expect(_headingPill(tester).words, 'RUN PAUSED');
       expect(_key('tracker-periodic-pause-run'), findsNothing);
-      helper.refuse('periodic_pause_run', code: 'cannot_pause', message: 'no');
+      helper.refuse('routine_pause_run', code: 'cannot_pause', message: 'no');
       await tester.ensureVisible(_key('tracker-periodic-go-on'));
       await tester.tap(_key('tracker-periodic-go-on'));
       await tester.pumpAndSettle();
@@ -9537,11 +9549,13 @@ void main() {
       expect(_key('tracker-periodic-go-on'), findsOneWidget);
     });
 
-    testWidgets('a paused one has Resume, and no Run now or Pause', (
+    testWidgets('a paused one has Resume and Run now, and no Pause', (
       tester,
     ) async {
-      await pumpPeriodic(tester, more: {'status': 'paused', 'next': null});
-      expect(_key('tracker-periodic-run-now'), findsNothing);
+      await pumpRoutine(tester, more: {'status': 'paused', 'next': null});
+      // Run now runs a paused one once (task 393).
+      expect(_key('tracker-periodic-run-now'), findsOneWidget);
+      expect(_key('tracker-periodic-once-at'), findsNothing);
       expect(_key('tracker-periodic-pause'), findsNothing);
       expect(_key('tracker-periodic-next'), findsNothing);
       expect(_headingPill(tester).words, 'PAUSED');
@@ -9549,15 +9563,145 @@ void main() {
       await tester.tap(_key('tracker-periodic-resume'));
       await tester.pumpAndSettle();
       expect(changes().last, {
-        'kind': 'periodic',
+        'kind': 'routine',
         'number': 13,
         'action': 'resume',
       });
     });
 
+    // Task 393: a routine of one run.
+    Iterable<String> barButtons() => [
+      for (final key in [
+        'tracker-periodic-run-now',
+        'tracker-periodic-once-at',
+        'tracker-periodic-next',
+        'tracker-periodic-pause',
+        'tracker-periodic-resume',
+      ])
+        if (find.byKey(ValueKey(key)).evaluate().isNotEmpty) key,
+    ];
+    const once = {'rule': 'once 2026-12-20 09:00', 'zone': 'Asia/Almaty'};
+    for (final (state, more, buttons) in [
+      (
+        'open',
+        {...once, 'runs': 0},
+        [
+          'tracker-periodic-run-now',
+          'tracker-periodic-once-at',
+          'tracker-periodic-pause',
+        ],
+      ),
+      (
+        'paused',
+        {...once, 'status': 'paused', 'next': null},
+        [
+          'tracker-periodic-run-now',
+          'tracker-periodic-once-at',
+          'tracker-periodic-resume',
+        ],
+      ),
+      (
+        'stopped',
+        {...once, 'status': 'stopped', 'next': null},
+        ['tracker-periodic-run-now', 'tracker-periodic-once-at'],
+      ),
+      (
+        'running',
+        {...once, 'run': '13-3', 'phase': 'command'},
+        ['tracker-periodic-pause'],
+      ),
+    ]) {
+      testWidgets('a routine of one run $state has $buttons', (tester) async {
+        await pumpRoutine(tester, more: more);
+        expect(barButtons(), buttons);
+        // The rule's sign is the alarm clock of one run, not the arrows.
+        expect(
+          tester
+              .widget<AgentMark>(
+                find.descendant(
+                  of: _key('tracker-periodic-rule'),
+                  matching: find.byType(AgentMark),
+                ),
+              )
+              .sign,
+          AgentSign.alarm,
+        );
+        // So is its header's (task 393).
+        expect(
+          tester.widget<AgentMark>(_key('tracker-periodic-sign')).sign,
+          AgentSign.alarm,
+        );
+      });
+    }
+
+    testWidgets('a repeating one wears the arrows on its rule', (tester) async {
+      await pumpRoutine(tester);
+      expect(
+        tester
+            .widget<AgentMark>(
+              find.descendant(
+                of: _key('tracker-periodic-rule'),
+                matching: find.byType(AgentMark),
+              ),
+            )
+            .sign,
+        AgentSign.repeat,
+      );
+      expect(_key('tracker-periodic-once-at'), findsNothing);
+    });
+
+    testWidgets('New time sends the moment chosen as the rule of one run, '
+        'and takes none that has passed', (tester) async {
+      await withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () async {
+        await pumpRoutine(
+          tester,
+          more: {
+            'rule': 'once 2026-12-20 09:00',
+            'zone': 'Asia/Almaty',
+            'status': 'stopped',
+            'next': null,
+          },
+        );
+        await tester.tap(_key('tracker-periodic-once-at'));
+        await tester.pumpAndSettle();
+        // Its moment passed: the first whole hour an hour on.
+        expect(find.text('16:00'), findsOneWidget);
+        expect(_key('periodic-once-at-past'), findsNothing);
+        await tester.tap(_key('periodic-once-at-set'));
+        await tester.pumpAndSettle();
+        expect(changes().last, {
+          'kind': 'routine',
+          'number': 13,
+          'action': 'once_at',
+          'rule': 'once 2026-12-20 16:00',
+          'zone': 'Asia/Almaty',
+        });
+
+        // Today at an hour gone: refused in the dialog.
+        await tester.tap(_key('tracker-periodic-once-at'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('periodic-settings-at-time'));
+        await tester.pumpAndSettle();
+        // The picker's own input: typed hour and minute, then OK.
+        await tester.tap(find.byIcon(Icons.keyboard_outlined));
+        await tester.pumpAndSettle();
+        final fields = find.descendant(
+          of: find.byType(TimePickerDialog),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(fields.at(0), '12');
+        await tester.enterText(fields.at(1), '00');
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+        expect(_key('periodic-once-at-past'), findsOneWidget);
+        final set = tester.widget<FilledButton>(_key('periodic-once-at-set'));
+        expect(set.onPressed, isNull);
+      });
+    });
+
     testWidgets('a command changed past the window waits for Allow, which '
         'saves the settings it has', (tester) async {
-      await pumpPeriodic(tester, commandChanged: true);
+      await pumpRoutine(tester, commandChanged: true);
       expect(_key('tracker-periodic-run-now'), findsNothing);
       expect(_headingPill(tester).words, 'NEEDS ALLOW');
       expect(tipOf(tester, 'tracker-periodic-allow'), contains('tool/mail.sh'));
@@ -9565,7 +9709,7 @@ void main() {
       await tester.tap(_key('tracker-periodic-allow'));
       await tester.pumpAndSettle();
       expect(changes().last, {
-        'kind': 'periodic',
+        'kind': 'routine',
         'number': 13,
         'action': 'settings',
         'settings': {
@@ -9579,7 +9723,7 @@ void main() {
 
     testWidgets('Allow of a task with a script shows the script first: '
         'leaving the dialog allows nothing (question 20)', (tester) async {
-      await pumpPeriodic(
+      await pumpRoutine(
         tester,
         commandChanged: true,
         script: 'echo checking mail\n',
@@ -9621,7 +9765,7 @@ void main() {
       const command =
           'tool/mail.sh --to somebody --subject letters --since yesterday '
           '--until now';
-      await pumpPeriodic(
+      await pumpRoutine(
         tester,
         more: {'command': command},
         commandChanged: true,
@@ -9632,10 +9776,10 @@ void main() {
       final script = _key('periodic-allow-script-text');
       expect(
         await copiedWhole(tester, script),
-        '${words.trackerPeriodicAllowScriptTitle}\n'
-        '${words.trackerPeriodicCommandLabel}\n'
+        '${words.trackerRoutineAllowScriptTitle}\n'
+        '${words.trackerRoutineCommandLabel}\n'
         '$command\n'
-        '${words.trackerPeriodicAllowScriptText}\n'
+        '${words.trackerRoutineAllowScriptText}\n'
         'echo checking mail\n'
         'echo done',
       );
@@ -9660,7 +9804,7 @@ void main() {
     testWidgets('settings saved on a task whose script waits for Allow '
         'show the script first; leaving it saves them allowing no script '
         '(review round 1)', (tester) async {
-      await pumpPeriodic(
+      await pumpRoutine(
         tester,
         commandChanged: true,
         script: 'echo checking mail\n',
@@ -9693,9 +9837,73 @@ void main() {
       );
     });
 
+    testWidgets('the settings of a routine of one run whose moment passed '
+        'save another limit; a moment of today gone is refused (task 393)', (
+      tester,
+    ) async {
+      await withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () async {
+        await pumpRoutine(
+          tester,
+          more: {
+            'rule': 'once 2026-12-20 09:00',
+            'zone': 'Asia/Almaty',
+            'status': 'stopped',
+            'next': null,
+          },
+        );
+        await tester.tap(_key('tracker-periodic-limit'));
+        await tester.pumpAndSettle();
+        expect(_key('periodic-settings-bad'), findsNothing);
+        await tester.ensureVisible(_key('periodic-settings-limit'));
+        await tester.tap(_key('periodic-settings-limit'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          _key('periodic-settings-limit-30').last,
+          // The menu's list stands over the item it scrolled to.
+          warnIfMissed: false,
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(_key('periodic-settings-save'));
+        await tester.tap(_key('periodic-settings-save'));
+        await tester.pumpAndSettle();
+        expect(changes().last['settings'], {
+          'rule': 'once 2026-12-20 09:00',
+          'zone': 'Asia/Almaty',
+          'runner': 'command',
+          'command': 'tool/mail.sh',
+          'limit': 1800,
+        });
+
+        await tester.tap(_key('tracker-periodic-limit'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(_key('periodic-settings-at-time'));
+        await tester.tap(_key('periodic-settings-at-time'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.keyboard_outlined));
+        await tester.pumpAndSettle();
+        final fields = find.descendant(
+          of: find.byType(TimePickerDialog),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(fields.at(0), '10');
+        await tester.enterText(fields.at(1), '00');
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<Text>(_key('periodic-settings-bad')).data,
+          'That moment has passed: choose a later time.',
+        );
+        await tester.ensureVisible(_key('periodic-settings-save'));
+        expect(
+          tester.widget<FilledButton>(_key('periodic-settings-save')).onPressed,
+          isNull,
+        );
+      });
+    });
+
     testWidgets('settings saved on a task whose script is allowed keep it '
         'allowed with no dialog', (tester) async {
-      await pumpPeriodic(tester, script: 'echo checking mail\n');
+      await pumpRoutine(tester, script: 'echo checking mail\n');
       await tester.tap(_key('tracker-periodic-rule'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(_key('periodic-settings-save'));
@@ -9711,7 +9919,7 @@ void main() {
     testWidgets('the settings\' dialog sends what was chosen: a limit '
         'of its own kept among the choices, a time of day on no day '
         'refused', (tester) async {
-      await pumpPeriodic(tester);
+      await pumpRoutine(tester);
       await tester.tap(_key('tracker-periodic-rule'));
       await tester.pumpAndSettle();
       // The header's 10 minutes, not one of the choices, is still chosen.
@@ -9723,7 +9931,7 @@ void main() {
       );
       await tester.tap(_key('periodic-settings-rule-at'));
       await tester.pumpAndSettle();
-      for (final day in periodicWeekdays) {
+      for (final day in routineWeekdays) {
         await tester.ensureVisible(_key('periodic-settings-day-$day'));
         await tester.tap(_key('periodic-settings-day-$day'));
         await tester.pumpAndSettle();
@@ -9756,7 +9964,7 @@ void main() {
       await tester.tap(_key('periodic-settings-save'));
       await tester.pumpAndSettle();
       expect(changes().last, {
-        'kind': 'periodic',
+        'kind': 'routine',
         'number': 13,
         'action': 'settings',
         'settings': {
@@ -9770,13 +9978,13 @@ void main() {
 
     testWidgets('a rule written by hand that the dialog cannot show in its '
         'parts is said as it is and kept', (tester) async {
-      await pumpPeriodic(tester, more: const {'rule': 'at 09:00 workdays'});
+      await pumpRoutine(tester, more: const {'rule': 'at 09:00 workdays'});
       await tester.tap(_key('tracker-periodic-rule'));
       await tester.pumpAndSettle();
       expect(
         tester.widget<Text>(_key('periodic-settings-rule-raw')).data,
         lookupAppLocalizations(const Locale('en'))
-            .trackerPeriodicRawRule('at 09:00 workdays'),
+            .trackerRoutineRawRule('at 09:00 workdays'),
       );
       await tester.tap(_key('periodic-settings-save'));
       await tester.pumpAndSettle();
@@ -9785,7 +9993,7 @@ void main() {
 
     testWidgets('the condition is ticked under When and is taken away only '
         'by unticking it (task 152)', (tester) async {
-      await pumpPeriodic(tester);
+      await pumpRoutine(tester);
       expect(_key('tracker-periodic-away'), findsNothing);
       await tester.tap(_key('tracker-periodic-rule'));
       await tester.pumpAndSettle();
@@ -9796,10 +10004,10 @@ void main() {
       await tester.pumpAndSettle();
       expect((changes().last['settings']! as Map)['when'], 'away');
 
-      final away = PeriodicSettingsForm(
-        from: const TrackerPeriodic(
-          status: PeriodicStatus.open,
-          runner: PeriodicRunner.command,
+      final away = RoutineSettingsForm(
+        from: const TrackerRoutine(
+          status: RoutineStatus.open,
+          runner: RoutineRunner.command,
           rule: 'every 2h',
           command: 'scripts/models_full.sh',
           when: 'away',
@@ -9811,10 +10019,10 @@ void main() {
       final unticked = away.draft().toJson();
       expect(unticked.containsKey('when'), isTrue);
       expect(unticked['when'], isNull);
-      final none = PeriodicSettingsForm(
-        from: const TrackerPeriodic(
-          status: PeriodicStatus.open,
-          runner: PeriodicRunner.command,
+      final none = RoutineSettingsForm(
+        from: const TrackerRoutine(
+          status: RoutineStatus.open,
+          runner: RoutineRunner.command,
           rule: 'every 2h',
           command: 'x',
         ),
@@ -9825,7 +10033,7 @@ void main() {
 
     testWidgets('what the run does on a return is asked under the condition '
         'and said only when changed (task 152)', (tester) async {
-      await pumpPeriodic(tester);
+      await pumpRoutine(tester);
       await tester.tap(_key('tracker-periodic-rule'));
       await tester.pumpAndSettle();
       expect(_key('periodic-settings-return'), findsNothing);
@@ -9842,13 +10050,13 @@ void main() {
       await tester.pumpAndSettle();
       expect((changes().last['settings']! as Map)['on_return'], 'pause');
 
-      PeriodicSettingsForm form(
+      RoutineSettingsForm form(
         AwayReturn? way, {
-        PeriodicRunner runner = PeriodicRunner.command,
+        RoutineRunner runner = RoutineRunner.command,
       }) {
-        final made = PeriodicSettingsForm(
-          from: TrackerPeriodic(
-            status: PeriodicStatus.open,
+        final made = RoutineSettingsForm(
+          from: TrackerRoutine(
+            status: RoutineStatus.open,
             runner: runner,
             rule: 'every 2h',
             command: 'x',
@@ -9871,15 +10079,15 @@ void main() {
       kept.setAway(false);
       expect(kept.draft().toJson().containsKey('on_return'), isFalse);
       // A session's run goes on whatever the key says.
-      expect(form(null, runner: PeriodicRunner.agent).asksReturn, isFalse);
+      expect(form(null, runner: RoutineRunner.agent).asksReturn, isFalse);
     });
 
     test('a time of day keeps the zone its header has, and another rule '
         'says none', () {
-      final form = PeriodicSettingsForm(
-        from: const TrackerPeriodic(
-          status: PeriodicStatus.open,
-          runner: PeriodicRunner.agent,
+      final form = RoutineSettingsForm(
+        from: const TrackerRoutine(
+          status: RoutineStatus.open,
+          runner: RoutineRunner.agent,
           rule: 'at 03:00 daily',
           zone: 'Asia/Almaty',
           agent: 'claude',
@@ -9896,22 +10104,22 @@ void main() {
       });
       // Once a month is a time of day too, and back (task 335).
       form.changeChoice(
-        (now) => now.copyWith(kind: PeriodicRuleKind.month, monthDay: 31),
+        (now) => now.copyWith(kind: RoutineRuleKind.month, monthDay: 31),
       );
       expect(
         form.draft().toJson(),
         containsPair('rule', 'at 03:00 monthly 31'),
       );
       expect(form.draft().toJson(), containsPair('zone', 'Asia/Almaty'));
-      form.changeChoice((now) => now.copyWith(kind: PeriodicRuleKind.at));
+      form.changeChoice((now) => now.copyWith(kind: RoutineRuleKind.at));
       expect(form.draft().toJson(), containsPair('rule', 'at 03:00 daily'));
-      form.setChoice(PeriodicRuleChoice.fresh);
+      form.setChoice(RoutineRuleChoice.fresh);
       expect(form.draft().toJson().containsKey('zone'), isFalse);
     });
 
     testWidgets('a task run once a month says its rule on its bar, and its '
         'settings open on its day and time (task 335)', (tester) async {
-      await pumpPeriodic(
+      await pumpRoutine(
         tester,
         more: const {'rule': 'at 07:30 monthly 30', 'zone': 'Asia/Almaty'},
       );
@@ -9948,7 +10156,7 @@ void main() {
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           home: Material(
-            child: TrackerPeriodicRuns(
+            child: TrackerRoutineRuns(
               runs: const [],
               count: 1,
               going: true,
@@ -9960,15 +10168,15 @@ void main() {
       );
       await tester.pumpAndSettle();
       final words = AppLocalizations.of(
-        tester.element(find.byType(TrackerPeriodicRuns)),
+        tester.element(find.byType(TrackerRoutineRuns)),
       )!;
-      expect(find.text(words.trackerPeriodicFirstRun), findsOneWidget);
+      expect(find.text(words.trackerRoutineFirstRun), findsOneWidget);
 
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           home: Material(
-            child: TrackerPeriodicRuns(
+            child: TrackerRoutineRuns(
               runs: const [],
               count: 1,
               going: true,
@@ -9979,13 +10187,49 @@ void main() {
           ),
         ),
       );
-      expect(find.text(words.trackerPeriodicFirstRun), findsNothing);
-      expect(find.text(words.trackerPeriodicFirstRunPaused), findsOneWidget);
+      expect(find.text(words.trackerRoutineFirstRun), findsNothing);
+      expect(find.text(words.trackerRoutineFirstRunPaused), findsOneWidget);
+    });
+
+    testWidgets('a routine of one run with no run says its one run in Runs, '
+        'not a first of many (task 393)', (tester) async {
+      Future<String> said({bool going = false, bool stands = false}) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Material(
+              child: TrackerRoutineRuns(
+                runs: const [],
+                count: 0,
+                going: going,
+                stands: stands,
+                once: true,
+                style: const TextStyle(),
+                quiet: const Color(0xff888888),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        return tester
+            .widgetList<Text>(
+              find.descendant(
+                of: find.byType(TrackerRoutineRuns),
+                matching: find.byType(Text),
+              ),
+            )
+            .last
+            .data!;
+      }
+
+      expect(await said(), 'not run yet');
+      expect(await said(going: true), 'running');
+      expect(await said(going: true, stands: true), 'run paused');
     });
 
     testWidgets('a run going on offers no next run once: its end sets '
         'the next (review round 1)', (tester) async {
-      await pumpPeriodic(
+      await pumpRoutine(
         tester,
         more: const {'run': '13-3', 'phase': 'command'},
       );
@@ -9997,7 +10241,7 @@ void main() {
     });
 
     testWidgets('the next run is set once, with its reason', (tester) async {
-      await pumpPeriodic(tester);
+      await pumpRoutine(tester);
       await tester.tap(_key('tracker-periodic-next'));
       await tester.pumpAndSettle();
       await tester.enterText(_key('periodic-next-when'), 'tomorrow');
@@ -10021,11 +10265,11 @@ void main() {
     });
 
     testWidgets('a refusal is said in the owner\'s words', (tester) async {
-      await pumpPeriodic(tester);
+      await pumpRoutine(tester);
       helper.refuse(
-        'periodic_run',
-        code: 'tracker_periodic_running',
-        message: 'A run of periodic task 13 is going on already.',
+        'routine_run',
+        code: 'tracker_routine_running',
+        message: 'A run of routine 13 is going on already.',
       );
       await tester.tap(_key('tracker-periodic-run-now'));
       await tester.pumpAndSettle();
@@ -10049,17 +10293,17 @@ void main() {
         final log = '${scratch.path}/13-2.log';
         File(log).writeAsStringSync('one letter\n');
         final item = {
-          ...periodicItem(),
+          ...routineItem(),
           ...more,
-          'periodic': {
-            ...(periodicItem()['periodic']! as Map<String, Object?>),
+          'routine': {
+            ...(routineItem()['routine']! as Map<String, Object?>),
             'edit_open': {'number': 1, 'session': 'claude a1', 'title': 'why'},
           },
         };
         return pumpTab(
           tester,
           answer: {
-            ...periodicTask(log, script: script),
+            ...routineTask(log, script: script),
             'item': item,
             'entries': [
               {'at': '2026-12-14 10:00', 'author': 'note', 'text': note},
@@ -10175,8 +10419,8 @@ void main() {
         );
         expect(
           await copiedWhole(tester, _key('periodic-allow-script-text')),
-          '${words.trackerPeriodicAllowScriptTitle}\n'
-          '${words.trackerPeriodicCommandLabel}\n'
+          '${words.trackerRoutineAllowScriptTitle}\n'
+          '${words.trackerRoutineCommandLabel}\n'
           '${words.trackerEditAllowWas}\n'
           'tool/mail.sh\n'
           '${words.trackerEditAllowNow}\n'
@@ -10266,7 +10510,7 @@ void main() {
         final log = '${scratch.path}/13-2.log';
         File(log).writeAsStringSync('one letter\n');
         final item = {
-          ...periodicItem(),
+          ...routineItem(),
           'offers': [
             {'number': 1, 'state': 'rejected'},
           ],
@@ -10274,7 +10518,7 @@ void main() {
         await pumpTab(
           tester,
           answer: {
-            ...periodicTask(log),
+            ...routineTask(log),
             'item': item,
             'entries': [
               {'at': '2026-12-14 10:00', 'author': 'note', 'text': schedule},
@@ -10348,7 +10592,7 @@ void main() {
       testWidgets('the alarm clock stands on the middle of the number', (
         tester,
       ) async {
-        await pumpPeriodic(tester);
+        await pumpRoutine(tester);
         level(
           tester,
           find.ancestor(

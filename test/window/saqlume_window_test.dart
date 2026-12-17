@@ -64,7 +64,7 @@ import 'package:saqlume/tracker/tracker_model.dart'
 import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_push.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
-    show trackerPeriodicColour;
+    show trackerRoutineColour;
 import 'package:saqlume/tracker/tracker_saving.dart';
 import 'package:saqlume/tracker/tracker_saving_git.dart';
 import 'package:saqlume/tracker/tracker_saving_note.dart';
@@ -480,7 +480,7 @@ void main() {
       Map<String, Object?> listOf(
         int revision, {
         String? holder,
-        bool periodic = false,
+        bool routine = false,
       }) => {
         'project': project,
         'exists': true,
@@ -498,9 +498,9 @@ void main() {
             'created': '2026-12-02 10:00',
             'closed': null,
             'session': ?holder,
-            if (periodic) 'is_periodic': true,
-            if (periodic)
-              'periodic': {
+            if (routine) 'is_routine': true,
+            if (routine)
+              'routine': {
                 'status': 'open',
                 'runner': 'agent',
                 'rule': 'daily 09:00',
@@ -565,11 +565,11 @@ void main() {
         WidgetTester tester,
         WindowLayout layout, {
         String? holder,
-        bool periodic = false,
+        bool routine = false,
       }) async {
         helper.reply(
           'tracker_list',
-          listOf(1, holder: holder, periodic: periodic),
+          listOf(1, holder: holder, routine: routine),
         );
         final book = TodoBook(settle: Duration.zero);
         final opened = await openWindow(
@@ -1031,7 +1031,7 @@ void main() {
         final (opened, book) = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.overview, item: task),
-          periodic: true,
+          routine: true,
         );
         await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
         await tester.pumpAndSettle();
@@ -1050,8 +1050,9 @@ void main() {
         final context = tester.element(find.byType(StopSwitcher));
         final page = list.rows.singleWhere((row) => row.name.startsWith('#13'));
         final mark = page.sign as AgentMark;
-        expect(mark.sign, AgentSign.alarm);
-        expect(mark.color, trackerPeriodicColour(Theme.of(context).brightness));
+        // A repeating one's arrows (task 393).
+        expect(mark.sign, AgentSign.repeat);
+        expect(mark.color, trackerRoutineColour(Theme.of(context).brightness));
         await tester.sendKeyUpEvent(
           LogicalKeyboardKey.controlLeft,
           platform: 'macos',
@@ -1968,7 +1969,7 @@ void main() {
       expect(layout.left, isEmpty);
       expect(layout.blocksOf(PanelTab.todo), [
         CompactBlockKind.trackerReleases,
-        CompactBlockKind.trackerPeriodic,
+        CompactBlockKind.trackerRoutine,
         CompactBlockKind.trackerWorking,
         CompactBlockKind.todo,
         CompactBlockKind.trackerDeferred,
@@ -2008,7 +2009,7 @@ void main() {
       final layout = opened.window.layout;
       expect(layout.blocksOf(PanelTab.todo), [
         CompactBlockKind.trackerReleases,
-        CompactBlockKind.trackerPeriodic,
+        CompactBlockKind.trackerRoutine,
         CompactBlockKind.trackerWorking,
         devices,
         CompactBlockKind.todo,
@@ -11143,12 +11144,12 @@ void main() {
     final terminals = opened.consoles.conductor;
 
     // A button of a banner goes to the helper and opens nothing (task 152).
-    helper.reply('periodic_return_answer', const {'answer': 'lower'});
+    helper.reply('routine_return_answer', const {'answer': 'lower'});
     await hostAsks(tester, 'pressBannerButton', {
       'id': 'periodic:tracker:/p#84@back 84-12',
       'button': 'lower',
     });
-    expect(helper.requests.last.type, 'periodic_return_answer');
+    expect(helper.requests.last.type, 'routine_return_answer');
     expect(helper.requests.last.payload['answer'], 'lower');
 
     expect(

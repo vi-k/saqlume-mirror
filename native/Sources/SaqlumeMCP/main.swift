@@ -21,9 +21,10 @@ let socketURL = applicationSupport
     .appendingPathComponent("run", isDirectory: true)
     .appendingPathComponent("helper.sock")
 
-// The same binary under the link `saqlume-run-periodic`: a run of a periodic
-// task asked for, one line said, and the exit code.
-if let command = PeriodicRunCommand(arguments: CommandLine.arguments) {
+// The same binary under the link `saqlume-run-routine`, or
+// `saqlume-run-periodic` as before task 393: a run of a routine asked for,
+// one line said, and the exit code.
+if let command = RoutineRunCommand(arguments: CommandLine.arguments) {
     exit(command.run(directory: FileManager.default.currentDirectoryPath, socketURL: socketURL) { line, failed in
         let text = Data((line + "\n").utf8)
         (failed ? FileHandle.standardError : FileHandle.standardOutput).write(text)

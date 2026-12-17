@@ -817,7 +817,7 @@ typedef HeldStages = ({
 /// accepted or stopped at a limit, an epic at a gate — its stage now in
 /// the calling colour then; [plainWork], whether its state says no more
 /// than that it is at work, its pill left out where the view is short;
-/// [periodic], whether a task is a periodic one, which wears an alarm clock
+/// [routine], whether a task is a periodic one, which wears an alarm clock
 /// for its kind's sign and has no kind to turn (task 324);
 /// [lineState], its state where the stage stands in a line, flush with
 /// the plate, for an item with no stage now (task 261), alike; [block], the panel's block it stands in, whose colour it wears; [open]
@@ -838,7 +838,11 @@ typedef HeldStages = ({
 typedef HeldTask = ({
   HeldKind kind,
   TrackerTaskType? type,
-  bool periodic,
+  bool routine,
+
+  /// A periodic task's rule runs once: its alarm clock, not the arrows
+  /// (task 393).
+  bool once,
   int number,
   String title,
   String label,

@@ -5,10 +5,10 @@
 library;
 
 import '../core/model/load_pause.dart';
-import '../core/model/periodic_task.dart';
+import '../core/model/routine_task.dart';
 import 'tracker_stage_visits.dart';
 
-export '../core/model/periodic_task.dart';
+export '../core/model/routine_task.dart';
 export 'tracker_stage_visits.dart';
 
 /// The path a tab of the window's centre opens task [number] of [project]
@@ -49,7 +49,7 @@ const _newTab = 'tracker-new:';
 
 /// The path of the tab where a new item of [project] is written before it
 /// is made: draft [id], a task among those out of any epic, a task of
-/// [epic], an epic ([isEpic]), or a periodic task ([periodic], task 323:
+/// [epic], an epic ([isEpic]), or a periodic task ([routine], task 323:
 /// «добавить кнопку создания периодических задач в блоке периодических
 /// задач»).
 String trackerNewTabPath(
@@ -57,22 +57,22 @@ String trackerNewTabPath(
   String id, {
   int? epic,
   bool isEpic = false,
-  bool periodic = false,
+  bool routine = false,
 }) {
   assert(id.isNotEmpty && !id.contains('#') && !id.contains('@'), id);
   assert(epic == null || !isEpic, 'an epic belongs to no epic');
-  assert(!periodic || (epic == null && !isEpic), 'a periodic task is alone');
+  assert(!routine || (epic == null && !isEpic), 'a routine is alone');
   final under = isEpic
       ? '@epic'
-      : periodic
-      ? '@periodic'
+      : routine
+      ? '@routine'
       : (epic == null ? '' : '@$epic');
   return '$_newTab$project#$id$under';
 }
 
 /// The new item a tab's [path] is written in ([trackerNewTabPath]), or
 /// null for any other tab.
-({String project, String id, int? epic, bool isEpic, bool periodic})?
+({String project, String id, int? epic, bool isEpic, bool routine})?
 trackerNewTabOf(String path) {
   if (!path.startsWith(_newTab)) return null;
   final hash = path.lastIndexOf('#');
@@ -88,22 +88,25 @@ trackerNewTabOf(String path) {
       id: id,
       epic: null,
       isEpic: false,
-      periodic: false,
+      routine: false,
     );
   }
   final under = rest.substring(at + 1);
-  if (under == 'epic' || under == 'periodic') {
+  // `@periodic`: a routine's tab of a build before task 393, its draft
+  // kept under that path.
+  final routine = under == 'routine' || under == 'periodic';
+  if (under == 'epic' || routine) {
     return (
       project: project,
       id: id,
       epic: null,
       isEpic: under == 'epic',
-      periodic: under == 'periodic',
+      routine: routine,
     );
   }
   final epic = int.tryParse(under);
   if (epic == null || epic < 0 || '$epic' != under) return null;
-  return (project: project, id: id, epic: epic, isEpic: false, periodic: false);
+  return (project: project, id: id, epic: epic, isEpic: false, routine: false);
 }
 
 /// Whether a tab's [path] is the tracker's own — a task's or a new item's —
@@ -431,9 +434,10 @@ final class TrackerItem {
     this.waitSince,
     this.resumedWait,
     this.isRelease = false,
-    this.isPeriodic = false,
-    this.periodic,
-    this.periodicOrigin,
+    this.isRoutine = false,
+    this.routine,
+    this.archivedOnce = false,
+    this.routineOrigin,
     this.release,
     this.next = false,
     this.foundIn,
@@ -490,9 +494,9 @@ final class TrackerItem {
     resumedWait: (json['resumed_wait'] as num?)?.toInt(),
     isRelease: json['is_release'] as bool? ?? false,
     // None from a helper from before task 84.
-    isPeriodic: json['is_periodic'] as bool? ?? false,
-    periodic: TrackerPeriodic.tryFromJson(json['periodic']),
-    periodicOrigin: (json['periodic_origin'] as num?)?.toInt(),
+    isRoutine: json['is_routine'] as bool? ?? false,
+    routine: TrackerRoutine.tryFromJson(json['routine']),
+    routineOrigin: (json['routine_origin'] as num?)?.toInt(),
     release: (json['release'] as num?)?.toInt(),
     next: json['next'] as bool? ?? false,
     foundIn: (json['found_in'] as num?)?.toInt(),
@@ -613,22 +617,30 @@ final class TrackerItem {
   final bool isRelease;
 
   /// Whether the item is a periodic task (task 84): no status of a task, no
-  /// stages; its header is [periodic].
-  final bool isPeriodic;
+  /// stages; its header is [routine].
+  final bool isRoutine;
 
   /// A periodic task's header; none for any other item, or one this build
   /// cannot read.
-  final TrackerPeriodic? periodic;
+  final TrackerRoutine? routine;
+
+  /// A closed routine of one run read from the archive's row, which has no
+  /// header (task 393).
+  final bool archivedOnce;
+
+  /// Whether a periodic task's rule runs once (task 393): its header says
+  /// so, or the archive's row of a closed one.
+  bool get routineOnce => routine?.once ?? archivedOnce;
 
   /// A periodic task's edit waiting for the owner (task 334).
-  PeriodicEditOpen? get editOpen => periodic?.editOpen;
+  RoutineEditOpen? get editOpen => routine?.editOpen;
 
   /// The periodic task whose run added this task.
-  final int? periodicOrigin;
+  final int? routineOrigin;
 
   /// Whether the item is a task: not an epic, a release or a periodic
   /// task.
-  bool get isTask => !isEpic && !isRelease && !isPeriodic;
+  bool get isTask => !isEpic && !isRelease && !isRoutine;
 
   /// The number of the release a task is in; null for the rest.
   final int? release;
@@ -884,15 +896,15 @@ final class TrackerList {
 
   /// The periodic tasks, closed ones too until the archive takes them,
   /// by number.
-  List<TrackerItem> periodicTasks() => [
+  List<TrackerItem> routineTasks() => [
     for (final item in items)
-      if (item.isPeriodic) item,
+      if (item.isRoutine) item,
   ]..sort((a, b) => a.number.compareTo(b.number));
 
   /// The tasks periodic task [number]'s runs added.
-  List<TrackerItem> tasksOfPeriodic(int number) => [
+  List<TrackerItem> tasksOfRoutine(int number) => [
     for (final item in items)
-      if (item.isTask && item.periodicOrigin == number) item,
+      if (item.isTask && item.routineOrigin == number) item,
   ];
 
   List<TrackerItem> epics() => [
@@ -1387,8 +1399,9 @@ final class TrackerArchiveRow {
     required this.closed,
     required this.commit,
     this.isRelease = false,
-    this.isPeriodic = false,
-    this.periodicOrigin,
+    this.isRoutine = false,
+    this.isOnce = false,
+    this.routineOrigin,
     this.release,
     this.type,
     this.tags = const [],
@@ -1409,8 +1422,10 @@ final class TrackerArchiveRow {
       isEpic: isEpic,
       isRelease: isRelease,
       // Task 84: a closed periodic task, and a task one's run added.
-      isPeriodic: json['kind'] == 'periodic',
-      periodicOrigin: (json['periodic'] as num?)?.toInt(),
+      isRoutine: json['kind'] == 'routine',
+      // Task 393: a routine of one run; none says a repeating one.
+      isOnce: json['once'] == true,
+      routineOrigin: (json['routine'] as num?)?.toInt(),
       release: (json['release'] as num?)?.toInt(),
       status: switch (json['status']) {
         _ when isEpic || isRelease => null,
@@ -1456,10 +1471,13 @@ final class TrackerArchiveRow {
   final bool isRelease;
 
   /// Whether the row is a closed periodic task (task 84).
-  final bool isPeriodic;
+  final bool isRoutine;
+
+  /// Whether it is a routine of one run (task 393).
+  final bool isOnce;
 
   /// The periodic task whose run added the task; none for the rest.
-  final int? periodicOrigin;
+  final int? routineOrigin;
 
   /// The number of the release a task was in; null for the rest.
   final int? release;
@@ -1521,8 +1539,9 @@ final class TrackerArchiveRow {
     folder: path,
     isEpic: isEpic,
     isRelease: isRelease,
-    isPeriodic: isPeriodic,
-    periodicOrigin: periodicOrigin,
+    isRoutine: isRoutine,
+    archivedOnce: isOnce,
+    routineOrigin: routineOrigin,
     release: release,
     epic: epic,
     title: title,
@@ -1693,7 +1712,7 @@ final class TrackerTask {
           final List<Object?> lines => lines,
           _ => const <Object?>[],
         })
-          ?PeriodicRunLine.tryFromJson(line),
+          ?RoutineRunLine.tryFromJson(line),
       ]),
       commandChanged: json['command_changed'] == true,
       script: json['script'] as String?,
@@ -1737,31 +1756,31 @@ final class TrackerTask {
   /// [project]: its header, its holder and its last run; none for any
   /// other item, or a header this build cannot read. Whether its run stands or
   /// goes lowered is in no header: [live] is the helper's own summary.
-  PeriodicTaskSummary? periodicSummary(
+  RoutineTaskSummary? routineSummary(
     String project, {
-    PeriodicTaskSummary? live,
+    RoutineTaskSummary? live,
   }) {
-    final periodic = item.periodic;
-    if (periodic == null) return null;
-    return PeriodicTaskSummary(
+    final routine = item.routine;
+    if (routine == null) return null;
+    return RoutineTaskSummary(
       project: project,
       number: item.number,
       title: item.title,
-      status: periodic.status,
-      runner: periodic.runner,
-      rule: periodic.rule,
-      next: periodic.next,
-      nextReason: periodic.nextReason,
-      phase: periodic.phase,
+      status: routine.status,
+      runner: routine.runner,
+      rule: routine.rule,
+      next: routine.next,
+      nextReason: routine.nextReason,
+      phase: routine.phase,
       last: runs.reversed
-          .where((run) => run.outcome != PeriodicOutcome.missed)
+          .where((run) => run.outcome != RoutineOutcome.missed)
           .firstOrNull,
       session: item.session,
       commandChanged: commandChanged,
-      editsOpen: periodic.editOpen == null ? 0 : 1,
-      when: periodic.when,
-      due: periodic.due,
-      onReturn: periodic.onReturn,
+      editsOpen: routine.editOpen == null ? 0 : 1,
+      when: routine.when,
+      due: routine.due,
+      onReturn: routine.onReturn,
       run: live?.run,
       paused: live?.paused,
       pausable: live?.pausable ?? false,
@@ -1772,7 +1791,7 @@ final class TrackerTask {
 
   /// A periodic task's last runs as its history has them, oldest first;
   /// none for any other item (task 84).
-  final List<PeriodicRunLine> runs;
+  final List<RoutineRunLine> runs;
 
   final TrackerItem item;
 
@@ -2652,8 +2671,8 @@ enum TrackerStageAdvice {
 /// rule, the command, the login, the model, the limit in minutes, and
 /// whether it runs only while the owner is away and what its run does once
 /// the owner is back (task 152).
-typedef PeriodicFormText = ({
-  PeriodicRunner runner,
+typedef RoutineFormText = ({
+  RoutineRunner runner,
   String agent,
   String rule,
   String command,
@@ -2667,8 +2686,8 @@ typedef PeriodicFormText = ({
 /// A periodic task's settings as the owner sets them (task 84): its rule
 /// and zone, who runs it and with what, and the limit of a run. A setting
 /// left out is not written: on a change, the header keeps what it had.
-final class PeriodicSettingsDraft {
-  const PeriodicSettingsDraft({
+final class RoutineSettingsDraft {
+  const RoutineSettingsDraft({
     required this.runner,
     this.rule,
     this.zone,
@@ -2681,21 +2700,21 @@ final class PeriodicSettingsDraft {
     this.onReturn,
   });
 
-  /// The settings [periodic]'s header has, to change one of them.
-  factory PeriodicSettingsDraft.of(TrackerPeriodic periodic) =>
-      PeriodicSettingsDraft(
-        runner: periodic.runner,
-        rule: periodic.rule,
-        zone: periodic.zone,
-        command: periodic.command,
-        agent: periodic.agent,
-        login: periodic.login,
-        model: periodic.model,
-        limit: periodic.limit == 0 ? null : periodic.limit,
-        away: periodic.whenAway ? true : null,
+  /// The settings [routine]'s header has, to change one of them.
+  factory RoutineSettingsDraft.of(TrackerRoutine routine) =>
+      RoutineSettingsDraft(
+        runner: routine.runner,
+        rule: routine.rule,
+        zone: routine.zone,
+        command: routine.command,
+        agent: routine.agent,
+        login: routine.login,
+        model: routine.model,
+        limit: routine.limit == 0 ? null : routine.limit,
+        away: routine.whenAway ? true : null,
       );
 
-  final PeriodicRunner runner;
+  final RoutineRunner runner;
   final String? rule;
 
   /// The IANA zone of a time-of-day rule.
@@ -2734,8 +2753,8 @@ final class PeriodicSettingsDraft {
 
 /// A new periodic task (task 84): [title], its text [body], [settings];
 /// after task [after] of the list, or last.
-final class TrackerAddPeriodic extends TrackerChange {
-  const TrackerAddPeriodic({
+final class TrackerAddRoutine extends TrackerChange {
+  const TrackerAddRoutine({
     required this.title,
     required this.settings,
     this.body,
@@ -2745,13 +2764,13 @@ final class TrackerAddPeriodic extends TrackerChange {
 
   final String title;
   final String? body;
-  final PeriodicSettingsDraft settings;
+  final RoutineSettingsDraft settings;
   final int? after;
   final String? slug;
 
   @override
   Map<String, Object?> toJson() => {
-    'kind': 'add_periodic',
+    'kind': 'add_routine',
     'title': title,
     'body': ?body,
     'settings': settings.toJson(),
@@ -2761,8 +2780,8 @@ final class TrackerAddPeriodic extends TrackerChange {
 }
 
 /// The owner's change of periodic task [number] (task 84).
-sealed class TrackerPeriodicChange extends TrackerChange {
-  const TrackerPeriodicChange({required this.number});
+sealed class TrackerRoutineChange extends TrackerChange {
+  const TrackerRoutineChange({required this.number});
 
   final int number;
 
@@ -2772,7 +2791,7 @@ sealed class TrackerPeriodicChange extends TrackerChange {
 
   @override
   Map<String, Object?> toJson() => {
-    'kind': 'periodic',
+    'kind': 'routine',
     'number': number,
     'action': action,
     ...fields,
@@ -2781,14 +2800,14 @@ sealed class TrackerPeriodicChange extends TrackerChange {
 
 /// New settings; the same runner and command saved again allow a command
 /// changed outside the window.
-final class TrackerPeriodicSettings extends TrackerPeriodicChange {
-  const TrackerPeriodicSettings({
+final class TrackerRoutineSettings extends TrackerRoutineChange {
+  const TrackerRoutineSettings({
     required super.number,
     required this.settings,
     this.scriptPrint,
   });
 
-  final PeriodicSettingsDraft settings;
+  final RoutineSettingsDraft settings;
 
   /// The print of the task's script the owner read and allowed; none when
   /// they read none, and the script then waits for their Allow.
@@ -2805,8 +2824,8 @@ final class TrackerPeriodicSettings extends TrackerPeriodicChange {
 }
 
 /// The next run once at [next], for [reason], instead of the rule's.
-final class TrackerPeriodicNextOnce extends TrackerPeriodicChange {
-  const TrackerPeriodicNextOnce({
+final class TrackerRoutineNextOnce extends TrackerRoutineChange {
+  const TrackerRoutineNextOnce({
     required super.number,
     required this.next,
     this.reason,
@@ -2820,14 +2839,14 @@ final class TrackerPeriodicNextOnce extends TrackerPeriodicChange {
 
   @override
   Map<String, Object?> get fields => {
-    'next': periodicMoment(next),
+    'next': routineMoment(next),
     'reason': ?reason,
   };
 }
 
-/// No runs till [TrackerPeriodicResume].
-final class TrackerPeriodicPause extends TrackerPeriodicChange {
-  const TrackerPeriodicPause({required super.number});
+/// No runs till [TrackerRoutineResume].
+final class TrackerRoutinePause extends TrackerRoutineChange {
+  const TrackerRoutinePause({required super.number});
 
   @override
   String get action => 'pause';
@@ -2835,8 +2854,8 @@ final class TrackerPeriodicPause extends TrackerPeriodicChange {
 
 /// Runs again, the next by the rule: after a pause, or after the condition
 /// it waited for came.
-final class TrackerPeriodicResume extends TrackerPeriodicChange {
-  const TrackerPeriodicResume({required super.number});
+final class TrackerRoutineResume extends TrackerRoutineChange {
+  const TrackerRoutineResume({required super.number});
 
   @override
   String get action => 'resume';
@@ -2844,11 +2863,11 @@ final class TrackerPeriodicResume extends TrackerPeriodicChange {
 
 /// Closes it, done or dropped: a run going is stopped, and it goes into the
 /// archive.
-final class TrackerPeriodicClose extends TrackerPeriodicChange {
-  const TrackerPeriodicClose({required super.number, required this.status})
-    : assert(status == PeriodicStatus.done || status == PeriodicStatus.dropped);
+final class TrackerRoutineClose extends TrackerRoutineChange {
+  const TrackerRoutineClose({required super.number, required this.status})
+    : assert(status == RoutineStatus.done || status == RoutineStatus.dropped);
 
-  final PeriodicStatus status;
+  final RoutineStatus status;
 
   @override
   String get action => 'close';
@@ -2857,9 +2876,29 @@ final class TrackerPeriodicClose extends TrackerPeriodicChange {
   Map<String, Object?> get fields => {'status': status.wire};
 }
 
+/// A new moment of a routine of one run (task 393): its [rule],
+/// `once YYYY-MM-DD HH:MM`, in [zone], the Mac's when none. The command's
+/// Allow stays as it was.
+final class TrackerRoutineOnceAt extends TrackerRoutineChange {
+  const TrackerRoutineOnceAt({
+    required super.number,
+    required this.rule,
+    this.zone,
+  });
+
+  final String rule;
+  final String? zone;
+
+  @override
+  String get action => 'once_at';
+
+  @override
+  Map<String, Object?> get fields => {'rule': rule, 'zone': ?zone};
+}
+
 /// [moment] as the helper reads a time: ISO 8601 to the second with the
 /// offset of the local zone, `2026-12-14T09:00:00+05:00`.
-String periodicMoment(DateTime moment) {
+String routineMoment(DateTime moment) {
   final local = moment.toLocal();
   String two(int value) => value.toString().padLeft(2, '0');
   final offset = local.timeZoneOffset;

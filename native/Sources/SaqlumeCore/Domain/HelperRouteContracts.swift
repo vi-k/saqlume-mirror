@@ -1,6 +1,19 @@
 import Foundation
 
 enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
+    /// The route of [type], by its name or one a build before gave it: a
+    /// session's `saqlume-mcp` lives days and, started before an update,
+    /// still asks by the old name (task 393).
+    static func named(_ type: String) -> HelperRouteKind? {
+        HelperRouteKind(rawValue: type) ?? formerNames[type]
+    }
+
+    /// The routes' names before the routines were named so (task 393).
+    static let formerNames: [String: HelperRouteKind] = [
+        "run_periodic": .runRoutine, "periodic_run": .routineRun, "periodic_announced": .routineAnnounced,
+        "periodic_pause_run": .routinePauseRun, "periodic_return_answer": .routineReturnAnswer,
+    ]
+
     case hookEvent = "hook_event"
     case rateLimits = "rate_limits"
     case updateSettings = "update_settings"
@@ -81,8 +94,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerAnalytics = "tracker_analytics"
     case trackerEventsSeen = "tracker_events_seen"
     case trackerEventsMissed = "tracker_events_missed"
-    case periodicRun = "periodic_run"
-    case periodicAnnounced = "periodic_announced"
+    case routineRun = "routine_run"
+    case routineAnnounced = "routine_announced"
     case trackerNotesTake = "tracker_notes_take"
     case trackerNotesDone = "tracker_notes_done"
     case trackerNotesReturn = "tracker_notes_return"
@@ -113,11 +126,11 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case setLoadHold = "set_load_hold"
     case stopLoadRun = "stop_load_run"
     case pauseLoadRun = "pause_load_run"
-    case periodicPauseRun = "periodic_pause_run"
-    case periodicReturnAnswer = "periodic_return_answer"
+    case routinePauseRun = "routine_pause_run"
+    case routineReturnAnswer = "routine_return_answer"
     case loadPlacePaused = "load_place_paused"
     case finishRun = "finish_run"
-    case runPeriodic = "run_periodic"
+    case runRoutine = "run_routine"
     case describeLoad = "describe_load"
 
     /// Whether the answer waits on a daemon that is not Saqlume's — the adb
@@ -171,14 +184,14 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion, .setOffer, .postReview, .finishRun, .runPeriodic,
+             .askOwner, .setQuestion, .setOffer, .postReview, .finishRun, .runRoutine,
              .proposeEdit, .setEdit,
              // The owner's stop reads the process table for the run's tree
              // and waits for the wrapper's line to be written before the
              // signals (`LiveHelperDaemon+LoadDesk.swift`).
              .stopLoadRun,
              // So does his pause, which answers once the tree stands.
-             .pauseLoadRun, .periodicPauseRun, .periodicReturnAnswer,
+             .pauseLoadRun, .routinePauseRun, .routineReturnAnswer,
              // An agent's read of the queue: it finds its caller in the
              // process table, as the lease does (task 149).
              .describeLoad:
@@ -665,14 +678,14 @@ enum HelperRouteRequest: Equatable, Sendable {
     case trackerEventsMissed(project: String, ids: [String])
     /// The owner's Run now of periodic task `number` (task 84): a run
     /// begins at once, the task's state as it was. Refused while one goes on
-    /// (`tracker_periodic_running`) or the task is closed. From a caller
-    /// other than the window — `saqlume-run-periodic` — a trigger, refused
-    /// unless the task is open (`tracker_periodic_not_open`).
-    case periodicRun(project: String, number: Int)
+    /// (`tracker_routine_running`) or the task is closed. From a caller
+    /// other than the window — `saqlume-run-routine` — a trigger, refused
+    /// unless the task is open (`tracker_routine_not_open`).
+    case routineRun(project: String, number: Int)
     /// The window announced the ends `ids` of periodic task `number`
     /// (task 84): their lines say so, and the summary no longer brings them.
     /// Refused to any caller but the window.
-    case periodicAnnounced(project: String, number: Int, ids: [String], through: String? = nil)
+    case routineAnnounced(project: String, number: Int, ids: [String], through: String? = nil)
     /// The window borrows every note waiting in the tracker's box of
     /// [holder], a session asleep it woke, to type them into its console:
     /// each by an id of the helper's, set aside where the hook bridge does
@@ -747,14 +760,14 @@ enum HelperRouteRequest: Equatable, Sendable {
     case addTask(
         epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil,
-        periodic: Int? = nil, schedule: PeriodicSettings? = nil, script: String? = nil)
+        routine: Int? = nil, schedule: RoutineSettings? = nil, script: String? = nil)
     /// A session of a periodic task's run ends it (task 84): `finish_run`.
     case finishRun(
-        task: Int, outcome: PeriodicOutcome, report: String, details: String?, state: Data?, next: Date?,
+        task: Int, outcome: RoutineOutcome, report: String, details: String?, state: Data?, next: Date?,
         nextReason: String?)
     /// A session starts a run of periodic task `task` now, as the owner's
-    /// Run now does, by `trigger` (task 84): `run_periodic`.
-    case runPeriodic(task: Int)
+    /// Run now does, by `trigger` (task 84): `run_routine`.
+    case runRoutine(task: Int)
     /// A session puts a file into the folder of a task or an epic: a copy of
     /// a file of the project, or a text. The feed always says so. With
     /// `project`, into a task the session added to that project (task 93).
@@ -803,10 +816,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     case setOffer(TrackerTarget, offer: Int, added: Int?, quote: String)
     /// A session proposes an edit of periodic task `task` (task 334);
     /// `unfit` names the verdict or reason that does not fit one line.
-    case proposeEdit(task: Int, proposal: PeriodicEditProposal, unfit: [String] = [])
+    case proposeEdit(task: Int, proposal: RoutineEditProposal, unfit: [String] = [])
     /// A session decides edit `edit` of periodic task `task` on the
     /// owner's words `quote`.
-    case setEdit(task: Int, edit: Int, decision: PeriodicEditDecision, quote: String)
+    case setEdit(task: Int, edit: Int, decision: RoutineEditDecision, quote: String)
     /// A session hands the result of a round of review of task `task`, or
     /// why the round was none (task 269); the desk checks the fields.
     case postReview(task: Int, review: TrackerReviewPost)
@@ -825,11 +838,11 @@ enum HelperRouteRequest: Equatable, Sendable {
     case pauseLoadRun(token: String, paused: Bool)
     /// The same of the command of `run`, periodic task `number`'s: it stands
     /// whole, whether a request of it holds a place or not.
-    case periodicPauseRun(project: String, number: Int, run: String, paused: Bool)
+    case routinePauseRun(project: String, number: Int, run: String, paused: Bool)
     /// The owner's answer to «the run goes, you are back» (`ask` of
     /// `away_return`): what the run does till they leave. Refused to any
     /// caller but the window.
-    case periodicReturnAnswer(project: String, number: Int, run: String, answer: AwayReturn)
+    case routineReturnAnswer(project: String, number: Int, run: String, answer: AwayReturn)
     /// The wrapper of a run that stands let its lock go.
     case loadPlacePaused(token: String)
     /// An agent reads the queue, and where its own runs stand in it
@@ -918,8 +931,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .trackerAnalytics: .trackerAnalytics
         case .trackerEventsSeen: .trackerEventsSeen
         case .trackerEventsMissed: .trackerEventsMissed
-        case .periodicRun: .periodicRun
-        case .periodicAnnounced: .periodicAnnounced
+        case .routineRun: .routineRun
+        case .routineAnnounced: .routineAnnounced
         case .trackerNotesTake: .trackerNotesTake
         case .trackerNotesDone: .trackerNotesDone
         case .trackerNotesReturn: .trackerNotesReturn
@@ -944,7 +957,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .setEdit: .setEdit
         case .postReview: .postReview
         case .finishRun: .finishRun
-        case .runPeriodic: .runPeriodic
+        case .runRoutine: .runRoutine
         case .setRequest: .setRequest
         case .takeLoadPlace: .takeLoadPlace
         case .loadPlaceLocked: .loadPlaceLocked
@@ -952,8 +965,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .setLoadHold: .setLoadHold
         case .stopLoadRun: .stopLoadRun
         case .pauseLoadRun: .pauseLoadRun
-        case .periodicPauseRun: .periodicPauseRun
-        case .periodicReturnAnswer: .periodicReturnAnswer
+        case .routinePauseRun: .routinePauseRun
+        case .routineReturnAnswer: .routineReturnAnswer
         case .loadPlacePaused: .loadPlacePaused
         case .describeLoad: .describeLoad
         }

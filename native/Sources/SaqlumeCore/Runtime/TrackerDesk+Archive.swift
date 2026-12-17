@@ -72,7 +72,8 @@ extension TrackerDesk {
     /// Readies the tracker, each step repeatable: git is there and the
     /// project's own git does not track `.tracker` (1); the history is
     /// started (2); `.last-number` is known (3); `archive.jsonl` is read (4);
-    /// closed folders go into the archive (5, `finishArchiving`).
+    /// closed folders go into the archive (5, `finishArchiving`); a
+    /// routine's `periodic.md` is renamed `routine.md` before that.
     /// Git's presence is asked every time; the rest once it went through,
     /// and again when the scan lost `.last-number` or the index file changed;
     /// step 5 also whenever the scan finds a closed folder, and the rest
@@ -98,7 +99,9 @@ extension TrackerDesk {
         // A file that could not go back before tries again, and is read.
         if retryLeftAside() { current = scanned() }
         let ready = prepared && current.lastNumber != nil && exists(absolute(".git")) && archiveIsAsSeen()
-        if ready, unsaved == nil, pendingSets().isEmpty, !hasTwins(), owedHandOvers.isEmpty { return }
+        if ready, unsaved == nil, pendingSets().isEmpty, !hasTwins(), owedHandOvers.isEmpty,
+            !hasFormerRoutineFiles()
+        { return }
         let first = !prepared
         // The number `HEAD` keeps, read before anything here commits: the
         // index's first commit takes a `.last-number` gone from the disk
@@ -136,6 +139,8 @@ extension TrackerDesk {
         // A change git refused before this helper began is on the disk
         // alone; this helper's own are owed by `unsaved` already.
         if first { unsaved = unsaved ?? Self.leftUncommitted }
+        // Routines' files under their name before task 393 (task 393).
+        renameFormerRoutineFiles()
         finishArchiving()
         try wakeOwedWaiters()
         commitUnsaved()
@@ -395,7 +400,7 @@ extension TrackerDesk {
     func closedSets() -> [[TrackerItem]] {
         guard current.archiveWritable, let archive = current.archive else { return [] }
         func closed(_ task: TrackerItem) -> Bool {
-            !task.duplicate && !task.headerBroken && task.isClosedTaskOrPeriodic
+            !task.duplicate && !task.headerBroken && task.isClosedTaskOrRoutine
         }
         func free(_ item: TrackerItem) -> Bool { archive.row(item.number) == nil }
         var sets: [[TrackerItem]] = []
@@ -488,7 +493,7 @@ extension TrackerDesk {
                     guard let fresh = current.item(item.number) else { throw TrackerRefusal.noSuchItem(item.number) }
                     // Reopened by an edit outside meanwhile: it stays live.
                     let closed =
-                        fresh.isEpic || fresh.isRelease ? fresh.closed != nil : fresh.isClosedTaskOrPeriodic
+                        fresh.isEpic || fresh.isRelease ? fresh.closed != nil : fresh.isClosedTaskOrRoutine
                     guard closed, !fresh.headerBroken else {
                         throw TrackerRefusal.writeFailed("\(fresh.folder) was reopened meanwhile")
                     }
@@ -1542,13 +1547,13 @@ extension TrackerDesk {
     /// the workflow is not known: the fill completes the row (task 82).
     static func row(for item: TrackerItem, commit: String, cycle: [TrackerArchiveStage]?) -> TrackerArchiveRow {
         let ownCycle = item.isEpic || item.isRelease
-        let dropped = item.isPeriodic ? item.periodic?.status == .dropped : item.status == .dropped
+        let dropped = item.isRoutine ? item.routine?.status == .dropped : item.status == .dropped
         let kind: TrackerArchiveKind =
             switch item.kind {
             case .task: .task
             case .epic: .epic
             case .release: .release
-            case .periodic: .periodic
+            case .routine: .routine
             }
         var row = TrackerArchiveRow(
             number: item.number, kind: kind,
@@ -1565,7 +1570,8 @@ extension TrackerDesk {
         row.heldBy = item.heldBy
         row.heldBefore = item.heldBefore
         row.closeOrder = item.closeOrder
-        row.periodic = item.periodicOrigin
+        row.routine = item.routineOrigin
+        row.once = item.isRoutine && item.routine?.rule?.hasPrefix("once ") == true
         return row
     }
 
@@ -1573,7 +1579,7 @@ extension TrackerDesk {
     /// them; none for a kind the workflow gives no cycle.
     static func archiveStages(of item: TrackerItem, in workflow: TrackerWorkflowChoice) -> [TrackerArchiveStage] {
         // A periodic task goes by no stages (task 84).
-        if item.isPeriodic { return [] }
+        if item.isRoutine { return [] }
         return archiveStages(of: kind(of: item), type: item.type, in: workflow)
     }
 
@@ -1629,7 +1635,7 @@ extension TrackerDesk {
         case .task: kind = .task
         case .epic: kind = .epic
         case .release: kind = .release
-        case .periodic:
+        case .routine:
             row.cycle = []
             return row
         }
@@ -1652,7 +1658,9 @@ extension TrackerDesk {
             case .task: "task.md"
             case .epic: "epic.md"
             case .release: TrackerScan.releaseFile
-            case .periodic: PeriodicFormat.file
+            // Never read for a routine's row (`filled`), so the name it had
+            // before task 393 need not be.
+            case .routine: RoutineFormat.file
             }
         guard let data = TrackerHistory.show(root, revision: row.commit, path: row.path + "/" + file) else {
             return nil
@@ -1798,21 +1806,30 @@ extension TrackerDesk {
     /// and the snapshot does not know: it goes when it is open (answered,
     /// the release it left), and a closed one stays.
     private func reopenHeader(of row: TrackerArchiveRow, in folder: String, order: Int) throws -> Int? {
-        let file = folder + "/" + (row.kind == .epic ? "epic.md" : row.kind == .periodic ? PeriodicFormat.file : "task.md")
+        let file = folder + "/"
+            + (row.kind == .epic ? "epic.md" : row.kind == .routine ? RoutineFormat.file(in: absolute(folder)) : "task.md")
         let text = try read(file)
         var doc = TrackerFormat.parse(text)
         guard !doc.headerBroken else { throw TrackerRefusal.headerBroken(row.number) }
         if row.kind == .task { doc.set("status", TrackerStatus.open.rawValue) }
-        if row.kind == .periodic {
+        if row.kind == .routine {
             // Open again with no run going, its next run by the rule from
             // now, as Resume counts it: one due while it lay in the archive
             // is no missed run, and one due before the next tick is not
             // passed over (task 335).
-            doc.set("status", PeriodicStatus.open.rawValue)
+            doc.set("status", RoutineStatus.open.rawValue)
             for key in ["run", "run_process", "run_report", "next", "next_reason", "session", "session_process"] {
                 doc.set(key, nil)
             }
-            doc.set("next", doc.periodicRule.map { PeriodicFormat.stamp($0.next(after: now), zone: writingZone) })
+            let next = doc.routineRule.flatMap { $0.next(after: now) }
+            doc.set("next", next.map { RoutineFormat.stamp($0, zone: writingZone) })
+            // A routine of one run that ran, or whose moment passed while it
+            // lay there, waits for the owner's new moment or Run now: no run
+            // the owner did not ask for again (task 393).
+            if doc.routineRule?.isOnce == true, doc.routineRuns > 0 || next == nil {
+                doc.set("status", RoutineStatus.stopped.rawValue)
+                doc.set("next", nil)
+            }
         }
         // The stage stays; an acceptance and a gate do not outlive the close,
         // nor the counts of the stages' limits (task 72): going on with a

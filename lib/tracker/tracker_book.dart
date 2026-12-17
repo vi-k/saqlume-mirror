@@ -10,7 +10,7 @@ import '../core/ipc/helper_client.dart';
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launch_login.dart';
-import 'periodic_rule_choice.dart';
+import 'routine_rule_choice.dart';
 import 'tracker_acts.dart';
 import 'tracker_analytics.dart';
 import 'tracker_drafts.dart';
@@ -66,7 +66,7 @@ final class TrackerBook extends ChangeNotifier {
   final Future<String?> Function(String startingAt)? _chooseFile;
 
   /// What a periodic task's settings in [project] offer to choose from.
-  PeriodicChoices periodicChoices(String project) => PeriodicChoices(
+  RoutineChoices routineChoices(String project) => RoutineChoices(
     logins: _logins?.call() ?? const [],
     chooseFile: _chooseFile,
     startingAt: project,
@@ -570,7 +570,7 @@ final class TrackerBook extends ChangeNotifier {
     Object? epic = _epicOfTab,
     int? release,
     int? foundIn,
-    PeriodicFormText? periodic,
+    RoutineFormText? routine,
   }) {
     if (_disposed) return;
     final was = newDraft(path);
@@ -585,7 +585,7 @@ final class TrackerBook extends ChangeNotifier {
         into == ofTab &&
         release == null &&
         foundIn == null &&
-        periodic == null) {
+        routine == null) {
       _newDrafts.remove(path);
     } else {
       _newDrafts[path] = (
@@ -598,7 +598,7 @@ final class TrackerBook extends ChangeNotifier {
         epic: into,
         release: release,
         foundIn: foundIn,
-        periodic: periodic,
+        routine: routine,
       );
     }
     if (_newDrafts[path] != was) _newChanged.add(path);
@@ -624,7 +624,7 @@ final class TrackerBook extends ChangeNotifier {
           draft.body.trim().isNotEmpty ||
           (draft.folder ?? '').trim().isNotEmpty ||
           trackerTagsOf(draft.tags).isNotEmpty ||
-          (draft.periodic?.command ?? '').trim().isNotEmpty,
+          (draft.routine?.command ?? '').trim().isNotEmpty,
     null => false,
   };
 
@@ -952,7 +952,7 @@ final class TrackerBook extends ChangeNotifier {
       change is TrackerAddTask ||
           change is TrackerAddEpic ||
           change is TrackerNewRelease ||
-          change is TrackerAddPeriodic,
+          change is TrackerAddRoutine,
       'only an added item has a number to answer',
     );
     final answer = await _change(project, change, words: words);
@@ -1061,18 +1061,18 @@ final class TrackerBook extends ChangeNotifier {
   /// Starts a run of [project]'s periodic task [number] now (task 84):
   /// the helper refuses one going or a task not open.
   /// [project]'s periodic task [number] as the screen has it
-  /// ([AppController.periodicTasks]): what its run does now, which its header
+  /// ([AppController.routineTasks]): what its run does now, which its header
   /// does not say (task 152).
-  PeriodicTaskSummary? periodicLive(String project, int number) {
+  RoutineTaskSummary? routineLive(String project, int number) {
     final key = _keyOf(project);
-    return _controller.periodicTasks
+    return _controller.routineTasks
         .where((task) => task.number == number && task.project == key)
         .firstOrNull;
   }
 
   /// Pauses the run [run] of [project]'s periodic task [number], or lets it
   /// go on (task 152).
-  Future<void> pausePeriodicRun(
+  Future<void> pauseRoutineRun(
     String project,
     int number,
     String run, {
@@ -1080,13 +1080,13 @@ final class TrackerBook extends ChangeNotifier {
   }) {
     act(
       Act(
-        OwnerAction.periodicPress,
+        OwnerAction.routinePress,
         item: number,
         what: ActOf.pauseRun,
         on: paused,
       ),
     );
-    return _controller.periodicPauseRun(
+    return _controller.routinePauseRun(
       _keyOf(project),
       number,
       run,
@@ -1094,9 +1094,9 @@ final class TrackerBook extends ChangeNotifier {
     );
   }
 
-  Future<void> runPeriodic(String project, int number) {
-    act(Act(OwnerAction.periodicPress, item: number, what: ActOf.run));
-    return _controller.periodicRun(_keyOf(project), number);
+  Future<void> runRoutine(String project, int number) {
+    act(Act(OwnerAction.routinePress, item: number, what: ActOf.run));
+    return _controller.routineRun(_keyOf(project), number);
   }
 
   ///
@@ -1525,7 +1525,7 @@ final class TrackerBook extends ChangeNotifier {
   /// open in the window, nor its task in a list.
   final Map<String, TrackerProcess?> _endingRuns = {};
 
-  /// `periodic_end` of the helper (task 84): the session [holder] of a
+  /// `routine_end` of the helper (task 84): the session [holder] of a
   /// periodic run is removed once its turn is over when [idle], its run
   /// having ended «nothing» and left the owner nothing to read (task 391);
   /// ended at once, a turn going cut off, its conversation kept, when not.
@@ -2372,7 +2372,7 @@ final class TrackerBook extends ChangeNotifier {
     _workflowMark = mark;
     // What a periodic task's run does is in no list: a tab reads it from the
     // snapshot (task 152).
-    final runs = _runsOf(_controller.periodicTasks);
+    final runs = _runsOf(_controller.routineTasks);
     final moved = !listEquals(runs, _runs);
     _runs = runs;
     if (changed || marked || moved) _notify();
@@ -2411,10 +2411,10 @@ final class TrackerBook extends ChangeNotifier {
   }
 
   /// What the runs of periodic tasks did when last heard of: the part
-  /// of each summary a tab draws ([periodicLive]).
+  /// of each summary a tab draws ([routineLive]).
   List<Object> _runs = const [];
 
-  static List<Object> _runsOf(List<PeriodicTaskSummary> tasks) => [
+  static List<Object> _runsOf(List<RoutineTaskSummary> tasks) => [
     for (final task in tasks)
       if (task.run case final run?)
         (task.project, run, task.paused, task.pausable, task.lowered),

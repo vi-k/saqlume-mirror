@@ -16,19 +16,21 @@ import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdFrame;
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../panel/blocks/agent_marks.dart';
+import 'routine_rule_choice.dart' show RoutineRuleKind;
 import 'tracker_book.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_grid.dart';
 import 'tracker_item_block.dart' show trackerItemPaint;
 import 'tracker_model.dart';
 import 'tracker_offers.dart' show TrackerSeveralRefusals, trackerRefusalSaid;
-import 'tracker_periodic_tab.dart';
 import 'tracker_pill.dart' show TrackerPill;
 import 'tracker_release_parts.dart';
+import 'tracker_routine_tab.dart';
 import 'tracker_row_parts.dart'
     show
         TrackerEpicChoice,
-        trackerPeriodicColour,
+        trackerRoutineColour,
+        trackerRoutineSign,
         TrackerTags,
         TrackerTypeMenu,
         TrackerTypeSign,
@@ -173,7 +175,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   /// task alone: that tab is opened by the + of the Periodic block, and a
   /// task's tab has no choice of «Task | Periodic» (task 323: «в окне
   /// создания задачи выбор нет между одной и другой»).
-  PeriodicSettingsForm? _periodic;
+  RoutineSettingsForm? _routine;
 
   /// The app's words, kept for the item made after the tab was let go: a
   /// session hears of a task added to its epic in them
@@ -194,10 +196,10 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       _release = draft.release;
       _foundIn = draft.foundIn;
     }
-    if (_made.periodic) {
-      _periodic = switch (draft?.periodic) {
-        final periodic? => PeriodicSettingsForm.ofText(periodic),
-        null => PeriodicSettingsForm(),
+    if (_made.routine) {
+      _routine = switch (draft?.routine) {
+        final routine? => RoutineSettingsForm.ofText(routine),
+        null => RoutineSettingsForm(),
       }..changes.addListener(_typed);
     }
     _follows = draft?.folder == null;
@@ -218,7 +220,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   @override
   void dispose() {
     widget.book.removeListener(_bookChanged);
-    _periodic
+    _routine
       ?..changes.removeListener(_typed)
       ..dispose();
     _title.dispose();
@@ -278,7 +280,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       epic: _epic,
       release: _release,
       foundIn: _foundIn,
-      periodic: _periodic?.text,
+      routine: _routine?.text,
     );
     setState(() {});
   }
@@ -367,18 +369,18 @@ class _TrackerNewViewState extends State<TrackerNewView> {
     final own = _follows ? '' : trackerSlug(_folder.text);
     final slug = own.isEmpty ? null : own;
     final tags = trackerTagsOf(_tagging ? _tags.text : _tagsText);
-    final periodic = _periodic;
-    if (periodic != null && words != null) {
-      if (periodic.problem(words) case final problem?) {
+    final routine = _routine;
+    if (routine != null && words != null) {
+      if (routine.problem(words) case final problem?) {
         setState(() => _refused = problem);
         return;
       }
     }
-    final TrackerChange change = periodic != null
-        ? TrackerAddPeriodic(
+    final TrackerChange change = routine != null
+        ? TrackerAddRoutine(
             title: title,
             body: body,
-            settings: periodic.draft(),
+            settings: routine.draft(),
             slug: slug,
           )
         : made.isEpic
@@ -392,8 +394,8 @@ class _TrackerNewViewState extends State<TrackerNewView> {
             type: _type,
             deferred: _deferred,
           );
-    final release = made.isEpic || periodic != null ? null : _release;
-    final foundIn = made.isEpic || periodic != null ? null : _foundIn;
+    final release = made.isEpic || routine != null ? null : _release;
+    final foundIn = made.isEpic || routine != null ? null : _foundIn;
     book.sendingDraft(path, sending: true);
     setState(() => _refused = null);
     final int number;
@@ -511,21 +513,31 @@ class _TrackerNewViewState extends State<TrackerNewView> {
                 width: lead,
                 child: _made.isEpic
                     ? null
-                    : _periodic != null
+                    : _routine != null
                     ? Align(
                         alignment: Alignment.topLeft,
                         child: SizedBox(
                           width: grid.cell.width,
                           height: grid.cell.height,
                           child: Center(
-                            // A periodic task's alarm clock in its colour,
-                            // where a task's form has its kind (task 324).
-                            child: AgentMark(
-                              AgentSign.alarm,
-                              key: const ValueKey('tracker-new-periodic-sign'),
-                              size: grid.headingSign,
-                              color: trackerPeriodicColour(
-                                Theme.of(context).brightness,
+                            // A periodic task's sign in its colour, where a
+                            // task's form has its kind (task 324): the
+                            // rule's chosen kind's (task 393).
+                            child: ListenableBuilder(
+                              listenable: _routine!,
+                              builder: (context, _) => AgentMark(
+                                trackerRoutineSign(
+                                  once:
+                                      _routine?.choice?.kind ==
+                                      RoutineRuleKind.once,
+                                ),
+                                key: const ValueKey(
+                                  'tracker-new-periodic-sign',
+                                ),
+                                size: grid.headingSign,
+                                color: trackerRoutineColour(
+                                  Theme.of(context).brightness,
+                                ),
                               ),
                             ),
                           ),
@@ -560,7 +572,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
               // «ОТКРЫТА» or «ОТЛОЖЕНА» where a task's page has its
               // pill; a press turns it (task 125). An epic is not
               // put off.
-              if (!_made.isEpic && _periodic == null) ...[
+              if (!_made.isEpic && _routine == null) ...[
                 SizedBox(width: grid.across(2)),
                 SizedBox(
                   // On the title's line: the pill in the middle of
@@ -600,7 +612,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
           ),
           Padding(
             padding: EdgeInsets.only(left: lead),
-            child: _made.isEpic || _periodic != null
+            child: _made.isEpic || _routine != null
                 ? folder
                 : Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -611,16 +623,16 @@ class _TrackerNewViewState extends State<TrackerNewView> {
                     ],
                   ),
           ),
-          if (_periodic case final periodic?)
+          if (_routine case final routine?)
             Padding(
               padding: EdgeInsets.fromLTRB(lead, 0, lead, 8),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 480),
-                  child: PeriodicSettingsFields(
-                    form: periodic,
-                    choices: widget.book.periodicChoices(_made.project),
+                  child: RoutineSettingsFields(
+                    form: routine,
+                    choices: widget.book.routineChoices(_made.project),
                     enabled: !sending,
                   ),
                 ),
@@ -639,7 +651,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
       children: [
         // A periodic task's settings take a scroll of their own past half
         // the tab: what needs doing and «Create» stay in sight.
-        if (_periodic != null)
+        if (_routine != null)
           Flexible(child: SingleChildScrollView(child: heading))
         else
           heading,

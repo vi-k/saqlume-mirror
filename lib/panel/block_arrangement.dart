@@ -90,7 +90,7 @@ enum PanelFold {
 /// they did as the second root of one tree: «основную ветку помести
 /// свёрнутой наверх» (the owner, 2026-11-29). Nothing is folded until he
 /// folds it in the settings, so theirs is kept under the name of its
-/// opening: see [blockFolded] and [blockFoldAsked].
+/// opening: see [blockFolded] and [blockFoldsAsked].
 String blockFold(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.mainFiles => 'block:${kind.name}.open',
   _ => 'block:${kind.name}',
@@ -99,14 +99,27 @@ String blockFold(CompactBlockKind kind) => switch (kind) {
 /// Whether the block of [kind] stands folded, by [folded], the settings'
 /// folds: see [blockFold].
 bool blockFolded(Iterable<String> folded, CompactBlockKind kind) =>
-    folded.contains(blockFold(kind)) != _foldedFirst(kind);
+    (folded.contains(blockFold(kind)) ||
+        folded.contains(_blockFoldsBefore[kind])) !=
+    _foldedFirst(kind);
 
-/// The fold to ask of the helper for the block of [kind] to stand [folded]:
-/// see [blockFold].
-({String name, bool folded}) blockFoldAsked(
+/// The folds to ask of the helper for the block of [kind] to stand
+/// [folded]: its own, see [blockFold], and the one a build before kept it
+/// under, let go: kept, it would fold the block again.
+List<({String name, bool folded})> blockFoldsAsked(
   CompactBlockKind kind, {
   required bool folded,
-}) => (name: blockFold(kind), folded: folded != _foldedFirst(kind));
+}) => [
+  (name: blockFold(kind), folded: folded != _foldedFirst(kind)),
+  if (_blockFoldsBefore[kind] case final before?) (name: before, folded: false),
+];
+
+/// The folds blocks were kept under by builds before their names changed:
+/// the routines' was the periodic tasks' (task 393). Read as the block's
+/// own, let go with it.
+const _blockFoldsBefore = {
+  CompactBlockKind.trackerRoutine: 'block:trackerPeriodic',
+};
 
 bool _foldedFirst(CompactBlockKind kind) => kind == CompactBlockKind.mainFiles;
 
@@ -140,7 +153,7 @@ AgentSign? blockSign(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.openFiles => AgentSign.copy,
   CompactBlockKind.trackerWorking => AgentSign.play,
   CompactBlockKind.trackerReleases => AgentSign.tag,
-  CompactBlockKind.trackerPeriodic => AgentSign.alarm,
+  CompactBlockKind.trackerRoutine => AgentSign.alarm,
   CompactBlockKind.trackerDeferred => AgentSign.pauseRing,
   CompactBlockKind.trackerArchive => AgentSign.tickRing,
   CompactBlockKind.mainFiles => AgentSign.folder,
@@ -218,7 +231,7 @@ enum CompactBlockKind {
   /// The periodic tasks of the console's project, over In progress in the
   /// To Do tab (task 84; over it since task 326). See
   /// `docs/records/2026-12-13-periodic-tasks-design.md`.
-  trackerPeriodic(),
+  trackerRoutine(),
 
   /// The releases of the console's project, open and, chosen, closed, first
   /// in the To Do tab, over In progress (tasks 82 and 125).
@@ -269,7 +282,7 @@ enum CompactBlockKind {
     CompactBlockKind.openFiles => words.blockOpenFiles,
     CompactBlockKind.trackerWorking => words.blockTrackerWorking,
     CompactBlockKind.trackerReleases => words.blockTrackerReleases,
-    CompactBlockKind.trackerPeriodic => words.blockTrackerPeriodic,
+    CompactBlockKind.trackerRoutine => words.blockTrackerRoutine,
     CompactBlockKind.trackerDeferred => words.trackerShelfBlock('deferred'),
     CompactBlockKind.trackerArchive => words.trackerShelfBlock('archive'),
     CompactBlockKind.mainFiles => words.blockMainFiles,
@@ -299,12 +312,21 @@ CompactChartChoice? defaultCharts(CompactBlockKind kind) => switch (kind) {
   _ => null,
 };
 
-CompactBlockKind? _kindNamed(String id) {
+CompactBlockKind? _kindNamed(String id) => compactBlockNamed(id);
+
+/// The block named [name] in the settings, under its name or one a build
+/// before wrote: the routines were the periodic tasks (task 393). Null for
+/// a name this build does not know.
+CompactBlockKind? compactBlockNamed(Object? name) {
   for (final kind in compactBlockOrder) {
-    if (kind.name == id) return kind;
+    if (kind.name == name) return kind;
   }
-  return null;
+  return _blocksNamedBefore[name];
 }
+
+/// The names of blocks a build before wrote, read as the blocks they are
+/// now: see [compactBlockNamed].
+const _blocksNamedBefore = {'trackerPeriodic': CompactBlockKind.trackerRoutine};
 
 // Retired chart blocks are replaced by the six new rows on first read. They
 // must not return as unknown blocks on the next settings write.

@@ -19,8 +19,8 @@ import '../markdown/md_inline.dart';
 import 'tracker_edits.dart';
 import 'tracker_model.dart';
 import 'tracker_offers.dart';
-import 'tracker_periodic_words.dart' show periodicWhyWords;
 import 'tracker_questions.dart';
+import 'tracker_routine_words.dart' show routineWhyWords;
 import 'tracker_search.dart' show trackerArchiveMoment;
 
 /// An entry of a [TrackerPage]: where it stands in the page's text and what
@@ -116,7 +116,7 @@ final class TrackerPageEntry {
   /// A session's edit of a periodic task it proposes, while it waits for
   /// the owner's press in this feed (task 334): its last lines are left
   /// blank for the feed to put «Accept» and «Reject» over.
-  final TrackerPeriodicEdit? edit;
+  final TrackerRoutineEdit? edit;
 
   /// Whether that edit was written over a task changed since: it can only
   /// be rejected.
@@ -357,19 +357,19 @@ TrackerPage trackerPage(
     final asks = open && (questionState?.waits ?? false);
     // A session's edit of a periodic task, a card as an offer is, its
     // presses over its last line while it waits (task 334).
-    final periodicEdit = note ? trackerPeriodicEditOf(entry.text) : null;
-    final editState = periodicEdit == null
+    final routineEdit = note ? trackerRoutineEditOf(entry.text) : null;
+    final editState = routineEdit == null
         ? null
-        : trackerEditStateOf(task.item, periodicEdit.number, editEnds);
+        : trackerEditStateOf(task.item, routineEdit.number, editEnds);
     final editOpen = editState == TrackerOfferState.edit && open;
     final editStale =
         editState == TrackerOfferState.edit &&
-        (task.editFacts(periodicEdit!.number)?.stale ?? false);
+        (task.editFacts(routineEdit!.number)?.stale ?? false);
     // Deleted since, by the window or by hand: its name plain, with no
     // picture and no link that leads nowhere.
     final gone = put != null && !task.files.contains(put.file);
     final putPicture = put != null && !gone && trackerIsPicture(put.file);
-    final nextRun = entry.author == 'owner' && task.item.isPeriodic
+    final nextRun = entry.author == 'owner' && task.item.isRoutine
         ? trackerNextRunOnceSaid(words, entry.text, when)
         : null;
     final split = nextRun != null
@@ -469,20 +469,20 @@ TrackerPage trackerPage(
                   ).lines
                 : 0,
           )
-        : periodicEdit != null
+        : routineEdit != null
         ? _editBody(
             words,
-            periodicEdit,
+            routineEdit,
             editState!,
             stale: editStale,
-            scriptThere: switch (periodicEdit.script) {
+            scriptThere: switch (routineEdit.script) {
               final script? => task.files.contains(script),
               null => false,
             },
             pressLines: editOpen
                 ? trackerEditPresses(
                     words,
-                    periodicEdit,
+                    routineEdit,
                     stale: editStale,
                     columns: columns - MdFrame.lead,
                   ).lines
@@ -571,7 +571,7 @@ TrackerPage trackerPage(
     // A finding and a question are the session's words to the owner, though
     // the tracker writes them down as its notes: drawn as a session's, or
     // what waits for the owner is the dimmest of the feed (task 267).
-    final says = offer != null || question != null || periodicEdit != null;
+    final says = offer != null || question != null || routineEdit != null;
     frames.add(
       MdFrame(
         start: start,
@@ -621,7 +621,7 @@ TrackerPage trackerPage(
       offerAdvice: offer?.advice,
       question: asks ? question : null,
       acceptNear: near && body.isNotEmpty,
-      edit: editOpen ? periodicEdit : null,
+      edit: editOpen ? routineEdit : null,
       editStale: editStale,
     );
     if (asked) {
@@ -879,7 +879,7 @@ String trackerNoted(
     return words.trackerNoteRequestEdited(edit.by, edit.reason);
   }
   // A session's edit of a periodic task, and how it ended (task 334).
-  if (trackerPeriodicEditOf(said) case final edit?) {
+  if (trackerRoutineEditOf(said) case final edit?) {
     return words.trackerNoteEdit(edit.by, edit.number, edit.reason);
   }
   if (trackerEditEndOf(said) case final end?) {
@@ -1077,7 +1077,7 @@ final _runBecause = RegExp(r'^(.+) \(([^()]+)\)$', dotAll: true);
 
 /// What a note of a periodic task's run says, in [words]: how the run ended
 /// and its report, then a line for each thing that went wrong beside it
-/// (`PeriodicRunNote` of the helper, task 361). None for any other note.
+/// (`RoutineRunNote` of the helper, task 361). None for any other note.
 String? _runNoted(AppLocalizations words, String said) {
   final lines = said.split('\n');
   final beside = <String>[];
@@ -1102,7 +1102,7 @@ String? _runNoted(AppLocalizations words, String said) {
   if (ended == null) return null;
   String because(String why) => why == 'folder not trusted'
       ? words.trackerNoteRunNotTrusted
-      : periodicWhyWords(words, why);
+      : routineWhyWords(words, why);
   var report = ended[3] ?? '';
   if (report.isEmpty) {
     report = words.trackerNoteRunSilent;
@@ -1853,7 +1853,7 @@ const _consoleGreen = 2;
 /// [pressLines] lines are left blank for the feed's presses.
 ({String text, List<({int start, int end, int ink})> spans}) _editBody(
   AppLocalizations words,
-  TrackerPeriodicEdit edit,
+  TrackerRoutineEdit edit,
   TrackerOfferState state, {
   required bool stale,
   required bool scriptThere,

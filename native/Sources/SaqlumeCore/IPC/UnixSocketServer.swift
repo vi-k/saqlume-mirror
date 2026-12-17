@@ -531,7 +531,7 @@ actor UnixSocketServer {
                     break connectionLoop
                 }
                 if request.protocolVersion == SaqlumeCore.protocolVersion,
-                   HelperRouteKind(rawValue: request.type)?.leavesTheLine == true {
+                   HelperRouteKind.named(request.type)?.leavesTheLine == true {
                     await aside.start {
                         let timing = RouteTiming()
                         let response = await RouteTiming.$current.withValue(timing) {

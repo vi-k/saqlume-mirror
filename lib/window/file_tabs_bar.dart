@@ -7,7 +7,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../console/console_link.dart'
-    show consoleLinkIsImage, consoleLinkIsPlain, homeAsTilde;
+    show
+        consoleLinkIsImage,
+        consoleLinkIsPlain,
+        consoleLinkIsTabPage,
+        homeAsTilde;
 import '../console/console_palette.dart';
 import '../console/drawer_colour.dart'
     show DrawerKind, consolePaint, historyPaint;
@@ -360,9 +364,12 @@ class FileTabsBar extends StatelessWidget {
           // operators' symbols and its source, the owner's word of
           // 2026-11-28: «переключатель в строке вкладок как сейчас у .md
           // файлов». A text file with changes since its last commit has
-          // the look of them too, last (task 27).
+          // the look of them too, last (task 27). An html page has one
+          // look on the trial of task 394, its page: its source and its
+          // changes come after the owner has seen it.
           if (shown != null &&
               !consoleLinkIsImage(shown) &&
+              !consoleLinkIsTabPage(shown) &&
               !isTrackerTab(shown) &&
               (!_oneLook(shown) || changes != null)) ...[
             const SizedBox(

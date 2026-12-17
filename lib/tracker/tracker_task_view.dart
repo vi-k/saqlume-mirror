@@ -37,7 +37,7 @@ import '../panel/block_colour.dart' show blockPaint;
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
-import '../panel/blocks/tracker_periodic_block.dart' show periodicPillColour;
+import '../panel/blocks/tracker_routine_block.dart' show routinePillColour;
 import '../panel/compact_block.dart'
     show headingBand, rowActionHeight, tintedOutline;
 import '../shared/app_buttons.dart' show PlainPress;
@@ -71,8 +71,6 @@ import 'tracker_page.dart'
         trackerRequestQuote,
         trackerSignOf,
         trackerSplitQuote;
-import 'tracker_periodic_tab.dart';
-import 'tracker_periodic_words.dart' show periodicRunNote;
 import 'tracker_pill.dart'
     show
         TrackerEpicState,
@@ -86,10 +84,13 @@ import 'tracker_pill.dart'
         trackerReleaseName,
         trackerReleaseTitled;
 import 'tracker_release_parts.dart';
+import 'tracker_routine_tab.dart';
+import 'tracker_routine_words.dart' show routineRunNote;
 import 'tracker_row_parts.dart'
     show
         TrackerEpicChoice,
-        trackerPeriodicColour,
+        trackerRoutineColour,
+        trackerRoutineSign,
         TrackerModeChoice,
         TrackerTypeMenu,
         TrackerTypeSign,
@@ -160,7 +161,7 @@ String? trackerTabStage(TrackerBook? book, String path) {
 String trackerTabLabel(AppLocalizations words, TrackerBook? book, String path) {
   if (trackerNewTabOf(path) case final made?) {
     if (made.isEpic) return words.trackerNewEpicTab;
-    if (made.periodic) return words.trackerNewPeriodicTab;
+    if (made.routine) return words.trackerNewRoutineTab;
     return switch (made.epic) {
       final epic? => words.trackerNewTaskInEpicTab(epic),
       null => words.trackerNewTaskTab,
@@ -237,7 +238,8 @@ String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
 ({
   HeldKind kind,
   TrackerTaskType? type,
-  bool periodic,
+  bool routine,
+  bool once,
   bool turns,
   int number,
   String title,
@@ -288,9 +290,10 @@ trackerTabHeld(AppLocalizations words, TrackerBook? book, String path) {
         ? HeldKind.epic
         : HeldKind.task,
     type: task ? item.type : null,
-    periodic: task && item.isPeriodic,
+    routine: task && item.isRoutine,
+    once: task && item.isRoutine && item.routineOnce,
     // A periodic task has no kind (task 324): its sign takes no press.
-    turns: task && !item.isPeriodic && !item.duplicate && !item.headerBroken,
+    turns: task && !item.isRoutine && !item.duplicate && !item.headerBroken,
     number: item.number,
     title: item.isRelease ? trackerReleaseName(words, item) : item.title,
     label: trackerTabLabel(words, book, path),
@@ -1691,7 +1694,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   Object? _runShown;
 
   Object? _runNow() =>
-      switch (widget.book.periodicLive(widget.project, widget.number)) {
+      switch (widget.book.routineLive(widget.project, widget.number)) {
         final live? => (live.run, live.paused, live.pausable, live.lowered),
         null => null,
       };
@@ -1954,7 +1957,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// says it.
   Future<void> _decideEdit(
     TrackerTask task,
-    TrackerPeriodicEdit edit,
+    TrackerRoutineEdit edit,
     TrackerEditDecision decision,
   ) async {
     final number = task.item.number;
@@ -2002,15 +2005,15 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// asks nothing.
   Future<bool> _allowEdit(
     TrackerTask task,
-    TrackerPeriodicEdit edit,
+    TrackerRoutineEdit edit,
     TrackerEditFacts? facts,
   ) async {
-    final periodic = task.item.periodic;
+    final routine = task.item.routine;
     final runner = switch (edit.settings['runner']) {
-      final change? => PeriodicRunner.fromWire(change.now),
-      null => periodic?.runner,
+      final change? => RoutineRunner.fromWire(change.now),
+      null => routine?.runner,
     };
-    if (runner == PeriodicRunner.agent) return true;
+    if (runner == RoutineRunner.agent) return true;
     final command = edit.settings['command'];
     // What lies in the folder and runs once it is accepted, as the helper
     // reads it: the print Allow sends is of this text. A run.sh an agent's
@@ -2019,7 +2022,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final shown = facts?.scriptWas ?? task.script ?? '';
     return trackerAskAllowScript(
       context,
-      command: (command == null ? periodic?.command : command.now) ?? '',
+      command: (command == null ? routine?.command : command.now) ?? '',
       commandWas: command == null ? null : command.was ?? '',
       script: proposed,
       scriptWas: proposed == shown ? null : shown,
@@ -2401,7 +2404,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (!_writable) return null;
     final item = task.item;
     // A periodic task has no stages: its buttons stand on its bar.
-    if (item.isPeriodic) return null;
+    if (item.isRoutine) return null;
     final list = widget.book.list(widget.project);
     final composition = item.isRelease && list != null
         ? trackerReleaseComposition(
@@ -3187,7 +3190,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               _banner(context, words, grid, archived, lost: false),
             ?unsent,
             _heading(context, words, task, inks, tab),
-            ?_periodicRuns(context, task),
+            ?_routineRuns(context, task),
             ?_offersAsked(),
             Expanded(
               key: const ValueKey('tracker-feed'),
@@ -3273,7 +3276,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 onDelete: (name) => unawaited(_deleteEntry(name)),
                 onRemovePicture: (name, picture, pictures) =>
                     unawaited(_removePicture(name, picture, pictures)),
-                stages: task.item.isPeriodic
+                stages: task.item.isRoutine
                     ? null
                     : _workflow?.cycleOf(task.item, type: _pressedType),
               ),
@@ -3731,10 +3734,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final Widget content;
     if (item.isEpic || item.isRelease) {
       content = _sectionPage(context, words, task, paint, tab);
-    } else if (item.isPeriodic) {
+    } else if (item.isRoutine) {
       // A periodic task has no epic, no stages and no status of a task
       // (task 84).
-      content = _periodicPlate(context, words, task);
+      content = _routinePlate(context, words, task);
     } else if (_epicOf(item) case final epic?) {
       // Under its epic's band, as the Conversation stands a task under its
       // epic's section: with no button of the views, no tasks listed here
@@ -3925,9 +3928,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// A periodic task's plate (task 84): its sign of repetition, number and
   /// title, which the owner edits in place, its pill at the right; under
-  /// them its folder and its bar ([TrackerPeriodicBar]): the rule, who runs
+  /// them its folder and its bar ([TrackerRoutineBar]): the rule, who runs
   /// it, its limit and next time, and the owner's buttons.
-  Widget _periodicPlate(
+  Widget _routinePlate(
     BuildContext context,
     AppLocalizations words,
     TrackerTask task,
@@ -3945,7 +3948,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       theme,
       15,
     ).copyWith(color: look.loud, fontWeight: FontWeight.w600, height: 1.25);
-    final periodic = item.periodic;
+    final routine = item.routine;
     return LayoutBuilder(
       builder: (context, constraints) {
         final narrow = constraints.maxWidth < _narrowPlate;
@@ -3970,10 +3973,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   trackerHeadingSign(
                     theme,
                     AgentMark(
-                      AgentSign.alarm,
+                      trackerRoutineSign(once: item.routineOnce),
                       key: const ValueKey('tracker-periodic-sign'),
                       size: 11,
-                      color: trackerPeriodicColour(theme.brightness),
+                      color: trackerRoutineColour(theme.brightness),
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -4013,7 +4016,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                     ),
                     const SizedBox(width: 4),
                   ],
-                  ?_periodicPill(theme, words, task),
+                  ?_routinePill(theme, words, task),
                 ],
               ),
               const SizedBox(height: 4),
@@ -4025,9 +4028,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     _folderButton(words, item, look, narrow: narrow),
-                    if (periodic != null) ...[
+                    if (routine != null) ...[
                       trackerBarSeparator(look.quiet),
-                      _periodicBar(task, periodic, look),
+                      _routineBar(task, routine, look),
                     ],
                   ],
                 ),
@@ -4046,40 +4049,40 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// A periodic task's pill: its state as its row in the panel has it, a
   /// closed one's status; none for one that only waits for its time.
-  Widget? _periodicPill(
+  Widget? _routinePill(
     ThemeData theme,
     AppLocalizations words,
     TrackerTask task,
   ) {
-    final periodic = task.item.periodic;
-    if (periodic == null) return null;
+    final routine = task.item.routine;
+    if (routine == null) return null;
     final Widget pill;
-    switch (periodic.status) {
-      case PeriodicStatus.done || PeriodicStatus.dropped:
+    switch (routine.status) {
+      case RoutineStatus.done || RoutineStatus.dropped:
         pill = TrackerPill.status(
           theme,
           words,
-          periodic.status == PeriodicStatus.done
+          routine.status == RoutineStatus.done
               ? TrackerStatus.done
               : TrackerStatus.dropped,
         );
       case _:
-        final summary = _periodicSummary(task);
+        final summary = _routineSummary(task);
         if (summary == null) return null;
-        final state = PeriodicRowState.of(
+        final state = RoutineRowState.of(
           summary,
           clock.now(),
           waitsForOwner: (holder) =>
               widget.book.sessions?.console(holder)?.askingOwner ?? false,
         );
-        if (state == PeriodicRowState.idle) return null;
+        if (state == RoutineRowState.idle) return null;
         pill = TrackerPill(
-          words: words.trackerPeriodicPill(state.name),
-          colour: periodicPillColour(theme, state),
+          words: words.trackerRoutinePill(state.name),
+          colour: routinePillColour(theme, state),
           outlined:
-              state == PeriodicRowState.paused ||
-              state == PeriodicRowState.standing ||
-              state == PeriodicRowState.awaitingAway,
+              state == RoutineRowState.paused ||
+              state == RoutineRowState.standing ||
+              state == RoutineRowState.awaitingAway,
         );
     }
     return Padding(
@@ -4090,69 +4093,74 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   }
 
   /// What periodic task [task] is at, its run as the snapshot has it.
-  PeriodicTaskSummary? _periodicSummary(TrackerTask task) =>
-      task.periodicSummary(
+  RoutineTaskSummary? _routineSummary(TrackerTask task) =>
+      task.routineSummary(
         widget.project,
-        live: widget.book.periodicLive(widget.project, task.item.number),
+        live: widget.book.routineLive(widget.project, task.item.number),
       );
 
   /// The bar of periodic task [task]: its buttons while the tab takes
-  /// changes and the task is not closed; Run now and Pause while it is
-  /// open and no run goes, Resume while it is paused or its condition
-  /// came, Allow while its command was changed past the window; the pause of
-  /// its run while its command can stand, the going on while it does (task
-  /// 152).
-  Widget _periodicBar(
+  /// changes and the task is not closed; Run now while no run goes, Pause
+  /// while it is open and none goes, Resume while it is paused or its
+  /// condition came, Allow while its command was changed past the window;
+  /// the pause of its run while its command can stand, the going on while
+  /// it does (task 152). A routine of one run has New time while no run
+  /// goes, and no Resume once stopped: it needs a moment (task 393).
+  Widget _routineBar(
     TrackerTask task,
-    TrackerPeriodic periodic,
+    TrackerRoutine routine,
     TrackerBarLook look,
   ) {
     final number = task.item.number;
-    final status = periodic.status;
+    final status = routine.status;
     final changes = _writable && !status.isClosed;
-    final open = changes && status == PeriodicStatus.open;
-    final idle = open && periodic.run == null;
+    final open = changes && status == RoutineStatus.open;
+    final idle = open && routine.run == null;
+    final once = routine.once;
+    // Run now runs a paused or stopped one once too (task 393).
+    final still = changes && routine.run == null;
     // A run waiting for the owner to be away has not begun: it may be run
     // now (task 152).
-    final awaiting = open && periodic.phase == PeriodicPhase.away;
-    final summary = _periodicSummary(task);
+    final awaiting = open && routine.phase == RoutinePhase.away;
+    final summary = _routineSummary(task);
     final run = changes && (summary?.running ?? false) ? summary?.run : null;
     final stands = summary?.paused;
     // One that waits for a place alone has nothing to let go; it may be kept
     // from going on.
     final kept = stands != null && stands.by.isNotEmpty;
-    return TrackerPeriodicBar(
-      periodic: periodic,
+    return TrackerRoutineBar(
+      routine: routine,
       runNote: summary == null
           ? null
-          : periodicRunNote(AppLocalizations.of(context)!, summary),
+          : routineRunNote(AppLocalizations.of(context)!, summary),
       onPauseRun: run != null && !kept && (summary?.pausable ?? false)
-          ? () => unawaited(_pausePeriodicRun(number, run, paused: true))
+          ? () => unawaited(_pauseRoutineRun(number, run, paused: true))
           : null,
       onGoOnRun: run != null && kept
-          ? () => unawaited(_pausePeriodicRun(number, run, paused: false))
+          ? () => unawaited(_pauseRoutineRun(number, run, paused: false))
           : null,
       look: look,
       commandChanged: task.commandChanged,
-      onSettings: changes ? () => unawaited(_periodicSettings(task)) : null,
+      onSettings: changes ? () => unawaited(_routineSettings(task)) : null,
       // A run going on sets the next run as it ends.
-      onNextOnce: idle ? () => unawaited(_periodicNext(task)) : null,
-      onRunNow: (idle || awaiting) && !task.commandChanged
-          ? () => unawaited(_runPeriodicNow(number))
+      onNextOnce: idle && !once ? () => unawaited(_routineNext(task)) : null,
+      onOnceAt: still && once ? () => unawaited(_routineOnceAt(task)) : null,
+      onRunNow: (still || awaiting) && !task.commandChanged
+          ? () => unawaited(_runRoutineNow(number))
           : null,
       onPause: open
-          ? () => unawaited(_change(TrackerPeriodicPause(number: number)))
+          ? () => unawaited(_change(TrackerRoutinePause(number: number)))
           : null,
       onResume:
           changes &&
-              (status == PeriodicStatus.paused ||
-                  status == PeriodicStatus.stopped)
-          ? () => unawaited(_change(TrackerPeriodicResume(number: number)))
+              (status == RoutineStatus.paused ||
+                  status == RoutineStatus.stopped && !once)
+          ? () => unawaited(_change(TrackerRoutineResume(number: number)))
           : null,
-      onAllow: changes ? () => unawaited(_allowPeriodic(task, periodic)) : null,
+      onAllow: changes ? () => unawaited(_allowRoutine(task, routine)) : null,
       onClose: changes
           ? (closed) => unawaited(
-              _change(TrackerPeriodicClose(number: number, status: closed)),
+              _change(TrackerRoutineClose(number: number, status: closed)),
             )
           : null,
     );
@@ -4160,15 +4168,15 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// Allow of periodic task [task]: its settings saved as they are, after
   /// the owner read its script when it has one.
-  Future<void> _allowPeriodic(
+  Future<void> _allowRoutine(
     TrackerTask task,
-    TrackerPeriodic periodic,
+    TrackerRoutine routine,
   ) async {
-    final settings = PeriodicSettingsDraft.of(periodic);
+    final settings = RoutineSettingsDraft.of(routine);
     final allowing = await _allowScript(task, settings);
     if (allowing == null || !mounted) return;
     await _change(
-      TrackerPeriodicSettings(
+      TrackerRoutineSettings(
         number: task.item.number,
         settings: settings,
         scriptPrint: allowing.print,
@@ -4182,10 +4190,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// or a runner that runs none. Null: they cancelled.
   Future<({String? print})?> _allowScript(
     TrackerTask task,
-    PeriodicSettingsDraft settings,
+    RoutineSettingsDraft settings,
   ) async {
     final script = task.script;
-    if (script == null || settings.runner == PeriodicRunner.agent) {
+    if (script == null || settings.runner == RoutineRunner.agent) {
       return (print: null);
     }
     // The helper says whether the script as the tab read it is allowed:
@@ -4199,11 +4207,11 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     return allowed ? (print: task.scriptPrint) : null;
   }
 
-  /// The runs of a periodic task over its feed ([TrackerPeriodicRuns]), on
+  /// The runs of a periodic task over its feed ([TrackerRoutineRuns]), on
   /// the heading's ground; none for any other item.
-  Widget? _periodicRuns(BuildContext context, TrackerTask task) {
-    final periodic = task.item.periodic;
-    if (periodic == null) return null;
+  Widget? _routineRuns(BuildContext context, TrackerTask task) {
+    final routine = task.item.routine;
+    if (routine == null) return null;
     final theme = Theme.of(context);
     final paint = trackerItemPaint(
       context,
@@ -4215,14 +4223,15 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     return Container(
       color: panelGround(theme.brightness),
       padding: HeldHeader.inset.copyWith(top: 4, bottom: 6),
-      child: TrackerPeriodicRuns(
+      child: TrackerRoutineRuns(
         runs: task.runs,
-        count: periodic.runs,
+        count: routine.runs,
         going:
-            periodic.phase != null &&
-            periodic.phase != PeriodicPhase.waiting &&
-            periodic.phase != PeriodicPhase.away,
-        stands: _periodicSummary(task)?.paused != null,
+            routine.phase != null &&
+            routine.phase != RoutinePhase.waiting &&
+            routine.phase != RoutinePhase.away,
+        stands: _routineSummary(task)?.paused != null,
+        once: routine.once,
         style: trackerPlateType(theme, 12).copyWith(color: look.loud),
         quiet: look.quiet,
         onOpenLog: widget.onOpenFile,
@@ -4244,13 +4253,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// The settings' dialog of periodic task [task]; what the owner saved
   /// goes as its change.
-  Future<void> _periodicSettings(TrackerTask task) async {
-    final periodic = task.item.periodic;
-    if (periodic == null) return;
-    final settings = await trackerAskPeriodicSettings(
+  Future<void> _routineSettings(TrackerTask task) async {
+    final routine = task.item.routine;
+    if (routine == null) return;
+    final settings = await trackerAskRoutineSettings(
       context,
-      periodic,
-      choices: widget.book.periodicChoices(widget.project),
+      routine,
+      choices: widget.book.routineChoices(widget.project),
     );
     if (settings == null || !mounted) return;
     // Settings that keep a script waiting for Allow show it first: a save
@@ -4258,7 +4267,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final allowing = await _allowScript(task, settings);
     if (!mounted) return;
     await _change(
-      TrackerPeriodicSettings(
+      TrackerRoutineSettings(
         number: task.item.number,
         settings: settings,
         scriptPrint: allowing?.print,
@@ -4267,13 +4276,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   }
 
   /// The dialog of periodic task [task]'s next run once.
-  Future<void> _periodicNext(TrackerTask task) async {
-    final periodic = task.item.periodic;
-    if (periodic == null) return;
-    final next = await trackerAskPeriodicNext(context, next: periodic.next);
+  Future<void> _routineNext(TrackerTask task) async {
+    final routine = task.item.routine;
+    if (routine == null) return;
+    final next = await trackerAskRoutineNext(context, next: routine.next);
     if (next == null || !mounted) return;
     await _change(
-      TrackerPeriodicNextOnce(
+      TrackerRoutineNextOnce(
         number: task.item.number,
         next: next.next,
         reason: next.reason,
@@ -4281,19 +4290,35 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
   }
 
+  /// New time of routine of one run [task] (task 393): its moment asked in
+  /// a calendar and a clock, then the rule of one run at it.
+  Future<void> _routineOnceAt(TrackerTask task) async {
+    final routine = task.item.routine;
+    if (routine == null) return;
+    final rule = await trackerAskOnceAt(context, rule: routine.rule);
+    if (rule == null || !mounted) return;
+    await _change(
+      TrackerRoutineOnceAt(
+        number: task.item.number,
+        rule: rule,
+        zone: routine.zone,
+      ),
+    );
+  }
+
   /// The owner's Run now of periodic task [number]: a refusal is said in
   /// the tab as a change's is.
-  Future<void> _runPeriodicNow(int number) =>
-      _pressed(() => widget.book.runPeriodic(widget.project, number));
+  Future<void> _runRoutineNow(int number) =>
+      _pressed(() => widget.book.runRoutine(widget.project, number));
 
   /// The owner's pause of run [run] of periodic task [number], or its going
   /// on: a refusal is said in the tab.
-  Future<void> _pausePeriodicRun(
+  Future<void> _pauseRoutineRun(
     int number,
     String run, {
     required bool paused,
   }) => _pressed(
-    () => widget.book.pausePeriodicRun(
+    () => widget.book.pauseRoutineRun(
       widget.project,
       number,
       run,
@@ -4630,7 +4655,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     return (
       kind: held.kind,
       type: held.type,
-      periodic: held.periodic,
+      routine: held.routine,
+      once: held.once,
       number: held.number,
       title: held.title,
       label: held.label,

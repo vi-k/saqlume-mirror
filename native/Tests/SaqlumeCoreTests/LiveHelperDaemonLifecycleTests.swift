@@ -139,8 +139,8 @@ final class LiveHelperDaemonLifecycleTests: XCTestCase {
         )
         clock.advance(by: 25 * 60 * 60)
         await retentionTrigger.release()
-        let periodicHostCount = try await waitForHostCount(0, connection: inspection)
-        XCTAssertEqual(periodicHostCount, 0)
+        let routineHostCount = try await waitForHostCount(0, connection: inspection)
+        XCTAssertEqual(routineHostCount, 0)
 
         await runtime.shutdown()
 

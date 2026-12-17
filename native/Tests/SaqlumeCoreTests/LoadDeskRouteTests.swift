@@ -622,25 +622,25 @@ final class LoadDeskRouteTests: XCTestCase {
         XCTAssertFalse(afterClose)
     }
 
-    // MARK: - Periodic runs and the idle class (task 152)
+    // MARK: - Routine runs and the idle class (task 152)
 
     /// A request from inside a periodic command's tree is the helper's own
     /// run, watched or not: named by its task, its class `idle` for a run
     /// while the owner is away and `default` for one the owner started,
     /// whatever its wrapper asked.
-    func testAPeriodicCommandsRequestIsTakenAsItsTaskWatchedOrNot() async throws {
+    func testARoutineCommandsRequestIsTakenAsItsTaskWatchedOrNot() async throws {
         let (fixture, running) = try await start()
         defer { fixture.remove() }
         _ = try await running.daemon.handle(
             .updateSettings(Settings(sleepMode: .off, monitoringEnabled: false)), context: .inProcess)
         let asked = Asked()
-        func wire(by: PeriodicTrigger) {
-            running.daemon.loadDeskWiring.set(periodic: PeriodicOnLoadDesk(
+        func wire(by: RoutineTrigger) {
+            running.daemon.loadDeskWiring.set(routine: RoutineOnLoadDesk(
                 runs: { true },
                 owning: { chain in
                     asked.note(chain)
                     return chain.contains(Self.agent.identity)
-                        ? PeriodicRunOwner(
+                        ? RoutineRunOwner(
                             project: "/p", number: 152, title: "Models", run: "152-3", by: by, whenAway: true)
                         : nil
                 },
@@ -663,13 +663,13 @@ final class LoadDeskRouteTests: XCTestCase {
         let holders = try XCTUnwrap(state).holders
         XCTAssertEqual(holders.map(\.sessionName), ["#152 Models", "#152 Models"])
         XCTAssertEqual(holders.map(\.class), [.idle, nil])
-        XCTAssertEqual(holders.map(\.periodic?.run), ["152-3", "152-3"])
+        XCTAssertEqual(holders.map(\.routine?.run), ["152-3", "152-3"])
         XCTAssertEqual(holders.map(\.session), [nil, nil])
         // An agent reads the class and the task; the snapshot the same.
         let read = try await describeLoad(caller(Self.wrapper, running), running)
         let rows = Self.objects(read.payload["holders"])
         XCTAssertEqual(rows.map { $0["class"] }, [.string("idle"), nil])
-        XCTAssertEqual(rows.first?["periodic"], .object(["number": .number(152), "title": .string("Models")]))
+        XCTAssertEqual(rows.first?["routine"], .object(["number": .number(152), "title": .string("Models")]))
         let shown = await DaemonFixture.poll { await running.daemon.shared.snapshot()?.loadDesk?.holders.count == 2 }
         XCTAssertTrue(shown)
         let published = await running.daemon.shared.snapshot()
@@ -677,13 +677,13 @@ final class LoadDeskRouteTests: XCTestCase {
         guard case let .object(desk)? = payload["load_desk"] else { return XCTFail("no load_desk") }
         let drawn = Self.objects(desk["holders"])
         XCTAssertEqual(drawn.first?["class"], .string("idle"))
-        XCTAssertEqual(drawn.first?["periodic"], .object([
+        XCTAssertEqual(drawn.first?["routine"], .object([
             "project": .string("/p"), "number": .number(152), "title": .string("Models"), "run": .string("152-3"),
             "away": .bool(true),
         ]))
         // The owner's run of the same task stops not as he comes back: the
         // window is told (review of task 152, round 2).
-        guard case let .object(owners)? = drawn.last?["periodic"] else { return XCTFail("no periodic") }
+        guard case let .object(owners)? = drawn.last?["routine"] else { return XCTFail("no routine") }
         XCTAssertEqual(owners["away"], .bool(false))
         XCTAssertEqual(try Snapshot(payload: payload), published)
         await running.runtime.shutdown()
@@ -696,22 +696,22 @@ final class LoadDeskRouteTests: XCTestCase {
         let (fixture, running) = try await start()
         defer { fixture.remove() }
         let interrupted = Asked()
-        running.daemon.loadDeskWiring.set(periodic: PeriodicOnLoadDesk(
+        running.daemon.loadDeskWiring.set(routine: RoutineOnLoadDesk(
             runs: { true }, owning: { _ in nil },
             interrupt: { key in
                 interrupted.note([ProcessIdentity(pid: 0, startTime: 0, uid: 0)])
                 return key == RunKey(project: "/p", run: "152-3")
             }))
-        let run = LoadPeriodic(project: "/p", number: 152, title: "Models", run: "152-3")
+        let run = LoadRoutine(project: "/p", number: 152, title: "Models", run: "152-3")
 
         await running.daemon.giveUpPlace(LoadStopping(
-            stop: .term, connection: LoadConnection(77), root: Self.wrapper.identity, by: .yield, periodic: run))
-        let afterPeriodic = fixture.stopSignals.attempts()
+            stop: .term, connection: LoadConnection(77), root: Self.wrapper.identity, by: .yield, routine: run))
+        let afterRoutine = fixture.stopSignals.attempts()
         await running.daemon.giveUpPlace(LoadStopping(
             stop: .term, connection: LoadConnection(78), root: Self.wrapper.identity, by: .yield))
 
         XCTAssertEqual(interrupted.chains.count, 1)
-        XCTAssertEqual(afterPeriodic.count, 0)
+        XCTAssertEqual(afterRoutine.count, 0)
         XCTAssertEqual(
             fixture.stopSignals.attempts().map(\.target),
             [.process(Self.step.identity), .process(Self.command.identity), .process(Self.wrapper.identity)])
@@ -909,7 +909,7 @@ final class LoadDeskRouteTests: XCTestCase {
 
     /// A periodic run's whole command is the agent's here, its request the
     /// wrapper's below it. Its desk's double holds one run.
-    private final class PeriodicDouble: @unchecked Sendable {
+    private final class RoutineDouble: @unchecked Sendable {
         static let key = RunKey(project: "/p", run: "152-3")
         private let lock = NSLock()
         private var word = LoadRunWord(idle: true)
@@ -927,12 +927,12 @@ final class LoadDeskRouteTests: XCTestCase {
             }
         }
 
-        var wired: PeriodicOnLoadDesk {
-            PeriodicOnLoadDesk(
+        var wired: RoutineOnLoadDesk {
+            RoutineOnLoadDesk(
                 runs: { true },
                 owning: { [self] chain in
                     guard chain.contains(LoadDeskRouteTests.agent.identity) else { return nil }
-                    return PeriodicRunOwner(
+                    return RoutineRunOwner(
                         project: "/p", number: 152, title: "Models", run: "152-3", by: .schedule, whenAway: true,
                         word: lock.withLock { word })
                 },
@@ -972,20 +972,20 @@ final class LoadDeskRouteTests: XCTestCase {
         }
     }
 
-    private func periodicNight(_ running: RunningDaemon) async throws -> (PeriodicDouble, String, RequestContext) {
-        let periodic = PeriodicDouble()
-        running.daemon.loadDeskWiring.set(periodic: periodic.wired)
+    private func routineNight(_ running: RunningDaemon) async throws -> (RoutineDouble, String, RequestContext) {
+        let routine = RoutineDouble()
+        running.daemon.loadDeskWiring.set(routine: routine.wired)
         let (token, wrapper) = try await night(running)
-        return (periodic, token, wrapper)
+        return (routine, token, wrapper)
     }
 
     /// The whole command of a periodic run stands but the wrapper, which is
     /// to let the lock go; it goes on by parts, the command's shell at once
     /// and the request's tree with its place.
-    func testAPeriodicRunStandsWholeAndGoesOnByParts() async throws {
+    func testARoutineRunStandsWholeAndGoesOnByParts() async throws {
         let (fixture, running) = try await start()
         defer { fixture.remove() }
-        let (_, token, wrapper) = try await periodicNight(running)
+        let (_, token, wrapper) = try await routineNight(running)
         let hands = fixture.runHands
 
         _ = try await pause(token, true, running)
@@ -1003,16 +1003,16 @@ final class LoadDeskRouteTests: XCTestCase {
 
     /// Its desk's own reason reaches the request in the next cycle, and so
     /// does the lower priority.
-    func testAPeriodicRunsDeskIsHeardInTheCycle() async throws {
+    func testARoutineRunsDeskIsHeardInTheCycle() async throws {
         let (fixture, running) = try await start()
         defer { fixture.remove() }
-        let (periodic, token, _) = try await periodicNight(running)
+        let (routine, token, _) = try await routineNight(running)
         let hands = fixture.runHands
 
-        periodic.say([], lowered: true)
+        routine.say([], lowered: true)
         await running.daemon.runSamplingCycle()
         XCTAssertTrue(hands.lowered.isSuperset(of: [Self.agent.identity, Self.command.identity, Self.step.identity]))
-        periodic.say([.hot])
+        routine.say([.hot])
         await running.daemon.runSamplingCycle()
         XCTAssertEqual(hands.lowered, [])
         XCTAssertTrue(hands.standing.isSuperset(of: [Self.agent.identity, Self.command.identity, Self.step.identity]))
@@ -1023,10 +1023,10 @@ final class LoadDeskRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    func testAPeriodicRunThatCannotStandRefusesThePress() async throws {
+    func testARoutineRunThatCannotStandRefusesThePress() async throws {
         let (fixture, running) = try await start()
         defer { fixture.remove() }
-        let (_, token, _) = try await periodicNight(running)
+        let (_, token, _) = try await routineNight(running)
         fixture.runHands.refuse(Self.step.identity)
 
         let refused = await Self.failureCode { try await pause(token, true, running) }
@@ -1041,15 +1041,15 @@ final class LoadDeskRouteTests: XCTestCase {
     func testATasksRunIsPausedAndAnsweredByTheOwnersWindow() async throws {
         let (fixture, running) = try await start()
         defer { fixture.remove() }
-        let (_, _, wrapper) = try await periodicNight(running)
+        let (_, _, wrapper) = try await routineNight(running)
         let window = caller(Self.window, running)
         func press(_ paused: Bool, run: String = "152-3", as context: RequestContext) async throws {
             _ = try await running.daemon.handle(
-                .periodicPauseRun(project: "/p", number: 152, run: run, paused: paused), context: context)
+                .routinePauseRun(project: "/p", number: 152, run: run, paused: paused), context: context)
         }
         func answer(_ answer: AwayReturn, run: String = "152-3", as context: RequestContext) async throws {
             _ = try await running.daemon.handle(
-                .periodicReturnAnswer(project: "/p", number: 152, run: run, answer: answer), context: context)
+                .routineReturnAnswer(project: "/p", number: 152, run: run, answer: answer), context: context)
         }
 
         try await press(true, as: window)
@@ -1068,45 +1068,45 @@ final class LoadDeskRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    func testAPeriodicRunsPressesAreDecodedWhole() throws {
+    func testARoutineRunsPressesAreDecodedWhole() throws {
         let payload: [String: JSONValue] = [
             "project": .string("/p"), "number": .number(152), "run": .string("152-3"), "answer": .string("ask"),
         ]
-        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .periodicReturnAnswer, payload: payload), "no answer")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .routineReturnAnswer, payload: payload), "no answer")
         var other = payload
         other["answer"] = .string("pause")
         other["run"] = .string("151-3")
-        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .periodicReturnAnswer, payload: other))
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .routineReturnAnswer, payload: other))
     }
 
     /// Stopped, a standing periodic run ends whole, through its desk: the
     /// shell around the request stands too.
-    func testTheStopOfAStandingPeriodicRunIsItsDesks() async throws {
+    func testTheStopOfAStandingRoutineRunIsItsDesks() async throws {
         let (fixture, running) = try await start()
         defer { fixture.remove() }
-        let (periodic, token, wrapper) = try await periodicNight(running)
+        let (routine, token, wrapper) = try await routineNight(running)
         _ = try await pause(token, true, running)
         _ = try await running.daemon.handle(.loadPlacePaused(token: token), context: wrapper)
 
         _ = try await running.daemon.handle(.stopLoadRun(token: token), context: caller(Self.window, running))
 
-        XCTAssertEqual(periodic.stopped, 1)
-        XCTAssertEqual(periodic.stoppedSteps, 0)
+        XCTAssertEqual(routine.stopped, 1)
+        XCTAssertEqual(routine.stoppedSteps, 0)
         XCTAssertEqual(fixture.runHands.sent(SIGTERM), [], "the desk's own stop signals the tree")
         await running.runtime.shutdown()
     }
 
     /// Stopped while it goes, a periodic run's step hears TERM, and its desk
     /// is told: a failure the command ends with is the owner's stop.
-    func testTheStopOfAGoingPeriodicStepIsToldItsDesk() async throws {
+    func testTheStopOfAGoingRoutineStepIsToldItsDesk() async throws {
         let (fixture, running) = try await start()
         defer { fixture.remove() }
-        let (periodic, token, _) = try await periodicNight(running)
+        let (routine, token, _) = try await routineNight(running)
 
         _ = try await running.daemon.handle(.stopLoadRun(token: token), context: caller(Self.window, running))
 
-        XCTAssertEqual(periodic.stoppedSteps, 1)
-        XCTAssertEqual(periodic.stopped, 0, "a step's stop is no stop of the whole command")
+        XCTAssertEqual(routine.stoppedSteps, 1)
+        XCTAssertEqual(routine.stopped, 0, "a step's stop is no stop of the whole command")
         await running.runtime.shutdown()
     }
 

@@ -1074,27 +1074,34 @@ final class HookStateTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("data/bin/saqlume-run").path))
     }
 
-    // MARK: - saqlume-run-periodic, the server under another name
+    // MARK: - saqlume-run-routine, the server under another name
 
-    /// `saqlume-run-periodic` (task 84) is the server under another name: a
-    /// link to it beside it, made once, and put back over whatever stands
-    /// in its place.
+    /// `saqlume-run-routine` (task 84), and `saqlume-run-periodic`, its name
+    /// before task 393, are the server under another name: each a link to
+    /// it beside it, made once, and put back over whatever stands in its
+    /// place.
     func testTheRunCommandIsALinkToTheServerBesideIt() throws {
         let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
         try writeExecutable("mcp-binary", to: root.appendingPathComponent("bundle/saqlume-mcp"))
 
         XCTAssertTrue(try manager.manager.publishMCP())
 
-        let command = root.appendingPathComponent("data/bin/saqlume-run-periodic")
+        let command = root.appendingPathComponent("data/bin/saqlume-run-routine")
+        let former = root.appendingPathComponent("data/bin/saqlume-run-periodic")
         XCTAssertEqual(manager.manager.runCommandURL, command)
-        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: command.path), "saqlume-mcp")
-        XCTAssertEqual(try Data(contentsOf: command), Data("mcp-binary".utf8))
-        XCTAssertFalse(try manager.manager.publishMCP(), "the link stands")
+        XCTAssertEqual(manager.manager.formerRunCommandURL, former)
+        for link in [command, former] {
+            XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), "saqlume-mcp")
+            XCTAssertEqual(try Data(contentsOf: link), Data("mcp-binary".utf8))
+        }
+        XCTAssertFalse(try manager.manager.publishMCP(), "the links stand")
 
-        try FileManager.default.removeItem(at: command)
-        try writeExecutable("someone's", to: command)
-        XCTAssertTrue(try manager.manager.publishMCP())
-        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: command.path), "saqlume-mcp")
+        for link in [command, former] {
+            try FileManager.default.removeItem(at: link)
+            try writeExecutable("someone's", to: link)
+            XCTAssertTrue(try manager.manager.publishMCP(), link.lastPathComponent)
+            XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), "saqlume-mcp")
+        }
         let left = try FileManager.default.contentsOfDirectory(atPath: command.deletingLastPathComponent().path)
         XCTAssertFalse(left.contains { $0.contains(".stage-") }, "no staged link is left: \(left)")
     }
@@ -1104,8 +1111,10 @@ final class HookStateTests: XCTestCase {
 
         _ = try manager.manager.publishMCP()
 
-        let command = root.appendingPathComponent("data/bin/saqlume-run-periodic")
-        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: command.path))
+        for name in ["saqlume-run-routine", "saqlume-run-periodic"] {
+            let command = root.appendingPathComponent("data/bin/" + name)
+            XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: command.path))
+        }
     }
 
     /// «Install» on a vendor's row is one press for the hook and the server;

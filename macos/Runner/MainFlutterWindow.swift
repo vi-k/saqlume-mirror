@@ -9,6 +9,9 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    // An html file in a tab of the centre (task 394): `AppKitView` of
+    // `saqlume/html-page`.
+    HtmlPage.register(with: flutterViewController)
 
     // Files dragged from the Finder: the Flutter view takes no drags of its
     // own, so the window does, and says them to the window's Dart side.

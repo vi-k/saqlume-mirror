@@ -55,8 +55,8 @@ import 'blocks/load_desk_block.dart';
 import 'blocks/machine_block.dart';
 import 'blocks/open_files_block.dart';
 import 'blocks/todo_block.dart';
-import 'blocks/tracker_periodic_block.dart';
 import 'blocks/tracker_releases_block.dart';
+import 'blocks/tracker_routine_block.dart';
 import 'blocks/tracker_shelf_block.dart';
 import 'blocks/tracker_working_block.dart';
 import 'blocks/vendor_mark.dart';
@@ -1427,8 +1427,8 @@ class _CompactPanelState extends State<CompactPanel>
     final agreed = await askLoadStop(
       context,
       run: run,
-      who: switch ((run.periodic, row)) {
-        (final periodic?, _) => '#${periodic.number}',
+      who: switch ((run.routine, row)) {
+        (final routine?, _) => '#${routine.number}',
         (_, final row?) => panelLabel(row),
         _ => run.sessionName ?? words.loadRunUnknownSession,
       },
@@ -1528,9 +1528,10 @@ class _CompactPanelState extends State<CompactPanel>
   /// The block of [kind] folded or opened at the owner's press, the side
   /// let go of for it: see [_foldLetGo].
   void _foldBlock(CompactBlockKind kind, {required bool folded}) {
-    final asked = blockFoldAsked(kind, folded: folded);
     _letSideGo();
-    _foldNamed(asked.name, folded: asked.folded);
+    for (final asked in blockFoldsAsked(kind, folded: folded)) {
+      _foldNamed(asked.name, folded: asked.folded);
+    }
   }
 
   /// Lets the side go for a fold the owner pressed, of a block or inside
@@ -2212,7 +2213,7 @@ class _CompactPanelState extends State<CompactPanel>
         onHold: (held) => unawaited(widget.controller.setLoadHold(held)),
         onStop: _stopLoadRun,
         onPause: _pauseLoadRun,
-        tasks: widget.controller.periodicTasks,
+        tasks: widget.controller.routineTasks,
         awayReturn: widget.controller.settings.awayReturn,
         onOpenTask: (project, number) =>
             widget.todo?.links?.pressItem?.call(project, number),
@@ -2271,10 +2272,10 @@ class _CompactPanelState extends State<CompactPanel>
       },
       // The periodic tasks of the same project, as the helper's summary
       // says them (task 84).
-      CompactBlockKind.trackerPeriodic => switch (widget.todo) {
-        final todo? => TrackerPeriodicBlock(
+      CompactBlockKind.trackerRoutine => switch (widget.todo) {
+        final todo? => TrackerRoutineBlock(
           book: todo.book,
-          tasks: widget.controller.periodicTasks,
+          tasks: widget.controller.routineTasks,
           awayHold: widget.controller.snapshot?.presence?.hold,
           links: todo.links,
           tracker: todo.tracker,
@@ -2506,8 +2507,8 @@ class _CompactPanelState extends State<CompactPanel>
         ],
         // The helper's summary, and the sessions that may wait for the
         // owner; a minute moves an overdue mark.
-        CompactBlockKind.trackerPeriodic => [
-          controller.periodicTasks,
+        CompactBlockKind.trackerRoutine => [
+          controller.routineTasks,
           clock.now().minute,
           ...sessions(),
         ],
@@ -2517,7 +2518,7 @@ class _CompactPanelState extends State<CompactPanel>
           controller.loadDeskBeat,
           controller.loadPressUnderWay(loadDeskHoldKey),
           // Whose run goes lowered, and what a return does to it (task 152).
-          controller.periodicTasks,
+          controller.routineTasks,
           settings.awayReturn,
           // The name and the sign of each run's session, and whether its
           // stop waits for an answer.

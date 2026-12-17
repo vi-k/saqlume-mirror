@@ -384,14 +384,14 @@ enum TrackerChange: Equatable, Sendable {
     case agentAddTask(
         epic: Int?, title: String, body: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, by: TrackerAgent, from: String? = nil,
-        quote: String? = nil, heard: [String] = [], periodic: Int? = nil)
+        quote: String? = nil, heard: [String] = [], routine: Int? = nil)
     /// `add_task` with `schedule` (task 84, the owner at its trial: «делай
     /// так, чтобы сессия могла завести задачу»): a periodic task with
     /// [settings], on the owner's words to the session that `quote` names,
     /// as a deferred task's. Its first note says who added it on what;
     /// [script], when given, is its `run.sh` (question 20 of task 84).
-    case agentAddPeriodic(
-        title: String, body: String?, slug: String?, settings: PeriodicSettings, by: TrackerAgent,
+    case agentAddRoutine(
+        title: String, body: String?, slug: String?, settings: RoutineSettings, by: TrackerAgent,
         quote: String?, heard: [String] = [], script: String? = nil)
     /// `set_task open` of a session on a deferred task `number` (task 187):
     /// back into the plan, as the owner's "Into the plan", on the owner's
@@ -518,21 +518,21 @@ enum TrackerChange: Equatable, Sendable {
     case retitleRelease(number: Int, title: String, workflow: TrackerWorkflowChoice? = nil)
     /// The owner's new periodic task (task 84), among the items outside
     /// epics after `after`, or last.
-    case addPeriodic(title: String, body: String?, settings: PeriodicSettings, after: Int? = nil, slug: String? = nil)
+    case addRoutine(title: String, body: String?, settings: RoutineSettings, after: Int? = nil, slug: String? = nil)
     /// A change of periodic task `number`: the owner's or the schedule's.
-    case periodic(number: Int, change: PeriodicChange)
+    case routine(number: Int, change: RoutineChange)
     /// `propose_edit` of a session (task 334): an edit of periodic task
     /// `number` that waits for the owner (`TrackerDesk.agentProposeEdit`).
-    case agentProposeEdit(number: Int, by: TrackerAgent, proposal: PeriodicEditProposal)
+    case agentProposeEdit(number: Int, by: TrackerAgent, proposal: RoutineEditProposal)
     /// The owner's press on edit `edit` of periodic task `number`; `base`
     /// is the edit's print the window showed, `scriptPrint` the print of
     /// the script its Allow showed (`TrackerDesk.decideEdit`).
-    case decideEdit(number: Int, edit: Int, decision: PeriodicEditDecision, base: String, scriptPrint: String? = nil)
+    case decideEdit(number: Int, edit: Int, decision: RoutineEditDecision, base: String, scriptPrint: String? = nil)
     /// `set_edit` of a session: edit `edit` decided on the owner's words
     /// `quote`, in the feed or among `heard`, the prompts typed into its
     /// console with when (`TrackerDesk.agentSetEdit`).
     case agentSetEdit(
-        number: Int, by: TrackerAgent, edit: Int, decision: PeriodicEditDecision, quote: String,
+        number: Int, by: TrackerAgent, edit: Int, decision: RoutineEditDecision, quote: String,
         heard: [TrackerHeardWords] = [])
 }
 
@@ -540,7 +540,7 @@ extension TrackerChange {
     /// The item of a change only a task or an epic has: a status, a stage,
     /// a mode, a type, tags, a wait, an epic, a release, offers and
     /// questions. A periodic task has none of them (task 84): its own
-    /// changes come by `PeriodicChange`. A move among the items outside
+    /// changes come by `RoutineChange`. A move among the items outside
     /// epics is not here: a periodic task is ordered as any.
     var taskOnly: Int? {
         switch self {
@@ -589,8 +589,8 @@ extension TrackerChange {
     var summary: String {
         switch self {
         case .create: "Tracker started"
-        case let .addPeriodic(title, _, _, _, _): "Add periodic task: \(title)"
-        case let .periodic(number, change): "#\(number) \(change.summary)"
+        case let .addRoutine(title, _, _, _, _): "Add routine: \(title)"
+        case let .routine(number, change): "#\(number) \(change.summary)"
         case let .addTask(_, title, _, _, _, _, _, _): "Add task: \(title)"
         case let .addEpic(title, _, _, _): "Add epic: \(title)"
         case let .edit(number, _, _): "Edit #\(number)"
@@ -632,7 +632,7 @@ extension TrackerChange {
         case let .stageLimit(number, stage, _, action, _): "Stage \(stage) of #\(number): \(action.rawValue)"
         case let .agentAddTask(_, title, _, _, _, _, _, _, from, _, _, _):
             from == nil ? "Add task by a session: \(title)" : "Add task by a session of another project: \(title)"
-        case let .agentAddPeriodic(title, _, _, _, _, _, _, _): "Add periodic task by a session: \(title)"
+        case let .agentAddRoutine(title, _, _, _, _, _, _, _): "Add routine by a session: \(title)"
         case let .agentUndefer(number, _, _, _): "#\(number) back into the plan by a session"
         case let .agentOffer(number, _, title, _, _, _, _, _): "Offer on #\(number) by a session: \(title)"
         case let .agentReview(number, _, review, _, _):
@@ -666,7 +666,7 @@ extension TrackerChange {
         case let .setFoundIn(number, release?, _): "#\(number) found in release \(release)"
         case let .setFoundIn(number, nil, _): "#\(number) found in no release"
         case let .retitleRelease(number, title, _): "Release #\(number) is \(title)"
-        case let .agentProposeEdit(number, _, _): "Edit of periodic task #\(number) proposed by a session"
+        case let .agentProposeEdit(number, _, _): "Edit of routine #\(number) proposed by a session"
         case let .decideEdit(number, edit, decision, _, _):
             "Edit \(edit) of #\(number) \(decision == .accept ? "accepted" : "rejected") by the owner"
         case let .agentSetEdit(number, _, edit, decision, _, _):
@@ -744,44 +744,44 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case headerBroken(Int)
     case notAnEpic(Int)
     /// A periodic task asked to be changed by a session: only the owner
-    /// changes it (task 84). `tracker_periodic_owner_only`.
-    case periodicOwnerOnly(Int)
+    /// changes it (task 84). `tracker_routine_owner_only`.
+    case routineOwnerOnly(Int)
     /// A session's edit of a periodic task that changes nothing (task 334).
-    /// `tracker_periodic_edit_empty`.
-    case periodicEditEmpty(Int)
+    /// `tracker_routine_edit_empty`.
+    case routineEditEmpty(Int)
     /// An edit written over the task as it was before a change since, of
     /// periodic task [0]; [1] the edit, nil for one being proposed.
-    /// `tracker_periodic_edit_stale`.
-    case periodicEditStale(Int, Int?)
+    /// `tracker_routine_edit_stale`.
+    case routineEditStale(Int, Int?)
     /// An accept of an edit of the runner, the command or the script with
     /// no Allow of the script that lies in the folder after it.
-    /// `tracker_periodic_edit_needs_allow`.
-    case periodicEditNeedsAllow(Int, Int)
+    /// `tracker_routine_edit_needs_allow`.
+    case routineEditNeedsAllow(Int, Int)
     /// A session's accept on the owner's words of an edit only their press
-    /// accepts. `tracker_periodic_edit_needs_press`.
-    case periodicEditNeedsPress(Int, Int)
+    /// accepts. `tracker_routine_edit_needs_press`.
+    case routineEditNeedsPress(Int, Int)
     /// No words of the owner's said after edit [1] of task [0] hold the
     /// quote. `tracker_owner_word`.
     case editWord(Int, Int)
     /// A periodic task asked for what only a task has: a status, a stage,
-    /// an epic, a release, a wait. `tracker_is_periodic`.
-    case isPeriodic(Int)
+    /// an epic, a release, a wait. `tracker_is_routine`.
+    case isRoutine(Int)
     /// A periodic change of an item that is not a periodic task.
-    /// `tracker_not_periodic`.
-    case notPeriodic(Int)
+    /// `tracker_not_routine`.
+    case notRoutine(Int)
     /// Settings or a moment a periodic task does not take; the code says
-    /// which (`periodic_rule_too_often`, `periodic_no_command`…).
-    case badPeriodic(String)
-    /// A periodic task closed: nothing but its archive. `tracker_periodic_closed`.
-    case periodicClosed(Int)
+    /// which (`routine_rule_too_often`, `routine_no_command`…).
+    case badRoutine(String)
+    /// A periodic task closed: nothing but its archive. `tracker_routine_closed`.
+    case routineClosed(Int)
     /// A periodic task not open asked for what only an open one does: a
-    /// pause, a run once. `tracker_periodic_not_open`.
-    case periodicNotOpen(Int)
-    /// A run is going on already. `tracker_periodic_running`.
-    case periodicRunning(Int)
+    /// pause, a run once. `tracker_routine_not_open`.
+    case routineNotOpen(Int)
+    /// A run is going on already. `tracker_routine_running`.
+    case routineRunning(Int)
     /// No such run is going on, or not in that phase.
-    /// `tracker_periodic_not_running`.
-    case periodicNotRunning(Int)
+    /// `tracker_routine_not_running`.
+    case routineNotRunning(Int)
     /// Asked for as a task, which an epic is not: `tracker_no_such_item`, and
     /// the message says what to ask instead.
     case isAnEpic(Int)
@@ -1043,19 +1043,19 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .noSuchItem: "tracker_no_such_item"
         case .headerBroken: "tracker_header_broken"
         case .notAnEpic: "tracker_not_an_epic"
-        case .periodicOwnerOnly: "tracker_periodic_owner_only"
-        case .isPeriodic: "tracker_is_periodic"
-        case .notPeriodic: "tracker_not_periodic"
-        case let .badPeriodic(code): code
-        case .periodicEditEmpty: "tracker_periodic_edit_empty"
-        case .periodicEditStale: "tracker_periodic_edit_stale"
-        case .periodicEditNeedsAllow: "tracker_periodic_edit_needs_allow"
-        case .periodicEditNeedsPress: "tracker_periodic_edit_needs_press"
+        case .routineOwnerOnly: "tracker_routine_owner_only"
+        case .isRoutine: "tracker_is_routine"
+        case .notRoutine: "tracker_not_routine"
+        case let .badRoutine(code): code
+        case .routineEditEmpty: "tracker_routine_edit_empty"
+        case .routineEditStale: "tracker_routine_edit_stale"
+        case .routineEditNeedsAllow: "tracker_routine_edit_needs_allow"
+        case .routineEditNeedsPress: "tracker_routine_edit_needs_press"
         case .editWord: "tracker_owner_word"
-        case .periodicClosed: "tracker_periodic_closed"
-        case .periodicNotOpen: "tracker_periodic_not_open"
-        case .periodicRunning: "tracker_periodic_running"
-        case .periodicNotRunning: "tracker_periodic_not_running"
+        case .routineClosed: "tracker_routine_closed"
+        case .routineNotOpen: "tracker_routine_not_open"
+        case .routineRunning: "tracker_routine_running"
+        case .routineNotRunning: "tracker_routine_not_running"
         case .isAnEpic: "tracker_no_such_item"
         case .badStatus, .deferredStatus, .waitingStatus: "tracker_bad_status"
         case .badType: "tracker_bad_type"
@@ -1217,52 +1217,52 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "Fix the lines between the --- marks; comments still go through."
         case let .notAnEpic(number):
             "Item \(number) is a task, not an epic."
-        case let .periodicOwnerOnly(number):
-            "Item \(number) is a periodic task: only the owner changes it. A session writes in its feed "
+        case let .routineOwnerOnly(number):
+            "Item \(number) is a routine: only the owner changes it. A session writes in its feed "
                 + "and its files; one running it takes the run with take_task and ends it with finish_run."
-        case let .isPeriodic(number):
-            "Item \(number) is a periodic task: it has no status of a task, no stages, epic, release "
+        case let .isRoutine(number):
+            "Item \(number) is a routine: it has no status of a task, no stages, epic, release "
                 + "or wait. The owner pauses, resumes or closes it in its tab."
-        case let .notPeriodic(number):
-            "Item \(number) is not a periodic task."
-        case .badPeriodic("periodic_schedule_alone"):
-            "A periodic task goes in on its own: in this project, outside the epics, open, with no type, "
-                + "tags or periodic. Leave those out with schedule."
-        case .badPeriodic("periodic_script_needs_command"):
+        case let .notRoutine(number):
+            "Item \(number) is not a routine."
+        case .badRoutine("routine_schedule_alone"):
+            "A routine goes in on its own: in this project, outside the epics, open, with no type, "
+                + "tags or routine. Leave those out with schedule."
+        case .badRoutine("routine_script_needs_command"):
             "A script is run by a command: give it with the command or command_then_agent runner."
-        case .badPeriodic("periodic_script_too_long"):
-            "The script is longer than \(PeriodicFormat.scriptLimit / 1024) KB."
-        case .badPeriodic("periodic_rule_bad_month_day"):
+        case .badRoutine("routine_script_too_long"):
+            "The script is longer than \(RoutineFormat.scriptLimit / 1024) KB."
+        case .badRoutine("routine_rule_bad_month_day"):
             "The day of the month is one whole number from 1 to 31, as in at 09:00 monthly 15. In a month without "
-                + "that day it runs on the month's last one; two days of a month are two periodic tasks."
-        case let .badPeriodic(code):
-            "The periodic task does not take that (\(code))."
-        case let .periodicEditEmpty(number):
-            "The edit changes nothing of periodic task \(number): give a title, text, settings or a script "
+                + "that day it runs on the month's last one; two days of a month are two routines."
+        case let .badRoutine(code):
+            "The routine does not take that (\(code))."
+        case let .routineEditEmpty(number):
+            "The edit changes nothing of routine \(number): give a title, text, settings or a script "
                 + "that differ from what it has."
-        case let .periodicEditStale(number, nil):
-            "Periodic task \(number) changed after you read it: read it again with describe_tracker, write "
+        case let .routineEditStale(number, nil):
+            "Routine \(number) changed after you read it: read it again with describe_tracker, write "
                 + "your edit over it as it is now and give its base."
-        case let .periodicEditStale(number, edit?):
-            "Periodic task \(number) changed after edit \(edit) was written: it can only be rejected. "
+        case let .routineEditStale(number, edit?):
+            "Routine \(number) changed after edit \(edit) was written: it can only be rejected. "
                 + "A session may propose it again over the task as it is now."
-        case let .periodicEditNeedsAllow(number, edit):
-            "Edit \(edit) of periodic task \(number) changes what a run executes: it is accepted by Allow "
+        case let .routineEditNeedsAllow(number, edit):
+            "Edit \(edit) of routine \(number) changes what a run executes: it is accepted by Allow "
                 + "in the task's tab, which shows the command and the script."
-        case let .periodicEditNeedsPress(number, edit):
-            "Edit \(edit) of periodic task \(number) changes the runner, the command or the script: only the "
+        case let .routineEditNeedsPress(number, edit):
+            "Edit \(edit) of routine \(number) changes the runner, the command or the script: only the "
                 + "owner's Allow in the task's tab accepts it, not their words. A rejection on their words goes."
         case let .editWord(number, edit):
-            "The owner said no such words after edit \(edit) of periodic task \(number) was written: quote in "
+            "The owner said no such words after edit \(edit) of routine \(number) was written: quote in "
                 + "quote what they wrote in its feed or typed into your console since, as they wrote it."
-        case let .periodicClosed(number):
-            "Periodic task \(number) is closed."
-        case let .periodicNotOpen(number):
-            "Periodic task \(number) is not open: it is paused, stopped or closed."
-        case let .periodicRunning(number):
-            "A run of periodic task \(number) is going on already."
-        case let .periodicNotRunning(number):
-            "No run of periodic task \(number) waits for that now."
+        case let .routineClosed(number):
+            "Routine \(number) is closed."
+        case let .routineNotOpen(number):
+            "Routine \(number) is not open: it is paused, stopped or closed."
+        case let .routineRunning(number):
+            "A run of routine \(number) is going on already."
+        case let .routineNotRunning(number):
+            "No run of routine \(number) waits for that now."
         case let .badStatus(number):
             "Item \(number) is an epic: the owner sets it done or open, and a session leads it "
                 + "(working), lets it go (open), hands it over at a gate (review) or, as its lead, closes it "
@@ -1729,6 +1729,9 @@ actor TrackerDesk {
         /// Stands in for `renamex_np` with `RENAME_EXCL` (absolute paths;
         /// sets `errno` as it does).
         var exclusiveRename: (@Sendable (String, String) -> Int32)? = nil
+        /// Stands in for the rename of a routine's file under its name
+        /// before task 393 (absolute paths): whether it went.
+        var renameRoutineFile: (@Sendable (String, String) -> Bool)? = nil
         /// Whether a copy back to the path (absolute) is cut short halfway,
         /// as by a full disk.
         var cutsCopyBackShort: (@Sendable (String) -> Bool)? = nil
@@ -2556,18 +2559,18 @@ actor TrackerDesk {
     /// Makes the change; false when there was nothing to write.
     private func perform(_ change: TrackerChange) throws -> Bool {
         if change != .create, !current.exists { throw TrackerRefusal.noTracker }
-        if let number = change.taskOnly, current.item(number)?.isPeriodic == true {
-            throw TrackerRefusal.isPeriodic(number)
+        if let number = change.taskOnly, current.item(number)?.isRoutine == true {
+            throw TrackerRefusal.isRoutine(number)
         }
         switch change {
         case .create:
             try create()
             return true
-        case let .addPeriodic(title, body, settings, after, slug):
-            try addPeriodic(title: title, body: body, settings: settings, after: after, slug: slug)
+        case let .addRoutine(title, body, settings, after, slug):
+            try addRoutine(title: title, body: body, settings: settings, after: after, slug: slug)
             return true
-        case let .periodic(number, periodicChange):
-            return try performPeriodic(number, periodicChange)
+        case let .routine(number, routineChange):
+            return try performRoutine(number, routineChange)
         case let .agentProposeEdit(number, by, proposal):
             try agentProposeEdit(number: number, by: by, proposal: proposal)
             return true
@@ -2697,16 +2700,16 @@ actor TrackerDesk {
         case let .returnToStage(number, stage, text, workflow):
             try returnToStage(number: number, stage: stage, text: text, workflow: workflow)
             return true
-        case let .agentAddTask(epic, title, body, slug, type, tags, deferred, by, from, quote, heard, periodic):
+        case let .agentAddTask(epic, title, body, slug, type, tags, deferred, by, from, quote, heard, routine):
             // Only the session of a run going on adds a task for its
             // periodic task, and only open, here.
-            if let periodic {
-                let owner = try item(periodic)
-                guard owner.isPeriodic else { throw TrackerRefusal.notPeriodic(periodic) }
-                guard owner.periodic?.run != nil, owner.session?.lowercased() == by.holder.lowercased() else {
-                    throw TrackerRefusal.periodicNotRunning(periodic)
+            if let routine {
+                let owner = try item(routine)
+                guard owner.isRoutine else { throw TrackerRefusal.notRoutine(routine) }
+                guard owner.routine?.run != nil, owner.session?.lowercased() == by.holder.lowercased() else {
+                    throw TrackerRefusal.routineNotRunning(routine)
                 }
-                guard !deferred, from == nil else { throw TrackerRefusal.badPeriodic("periodic_task_open_here") }
+                guard !deferred, from == nil else { throw TrackerRefusal.badRoutine("routine_task_open_here") }
             }
             // LaterOnlyOnOwnersWord: before anything is written (task 167).
             // The first note quotes the words, as a done on them does: the
@@ -2728,13 +2731,13 @@ actor TrackerDesk {
                 firstNote: .added(by: by.name, from: from, said: said),
                 slug: slug, tags: tags, type: type ?? .feature, deferred: deferred || from != nil,
                 addedBy: from == nil ? nil : by.holder,
-                fields: periodic.map { [("periodic", String($0))] } ?? [])
+                fields: routine.map { [("routine", String($0))] } ?? [])
             return true
-        case let .agentAddPeriodic(title, body, slug, settings, by, quote, heard, script):
+        case let .agentAddRoutine(title, body, slug, settings, by, quote, heard, script):
             // LaterOnlyOnOwnersWord, as a deferred task's (task 167).
             guard let said = Self.quoted(quote, in: heard + ownersWords(heardBy: by.holder, process: by.process))
             else { throw TrackerRefusal.ownerWord }
-            try addPeriodic(
+            try addRoutine(
                 title: title, body: body, settings: settings, after: nil, slug: slug,
                 firstNote: .added(by: by.name, said: said), script: script)
             return true
@@ -3257,8 +3260,8 @@ actor TrackerDesk {
                 }
                 throw TrackerRefusal.badWait(number, "the tracker has no task #\(other)")
             }
-            if item.isEpic || item.isRelease || item.isPeriodic {
-                throw TrackerRefusal.badWait(number, "#\(other) is an epic, a release or a periodic task, not a task")
+            if item.isEpic || item.isRelease || item.isRoutine {
+                throw TrackerRefusal.badWait(number, "#\(other) is an epic, a release or a routine, not a task")
             }
             if item.status == .done || item.status == .dropped || item.closed != nil {
                 throw TrackerRefusal.badWait(number, "#\(other) is closed")
@@ -4271,13 +4274,13 @@ actor TrackerDesk {
             }
             // An edit waiting whose note goes is the owner's rejection, as a
             // deleted offer is their drop (task 334).
-            if let edit = PeriodicEdits.edit(in: doc.entries[index]), doc.offers[edit.number] == .edit {
+            if let edit = RoutineEdits.edit(in: doc.entries[index]), doc.offers[edit.number] == .edit {
                 var after = TrackerFormat.parse(text)
                 var states = after.offers
                 states[edit.number] = .rejected
                 after.setOffers(states)
                 text = TrackerFormat.appending(
-                    entry(note: .editEnded(PeriodicEditOutcome(edit: edit.number, end: .owner(.reject)))),
+                    entry(note: .editEnded(RoutineEditOutcome(edit: edit.number, end: .owner(.reject)))),
                     to: TrackerFormat.replacingHeader(in: text, with: after))
             }
             // So does an open question whose note goes: nobody could answer
@@ -7982,7 +7985,8 @@ actor TrackerDesk {
     /// away: an item's own file, and a periodic task's history and memory,
     /// which a file laid beside before its first run would forge (task 84).
     static let ownFiles: Set<String> = [
-        "task.md", "epic.md", PeriodicFormat.file, PeriodicFormat.runsFile, PeriodicFormat.stateFile,
+        "task.md", "epic.md", RoutineFormat.file, RoutineFormat.formerFile, RoutineFormat.runsFile,
+        RoutineFormat.stateFile,
     ]
 
     private static func isGoodFileName(_ name: String) -> Bool {
@@ -8487,7 +8491,7 @@ actor TrackerDesk {
         for (key, value) in fields { doc.set(key, value) }
         // A periodic task goes by no stages: no mark puts it under their
         // rules (task 84).
-        if kind != .periodic { doc.set("workflow", TrackerFormat.workflowMark) }
+        if kind != .routine { doc.set("workflow", TrackerFormat.workflowMark) }
         if next { doc.set("next", "true") }
         let text = TrackerFormat.appending(
             entry(note: firstNote), to: TrackerFormat.render(doc))

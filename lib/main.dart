@@ -370,7 +370,7 @@ Future<void> main() async {
       capturePolicy: () => controller.settings.agentCapturePolicy,
       note: note,
       privacyPrompts: privacyPrompts,
-      periodic: () => controller.periodicCalls,
+      routine: () => controller.routineCalls,
     ).start();
   }
   // The bundle's script of the versions of Claude Code and Codex, beside

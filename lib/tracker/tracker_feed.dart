@@ -148,7 +148,7 @@ class TrackerFeed extends StatefulWidget {
   /// The owner's press on a session's edit of a periodic task that waits
   /// (task 334): «Accept» or «Reject» under its card. None, and the card
   /// offers none.
-  final void Function(TrackerPeriodicEdit edit, TrackerEditDecision decision)?
+  final void Function(TrackerRoutineEdit edit, TrackerEditDecision decision)?
   onDecideEdit;
 
   /// The owner's answer to a session's question of the feed (task 267): an

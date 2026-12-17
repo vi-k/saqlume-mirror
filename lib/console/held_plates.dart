@@ -354,7 +354,8 @@ class HeldTaskPlate extends StatelessWidget {
               size: HeldHeader.signCell,
               child: TrackerTypeSign(
                 type: task.type,
-                periodic: task.periodic,
+                routine: task.routine,
+                once: task.once,
                 keyPrefix: 'held-$n-type',
                 onChange: turnType == null ? null : (_) => turnType(),
                 cell: HeldHeader.signCell,

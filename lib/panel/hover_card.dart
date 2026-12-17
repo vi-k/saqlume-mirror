@@ -2770,14 +2770,14 @@ class LoadRunHoverCard extends StatelessWidget {
       _ => true,
     };
     final idle = switch (row) {
-      LoadRun(idle: true, :final periodic) => [
+      LoadRun(idle: true, :final routine) => [
         gap,
         line(words.loadCardIdle),
         line(
           stands ? words.loadCardIdlePauses : words.loadCardIdleNote,
           style: quiet,
         ),
-        if (periodic?.away == true)
+        if (routine?.away == true)
           line(
             lowered
                 ? words.loadCardLowered
@@ -2796,12 +2796,12 @@ class LoadRunHoverCard extends StatelessWidget {
           Text(run.command.join(' '), style: cardPathStyle(theme)),
           gap,
           // A periodic task's run is the task's, not a session's (task 152).
-          switch (run.periodic) {
-            final periodic? => line(
-              words.loadCardPeriodic(
-                periodic.number,
-                periodic.title,
-                periodic.run ?? '',
+          switch (run.routine) {
+            final routine? => line(
+              words.loadCardRoutine(
+                routine.number,
+                routine.title,
+                routine.run ?? '',
               ),
             ),
             null => whose(run.session, null),
@@ -2885,7 +2885,7 @@ class LoadRunHoverCard extends StatelessWidget {
                   ),
                   gap,
                   line(words.loadCardStandsTill(_standsTill(by)), style: quiet),
-                  if (run.periodic != null)
+                  if (run.routine != null)
                     line(words.loadCardStandsLimit, style: quiet),
                 ],
               ],

@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
+import 'package:flutter/foundation.dart'
+    show ChangeNotifier, Listenable, TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 import '../app/action_log.dart';
@@ -568,10 +569,13 @@ abstract interface class ConsoleFileEditor {
 /// Opens what a Cmd-click names, beeps when there is nothing, and tells the
 /// journal only the kind — never the text.
 ///
-/// A page — `.html`, `.htm`, `.xhtml` — goes to the browser
-/// ([consoleLinkIsPage]), and to the system when the browser did not take
-/// it: a preview opened in the code editor, and the owner on 2026-11-05 said
-/// «да, html и svg браузером». An SVG is the system's, as a picture is:
+/// A page — `.html`, `.htm`, `.xhtml` — goes to a tab of the window on
+/// macOS ([consoleLinkIsTabPage]): the owner on 2026-12-16, task 394, «html
+/// во вкладке через WKWebView». Elsewhere, and when no tab takes it, it goes
+/// to the browser ([consoleLinkIsPage]), and to the system when the browser
+/// did not take it: a preview opened in the code editor, and the owner on
+/// 2026-11-05 said «да, html и svg браузером». An SVG is the system's, as a
+/// picture is:
 /// «надо убрать для svg поиск браузера и открывать системой», the same day,
 /// once the code editor that had claimed it was gone.
 ///
@@ -1221,11 +1225,18 @@ bool consoleLinkIsPlain(String path) =>
     consoleLinkIsText(path) || consoleLinkIsCode(path);
 
 /// Whether a tab of the window shows the file at [path]: a markdown file,
-/// a plain text file, a code file or a picture.
+/// a plain text file, a code file, a picture or a page.
 bool consoleLinkInTab(String path) =>
     consoleLinkIsMarkdown(path) ||
     consoleLinkIsPlain(path) ||
-    consoleLinkIsImage(path);
+    consoleLinkIsImage(path) ||
+    consoleLinkIsTabPage(path);
+
+/// Whether a tab of the window shows the page at [path] ([consoleLinkIsPage])
+/// as Safari would: in the system's `WKWebView`, which only macOS has (task
+/// 394). Elsewhere a page goes to the browser, as before.
+bool consoleLinkIsTabPage(String path) =>
+    defaultTargetPlatform == TargetPlatform.macOS && consoleLinkIsPage(path);
 
 String _journalWord(ConsoleLinkKind kind) => switch (kind) {
   ConsoleLinkKind.file => 'file',

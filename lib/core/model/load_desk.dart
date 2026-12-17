@@ -269,15 +269,15 @@ sealed class LoadRun extends LoadDeskRow {
   bool get idle;
 
   /// The periodic task whose run it is, if it is one.
-  LoadRunPeriodic? get periodic;
+  LoadRunRoutine? get routine;
 
   @override
   String get key => loadRunKey(token);
 }
 
 /// The periodic task a run of the desk is of (task 152).
-final class LoadRunPeriodic {
-  const LoadRunPeriodic({
+final class LoadRunRoutine {
+  const LoadRunRoutine({
     required this.project,
     required this.number,
     required this.title,
@@ -286,9 +286,9 @@ final class LoadRunPeriodic {
   });
 
   /// None for a field this build cannot read.
-  static LoadRunPeriodic? tryFromJson(Object? json) => switch (json) {
+  static LoadRunRoutine? tryFromJson(Object? json) => switch (json) {
     {'number': final num number, 'title': final String title} =>
-      LoadRunPeriodic(
+      LoadRunRoutine(
         project: json['project'] as String? ?? '',
         number: number.toInt(),
         title: title,
@@ -311,7 +311,7 @@ final class LoadRunPeriodic {
 
   @override
   bool operator ==(Object other) =>
-      other is LoadRunPeriodic &&
+      other is LoadRunRoutine &&
       other.project == project &&
       other.number == number &&
       other.title == title &&
@@ -341,7 +341,7 @@ final class LoadHolder extends LoadRun {
     this.stopping = false,
     this.cores,
     this.idle = false,
-    this.periodic,
+    this.routine,
     this.stoppingBy,
     this.pausable = false,
     this.pausing = false,
@@ -355,7 +355,7 @@ final class LoadHolder extends LoadRun {
   @override
   final bool idle;
   @override
-  final LoadRunPeriodic? periodic;
+  final LoadRunRoutine? routine;
 
   /// Why it was told to stop: `owner`, or `yield` for a run of the idle
   /// class giving its place up, `owner_back`, `on_battery`, `hot`.
@@ -411,7 +411,7 @@ final class LoadHolder extends LoadRun {
       _ => null,
     },
     idle: _idle(json),
-    periodic: LoadRunPeriodic.tryFromJson(json['periodic']),
+    routine: LoadRunRoutine.tryFromJson(json['routine']),
     stoppingBy: optionalString(json, 'stopping_by'),
     pausable: json['pausable'] == true,
     pausing: json['pausing'] == true,
@@ -444,7 +444,7 @@ final class LoadHolder extends LoadRun {
         stopping: stopping ?? this.stopping,
         cores: cores,
         idle: idle,
-        periodic: periodic,
+        routine: routine,
         stoppingBy: stoppingBy ?? this.stoppingBy,
         pausable: pausable,
         pausing: pausing ?? this.pausing,
@@ -465,7 +465,7 @@ final class LoadHolder extends LoadRun {
       other.stopping == stopping &&
       other.cores == cores &&
       other.idle == idle &&
-      other.periodic == periodic &&
+      other.routine == routine &&
       other.stoppingBy == stoppingBy &&
       other.pausable == pausable &&
       other.pausing == pausing;
@@ -484,7 +484,7 @@ final class LoadHolder extends LoadRun {
     stopping,
     cores,
     idle,
-    periodic,
+    routine,
     stoppingBy,
     pausable,
     pausing,
@@ -503,7 +503,7 @@ final class LoadWaiter extends LoadRun {
     required this.command,
     required this.since,
     this.idle = false,
-    this.periodic,
+    this.routine,
   });
 
   @override
@@ -514,7 +514,7 @@ final class LoadWaiter extends LoadRun {
   @override
   final bool idle;
   @override
-  final LoadRunPeriodic? periodic;
+  final LoadRunRoutine? routine;
   @override
   final String? session;
   @override
@@ -539,7 +539,7 @@ final class LoadWaiter extends LoadRun {
     command: _command(json),
     since: requiredDateTime(json, 'since'),
     idle: _idle(json),
-    periodic: LoadRunPeriodic.tryFromJson(json['periodic']),
+    routine: LoadRunRoutine.tryFromJson(json['routine']),
   );
 
   static LoadWaiter? tryFromJson(Object? json) {
@@ -562,7 +562,7 @@ final class LoadWaiter extends LoadRun {
       listEquals(other.command, command) &&
       other.since == since &&
       other.idle == idle &&
-      other.periodic == periodic;
+      other.routine == routine;
 
   @override
   int get hashCode => Object.hash(
@@ -575,7 +575,7 @@ final class LoadWaiter extends LoadRun {
     Object.hashAll(command),
     since,
     idle,
-    periodic,
+    routine,
   );
 }
 
@@ -596,7 +596,7 @@ final class LoadStanding extends LoadRun {
     this.stopping = false,
     this.memoryMb,
     this.idle = false,
-    this.periodic,
+    this.routine,
   });
 
   /// Throws [FormatException] for a run that cannot be read.
@@ -620,7 +620,7 @@ final class LoadStanding extends LoadRun {
       _ => null,
     },
     idle: _idle(json),
-    periodic: LoadRunPeriodic.tryFromJson(json['periodic']),
+    routine: LoadRunRoutine.tryFromJson(json['routine']),
   );
 
   static LoadStanding? tryFromJson(Object? json) {
@@ -664,7 +664,7 @@ final class LoadStanding extends LoadRun {
   @override
   final bool idle;
   @override
-  final LoadRunPeriodic? periodic;
+  final LoadRunRoutine? routine;
 
   LoadStanding asStopping() => stopping ? this : _as(by: by, stopping: true);
 
@@ -690,7 +690,7 @@ final class LoadStanding extends LoadRun {
         stopping: stopping,
         memoryMb: memoryMb,
         idle: idle,
-        periodic: periodic,
+        routine: routine,
       );
 
   @override
@@ -709,7 +709,7 @@ final class LoadStanding extends LoadRun {
       other.stopping == stopping &&
       other.memoryMb == memoryMb &&
       other.idle == idle &&
-      other.periodic == periodic;
+      other.routine == routine;
 
   @override
   int get hashCode => Object.hash(
@@ -726,7 +726,7 @@ final class LoadStanding extends LoadRun {
     stopping,
     memoryMb,
     idle,
-    periodic,
+    routine,
   );
 }
 

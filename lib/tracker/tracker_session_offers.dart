@@ -77,7 +77,7 @@ final class SessionOffer {
 
   /// An edit's note as its feed says it (task 334); none while the feed is
   /// not read.
-  final TrackerPeriodicEdit? edit;
+  final TrackerRoutineEdit? edit;
 
   /// An edit's reason as the list's row carries it
   /// ([TrackerItem.editOpen]): its title while the feed is not read.
@@ -273,7 +273,7 @@ final class TrackerOfferNotes extends ChangeNotifier {
           String stamp,
           Map<int, TrackerOffer> notes,
           Map<int, TrackerQuestion> questions,
-          Map<int, ({TrackerPeriodicEdit edit, bool stale})> edits,
+          Map<int, ({TrackerRoutineEdit edit, bool stale})> edits,
         })
       >{};
   final _reading = <(String, int)>{};
@@ -290,7 +290,7 @@ final class TrackerOfferNotes extends ChangeNotifier {
 
   /// Edit [edit] of periodic task [item] of [project], and whether it was
   /// stale when read (task 334), the same.
-  ({TrackerPeriodicEdit edit, bool stale})? editOf(
+  ({TrackerRoutineEdit edit, bool stale})? editOf(
     String project,
     int item,
     int edit,
@@ -331,7 +331,7 @@ final class TrackerOfferNotes extends ChangeNotifier {
   Future<void> _readOne((String, int) item, String stamp) async {
     Map<int, TrackerOffer>? notes;
     Map<int, TrackerQuestion>? questions;
-    Map<int, ({TrackerPeriodicEdit edit, bool stale})>? edits;
+    Map<int, ({TrackerRoutineEdit edit, bool stale})>? edits;
     try {
       final task = await _read(item.$1, item.$2);
       notes = {
@@ -342,7 +342,7 @@ final class TrackerOfferNotes extends ChangeNotifier {
       edits = {
         for (final entry in task.entries)
           if (entry.author == 'note')
-            if (trackerPeriodicEditOf(entry.text) case final edit?)
+            if (trackerRoutineEditOf(entry.text) case final edit?)
               edit.number: (
                 edit: edit,
                 stale: task.editFacts(edit.number)?.stale ?? false,

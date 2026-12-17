@@ -51,7 +51,7 @@ enum LoadDeskReading {
                 label: holder.label, command: holder.command,
                 cwd: LiveHelperDaemon.homeRelative(holder.cwd, home: home),
                 since: holder.since, heldSince: holder.heldSince, stopping: holder.stopping,
-                yours: yours(holder.session), class: holder.class, periodic: holder.periodic.map(OfTask.init),
+                yours: yours(holder.session), class: holder.class, routine: holder.routine.map(OfTask.init),
                 stoppingBy: holder.stoppingBy)
         }
         let waiting = state.waiting.map { waiter in
@@ -60,7 +60,7 @@ enum LoadDeskReading {
                 label: waiter.label, command: waiter.command,
                 cwd: LiveHelperDaemon.homeRelative(waiter.cwd, home: home),
                 since: waiter.since, yours: yours(waiter.session), class: waiter.class,
-                periodic: waiter.periodic.map(OfTask.init))
+                routine: waiter.routine.map(OfTask.init))
         }
         // A run that stands waits for no one but its place or its owner
         // (task 152); one with a position is ahead of those behind it.
@@ -70,7 +70,7 @@ enum LoadDeskReading {
                 label: run.label, command: run.command,
                 cwd: LiveHelperDaemon.homeRelative(run.cwd, home: home),
                 since: run.since, stoodAt: run.stoodAt, by: run.by, yours: yours(run.session),
-                class: run.class, periodic: run.periodic.map(OfTask.init))
+                class: run.class, routine: run.routine.map(OfTask.init))
         }
         let taken = state.outside.map { Ahead(place: $0.place, label: $0.label, outside: true) }
         let mineWaiting = waiting.filter(\.yours).map { waiter in
@@ -125,7 +125,7 @@ enum LoadDeskReading {
         /// Task 152: `idle` for a run that can wait, nil for `default`; the
         /// periodic task whose run it is; why it was told to stop.
         let `class`: LoadClass?
-        let periodic: OfTask?
+        let routine: OfTask?
         let stoppingBy: LoadStopBy?
     }
 
@@ -134,7 +134,7 @@ enum LoadDeskReading {
         let number: Int
         let title: String
 
-        init(_ run: LoadPeriodic) {
+        init(_ run: LoadRoutine) {
             number = run.number
             title = run.title
         }
@@ -149,7 +149,7 @@ enum LoadDeskReading {
         let since: Date
         let yours: Bool
         let `class`: LoadClass?
-        let periodic: OfTask?
+        let routine: OfTask?
     }
 
     private struct Standing: Encodable {
@@ -163,7 +163,7 @@ enum LoadDeskReading {
         let by: [LoadPauseBy]
         let yours: Bool
         let `class`: LoadClass?
-        let periodic: OfTask?
+        let routine: OfTask?
     }
 
     private struct Taken: Encodable {

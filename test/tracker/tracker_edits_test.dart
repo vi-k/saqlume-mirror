@@ -9,7 +9,7 @@ import 'package:saqlume/tracker/tracker_page.dart';
 import 'package:saqlume/tracker/tracker_stage_actions.dart';
 
 /// A periodic task's row as the helper's list carries it.
-TrackerItem _periodic({
+TrackerItem _routine({
   List<Map<String, Object?>> offers = const [],
   Map<String, Object?>? editOpen,
 }) => TrackerItem.fromJson({
@@ -17,7 +17,7 @@ TrackerItem _periodic({
   'folder': '40',
   'is_epic': false,
   'is_release': false,
-  'is_periodic': true,
+  'is_routine': true,
   'title': 'News of the CLIs',
   'status': null,
   'order': 1024,
@@ -28,7 +28,7 @@ TrackerItem _periodic({
   'header_broken': false,
   'duplicate': false,
   'offers': offers,
-  'periodic': {
+  'routine': {
     'status': 'open',
     'runner': 'agent',
     'rule': 'daily 09:00',
@@ -49,7 +49,7 @@ TrackerTask _task(TrackerItem item, List<String> notes) => TrackerTask(
 
 void main() {
   test('An edit note reads back as the helper writes it', () {
-    final edit = trackerPeriodicEditOf(
+    final edit = trackerRoutineEditOf(
       'edit 2 by saqlume#319: the review asks for a second source\n'
       'session: claude 8f2e\n'
       'recommend: accept: the source is official\n'
@@ -92,7 +92,7 @@ void main() {
   });
 
   test('An edit of the schedule alone does not touch the command', () {
-    final edit = trackerPeriodicEditOf(
+    final edit = trackerRoutineEditOf(
       'edit 1 by s: later\nbase: ab\nset limit: "600" → "900"\n',
     )!;
     expect(edit.touchesCommand, isFalse);
@@ -104,7 +104,7 @@ void main() {
   // owner is asked and has nothing to press (review of the pause of task
   // 152).
   test('An edit of every setting the helper lets change reads back', () {
-    final source = File('native/Sources/SaqlumeCore/Domain/PeriodicEdits.swift')
+    final source = File('native/Sources/SaqlumeCore/Domain/RoutineEdits.swift')
         .readAsStringSync();
     final keys = [
       for (final key in RegExp('"([a-z_]+)"').allMatches(
@@ -114,7 +114,7 @@ void main() {
     ];
     expect(keys, contains('on_return'));
     expect(trackerEditKeys, keys);
-    final edit = trackerPeriodicEditOf(
+    final edit = trackerRoutineEditOf(
       'edit 1 by s: why\nbase: ab\n'
       '${[for (final key in keys) 'set $key: null → "x"\n'].join()}',
     );
@@ -126,7 +126,7 @@ void main() {
       expect(names, isNot(contains('?')), reason: '$locale');
       expect(
         trackerEditValue(words, 'when', 'away'),
-        words.trackerPeriodicOnlyAway,
+        words.trackerRoutineOnlyAway,
       );
       expect(
         trackerEditValue(words, 'on_return', 'pause'),
@@ -148,7 +148,7 @@ void main() {
       'edit 1 by s: why\nbase: ab\ntext:\nnot a diff line',
       'edit 1 by s: why\nbase: ab\nsomething else',
     ]) {
-      expect(trackerPeriodicEditOf(text), isNull, reason: text);
+      expect(trackerRoutineEditOf(text), isNull, reason: text);
     }
   });
 
@@ -184,7 +184,7 @@ void main() {
 
   test("The header's state of an edit wins over the feed's ends", () {
     final task = _task(
-      _periodic(
+      _routine(
         offers: [
           {'number': 1, 'state': 'replaced'},
           {'number': 2, 'state': 'edit'},
@@ -199,7 +199,7 @@ void main() {
 
   test("An archived task's edit stands as its end notes say (finding 10)", () {
     // The archive's snapshot has no header in the window: no offers.
-    final task = _task(_periodic(), [
+    final task = _task(_routine(), [
       'edit 1 by s: a\nbase: ab',
       'edit 2 by s: b\nbase: ab',
       'edit 1 replaced by edit 2',
@@ -214,7 +214,7 @@ void main() {
   });
 
   test('An edit that waits is one decision of the owner', () {
-    final item = _periodic(
+    final item = _routine(
       offers: [
         {'number': 1, 'state': 'rejected'},
         {'number': 2, 'state': 'edit'},
@@ -232,7 +232,7 @@ void main() {
         body: '',
         entries: const [],
         files: const [],
-      ).periodicSummary('/p')?.editsOpen,
+      ).routineSummary('/p')?.editsOpen,
       1,
     );
   });
@@ -244,8 +244,8 @@ void main() {
         'folder': '40',
         'title': 'T',
         'order': 1,
-        'is_periodic': true,
-        'periodic': {'status': 'open', 'runner': 'command'},
+        'is_routine': true,
+        'routine': {'status': 'open', 'runner': 'command'},
       },
       'base': 'aa11',
       'edits': [

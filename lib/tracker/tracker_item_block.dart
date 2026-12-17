@@ -26,7 +26,7 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
   if (book == null) return null;
   if (trackerNewTabOf(path) case final made?) {
     // A new periodic task stands where it will (task 323).
-    if (made.periodic) return CompactBlockKind.trackerPeriodic;
+    if (made.routine) return CompactBlockKind.trackerRoutine;
     if (made.epic case final epic?) {
       final block = trackerItemBlock(book, trackerTabPath(made.project, epic));
       if (block != null) return block;
@@ -38,7 +38,7 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
   final list = book.list(tab.project);
   if (trackerTabItem(book, path) case final item? when list != null) {
     if (item.isRelease) return CompactBlockKind.trackerReleases;
-    if (item.isPeriodic) return CompactBlockKind.trackerPeriodic;
+    if (item.isRoutine) return CompactBlockKind.trackerRoutine;
     if (item.isEpic) return _blockOf(trackerEpicShelf(item));
     // Before its place: a closed task of an epic in In progress stands there
     // with it.

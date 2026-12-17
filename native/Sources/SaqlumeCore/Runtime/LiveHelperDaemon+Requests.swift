@@ -562,10 +562,10 @@ extension LiveHelperDaemon {
             return try await trackerEventsSeen(project: project, ids: ids, context: context)
         case let .trackerEventsMissed(project, ids):
             return try await trackerEventsMissed(project: project, ids: ids, context: context)
-        case let .periodicRun(project, number):
-            return try await periodicRun(project: project, number: number, context: context)
-        case let .periodicAnnounced(project, number, ids, through):
-            return try await periodicAnnounced(
+        case let .routineRun(project, number):
+            return try await routineRun(project: project, number: number, context: context)
+        case let .routineAnnounced(project, number, ids, through):
+            return try await routineAnnounced(
                 project: project, number: number, ids: ids, through: through, context: context)
         case let .trackerNotesTake(holder):
             return try await trackerNotesTake(holder: holder, context: context)
@@ -594,8 +594,8 @@ extension LiveHelperDaemon {
         case let .postTask(target, text):
             return try await postTask(target, text: text, context: context)
         case let .takeTask(target, slug):
-            if case let .task(number) = target, try await isPeriodicTask(number, context: context) {
-                return try await takePeriodic(number, context: context)
+            if case let .task(number) = target, try await isRoutineTask(number, context: context) {
+                return try await takeRoutine(number, context: context)
             }
             return try await setTaskStatus(target, status: .working, slug: slug, context: context)
         case let .setTask(target, status, quote, waits, reason, advice, outcome, known):
@@ -609,27 +609,27 @@ extension LiveHelperDaemon {
         case let .postReview(task, review):
             return try await postReview(task: task, review: review, context: context)
         case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .stopLoadRun,
-             .pauseLoadRun, .periodicPauseRun, .periodicReturnAnswer, .describeLoad:
+             .pauseLoadRun, .routinePauseRun, .routineReturnAnswer, .describeLoad:
             // `handle` sends these past this actor; a call made here goes the
             // same way.
             return try await loadRoute(request, context: context)
-        case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote, periodic, schedule, script):
+        case let .addTask(epic, title, text, slug, type, tags, deferred, project, quote, routine, schedule, script):
             if let schedule {
-                return try await addPeriodicTask(
+                return try await addRoutineTask(
                     title: title, text: text, slug: slug, settings: schedule, script: script, quote: quote,
                     alone: epic == nil && type == nil && tags.isEmpty && !deferred && project == nil
-                        && periodic == nil,
+                        && routine == nil,
                     context: context)
             }
             return try await addTask(
                 epic: epic, title: title, text: text, slug: slug, type: type, tags: tags, deferred: deferred,
-                project: project, quote: quote, periodic: periodic, context: context)
+                project: project, quote: quote, routine: routine, context: context)
         case let .finishRun(task, outcome, report, details, state, next, nextReason):
             return try await finishRun(
                 task, outcome: outcome, report: report, details: details, state: state, next: next,
                 nextReason: nextReason, context: context)
-        case let .runPeriodic(task):
-            return try await runPeriodic(task, context: context)
+        case let .runRoutine(task):
+            return try await runRoutine(task, context: context)
         case let .offerTask(target, title, text, project, advice, verdict, unfit):
             return try await offerTask(
                 target, title: title, text: text, project: project, advice: advice, verdict: verdict,

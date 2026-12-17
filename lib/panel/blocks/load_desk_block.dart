@@ -11,10 +11,11 @@ import '../../console/project_history.dart' show projectOf;
 import '../../core/model/agent_session.dart';
 import '../../core/model/load_desk.dart';
 import '../../core/model/load_pause.dart';
-import '../../core/model/periodic_task.dart';
+import '../../core/model/routine_task.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/sign_beside.dart';
-import '../../tracker/tracker_row_parts.dart' show trackerPeriodicColour;
+import '../../tracker/tracker_row_parts.dart'
+    show trackerRoutineColour, trackerRoutineSign;
 import '../compact_block.dart';
 import '../hover_card.dart';
 import 'agent_marks.dart';
@@ -229,7 +230,7 @@ class LoadDeskBlock extends StatefulWidget {
 
   /// The periodic tasks as the helper sums them up: whether the run of one
   /// goes lowered, and what it does once the owner is back.
-  final List<PeriodicTaskSummary> tasks;
+  final List<RoutineTaskSummary> tasks;
 
   /// What the settings say of a run once the owner is back; a task's own word
   /// goes before it.
@@ -698,13 +699,13 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     final key = run.key;
     final waitsForHold = run is LoadWaiter && desk.held && desk.free > 0;
     final button = _rowButton(context, words, run);
-    final periodic = run.periodic;
+    final routine = run.routine;
     return CompactRow(
       key: ValueKey(key),
       mark: mark,
       lead: name,
       leadIsSession: true,
-      leadColour: periodic != null
+      leadColour: routine != null
           ? null
           : run.session == null && run.sessionName == null
           ? quiet?.color
@@ -712,11 +713,23 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       // A periodic task's run: its alarm clock where a session's program
       // stands, its number for a name, its title before what it runs (task
       // 152).
-      nameMark: periodic != null
+      nameMark: routine != null
           ? AgentMark(
-              AgentSign.alarm,
+              // Its rule's kind, as the summary of its run says it (task 393).
+              trackerRoutineSign(
+                once:
+                    widget.tasks
+                        .where(
+                          (task) =>
+                              task.project == routine.project &&
+                              task.number == routine.number,
+                        )
+                        .firstOrNull
+                        ?.once ??
+                    false,
+              ),
               size: 10,
-              color: trackerPeriodicColour(theme.brightness),
+              color: trackerRoutineColour(theme.brightness),
             )
           : _programMark(theme, known),
       // A waiting idle run stands under the line that says its class.
@@ -729,13 +742,13 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
           : run.idle
           ? words.loadRunIdleTag
           : null,
-      label: periodic != null
-          ? '${periodic.title} · ${_what(words, run)}'
+      label: routine != null
+          ? '${routine.title} · ${_what(words, run)}'
           : _what(words, run),
       startsGroup: groupLabel != null,
       groupLabel: groupLabel,
       lit: widget.cardFor == key,
-      onTap: periodic != null ? _openTask(periodic) : _openSession(known),
+      onTap: routine != null ? _openTask(routine) : _openSession(known),
       onHover: onHover,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -936,8 +949,8 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   );
 
   /// The task whose run [run] is, while it is the run going on.
-  PeriodicTaskSummary? _taskOf(LoadRun run) => switch (run.periodic) {
-    LoadRunPeriodic(:final project, :final number, run: final id?) =>
+  RoutineTaskSummary? _taskOf(LoadRun run) => switch (run.routine) {
+    LoadRunRoutine(:final project, :final number, run: final id?) =>
       widget.tasks
           .where(
             (task) =>
@@ -958,8 +971,8 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
 
   /// The session's name as the window calls it: its row's, the helper's when
   /// the panel has no row, or that it is not known.
-  String _name(AppLocalizations words, LoadRun run) => switch (run.periodic) {
-    final periodic? => '#${periodic.number}',
+  String _name(AppLocalizations words, LoadRun run) => switch (run.routine) {
+    final routine? => '#${routine.number}',
     null => _nameOf(words, run.session, run.sessionName),
   };
 
@@ -985,9 +998,9 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
   };
 
   /// A press on a periodic run's row opens its task's tab.
-  VoidCallback? _openTask(LoadRunPeriodic periodic) =>
+  VoidCallback? _openTask(LoadRunRoutine routine) =>
       switch (widget.onOpenTask) {
-        final open? => () => open(periodic.project, periodic.number),
+        final open? => () => open(routine.project, routine.number),
         null => null,
       };
 

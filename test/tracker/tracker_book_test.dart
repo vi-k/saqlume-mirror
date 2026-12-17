@@ -456,14 +456,14 @@ void main() {
       final kept = TrackerBook(controller, drafts: store);
       final task = trackerNewTabPath(project, kept.newDraftId(), epic: 7);
       final epic = trackerNewTabPath(project, kept.newDraftId(), isEpic: true);
-      final periodic = trackerNewTabPath(
+      final routine = trackerNewTabPath(
         project,
         kept.newDraftId(),
-        periodic: true,
+        routine: true,
       );
       final empty = trackerNewTabPath(project, kept.newDraftId());
       const settings = (
-        runner: PeriodicRunner.commandThenAgent,
+        runner: RoutineRunner.commandThenAgent,
         agent: 'codex',
         rule: 'every day at 9:00',
         command: 'make check',
@@ -487,7 +487,7 @@ void main() {
           foundIn: 2,
         )
         ..keepNewDraft(epic, title: 'Billing', body: '')
-        ..keepNewDraft(periodic, title: 'Nightly', body: '', periodic: settings)
+        ..keepNewDraft(routine, title: 'Nightly', body: '', routine: settings)
         ..keepNewDraft(empty, title: '', body: '');
 
       kept.saveDrafts();
@@ -505,10 +505,10 @@ void main() {
         epic: null,
         release: 3,
         foundIn: 2,
-        periodic: null,
+        routine: null,
       ));
       expect(again.newDraft(epic)?.title, 'Billing');
-      expect(again.newDraft(periodic)?.periodic, settings);
+      expect(again.newDraft(routine)?.routine, settings);
       expect(again.newDraft(empty), isNull);
       // The ids of this run go past those waiting: a new tab is not one
       // of theirs.
@@ -517,7 +517,7 @@ void main() {
         everyElement(
           isNot(
             anyOf(
-              [task, epic, periodic].map(trackerNewTabOf).map((tab) => tab!.id),
+              [task, epic, routine].map(trackerNewTabOf).map((tab) => tab!.id),
             ),
           ),
         ),
@@ -532,14 +532,55 @@ void main() {
       addTearDown(third.dispose);
       expect(third.newDraft(task), isNull);
       expect(third.newDraft(epic), isNull);
-      expect(third.newDraft(periodic)?.title, 'Nightly');
+      expect(third.newDraft(routine)?.title, 'Nightly');
 
       // Emptied, it leaves the disk at the quit.
       third
-        ..keepNewDraft(periodic, title: '', body: '')
+        ..keepNewDraft(routine, title: '', body: '')
         ..saveDrafts();
-      expect(TrackerBook(controller, drafts: store).newDraft(periodic), isNull);
+      expect(TrackerBook(controller, drafts: store).newDraft(routine), isNull);
       expect(Directory('${dir.path}/tracker-drafts').listSync(), isEmpty);
+    });
+
+    test("a routine's draft a build before task 393 kept, under its tab of "
+        'a periodic task, comes back', () async {
+      final store = TrackerDrafts('${dir.path}/tracker-drafts');
+      final (controller, _) = await connected();
+      final kept = TrackerBook(controller, drafts: store);
+      final tab = 'tracker-new:$project#${kept.newDraftId()}@periodic';
+      const settings = (
+        runner: RoutineRunner.command,
+        agent: '',
+        rule: 'every 1h',
+        command: 'make check',
+        login: '',
+        model: '',
+        limit: '',
+        away: false,
+        onReturn: null,
+      );
+      kept
+        ..keepNewDraft(tab, title: 'Nightly', body: '', routine: settings)
+        ..saveDrafts()
+        ..dispose();
+      // As the build before wrote it: its settings under `periodic`.
+      final file = Directory('${dir.path}/tracker-drafts')
+          .listSync()
+          .whereType<File>()
+          .single;
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      file.writeAsStringSync(
+        jsonEncode({
+          for (final MapEntry(:key, :value) in json.entries)
+            key == 'routine' ? 'periodic' : key: value,
+        }),
+      );
+      expect(file.readAsStringSync(), contains('"periodic":{'));
+
+      final again = TrackerBook(controller, drafts: store);
+      addTearDown(again.dispose);
+      expect(again.newDraft(tab)?.title, 'Nightly');
+      expect(again.newDraft(tab)?.routine, settings);
     });
 
     test('the file names the project, and holds it: a draft read is its '
@@ -4288,35 +4329,40 @@ void main() {
       // change (`typing`).
       TrackerComment(number: 14, text: 'Refunds first.'),
       // A periodic task's (task 84).
-      TrackerAddPeriodic(
+      TrackerAddRoutine(
         title: 'Почта',
         body: 'Проверить почту.',
-        settings: PeriodicSettingsDraft(
+        settings: RoutineSettingsDraft(
           rule: 'every 30m',
-          runner: PeriodicRunner.command,
+          runner: RoutineRunner.command,
           command: 'tool/mail.sh',
           limit: 600,
         ),
       ),
-      TrackerPeriodicSettings(
+      TrackerRoutineSettings(
         number: 84,
-        settings: PeriodicSettingsDraft(
+        settings: RoutineSettingsDraft(
           rule: 'at 03:00 daily',
           zone: 'Asia/Yekaterinburg',
-          runner: PeriodicRunner.agent,
+          runner: RoutineRunner.agent,
           agent: 'claude',
           login: '/Users/owner/.claude-work',
           model: 'opus',
         ),
       ),
-      TrackerPeriodicPause(number: 84),
-      TrackerPeriodicResume(number: 84),
-      TrackerPeriodicClose(number: 84, status: PeriodicStatus.done),
+      TrackerRoutinePause(number: 84),
+      TrackerRoutineResume(number: 84),
+      TrackerRoutineClose(number: 84, status: RoutineStatus.done),
+      TrackerRoutineOnceAt(
+        number: 84,
+        rule: 'once 2026-12-20 09:00',
+        zone: 'Asia/Yekaterinburg',
+      ),
     ];
 
     // The next run once is written in the Mac's zone: its line is the
     // same moment.
-    final next = TrackerPeriodicNextOnce(
+    final next = TrackerRoutineNextOnce(
       number: 84,
       next: DateTime.parse('2026-12-14T09:00:00+05:00'),
       reason: 'after the release',
@@ -4661,7 +4707,7 @@ void main() {
     );
   });
 
-  // `periodic_end` of the helper: by the session alone, its project open
+  // `routine_end` of the helper: by the session alone, its project open
   // in the window or not (task 84).
   group("a periodic run's session", () {
     // A run that found nothing leaves nothing for the owner: its row is

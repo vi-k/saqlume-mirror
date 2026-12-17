@@ -895,6 +895,11 @@ enum ToolTips {
 /// Find, Spelling and Grammar, Substitutions, Transformations, Speech, Paste
 /// and Match Style and Delete are gone from the nib: nothing answered them.
 /// The menu stays, as macOS may add Dictation and Emoji & Symbols to it.
+///
+/// An html page in a tab (task 394) is a `WKWebView`, not Flutter: while the
+/// focus is in one, an item of the nib goes to the page with its own action,
+/// down the responder chain, and ⌘C copies what is selected on the page.
+/// Sent to Flutter, it would reach a focus that has nothing to copy.
 final class EditMenu: NSObject, NSMenuItemValidation {
   /// Each item's action in the nib and the name the window knows it by.
   static let names: [Selector: String] = [
@@ -907,7 +912,11 @@ final class EditMenu: NSObject, NSMenuItemValidation {
   ]
 
   private let onEdit: (String) -> Void
+  /// Whether the focus of the key window is in a page ([HtmlPage.holdsFocus]).
+  private let focusInPage: () -> Bool
   private var named: [ObjectIdentifier: String] = [:]
+  /// The nib's action of each of its items, for a page.
+  private var own: [ObjectIdentifier: Selector] = [:]
 
   /// «Find» and its items, the template's gone from the nib since nothing
   /// answered them: the page with the keys finds as its ⌘F, ⌘G and ⇧⌘G do.
@@ -928,7 +937,11 @@ final class EditMenu: NSObject, NSMenuItemValidation {
     return item
   }
 
-  init(onEdit: @escaping (String) -> Void) {
+  init(
+    focusInPage: @escaping () -> Bool = { HtmlPage.holdsFocus(NSApp.keyWindow?.firstResponder) },
+    onEdit: @escaping (String) -> Void
+  ) {
+    self.focusInPage = focusInPage
     self.onEdit = onEdit
     super.init()
   }
@@ -944,6 +957,7 @@ final class EditMenu: NSObject, NSMenuItemValidation {
     for item in edit.items {
       guard let action = item.action, let name = Self.names[action] else { continue }
       named[ObjectIdentifier(item)] = name
+      own[ObjectIdentifier(item)] = action
       item.target = self
       item.action = #selector(edit(_:))
     }
@@ -966,6 +980,10 @@ final class EditMenu: NSObject, NSMenuItemValidation {
 
   @objc private func edit(_ item: NSMenuItem) {
     guard let name = named[ObjectIdentifier(item)] else { return }
+    if let action = own[ObjectIdentifier(item)], focusInPage() {
+      NSApp.sendAction(action, to: nil, from: item)
+      return
+    }
     onEdit(name)
   }
 

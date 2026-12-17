@@ -11,8 +11,8 @@ import '../console/claude_theme.dart';
 import '../console/console_launch.dart';
 import '../console/terminal_row.dart';
 import '../core/ipc/helper_client.dart';
-import '../core/ipc/periodic_calls.dart';
 import '../core/ipc/protocol_codec.dart';
+import '../core/ipc/routine_calls.dart';
 import '../core/made_up_history.dart';
 import '../core/mcp/claude_mcp_registration.dart';
 import '../core/model/adb_facts.dart';
@@ -44,7 +44,7 @@ import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launching_row.dart';
 import '../tracker/tracker_model.dart';
-import '../tracker/tracker_periodic_words.dart' show periodicOutcomeWords;
+import '../tracker/tracker_routine_words.dart' show routineOutcomeWords;
 import 'conversation_reader.dart';
 import 'dashboard_section.dart';
 import 'fallback_agents.dart';
@@ -201,7 +201,7 @@ final class AppController extends ChangeNotifier {
 
   /// What starts and ends a periodic run's session when the helper asks
   /// (task 84): the window sets it while it is up.
-  PeriodicCalls? periodicCalls;
+  RoutineCalls? routineCalls;
 
   /// Saqlume's MCP server in Claude Code's own list, which only Claude Code
   /// writes; nothing where the window runs no `claude` (the app's tests).
@@ -1562,32 +1562,32 @@ final class AppController extends ChangeNotifier {
 
   /// Starts a run of [project]'s periodic task [number] now, as the
   /// owner's Run now (task 84). Refusals reach the caller as
-  /// [HelperProtocolException]: `tracker_periodic_running`,
-  /// `tracker_periodic_not_open`.
-  Future<void> periodicRun(String project, int number) =>
+  /// [HelperProtocolException]: `tracker_routine_running`,
+  /// `tracker_routine_not_open`.
+  Future<void> routineRun(String project, int number) =>
       _client.request<Map<String, Object?>>(
-        type: 'periodic_run',
+        type: 'routine_run',
         payload: {'project': project, 'number': number},
       );
 
   /// Pauses the run [run] of [project]'s periodic task [number], or lets it
-  /// go on (task 152): shown at once ([periodicTasks]), answered once its
+  /// go on (task 152): shown at once ([routineTasks]), answered once its
   /// command stands. Refusals take the mark back and reach the caller:
   /// `cannot_pause` for a run that cannot stand, or is over.
-  Future<void> periodicPauseRun(
+  Future<void> routinePauseRun(
     String project,
     int number,
     String run, {
     required bool paused,
   }) async {
-    final key = _periodicRunKey(project, number, run);
+    final key = _routineRunKey(project, number, run);
     _loadPressesAnswered.remove(key)?.call();
     final asked = (paused: paused, at: _clock(), answered: false);
-    _periodicPausesAsked[key] = asked;
+    _routinePausesAsked[key] = asked;
     _notify();
     try {
       await _client.request<Map<String, Object?>>(
-        type: 'periodic_pause_run',
+        type: 'routine_pause_run',
         payload: {
           'project': project,
           'number': number,
@@ -1596,15 +1596,15 @@ final class AppController extends ChangeNotifier {
         },
       );
     } catch (_) {
-      if (identical(_periodicPausesAsked[key], asked)) {
-        _periodicPausesAsked.remove(key);
+      if (identical(_routinePausesAsked[key], asked)) {
+        _routinePausesAsked.remove(key);
         _notify();
       }
       rethrow;
     }
     // The snapshot that shows it may be in already, and the mark gone.
-    if (!identical(_periodicPausesAsked[key], asked)) return;
-    _periodicPausesAsked[key] = (paused: paused, at: asked.at, answered: true);
+    if (!identical(_routinePausesAsked[key], asked)) return;
+    _routinePausesAsked[key] = (paused: paused, at: asked.at, answered: true);
     _waitForLoadSnapshot(key);
     _notify();
   }
@@ -1612,13 +1612,13 @@ final class AppController extends ChangeNotifier {
   /// Marks the ends [ids] of [project]'s periodic task [number] announced,
   /// and every one up to [through]: the window showed their banner (task
   /// 84).
-  Future<void> periodicAnnounced(
+  Future<void> routineAnnounced(
     String project,
     int number,
     List<String> ids, {
     String? through,
   }) => _client.request<Map<String, Object?>>(
-    type: 'periodic_announced',
+    type: 'routine_announced',
     payload: {
       'project': project,
       'number': number,
@@ -3357,13 +3357,13 @@ final class AppController extends ChangeNotifier {
   /// the desk until a snapshot shows it.
   final Map<String, ({bool paused, bool answered})> _loadPausesAsked = {};
 
-  /// By a periodic task's run ([_periodicRunKey]), the pause pressed in its
+  /// By a periodic task's run ([_routineRunKey]), the pause pressed in its
   /// tab or the going on (task 152), and when: laid over its summary until a
   /// snapshot shows it.
   final Map<String, ({bool paused, DateTime at, bool answered})>
-  _periodicPausesAsked = {};
+  _routinePausesAsked = {};
 
-  static String _periodicRunKey(String project, int number, String run) =>
+  static String _routineRunKey(String project, int number, String run) =>
       '${trackerTabPath(project, number)}@$run';
 
   /// What the last press of each key could not do: [loadHoldKey] or a run's
@@ -3395,24 +3395,24 @@ final class AppController extends ChangeNotifier {
 
   /// The periodic tasks as the screen shows them: the snapshot's, with the
   /// owner's presses on their runs laid over them.
-  List<PeriodicTaskSummary> get periodicTasks {
-    final tasks = _snapshot?.periodicTasks ?? const [];
-    if (_periodicPausesAsked.isEmpty) return tasks;
+  List<RoutineTaskSummary> get routineTasks {
+    final tasks = _snapshot?.routineTasks ?? const [];
+    if (_routinePausesAsked.isEmpty) return tasks;
     return [for (final task in tasks) _withPausePressed(task)];
   }
 
-  PeriodicTaskSummary _withPausePressed(PeriodicTaskSummary task) {
+  RoutineTaskSummary _withPausePressed(RoutineTaskSummary task) {
     final run = task.run;
     if (run == null) return task;
     final asked =
-        _periodicPausesAsked[_periodicRunKey(task.project, task.number, run)];
-    if (asked == null || _periodicPauseShown(task, paused: asked.paused)) {
+        _routinePausesAsked[_routineRunKey(task.project, task.number, run)];
+    if (asked == null || _routinePauseShown(task, paused: asked.paused)) {
       return task;
     }
     final since = task.paused?.since ?? asked.at;
     if (asked.paused) {
       return task.withPaused(
-        PeriodicPause(
+        RoutinePause(
           by: [LoadPauseBy.owner, ...?task.paused?.by],
           since: since,
         ),
@@ -3422,19 +3422,19 @@ final class AppController extends ChangeNotifier {
     final queued =
         _snapshot?.loadDesk?.standing.any(
           (standing) =>
-              standing.periodic?.run == run &&
-              standing.periodic?.project == task.project,
+              standing.routine?.run == run &&
+              standing.routine?.project == task.project,
         ) ??
         false;
     return task.withPaused(
-      queued ? PeriodicPause(by: const [], since: since) : null,
+      queued ? RoutinePause(by: const [], since: since) : null,
     );
   }
 
   /// Whether [task] says its run is [paused] by the owner, or let go on: with
   /// no reason left it waits at most for a place.
-  static bool _periodicPauseShown(
-    PeriodicTaskSummary task, {
+  static bool _routinePauseShown(
+    RoutineTaskSummary task, {
     required bool paused,
   }) => paused
       ? task.paused?.by.contains(LoadPauseBy.owner) ?? false
@@ -3609,8 +3609,8 @@ final class AppController extends ChangeNotifier {
       if (_loadPausesAsked[key]?.answered ?? false) {
         _loadPausesAsked.remove(key);
       }
-      if (_periodicPausesAsked[key]?.answered ?? false) {
-        _periodicPausesAsked.remove(key);
+      if (_routinePausesAsked[key]?.answered ?? false) {
+        _routinePausesAsked.remove(key);
       }
     }
     _notify();
@@ -3618,19 +3618,19 @@ final class AppController extends ChangeNotifier {
 
   /// Takes off the pauses pressed in a task's tab that [tasks] show, or whose
   /// run is gone.
-  void _acceptPeriodicPauses(List<PeriodicTaskSummary> tasks) {
-    _periodicPausesAsked.removeWhere((key, asked) {
+  void _acceptRoutinePauses(List<RoutineTaskSummary> tasks) {
+    _routinePausesAsked.removeWhere((key, asked) {
       final task = tasks
           .where(
             (task) => switch (task.run) {
               final run? =>
-                _periodicRunKey(task.project, task.number, run) == key,
+                _routineRunKey(task.project, task.number, run) == key,
               null => false,
             },
           )
           .firstOrNull;
       final done =
-          task == null || _periodicPauseShown(task, paused: asked.paused);
+          task == null || _routinePauseShown(task, paused: asked.paused);
       if (done) _loadPressesAnswered.remove(key)?.call();
       return done;
     });
@@ -4711,7 +4711,7 @@ final class AppController extends ChangeNotifier {
     // stand again.
     if (_leasePressesAnswered.isNotEmpty) _endLeaseWaits();
     _acceptLoadDesk(snapshot.loadDesk);
-    _acceptPeriodicPauses(snapshot.periodicTasks);
+    _acceptRoutinePauses(snapshot.routineTasks);
     _heardFromHelper(snapshot);
     if (_sectionsAsked.isNotEmpty) {
       // Answered: the helper says the same, or has written it and says what
@@ -4884,7 +4884,7 @@ final class AppController extends ChangeNotifier {
     unawaited(runs?.followPolicy(snapshot.settings.agentRunPolicy));
     captures?.followPolicy(snapshot.settings.agentCapturePolicy);
     _announceWaiting(snapshot);
-    _announcePeriodic(snapshot);
+    _announceRoutine(snapshot);
     _liveSamples.add(snapshot.host);
     if (_liveSamples.length > _liveSampleCapacity) {
       _liveSamples.removeRange(0, _liveSamples.length - _liveSampleCapacity);
@@ -5127,8 +5127,8 @@ final class AppController extends ChangeNotifier {
         _announcedStops.add(id);
         continue;
       }
-      if (id.startsWith(_periodicPrefix)) {
-        _announcedPeriodic.add(id);
+      if (id.startsWith(_routinePrefix)) {
+        _announcedRoutine.add(id);
         continue;
       }
       (id.contains('@') ? _announcedEpisodes : _announcedHooks).add(id);
@@ -5227,15 +5227,15 @@ final class AppController extends ChangeNotifier {
   /// The periodic tasks said out loud (task 84): an end by
   /// `periodic:<tab>@<run>`, an overdue one by `periodic:<tab>@late <next>`,
   /// `<tab>` the task's tab ([trackerTabPath]). One banner each.
-  final Set<String> _announcedPeriodic = {};
+  final Set<String> _announcedRoutine = {};
 
-  static const _periodicPrefix = 'periodic:';
+  static const _routinePrefix = 'periodic:';
 
   /// Says out loud what [snapshot]'s periodic tasks have not said (task
   /// 84): per task one banner, its most important end not announced —
   /// found, then stopped, then failed, as the helper chose it — with how
   /// many others there are, and then marks them all announced
-  /// ([periodicAnnounced]); and a task overdue half an hour. A press opens
+  /// ([routineAnnounced]); and a task overdue half an hour. A press opens
   /// the task's tab, its project in the window or not. An overdue banner is
   /// taken back once the task is overdue no more. A run that asks what to do
   /// now that the owner is back (task 152) is said with its answers for
@@ -5244,14 +5244,14 @@ final class AppController extends ChangeNotifier {
   /// owner was away. «Nothing»
   /// and missed times say nothing. See «Окно» of
   /// `docs/records/2026-12-13-periodic-tasks-design.md`.
-  void _announcePeriodic(Snapshot snapshot) {
+  void _announceRoutine(Snapshot snapshot) {
     if (!speaksToHost || _disposed || !isConnected) return;
     final words = lookupAppLocalizations(resolvedLocale);
     final now = _clock();
     final standing = <String>{};
     final going = <String>{};
     final away = snapshot.presence?.away ?? false;
-    for (final task in snapshot.periodicTasks) {
+    for (final task in snapshot.routineTasks) {
       final tab = trackerTabPath(task.project, task.number);
       final title = '#${task.number} ${task.title}';
       void post(String id, String body, {void Function()? then}) => unawaited(
@@ -5260,21 +5260,21 @@ final class AppController extends ChangeNotifier {
             .then((_) => then?.call())
             .catchError((Object _) {
               // The next snapshot tries again.
-              _announcedPeriodic.remove(id);
+              _announcedRoutine.remove(id);
             }),
       );
       if (task.unannounced case final end?) {
-        final id = '$_periodicPrefix$tab@${end.id}';
-        if (_announcedPeriodic.add(id)) {
+        final id = '$_routinePrefix$tab@${end.id}';
+        if (_announcedRoutine.add(id)) {
           final others = task.unannouncedOthers;
           post(
             id,
             [
-              periodicOutcomeWords(words, end),
-              if (others > 0) words.trackerPeriodicAndOthers(others),
+              routineOutcomeWords(words, end),
+              if (others > 0) words.trackerRoutineAndOthers(others),
             ].join(' '),
             then: () => unawaited(
-              periodicAnnounced(task.project, task.number, [
+              routineAnnounced(task.project, task.number, [
                 end.id,
               ], through: task.unannouncedThrough).catchError((Object _) {}),
             ),
@@ -5282,19 +5282,19 @@ final class AppController extends ChangeNotifier {
         }
       }
       if (task.run case final run?) {
-        going.add('$_periodicPrefix$tab$_askMark$run');
+        going.add('$_routinePrefix$tab$_askMark$run');
       }
       if (task.run case final run? when task.asks) {
-        final id = '$_periodicPrefix$tab$_askMark$run';
+        final id = '$_routinePrefix$tab$_askMark$run';
         standing.add(id);
-        if (_announcedPeriodic.add(id)) {
+        if (_announcedRoutine.add(id)) {
           _standingAsks.add(id);
           // Under the desk's queue its work began with its place.
           final holder = snapshot.loadDesk?.holders
               .where(
                 (holder) =>
-                    holder.periodic?.run == run &&
-                    holder.periodic?.project == task.project,
+                    holder.routine?.run == run &&
+                    holder.routine?.project == task.project,
               )
               .firstOrNull;
           final since = holder?.heldSince ?? holder?.since;
@@ -5302,10 +5302,10 @@ final class AppController extends ChangeNotifier {
             _native
                 .postNotification(
                   id: id,
-                  title: words.periodicAsksTitle,
+                  title: words.routineAsksTitle,
                   body: since == null
-                      ? words.periodicAsks(task.number, task.title)
-                      : words.periodicAsksSince(
+                      ? words.routineAsks(task.number, task.title)
+                      : words.routineAsksSince(
                           task.number,
                           task.title,
                           formatDuration(words, now.difference(since)),
@@ -5317,32 +5317,32 @@ final class AppController extends ChangeNotifier {
                   ],
                 )
                 .catchError((Object _) {
-                  _announcedPeriodic.remove(id);
+                  _announcedRoutine.remove(id);
                 }),
           );
         }
       }
       final since = task.overdueSince(now);
       if (since == null ||
-          now.difference(since) < PeriodicTaskSummary.overdueAnnounced) {
+          now.difference(since) < RoutineTaskSummary.overdueAnnounced) {
         continue;
       }
-      final id = '$_periodicPrefix$tab@late ${since.toIso8601String()}';
+      final id = '$_routinePrefix$tab@late ${since.toIso8601String()}';
       standing.add(id);
-      if (_announcedPeriodic.add(id)) {
+      if (_announcedRoutine.add(id)) {
         post(
           id,
-          words.trackerPeriodicOverdueSince(
+          words.trackerRoutineOverdueSince(
             formatTimeNear(words, since, now: now),
           ),
         );
       }
     }
-    for (final id in _announcedPeriodic.toList()) {
+    for (final id in _announcedRoutine.toList()) {
       final asks = id.contains(_askMark);
       if (!id.contains('@late ') && !asks) continue;
       if (standing.contains(id)) continue;
-      if (!asks || away || !going.contains(id)) _announcedPeriodic.remove(id);
+      if (!asks || away || !going.contains(id)) _announcedRoutine.remove(id);
       if (asks && !_standingAsks.remove(id)) continue;
       unawaited(_native.withdrawNotification(id).catchError((Object _) {}));
     }
@@ -5352,7 +5352,7 @@ final class AppController extends ChangeNotifier {
   /// asks.
   static const _askMark = '@back ';
 
-  /// The banners of runs that ask still to be taken back: [_announcedPeriodic]
+  /// The banners of runs that ask still to be taken back: [_announcedRoutine]
   /// keeps one till the owner leaves, so that a return asks once.
   final Set<String> _standingAsks = {};
 
@@ -5362,13 +5362,13 @@ final class AppController extends ChangeNotifier {
   /// the centre took the banner away with the press.
   Future<void> pressBannerButton(String id, String button) async {
     final mark = id.lastIndexOf(_askMark);
-    if (!id.startsWith(_periodicPrefix) || mark < 0) return;
-    final tab = trackerTabOf(id.substring(_periodicPrefix.length, mark));
+    if (!id.startsWith(_routinePrefix) || mark < 0) return;
+    final tab = trackerTabOf(id.substring(_routinePrefix.length, mark));
     final answer = AwayReturn.fromWire(button);
     if (tab == null || answer == null) return;
     try {
       await _client.request<Map<String, Object?>>(
-        type: 'periodic_return_answer',
+        type: 'routine_return_answer',
         payload: {
           'project': tab.project,
           'number': tab.number,
@@ -5377,7 +5377,7 @@ final class AppController extends ChangeNotifier {
         },
       );
     } on Object catch (_) {
-      _announcedPeriodic.remove(id);
+      _announcedRoutine.remove(id);
     }
   }
 

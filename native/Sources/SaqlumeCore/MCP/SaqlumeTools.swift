@@ -29,11 +29,17 @@ enum SaqlumeTools {
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
         "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
-        "post_review", "finish_run", "run_periodic", "propose_edit", "set_edit",
+        "post_review", "finish_run", "run_routine", "propose_edit", "set_edit",
     ]
 
     /// Every tool a call may name; the helper decides who may use which.
     static let allNames: Set<String> = names.union(everyoneNames)
+
+    /// The tools' names before the routines were named so (task 393): a
+    /// client that kept the old list calls by them, and the server answers
+    /// as the tool of the new name. The list shows only the new: a second
+    /// tool would cost room in every conversation.
+    static let formerNames = ["run_periodic": "run_routine"]
 
     /// The longest instructions a session is told. Claude Code 2.1.333 cuts a
     /// stdio server's instructions at 4096 characters unless its user sets
@@ -362,8 +368,8 @@ enum SaqlumeTools {
             + "such a question, add_epic for a new epic, move_task to move a "
             + "task into an epic or out of one, set_type for a task's kind, set_request to correct "
             + "the request of a task or an epic, put_file for a design, plan or report, post_review "
-            + "for the result of a round of review, and propose_edit and set_edit for an edit of a periodic "
-            + "task, which its answer gives as base and edits.",
+            + "for the result of a round of review, and propose_edit and set_edit for an edit of a routine, "
+            + "which its answer gives as base and edits.",
         properties: [
             "epic": .object([
                 "type": .string("integer"),
@@ -400,7 +406,7 @@ enum SaqlumeTools {
             "feed": .object([
                 "type": .string("boolean"),
                 "description": .string(
-                    "With task, a periodic task's whole conversation; without it, its last 10 entries."),
+                    "With task, a routine's whole conversation; without it, its last 10 entries."),
             ]),
         ],
         alwaysLoad: true
@@ -414,29 +420,29 @@ enum SaqlumeTools {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
             setOfferTool, askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
-            postReviewTool, finishRunTool, runPeriodicTool, proposeEditTool, setEditTool,
+            postReviewTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
         ]
     }
 
-    /// `propose_edit`: a session's edit of a periodic task, which waits for
+    /// `propose_edit`: a session's edit of a routine, which waits for
     /// the owner's decision (task 334).
     private static let proposeEditTool = tool(
         "propose_edit",
-        "Proposes an edit of a periodic task: its title, its whole text, settings or its script. Only the "
-            + "owner changes a periodic task; the edit waits for their Accept or Reject in its feed, and a newer "
+        "Proposes an edit of a routine: its title, its whole text, settings or its script. Only the "
+            + "owner changes a routine; the edit waits for their Accept or Reject in its feed, and a newer "
             + "edit of the same task replaces the one waiting. Ask a fresh agent, not you, to judge it first, as "
             + "for offer_task: verdict and recommend are required (tracker_no_verdict). Words the owner gave "
             + "you for it go as they gave them; what the judge would add to them is an edit of its own, proposed "
             + "once the owner decided this one (the trial of task 334). Give base, the task's "
             + "base from describe_tracker as you read it: a task changed since is refused "
-            + "(tracker_periodic_edit_stale), read it again. An edit of runner, command or the script is "
+            + "(tracker_routine_edit_stale), read it again. An edit of runner, command or the script is "
             + "accepted only by the owner's Allow in the task's tab. Any session may propose one, and a run of "
             + "the task too: end the run found then. The owner's decision comes to your console while you live.",
         properties: [
             "task": .object([
                 "type": .string("integer"),
                 "minimum": .number(1),
-                "description": .string("The periodic task's number."),
+                "description": .string("The routine's number."),
             ]),
             "reason": .object([
                 "type": .string("string"),
@@ -475,8 +481,8 @@ enum SaqlumeTools {
             "settings": .object([
                 "type": .string("object"),
                 "description": .string(
-                    "The settings that change, by the keys of the task's periodic: rule "
-                        + "(\(periodicRuleForms)), zone, runner "
+                    "The settings that change, by the keys of the task's routine: rule "
+                        + "(\(routineRuleForms)), zone, runner "
                         + "(agent, command or command_then_agent), command, agent, login, model, limit (as "
                         + "90m or 2h), when (away: only while the owner is not at the Mac) and on_return (what "
                         + "such a run does once the owner is back: go_on, lower, pause or ask; none, as the "
@@ -490,20 +496,20 @@ enum SaqlumeTools {
         required: ["task", "reason", "verdict", "recommend"]
     )
 
-    /// `set_edit`: a session decides an edit of a periodic task on the
+    /// `set_edit`: a session decides an edit of a routine on the
     /// owner's words (task 334).
     private static let setEditTool = tool(
         "set_edit",
-        "Accepts or rejects an edit of a periodic task waiting for the owner, when the owner said so in "
+        "Accepts or rejects an edit of a routine waiting for the owner, when the owner said so in "
             + "words: quote them in quote, as they wrote them, from the task's feed or your console, said after "
             + "the edit (tracker_owner_word). An edit of runner, command or the script only the owner's Allow "
-            + "accepts (tracker_periodic_edit_needs_press); a rejection on their words goes. An edit of a task "
-            + "changed since it was written can only be rejected (tracker_periodic_edit_stale).",
+            + "accepts (tracker_routine_edit_needs_press); a rejection on their words goes. An edit of a task "
+            + "changed since it was written can only be rejected (tracker_routine_edit_stale).",
         properties: [
             "task": .object([
                 "type": .string("integer"),
                 "minimum": .number(1),
-                "description": .string("The periodic task's number."),
+                "description": .string("The routine's number."),
             ]),
             "edit": .object([
                 "type": .string("integer"),
@@ -526,14 +532,16 @@ enum SaqlumeTools {
 
     private static let finishRunTool = tool(
         "finish_run",
-        "Ends the run of a periodic task this session took with take_task: outcome nothing (nothing "
+        "Ends the run of a routine this session took with take_task: outcome nothing (nothing "
             + "new), found (something the owner should see) or stopped (the condition the task waited "
             + "for came: it runs no more until the owner says); report, one line the run's history "
             + "shows; details, the full report, kept in the run's log; state, a JSON object the next "
             + "run gets as the task's memory (up to 64 KiB); next, a moment from a minute to 90 days "
-            + "on, when the next run is to be instead of the rule's, and next_reason, why. Failures "
+            + "on, when the next run is to be instead of the rule's, and next_reason, why. A task whose "
+            + "rule runs once (once YYYY-MM-DD HH:MM) closes on nothing and waits for the owner on any "
+            + "other outcome; its next is not taken, only shown to the owner. Failures "
             + "are the helper's to note: there is no failed. Only the session holding the run may end "
-            + "it (tracker_periodic_not_running).",
+            + "it (tracker_routine_not_running).",
         properties: [
             "task": taskNumber,
             "outcome": .object([
@@ -551,12 +559,12 @@ enum SaqlumeTools {
         required: ["task", "outcome", "report"]
     )
 
-    private static let runPeriodicTool = tool(
-        "run_periodic",
-        "Starts a run of an open periodic task now, as the owner's Run now does: for a session the "
-            + "periodic task's own text asks to trigger it. A run going on is refused "
-            + "(tracker_periodic_running); a paused, stopped or closed task too "
-            + "(tracker_periodic_not_open).",
+    private static let runRoutineTool = tool(
+        "run_routine",
+        "Starts a run of an open routine now, as the owner's Run now does: for a session the "
+            + "routine's own text asks to trigger it. A run going on is refused "
+            + "(tracker_routine_running); a paused, stopped or closed task too "
+            + "(tracker_routine_not_open).",
         properties: ["task": taskNumber],
         required: ["task"]
     )
@@ -579,12 +587,13 @@ enum SaqlumeTools {
         "description": .string("An epic's number."),
     ])
 
-    /// A periodic task's rule as a session writes it, for the tools that
+    /// A routine's rule as a session writes it, for the tools that
     /// take one.
-    private static let periodicRuleForms =
+    private static let routineRuleForms =
         "every 30m, every 2h, every 1d (at least 5 minutes apart), at 09:00 daily, at 10:00 mon,wed (days "
-        + "mon…sun), or once a month at 09:00 monthly 15 (one day, 1 to 31; a month without it has its last "
-        + "day instead, so 31 is the last day of every month)"
+        + "mon…sun), once a month at 09:00 monthly 15 (one day, 1 to 31; a month without it has its last "
+        + "day instead, so 31 is the last day of every month), or one run at once 2026-12-20 09:00 (a moment "
+        + "after now, routine_rule_past otherwise)"
 
     private static let slugField: JSONValue = .object([
         "type": .string("string"),
@@ -1086,10 +1095,10 @@ enum SaqlumeTools {
             + "instead, and a task the owner asks for of an offer you mark with set_offer. With project, "
             + "the absolute path of another project's folder, the task goes into "
             + "that project's tracker, always deferred; its feed says which project it came from, and "
-            + "epic, when given, is an epic of that project. With schedule the task is a periodic one, "
+            + "epic, when given, is an epic of that project. With schedule the task is a routine, "
             + "which runs by its rule: it goes in only when the owner's words to you ask for it, which you "
             + "quote (tracker_owner_word), in this project and outside the epics, with no type, tags, "
-            + "deferred or periodic (periodic_schedule_alone). A command it runs waits until the owner "
+            + "deferred or a routine (routine_schedule_alone). A command it runs waits until the owner "
             + "allows it in the task's tab (the answer's awaits_allow); a session of an agent runs at its "
             + "times from the start. A script given with schedule goes into the task's folder as run.sh, "
             + "which the command runs; the owner's Allow covers its text, and a script changed after waits "
@@ -1138,28 +1147,28 @@ enum SaqlumeTools {
                     "The owner's words to you that ask for this task, copied as they wrote them: needed "
                         + "with deferred: true and with project."),
             ]),
-            "periodic": .object([
+            "routine": .object([
                 "type": .string("integer"),
                 "minimum": .number(1),
                 "description": .string(
-                    "The periodic task whose run you hold, when its run found this task: its runs see "
+                    "The routine whose run you hold, when its run found this task: its runs see "
                         + "the tasks they added, and check them before adding another."),
             ]),
             "schedule": .object([
                 "type": .string("object"),
                 "description": .string(
-                    "Makes the task a periodic one with these settings, on the owner's words in quote. Its "
+                    "Makes the task a routine with these settings, on the owner's words in quote. Its "
                         + "text tells a session of a run what to do."),
                 "properties": .object([
                     "rule": .object([
                         "type": .string("string"),
                         "description": .string(
-                            "When it runs: \(periodicRuleForms)."),
+                            "When it runs: \(routineRuleForms)."),
                     ]),
                     "zone": .object([
                         "type": .string("string"),
                         "description": .string(
-                            "The IANA time zone of a rule by a time of day; the Mac's when left out."),
+                            "The IANA time zone of a rule by a time of day or of one run; the Mac's when left out."),
                     ]),
                     "runner": .object([
                         "type": .string("string"),
@@ -1176,11 +1185,11 @@ enum SaqlumeTools {
                     ]),
                     "script": .object([
                         "type": .string("string"),
-                        "maxLength": .number(Double(PeriodicFormat.scriptLimit)),
+                        "maxLength": .number(Double(RoutineFormat.scriptLimit)),
                         "description": .string(
                             "A shell script for the task, put into its folder as run.sh; with no command, the "
-                                + "command runs it (sh \"$SAQLUME_PERIODIC_FOLDER/run.sh\"). Not with the agent "
-                                + "runner (periodic_script_needs_command)."),
+                                + "command runs it (sh \"$SAQLUME_ROUTINE_FOLDER/run.sh\"). Not with the agent "
+                                + "runner (routine_script_needs_command)."),
                     ]),
                     "agent": .object([
                         "type": .string("string"),

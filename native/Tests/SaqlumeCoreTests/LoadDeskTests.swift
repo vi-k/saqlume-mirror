@@ -450,11 +450,11 @@ final class LoadDeskTests: XCTestCase {
     /// An interrupted periodic run: each of its requests, holding or waiting,
     /// hears why once; another run's are not told, and a second stop tells
     /// nobody. Its waiting request is what `waitingRuns` names.
-    func testAPeriodicRunsStopTellsEachOfItsRequestsOnce() async {
+    func testARoutineRunsStopTellsEachOfItsRequestsOnce() async {
         let desk = await readyDesk()
-        let run = LoadPeriodic(project: "/p", number: 152, title: "Models", run: "152-3")
+        let run = LoadRoutine(project: "/p", number: 152, title: "Models", run: "152-3")
         var mine = ask("p1")
-        mine.periodic = run
+        mine.routine = run
         mine.loadClass = .idle
         mine.sessionName = "#152 Models"
         let (_, other) = await desk.take(LoadTake(ask: ask("x")), connection: one)
@@ -464,9 +464,9 @@ final class LoadDeskTests: XCTestCase {
         let runs = await desk.waitingRuns()
         XCTAssertEqual(runs, [RunKey(project: "/p", run: "152-3")])
         let shown = await desk.state()
-        XCTAssertEqual(shown.waiting.first?.periodic, run)
+        XCTAssertEqual(shown.waiting.first?.routine, run)
         XCTAssertEqual(shown.waiting.first?.class, .idle)
-        XCTAssertEqual(shown.holders.first { $0.token == HandTokens.name(2) }?.periodic, run)
+        XCTAssertEqual(shown.holders.first { $0.token == HandTokens.name(2) }?.routine, run)
         XCTAssertNil(shown.holders.first { $0.token == HandTokens.name(1) }?.class)
 
         let stopped = await desk.stop(project: "/p", run: "152-3", by: .ownerBack)
@@ -489,7 +489,7 @@ final class LoadDeskTests: XCTestCase {
         LoadAsk(
             label: label, command: ["models"], cwd: "/w",
             root: ProcessIdentity(pid: pid, startTime: 1, uid: 501), loadClass: .idle,
-            periodic: run.map { LoadPeriodic(project: "/p", number: 1, title: "t", run: $0, away: true) },
+            routine: run.map { LoadRoutine(project: "/p", number: 1, title: "t", run: $0, away: true) },
             pauses: true, keeper: ProcessIdentity(pid: pid + 1, startTime: 1, uid: 501))
     }
 
@@ -595,7 +595,7 @@ final class LoadDeskTests: XCTestCase {
         let stopping = await desk.stopping(token)
 
         XCTAssertEqual(stopping?.stood, true)
-        XCTAssertEqual(stopping?.periodic?.run, "1-1")
+        XCTAssertEqual(stopping?.routine?.run, "1-1")
         let shown = await desk.state()
         XCTAssertEqual(shown.standing.map(\.stopping), [true])
         XCTAssertEqual(shown.waiting, [])
@@ -642,14 +642,14 @@ final class LoadDeskTests: XCTestCase {
 
     /// A run that stands while the reason changes says the new one; the
     /// wrapper brings the last it heard to a new helper.
-    func testAChangedReasonIsToldAndAPeriodicRunIsSilent() async {
+    func testAChangedReasonIsToldAndARoutineRunIsSilent() async {
         let desk = await readyDesk()
         let run = RunKey(project: "/p", run: "1-1")
         let (_, events) = await desk.take(LoadTake(ask: night(run: "1-1")), connection: one)
         let token = HandTokens.name(1)
         await desk.locked(token, connection: one)
         let hand = await desk.pause(token, true)
-        XCTAssertEqual(hand, .periodic(LoadPeriodic(project: "/p", number: 1, title: "t", run: "1-1", away: true)))
+        XCTAssertEqual(hand, .routine(LoadRoutine(project: "/p", number: 1, title: "t", run: "1-1", away: true)))
         await desk.setRun(run, LoadRunWord(reasons: [.hot], idle: true))
         await freeze(desk)
         await desk.parked(token, connection: one)

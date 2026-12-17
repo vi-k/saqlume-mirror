@@ -85,7 +85,7 @@ final class MCPServerTests: XCTestCase {
         let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
         XCTAssertEqual(
             tools.map { $0["name"] as? String },
-            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "post_review", "finish_run", "run_periodic", "propose_edit", "set_edit", "set_summary", "ready_to_end"]
+            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "post_review", "finish_run", "run_routine", "propose_edit", "set_edit", "set_summary", "ready_to_end"]
         )
         // The tracker and the summary are loaded with the session, not
         // deferred behind Claude Code's tool search: «почему ты не
@@ -657,7 +657,7 @@ final class MCPServerTests: XCTestCase {
             "set_release": ["release"],
             "post_review": ["task"],
             "finish_run": ["task", "outcome", "report"],
-            "run_periodic": ["task"],
+            "run_routine": ["task"],
             "propose_edit": ["task", "reason", "verdict", "recommend"],
             "set_edit": ["task", "edit", "decision", "quote"],
             "set_summary": [],
@@ -738,7 +738,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(result["instructions"] as? String, SaqlumeTools.foreignInstructions)
         XCTAssertEqual(
             (tools as? [[String: Any]])?.map { $0["name"] as? String },
-            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "post_review", "finish_run", "run_periodic", "propose_edit", "set_edit", "set_summary", "ready_to_end"]
+            ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "post_review", "finish_run", "run_routine", "propose_edit", "set_edit", "set_summary", "ready_to_end"]
         )
         XCTAssertEqual(next, .seconds(1))
     }
@@ -910,6 +910,26 @@ final class MCPServerTests: XCTestCase {
 
         XCTAssertTrue(polled.isEmpty)
         XCTAssertEqual(helper.asked.map(\.route), ["describe_caller"])
+    }
+
+    /// A client that kept the list of a server before task 393 calls
+    /// `run_periodic`: it runs the routine as `run_routine` does, and the
+    /// list shows only the new name.
+    func testTheFormerNameOfARoutinesRunIsTheToolOfItsNewName() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        helper.answer("run_routine", .object(["run": .string("84-3")]))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        for (id, name) in [(3, "run_periodic"), (4, "run_routine")] {
+            let result = try await resultOf(server.handle(call(id, name, ["task": .number(84)])))
+            XCTAssertNotEqual(result["isError"] as? Bool, true, name)
+            XCTAssertEqual(helper.asked.last?.route, "run_routine", name)
+            XCTAssertEqual(helper.asked.last?.arguments["task"], .number(84), name)
+        }
+        XCTAssertFalse(SaqlumeTools.allNames.contains("run_periodic"))
+        XCTAssertTrue(SaqlumeTools.allNames.contains("run_routine"))
     }
 
     func testACaptureComesBackAsAnImage() async throws {
@@ -2115,15 +2135,16 @@ final class UnixSocketHelperLineTests: XCTestCase {
     }
 }
 
-/// `saqlume-run-periodic` (task 84) over a real Unix socket: one line said,
+/// `saqlume-run-routine` (task 84) over a real Unix socket, called by its
+/// name before task 393 as old scripts call it: one line said,
 /// and the exit code a script reads.
-final class PeriodicRunCommandTests: XCTestCase {
-    private func command(_ arguments: String...) throws -> PeriodicRunCommand {
-        try XCTUnwrap(PeriodicRunCommand(arguments: ["/x/bin/saqlume-run-periodic"] + arguments))
+final class RoutineRunCommandTests: XCTestCase {
+    private func command(_ arguments: String...) throws -> RoutineRunCommand {
+        try XCTUnwrap(RoutineRunCommand(arguments: ["/x/bin/saqlume-run-periodic"] + arguments))
     }
 
     private func run(
-        _ command: PeriodicRunCommand, _ socket: URL
+        _ command: RoutineRunCommand, _ socket: URL
     ) -> (code: Int32, lines: [(String, Bool)]) {
         var lines: [(String, Bool)] = []
         let code = command.run(directory: "/Users/owner/dev/app/src", socketURL: socket) { lines.append(($0, $1)) }
@@ -2131,42 +2152,44 @@ final class PeriodicRunCommandTests: XCTestCase {
     }
 
     func testOnlyItsNameIsTheCommand() {
-        XCTAssertNil(PeriodicRunCommand(arguments: ["/x/bin/saqlume-mcp"]))
-        XCTAssertNil(PeriodicRunCommand(arguments: []))
-        XCTAssertNotNil(PeriodicRunCommand(arguments: ["saqlume-run-periodic", "84"]))
+        XCTAssertNil(RoutineRunCommand(arguments: ["/x/bin/saqlume-mcp"]))
+        XCTAssertNil(RoutineRunCommand(arguments: []))
+        XCTAssertNotNil(RoutineRunCommand(arguments: ["saqlume-run-routine", "84"]))
+        XCTAssertNotNil(RoutineRunCommand(arguments: ["/x/bin/saqlume-run-periodic", "84"]), "its name before task 393")
+        XCTAssertNil(RoutineRunCommand(arguments: ["saqlume-run-routines", "84"]))
     }
 
     func testARunBegunIsOneLineAndZero() throws {
         let helper = try OneShotSocket { request in
             let id = request["request_id"] as? String ?? ""
-            return [#"{"protocol_version":1,"request_id":"\#(id)","type":"periodic_run","payload":{}}"#]
+            return [#"{"protocol_version":1,"request_id":"\#(id)","type":"routine_run","payload":{}}"#]
         }
 
         let (code, lines) = run(try command("#84"), helper.url)
 
         XCTAssertEqual(code, 0)
-        XCTAssertEqual(lines.map(\.0), ["saqlume-run-periodic: a run of #84 began"])
+        XCTAssertEqual(lines.map(\.0), ["saqlume-run-routine: a run of #84 began"])
         XCTAssertEqual(lines.map(\.1), [false])
-        XCTAssertEqual(helper.received?["type"] as? String, "periodic_run")
+        XCTAssertEqual(helper.received?["type"] as? String, "routine_run")
         let payload = helper.received?["payload"] as? [String: Any]
         XCTAssertEqual(payload?["project"] as? String, "/Users/owner/dev/app/src")
         XCTAssertEqual(payload?["number"] as? Int, 84)
-        XCTAssertTrue((helper.received?["request_id"] as? String)?.hasPrefix("saqlume-run-periodic-") == true)
+        XCTAssertTrue((helper.received?["request_id"] as? String)?.hasPrefix("saqlume-run-routine-") == true)
     }
 
     func testARunGoingOnIsFourAndAnyOtherRefusalOne() throws {
-        for (code, exit) in [("tracker_periodic_running", Int32(4)), ("tracker_periodic_not_open", 1)] {
+        for (code, exit) in [("tracker_routine_running", Int32(4)), ("tracker_routine_not_open", 1)] {
             let helper = try OneShotSocket { request in
                 let id = request["request_id"] as? String ?? ""
                 return [
-                    #"{"protocol_version":1,"request_id":"\#(id)","type":"periodic_run","error":{"code":"\#(code)","message":"No."}}"#,
+                    #"{"protocol_version":1,"request_id":"\#(id)","type":"routine_run","error":{"code":"\#(code)","message":"No."}}"#,
                 ]
             }
 
             let (got, lines) = run(try command("84"), helper.url)
 
             XCTAssertEqual(got, exit, code)
-            XCTAssertEqual(lines.map(\.0), ["saqlume-run-periodic: No. (\(code))"])
+            XCTAssertEqual(lines.map(\.0), ["saqlume-run-routine: No. (\(code))"])
             XCTAssertEqual(lines.map(\.1), [true])
         }
     }
@@ -2180,16 +2203,16 @@ final class PeriodicRunCommandTests: XCTestCase {
         XCTAssertEqual(code, 3)
         XCTAssertEqual(lines.count, 1)
         XCTAssertTrue(lines[0].1)
-        XCTAssertTrue(lines[0].0.hasPrefix("saqlume-run-periodic: Saqlume did not answer"), lines[0].0)
+        XCTAssertTrue(lines[0].0.hasPrefix("saqlume-run-routine: Saqlume did not answer"), lines[0].0)
     }
 
     func testAnythingButOneNumberIsTwoAndAsksNothing() throws {
         let path = URL(fileURLWithPath: "/nonexistent/helper.sock")
         for arguments in [[], ["x"], ["0"], ["84", "85"]] {
-            let command = try XCTUnwrap(PeriodicRunCommand(arguments: ["saqlume-run-periodic"] + arguments))
+            let command = try XCTUnwrap(RoutineRunCommand(arguments: ["saqlume-run-routine"] + arguments))
             let (code, lines) = run(command, path)
             XCTAssertEqual(code, 2, "\(arguments)")
-            XCTAssertEqual(lines.map(\.0), ["usage: saqlume-run-periodic <number of a periodic task>"])
+            XCTAssertEqual(lines.map(\.0), ["usage: saqlume-run-routine <number of a routine>"])
         }
     }
 }

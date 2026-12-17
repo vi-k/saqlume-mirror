@@ -72,16 +72,19 @@ enum TrackerScan {
                     atPath: (entry.path as NSString).appendingPathComponent(releaseFile))
             // After the three: a folder with `task.md` too is the task it
             // always was.
-            let isPeriodic = !isEpic && !isRelease
+            // Under its file of task 393 or the one before it.
+            let routineFile = RoutineFormat.file(in: entry.path, fileManager: fileManager)
+            let isRoutine = !isEpic && !isRelease
                 && !fileManager.fileExists(atPath: (entry.path as NSString).appendingPathComponent("task.md"))
                 && fileManager.fileExists(
-                    atPath: (entry.path as NSString).appendingPathComponent(PeriodicFormat.file))
-            let kind: TrackerItemKind = isEpic ? .epic : isRelease ? .release : isPeriodic ? .periodic : .task
+                    atPath: (entry.path as NSString).appendingPathComponent(routineFile))
+            let kind: TrackerItemKind = isEpic ? .epic : isRelease ? .release : isRoutine ? .routine : .task
             guard
                 var row = makeRow(
-                    entry, file: kind.file, isEpic: isEpic, isRelease: isRelease,
-                    isPeriodic: isPeriodic, epic: nil, fileManager: fileManager)
+                    entry, file: isRoutine ? routineFile : kind.file, isEpic: isEpic, isRelease: isRelease,
+                    isRoutine: isRoutine, epic: nil, fileManager: fileManager)
             else { continue }
+            if isRoutine, routineFile == RoutineFormat.formerFile { row.item.formerFile = true }
             if isEpic {
                 row.children = inner.compactMap {
                     makeRow(
@@ -245,7 +248,7 @@ enum TrackerScan {
     // MARK: Items
 
     private static func makeRow(
-        _ entry: Entry, file: String, isEpic: Bool, isRelease: Bool = false, isPeriodic: Bool = false,
+        _ entry: Entry, file: String, isEpic: Bool, isRelease: Bool = false, isRoutine: Bool = false,
         epic: Int?, fileManager: FileManager
     ) -> Row? {
         let filePath = (entry.path as NSString).appendingPathComponent(file)
@@ -262,20 +265,20 @@ enum TrackerScan {
         let images = names.filter(isImageName).count
         // Neither an epic, a release nor a periodic task has a task's
         // status, tags, type, release or wait.
-        let other = isEpic || isRelease || isPeriodic
+        let other = isEpic || isRelease || isRoutine
         var item = TrackerItem(
-            number: number, folder: entry.relative, isEpic: isEpic, isRelease: isRelease, isPeriodic: isPeriodic,
-            periodic: isPeriodic ? TrackerItemPeriodic(doc) : nil,
+            number: number, folder: entry.relative, isEpic: isEpic, isRelease: isRelease, isRoutine: isRoutine,
+            routine: isRoutine ? TrackerItemRoutine(doc) : nil,
             epic: epic, title: doc.title ?? slugTitle(entry.name),
             status: other ? nil : doc.status,
             order: doc.order ?? number * 1024, created: doc.created, closed: doc.closed,
             entries: doc.entries.count, images: images, headerBroken: doc.headerBroken,
             duplicate: false, session: doc.session, mode: doc.mode,
             tags: other ? [] : doc.tags, type: other ? nil : doc.taskType,
-            stage: isPeriodic ? nil : doc.stage, entered: isPeriodic ? [] : doc.entered,
-            skipped: isPeriodic ? [] : doc.skipped, accepted: isPeriodic ? nil : doc.accepted,
-            heard: isPeriodic ? nil : doc.heard, atGate: isPeriodic ? nil : doc.atGate,
-            marked: !isPeriodic && doc.workflowMark, waitSince: isPeriodic ? nil : doc.waitSince,
+            stage: isRoutine ? nil : doc.stage, entered: isRoutine ? [] : doc.entered,
+            skipped: isRoutine ? [] : doc.skipped, accepted: isRoutine ? nil : doc.accepted,
+            heard: isRoutine ? nil : doc.heard, atGate: isRoutine ? nil : doc.atGate,
+            marked: !isRoutine && doc.workflowMark, waitSince: isRoutine ? nil : doc.waitSince,
             release: other ? nil : doc.release, next: isRelease && doc.next,
             foundIn: other ? nil : doc.foundIn,
             waits: !other && doc.status == .waiting ? doc.waits : [],
@@ -287,7 +290,7 @@ enum TrackerScan {
             item.limits = TrackerItemLimits(doc)
             item.resumedWait = TrackerDesk.resumedWait(doc)
         }
-        item.periodicOrigin = other ? nil : doc.periodicOrigin
+        item.routineOrigin = other ? nil : doc.routineOrigin
         item.heldBy = doc.heldBy
         item.heldBefore = doc.heldBefore
         item.closeOrder = doc.closeOrder
@@ -399,7 +402,7 @@ extension TrackerItem {
     fileprivate func marked(duplicate: Bool) -> TrackerItem {
         var item = TrackerItem(
             number: number, folder: folder, isEpic: isEpic, isRelease: isRelease,
-            isPeriodic: isPeriodic, periodic: periodic, epic: epic,
+            isRoutine: isRoutine, routine: routine, epic: epic,
             title: title,
             status: status, order: order, created: created, closed: closed, entries: entries,
             images: images, headerBroken: headerBroken, duplicate: duplicate, session: session, mode: mode,
@@ -407,7 +410,7 @@ extension TrackerItem {
             heard: heard, atGate: atGate, marked: marked, waitSince: waitSince, release: release, next: next,
             foundIn: foundIn, waits: waits, woke: woke, offers: offers, stamp: stamp)
         item.limits = limits
-        item.periodicOrigin = periodicOrigin
+        item.routineOrigin = routineOrigin
         item.heldBy = heldBy
         item.heldBefore = heldBefore
         item.closeOrder = closeOrder

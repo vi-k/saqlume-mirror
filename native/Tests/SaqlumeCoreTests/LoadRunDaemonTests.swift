@@ -93,7 +93,7 @@ final class LoadRunDaemonTests: XCTestCase {
         let standing = LoadDeskStanding(
             token: "stood", session: nil, cwd: "/Users/me/p", label: "night", command: ["night.sh"],
             since: Self.now, stoodAt: Self.now, by: [.owner], position: nil, stopping: false,
-            sessionName: nil, class: .idle, periodic: nil, memoryMB: 512)
+            sessionName: nil, class: .idle, routine: nil, memoryMB: 512)
         state.standing = [standing]
 
         await running.daemon.showLoadDesk(state)

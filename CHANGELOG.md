@@ -10,6 +10,16 @@ and this project uses
 
 ### Added
 
+- **Routines, and a routine of one run.** Periodic tasks are called routines
+  now: the **Routines** block, **New routine**, and the same words in the
+  tools sessions use. A routine can also run once, on the date and at the time
+  you pick: one that found nothing is done and goes into the archive, one that
+  found something or failed waits for you, and **New time** gives it another
+  run. A routine that repeats wears two arrows in a circle, one of one run an
+  alarm clock. What a build before wrote or set under the old name goes on
+  working: `periodic.md` is renamed `routine.md` in one commit of the
+  tracker, a command gets its variables under both names, and
+  `saqlume-run-periodic` stays beside `saqlume-run-routine`.
 - **Commands in suggestions.** A session can suggest a command for you to
   run, written `! command`: a click runs it in the agent's console as if you
   had typed it there. In Codex too: before, the window did not know its

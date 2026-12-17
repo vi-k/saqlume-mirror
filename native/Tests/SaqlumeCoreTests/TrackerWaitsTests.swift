@@ -212,7 +212,7 @@ final class TrackerWaitsTests: XCTestCase {
         for (waits, reason) in [
             ([Int](), "no task to wait on was named"), ([1], "a task does not wait on itself"),
             ([2], "#2 is closed"), ([9], "the tracker has no task #9"),
-            ([3], "#3 is an epic, a release or a periodic task, not a task"),
+            ([3], "#3 is an epic, a release or a routine, not a task"),
         ] {
             let refused = await refusal { try await self.wait(desk, 1, on: waits) }
             XCTAssertEqual(refused, .badWait(1, reason), "\(waits)")

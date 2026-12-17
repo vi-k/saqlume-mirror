@@ -238,6 +238,14 @@ final class AgentRecognizerTests: XCTestCase {
                 .claude
             ),
             (
+                "/Users/example/.local/share/claude/versions/bundles/2.1.349@be07cd5420f5.3aeb3169/claude.app/Contents/MacOS/claude",
+                ExecutableSignature(
+                    identifier: "com.anthropic.claude-code",
+                    teamIdentifier: "Q6L2SF6YDW"
+                ),
+                .claude
+            ),
+            (
                 "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/vendor/claude",
                 ExecutableSignature(
                     identifier: "com.anthropic.claude-code",
@@ -293,6 +301,14 @@ final class AgentRecognizerTests: XCTestCase {
             ("/opt/homebrew/Caskroom/claude-code-copy/2.1.212/claude", claudeSignature),
             ("/Users/example/.local/share/claude-copy/versions/2.1.237", claudeSignature),
             ("/Users/example/.local/share/claude/versions/2.1.237/claude", claudeSignature),
+            ("/Users/example/.local/share/claude-copy/versions/bundles/2.1.349@be07/claude.app/Contents/MacOS/claude", claudeSignature),
+            ("/Users/example/.local/share/claude/versions/bundles-copy/2.1.349@be07/claude.app/Contents/MacOS/claude", claudeSignature),
+            ("/Users/example/.local/share/claude/versions/bundles/latest/claude.app/Contents/MacOS/claude", claudeSignature),
+            ("/Users/example/.local/share/claude/versions/bundles/2.1.349@be07/claude.app-copy/Contents/MacOS/claude", claudeSignature),
+            ("/Users/example/.local/share/claude/versions/bundles/2.1.349@be07/claude.app/Contents/Resources/claude", claudeSignature),
+            ("/Users/example/.local/share/claude/versions/bundles/2.1.349@be07/claude.app/Contents/MacOS/claude-copy", claudeSignature),
+            ("/Users/example/.local/share/claude/versions/bundles/2.1.349@be07/nested/claude.app/Contents/MacOS/claude", claudeSignature),
+            ("/tmp/versions/bundles/2.1.349@be07/claude.app/Contents/MacOS/claude", claudeSignature),
             ("/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code-copy/vendor/claude", claudeSignature),
             ("/Users/example/.local/share/claude/ClaudeCode.app-copy/Contents/MacOS/claude", claudeSignature),
             ("/Users/example/.local/share/claude/ClaudeCode.app/Contents/Resources/claude", claudeSignature),
@@ -876,6 +892,11 @@ final class CLIVersionTests: XCTestCase {
         )
         XCTAssertEqual(read("/usr/local/Caskroom/codex/0.166.0-alpha.2/codex-x86_64-apple-darwin"), "0.166.0-alpha.2")
         XCTAssertEqual(read("/opt/homebrew/Caskroom/claude-code/2.1.312/claude"), "2.1.312")
+        XCTAssertEqual(
+            read("/Users/owner/.local/share/claude/versions/bundles/2.1.349@be07cd5420f5.3aeb3169/claude.app/Contents/MacOS/claude"),
+            "2.1.349",
+            "Claude Code 2.1.349 runs from a bundle the version's link leads to"
+        )
     }
 
     func testAPathThatNamesNoVersionGivesNone() {
@@ -887,6 +908,17 @@ final class CLIVersionTests: XCTestCase {
         XCTAssertNil(read("/Users/owner/.local/share/claude/versions/latest"))
         XCTAssertNil(read("/Users/owner/elsewhere/claude/versions/2.1.312"), "not Claude Code's own directory")
         XCTAssertNil(read("/opt/homebrew/Caskroom/codex/0.165.0"), "the directory, not a file in it")
+        XCTAssertNil(
+            read("/Users/owner/.local/share/claude/versions/bundles/latest@be07/claude.app/Contents/MacOS/claude")
+        )
+        XCTAssertNil(
+            read("/Users/owner/elsewhere/claude/versions/bundles/2.1.349@be07/claude.app/Contents/MacOS/claude"),
+            "not Claude Code's own directory"
+        )
+        XCTAssertNil(
+            read("/Users/owner/.local/share/claude/versions/bundles/2.1.349@be07/claude.app/Contents/Resources/claude"),
+            "not the bundle's executable"
+        )
     }
 
     func testACodexFromNpmIsReadFromItsPackage() throws {

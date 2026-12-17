@@ -8,14 +8,14 @@ import '../markdown/md_text.dart' show mdColumns;
 import 'tracker_model.dart';
 import 'tracker_offers.dart' show trackerOfferPressGap;
 import 'tracker_page.dart' show TrackerRequestLine, TrackerRequestLineFate;
-import 'tracker_periodic_words.dart' show periodicRuleWords;
+import 'tracker_routine_words.dart' show routineRuleWords;
 
 /// One value an edit changes: the task's before and the edit's, none for
 /// no value.
 typedef TrackerEditChange = ({String? was, String? now});
 
 /// The settings an edit may change, in the order its note says them: every
-/// key of the helper's (`PeriodicEdits.keys`), or an edit of one has no card.
+/// key of the helper's (`RoutineEdits.keys`), or an edit of one has no card.
 const trackerEditKeys = [
   'rule',
   'zone',
@@ -35,8 +35,8 @@ const trackerEditKeys = [
 /// each setting it changes, `script:` and `text:` with the line diff of
 /// the text, as a session's edit of a request writes it. Values are JSON
 /// strings or `null`, with ` → ` between.
-final class TrackerPeriodicEdit {
-  const TrackerPeriodicEdit({
+final class TrackerRoutineEdit {
+  const TrackerRoutineEdit({
     required this.number,
     required this.by,
     required this.reason,
@@ -86,7 +86,7 @@ final class TrackerPeriodicEdit {
 final _editHead = RegExp(r'^edit ([1-9][0-9]{0,8}) by (.+?): (.*)$');
 
 /// The edit note [text] makes; none for any other entry's words.
-TrackerPeriodicEdit? trackerPeriodicEditOf(String text) {
+TrackerRoutineEdit? trackerRoutineEditOf(String text) {
   final lines = text.replaceAll('\r', '').split('\n');
   while (lines.isNotEmpty && lines.last.isEmpty) {
     lines.removeLast();
@@ -152,7 +152,7 @@ TrackerPeriodicEdit? trackerPeriodicEditOf(String text) {
     }
   }
   if (at < lines.length) return null;
-  return TrackerPeriodicEdit(
+  return TrackerRoutineEdit(
     number: int.parse(head[1]!),
     by: head[2]!,
     reason: head[3]!,
@@ -298,7 +298,7 @@ String trackerEditPressWords(AppLocalizations words, TrackerEditPress press) =>
 })
 trackerEditPresses(
   AppLocalizations words,
-  TrackerPeriodicEdit? edit, {
+  TrackerRoutineEdit? edit, {
   required bool stale,
   required int columns,
   bool opensInstead = false,
@@ -335,7 +335,7 @@ trackerEditPresses(
 String? trackerEditPressTip(
   AppLocalizations words,
   TrackerEditPress press,
-  TrackerPeriodicEdit? edit,
+  TrackerRoutineEdit? edit,
 ) {
   if (edit == null || press.decision == null) return null;
   if (edit.recommend != press.decision) return null;
@@ -351,10 +351,10 @@ String? trackerEditPressTip(
 String trackerEditValue(AppLocalizations words, String key, String? said) =>
     switch ((key, said)) {
       (_, null || '') => words.trackerEditNoValue,
-      ('runner', final runner?) => words.trackerPeriodicRunnerChoice(runner),
+      ('runner', final runner?) => words.trackerRoutineRunnerChoice(runner),
       // As the task's bar says them (the trial of task 334).
-      ('rule', final rule?) => periodicRuleWords(words, rule),
-      ('when', 'away') => words.trackerPeriodicOnlyAway,
+      ('rule', final rule?) => routineRuleWords(words, rule),
+      ('when', 'away') => words.trackerRoutineOnlyAway,
       ('on_return', final way?) => words.awayReturnName(way),
       ('limit', final limit?) => switch (int.tryParse(limit)) {
         final seconds? when seconds > 0 => formatDuration(
@@ -370,7 +370,7 @@ String trackerEditValue(AppLocalizations words, String key, String? said) =>
 /// prompt (task 334): a line for each value, `Name: was → now`, the
 /// script's file, and the lines of the text it removes and adds in a
 /// fence, `- ` and `+ ` before them.
-String trackerEditSummary(AppLocalizations words, TrackerPeriodicEdit edit) {
+String trackerEditSummary(AppLocalizations words, TrackerRoutineEdit edit) {
   String plain(String said) =>
       said.replaceAllMapped(RegExp(r'[\\`*_\[\]<>#|~]'), (m) => '\\${m[0]}');
   String change(String key, TrackerEditChange change) =>

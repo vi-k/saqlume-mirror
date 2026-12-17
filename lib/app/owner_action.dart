@@ -252,7 +252,7 @@ enum OwnerAction {
   trackerView,
 
   /// A button of a periodic task: `what`.
-  periodicPress,
+  routinePress,
 
   /// The stages of the tracker's tasks in Settings: `what`.
   workflowPress,
@@ -474,6 +474,7 @@ enum ActOf {
   note,
   notice,
   offer,
+  onceAt,
   open,
   openAtLogin,
   openOffers,
@@ -487,10 +488,10 @@ enum ActOf {
   paused,
   pauseRun,
   period,
-  periodic,
-  periodicAllow,
-  periodicNext,
-  periodicSettings,
+  routine,
+  routineAllow,
+  routineNext,
+  routineSettings,
   pin,
   prepare,
   programs,

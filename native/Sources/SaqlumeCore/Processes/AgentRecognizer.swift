@@ -1208,6 +1208,10 @@ private struct AgentExecutableProfile {
             components,
             prefix: [".local", "share", "claude", "versions"],
             suffix: []
+        ) || matchesVersionedTail(
+            components,
+            prefix: [".local", "share", "claude", "versions", "bundles"],
+            suffix: claudeBundleExecutable
         ) {
             return true
         }
@@ -1219,6 +1223,14 @@ private struct AgentExecutableProfile {
         }
         return hasAdjacentComponents(["@anthropic-ai", "claude-code"], in: components)
     }
+
+    /// Where Claude Code's own install keeps a version's executable since
+    /// 2.1.349: `versions/2.1.349` is a link to
+    /// `versions/bundles/2.1.349@<hash>/claude.app/Contents/MacOS/claude`, and
+    /// the kernel names a process by the file the link leads to. Every session
+    /// started after the update of 2026-12-16 was no agent to the helper
+    /// until this path was known.
+    static let claudeBundleExecutable = ["claude.app", "Contents", "MacOS", "claude"]
 
     private static func pathComponents(_ path: String) -> [String] {
         path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
@@ -1305,6 +1317,15 @@ extension AgentRecognizer {
         if let at = components.lastIndex(of: "versions"), at == components.count - 2, at >= 3,
            Array(components[(at - 3)..<at]) == [".local", "share", "claude"] {
             return version(components[at + 1])
+        }
+        let bundled = AgentExecutableProfile.claudeBundleExecutable
+        if components.count >= bundled.count + 6,
+           Array(components.suffix(bundled.count)) == bundled {
+            let at = components.count - bundled.count - 1
+            if Array(components[(at - 5)..<at]) == [".local", "share", "claude", "versions", "bundles"],
+               let release = components[at].split(separator: "@", maxSplits: 1).first {
+                return version(String(release))
+            }
         }
         if let at = components.lastIndex(of: "releases"), at + 1 < components.count,
            at >= 3, components[at - 3] == ".codex" {

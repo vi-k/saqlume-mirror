@@ -134,11 +134,11 @@ class _LoadStopDialog extends StatelessWidget {
         // is stopped whole: none of its command goes on without the part that
         // stood. Of one going only this step is, and its script goes on as it
         // would after a command that failed.
-        Text(switch (run.periodic) {
-          final periodic? =>
+        Text(switch (run.routine) {
+          final routine? =>
             run is LoadStanding
-                ? words.loadStopTaskStays(periodic.number)
-                : words.loadStopTaskStep(periodic.number),
+                ? words.loadStopTaskStays(routine.number)
+                : words.loadStopTaskStep(routine.number),
           null => words.loadStopSessionStays,
         }),
       ],

@@ -2179,7 +2179,7 @@ void main() {
       kind: SessionOfferKind.edit,
       reason: 'Later',
       editStale: stale,
-      edit: TrackerPeriodicEdit(
+      edit: TrackerRoutineEdit(
         number: 1,
         by: 'saqlume#319',
         reason: 'Later',

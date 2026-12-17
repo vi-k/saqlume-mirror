@@ -60,15 +60,15 @@ enum LoadPauseBy {
 }
 
 /// Why the run of a periodic task stands, and since when.
-final class PeriodicPause {
-  const PeriodicPause({required this.by, required this.since});
+final class RoutinePause {
+  const RoutinePause({required this.by, required this.since});
 
   /// None for a field this build cannot read.
-  static PeriodicPause? tryFromJson(Object? json) {
+  static RoutinePause? tryFromJson(Object? json) {
     if (json is! Map) return null;
     try {
       final map = objectMap(json);
-      return PeriodicPause(
+      return RoutinePause(
         by: LoadPauseBy.listFromWire(map['by']),
         since: requiredDateTime(map, 'since'),
       );
@@ -82,7 +82,7 @@ final class PeriodicPause {
 
   @override
   bool operator ==(Object other) =>
-      other is PeriodicPause &&
+      other is RoutinePause &&
       listEquals(other.by, by) &&
       other.since == since;
 

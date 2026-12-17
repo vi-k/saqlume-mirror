@@ -795,6 +795,34 @@ final class RuntimeRequestRouterTests: XCTestCase {
         XCTAssertTrue(message.contains("restart"), message)
     }
 
+    /// A saqlume-mcp started before task 393 asks by the routes' names of
+    /// periodic tasks: each reaches the handler as the route of its new name,
+    /// whole, through the router.
+    func testARoutesFormerNameReachesTheRouteOfItsNewName() async throws {
+        let handler = RecordingHelperRequestHandler()
+        let router = RequestRouter(runtimeHandler: handler)
+        // Every old route's name of task 393: a build before sends each.
+        XCTAssertEqual(
+            Set(HelperRouteKind.formerNames.keys),
+            ["run_periodic", "periodic_run", "periodic_announced", "periodic_pause_run", "periodic_return_answer"])
+        // Each with its fixture as a build before sent it, which stays
+        // beside its new name's.
+        let fixtures = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("protocol/fixtures/requests")
+        for (former, kind) in HelperRouteKind.formerNames.sorted(by: { $0.key < $1.key }) {
+            XCTAssertNil(HelperRouteKind(rawValue: former), "\(former) is no route's name now")
+            let line = try String(contentsOf: fixtures.appendingPathComponent(former + ".jsonl"), encoding: .utf8)
+            let request = try ProtocolCodec.decodeRequest(Data(line.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
+            XCTAssertEqual(request.type, former)
+            let response = await router.handle(request)
+            XCTAssertNil(response.error, former)
+            let handled = await handler.kinds()
+            XCTAssertEqual(handled.last, kind, former)
+        }
+    }
+
     /// A route that never was keeps the plain answer.
     func testAnUnknownRouteIsNotGivenAReplacement() async throws {
         let router = RequestRouter()

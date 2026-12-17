@@ -204,8 +204,7 @@ Map<CompactBlockKind, DrawerColour> blockColoursFromJson(Object? value) {
   if (value is! Map) return const {};
   return Map.unmodifiable({
     for (final MapEntry(:key, :value) in value.entries)
-      if (CompactBlockKind.values.where((kind) => kind.name == key).firstOrNull
-          case final kind? when blockTakesColour(kind))
+      if (compactBlockNamed(key) case final kind? when blockTakesColour(kind))
         if (DrawerColour.fromWire(value) case final colour?
             when blockTakesMachine(kind) || !colour.machine)
           kind: colour,

@@ -1023,10 +1023,11 @@ final class LoadRunClient {
         /// With no helper there to answer, one inside a periodic command looks
         /// for the next for as long as it takes: let go, its place would be
         /// nobody's to pause or to give up.
-        private var keepsLooking: Bool { mustWaitForHelper || insidePeriodic && !client.stopped }
+        private var keepsLooking: Bool { mustWaitForHelper || insideRoutine && !client.stopped }
 
-        private var insidePeriodic: Bool {
-            !(settings.environment["SAQLUME_PERIODIC_RUN"] ?? "").isEmpty
+        /// Under either name of the run's variable (task 393).
+        private var insideRoutine: Bool {
+            RoutineCommandRunner.variableFamilies.contains { !(settings.environment[$0 + "RUN"] ?? "").isEmpty }
         }
 
         private func forget() {

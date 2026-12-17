@@ -44,7 +44,7 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
     CompactBlockKind.trackerReleases,
     // Task 326, «блок периодических задач разместить по умолчанию над "В
     // работе"»: over In progress, not under it as task 84 had it.
-    CompactBlockKind.trackerPeriodic,
+    CompactBlockKind.trackerRoutine,
     CompactBlockKind.trackerWorking,
     CompactBlockKind.todo,
     CompactBlockKind.trackerDeferred,
@@ -135,7 +135,7 @@ TabBlocks arrangedBlocks(
         CompactBlockKind.mainFiles => [CompactBlockKind.files],
         CompactBlockKind.trackerWorking ||
         CompactBlockKind.trackerReleases => [CompactBlockKind.todo],
-        CompactBlockKind.trackerPeriodic => [
+        CompactBlockKind.trackerRoutine => [
           CompactBlockKind.trackerWorking,
           CompactBlockKind.todo,
         ],
@@ -194,14 +194,14 @@ void _trackerInNewOrder(List<List<CompactBlockKind>> sides) {
 /// task 84 had them, and moved once ([WindowLayout.fromJson]) by the
 /// owner's word «сдвинь и в моей сохранённой раскладке». Anywhere else they
 /// stay where they stood.
-List<CompactBlockKind> periodicOverWorking(Iterable<CompactBlockKind> side) {
+List<CompactBlockKind> routineOverWorking(Iterable<CompactBlockKind> side) {
   final blocks = [...side];
   final at = blocks.indexOf(CompactBlockKind.trackerWorking);
   if (at >= 0 &&
       at + 1 < blocks.length &&
-      blocks[at + 1] == CompactBlockKind.trackerPeriodic) {
+      blocks[at + 1] == CompactBlockKind.trackerRoutine) {
     blocks
-      ..[at] = CompactBlockKind.trackerPeriodic
+      ..[at] = CompactBlockKind.trackerRoutine
       ..[at + 1] = CompactBlockKind.trackerWorking;
   }
   return blocks;
@@ -267,9 +267,9 @@ Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>>? tabsFromJson(
 }
 
 /// The block a side holds named [name], or null for any other name.
-CompactBlockKind? movableNamed(Object? name) {
-  for (final kind in movableBlocks) {
-    if (kind.name == name) return kind;
-  }
-  return null;
-}
+CompactBlockKind? movableNamed(Object? name) => switch (compactBlockNamed(
+  name,
+)) {
+  final kind? when movableBlocks.contains(kind) => kind,
+  _ => null,
+};

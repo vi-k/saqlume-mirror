@@ -3946,7 +3946,7 @@ void main() {
 
     // The periodic tasks of the helper's summary (task 84): one banner a
     // task, its most important end with how many more, then all marked.
-    Map<String, Object?> periodic({
+    Map<String, Object?> routine({
       Map<String, Object?>? unannounced,
       int others = 0,
       String? through,
@@ -3977,20 +3977,20 @@ void main() {
     };
     List<Object?> announced() => [
       for (final request in helper.requests)
-        if (request.type == 'periodic_announced') request.payload,
+        if (request.type == 'routine_announced') request.payload,
     ];
 
     waitingTest("a periodic task's most important end is said once, with "
         'how many more, opens its tab and marks them all', (time, _) {
-      helper.reply('periodic_announced', const <String, Object?>{});
-      final found = periodic(
+      helper.reply('routine_announced', const <String, Object?>{});
+      final found = routine(
         unannounced: end('84-7', 'found'),
         others: 2,
         through: '84-9',
       );
-      helper.publish(snapshotJson()..['periodic_tasks'] = [found]);
+      helper.publish(snapshotJson()..['routine_tasks'] = [found]);
       time.flushMicrotasks();
-      helper.publish(snapshotJson()..['periodic_tasks'] = [found]);
+      helper.publish(snapshotJson()..['routine_tasks'] = [found]);
       time.flushMicrotasks();
 
       final banner = _banners(host).single;
@@ -4010,8 +4010,8 @@ void main() {
       // A failure after it: a banner of its own; «nothing» says none.
       helper.publish(
         snapshotJson()
-          ..['periodic_tasks'] = [
-            periodic(
+          ..['routine_tasks'] = [
+            routine(
               unannounced: end('84-10', 'failed', why: 'exit 3'),
               through: '84-10',
             ),
@@ -4025,25 +4025,25 @@ void main() {
     waitingTest('a periodic task overdue half an hour is said, and taken '
         'back once it runs', (time, _) {
       // fixedCapturedAt is 09:00Z.
-      final late = periodic(next: '2026-08-24T08:40:00Z');
-      helper.publish(snapshotJson()..['periodic_tasks'] = [late]);
+      final late = routine(next: '2026-08-24T08:40:00Z');
+      helper.publish(snapshotJson()..['routine_tasks'] = [late]);
       time.flushMicrotasks();
       expect(_banners(host), isEmpty, reason: 'twenty minutes is not yet');
 
-      final later = periodic(next: '2026-08-24T08:25:00Z');
-      helper.publish(snapshotJson()..['periodic_tasks'] = [later]);
+      final later = routine(next: '2026-08-24T08:25:00Z');
+      helper.publish(snapshotJson()..['routine_tasks'] = [later]);
       time.flushMicrotasks();
       final banner = _banners(host).single;
       expect(banner['body'], startsWith('Overdue: due '));
       expect(banner['item'], trackerTabPath('/p', 84));
-      helper.publish(snapshotJson()..['periodic_tasks'] = [later]);
+      helper.publish(snapshotJson()..['routine_tasks'] = [later]);
       time.flushMicrotasks();
       expect(_banners(host), hasLength(1));
 
       helper.publish(
         snapshotJson()
-          ..['periodic_tasks'] = [
-            periodic(next: '2026-08-24T08:25:00Z', phase: 'command'),
+          ..['routine_tasks'] = [
+            routine(next: '2026-08-24T08:25:00Z', phase: 'command'),
           ],
       );
       time.flushMicrotasks();
@@ -4056,9 +4056,9 @@ void main() {
       Map<String, Object?> asking({bool asks = true, bool away = false}) =>
           snapshotJson()
             ..['presence'] = {'away': away}
-            ..['periodic_tasks'] = [
+            ..['routine_tasks'] = [
               {
-                ...periodic(phase: 'command'),
+                ...routine(phase: 'command'),
                 'run': '84-12',
                 'pausable': true,
                 if (asks) 'asks': true,
@@ -4096,11 +4096,11 @@ void main() {
       publish();
       expect(_banners(host), hasLength(2));
 
-      helper.reply('periodic_return_answer', const {'answer': 'pause'});
+      helper.reply('routine_return_answer', const {'answer': 'pause'});
       unawaited(controller.pressBannerButton(banner['id']! as String, 'pause'));
       time.flushMicrotasks();
       final answer = helper.requests.last;
-      expect(answer.type, 'periodic_return_answer');
+      expect(answer.type, 'routine_return_answer');
       expect(answer.payload, {
         'project': '/p',
         'number': 84,
@@ -4112,7 +4112,7 @@ void main() {
 
       // An answer that did not get through: the press took the banner away,
       // so the run asks again.
-      helper.refuse('periodic_return_answer', code: 'x', message: 'x');
+      helper.refuse('routine_return_answer', code: 'x', message: 'x');
       unawaited(controller.pressBannerButton(banner['id']! as String, 'lower'));
       time.flushMicrotasks();
       publish();
@@ -4138,7 +4138,7 @@ void main() {
                 'since': '2026-08-24T07:00:00Z',
                 'held_since': '2026-08-24T07:48:00Z',
                 'stopping': false,
-                'periodic': {
+                'routine': {
                   'project': '/p',
                   'number': 84,
                   'title': 'Watch',

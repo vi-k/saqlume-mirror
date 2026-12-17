@@ -20,7 +20,7 @@ void main() {
     bool duplicate = false,
     bool headerBroken = false,
     List<String> files = const [],
-    bool periodic = false,
+    bool routine = false,
   }) => TrackerTask.fromJson({
     'item': {
       'number': 13,
@@ -36,7 +36,7 @@ void main() {
       'images': 0,
       'header_broken': headerBroken,
       'duplicate': duplicate,
-      'is_periodic': periodic,
+      'is_routine': routine,
     },
     'folder': '/p/.tracker/13-feed',
     'body': '',
@@ -99,7 +99,7 @@ void main() {
     final both = task([
       said('owner', '$plain\n'),
       said('owner', why),
-    ], periodic: true);
+    ], routine: true);
     final russian = feed(ru, both);
     expect(russian, contains('Следующий запуск — разово, <12-13T17:00>.'));
     expect(
@@ -126,7 +126,7 @@ void main() {
       ('session claude 1', plain),
     ]) {
       expect(
-        feed(ru, task([said(author, text)], periodic: true)),
+        feed(ru, task([said(author, text)], routine: true)),
         contains(text.split('\n').first),
         reason: text,
       );

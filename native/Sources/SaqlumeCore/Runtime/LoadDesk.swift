@@ -70,7 +70,7 @@ struct LoadStopping: Equatable, Sendable {
     let connection: LoadConnection
     let root: ProcessIdentity?
     var by: LoadStopBy = .owner
-    var periodic: LoadPeriodic? = nil
+    var routine: LoadRoutine? = nil
     /// It stood: its tree is to go on to hear the signal, and KILL is owed
     /// to it whatever becomes of its request.
     var stood = false
@@ -128,7 +128,7 @@ enum LoadPausing: Equatable, Sendable {
     /// of tests.
     case cannot
     /// A periodic task's run: its desk stands the whole command.
-    case periodic(LoadPeriodic)
+    case routine(LoadRoutine)
 }
 
 /// The one place where heavy runs of this Mac are given places, in order.
@@ -242,7 +242,7 @@ actor LoadDesk {
         streams[connection] = continuation
         let now = clock()
         if let keeper = take.ask.keeper { parted.removeAll { $0.keeper == keeper } }
-        if let run = take.ask.periodic, let word = take.word {
+        if let run = take.ask.routine, let word = take.word {
             book.meet(RunKey(project: run.project, run: run.run), word)
         }
 
@@ -312,7 +312,7 @@ actor LoadDesk {
         for entry in book.leave(connection) {
             told[entry.token] = nil
             // One told to stop is not to be left as it stands.
-            if entry.stops == 0, entry.stands || entry.ask.periodic != nil, let root = entry.ask.root, let keeper = entry.ask.keeper {
+            if entry.stops == 0, entry.stands || entry.ask.routine != nil, let root = entry.ask.root, let keeper = entry.ask.keeper {
                 parted.append(PartedRun(root: root, keeper: keeper))
             }
         }
@@ -351,7 +351,7 @@ actor LoadDesk {
         streams[entry.connection]?.yield(.stop(kill: stop == .kill))
         published(from: before)
         return LoadStopping(
-            stop: stop, connection: entry.connection, root: entry.ask.root, periodic: entry.ask.periodic, stood: stood)
+            stop: stop, connection: entry.connection, root: entry.ask.root, routine: entry.ask.routine, stood: stood)
     }
 
     // MARK: - Standing (task 152)
@@ -360,7 +360,7 @@ actor LoadDesk {
     func pause(_ token: String, _ paused: Bool) -> LoadPausing {
         guard let entry = book.entries[token] else { return .unknown }
         guard entry.canPause else { return .cannot }
-        if let periodic = entry.ask.periodic { return .periodic(periodic) }
+        if let routine = entry.ask.routine { return .routine(routine) }
         let before = state()
         guard book.pause(token, paused) else { return .cannot }
         refresh(now: clock())
@@ -459,7 +459,7 @@ actor LoadDesk {
     }
 
     private func pauseEvent(_ entry: LoadEntry) -> LoadEvent {
-        .pause(by: LoadPauseBy.told(book.reasons(entry)), silent: entry.ask.periodic != nil)
+        .pause(by: LoadPauseBy.told(book.reasons(entry)), silent: entry.ask.routine != nil)
     }
 
     /// Tells every request of periodic run [run] of [project] that it is
@@ -474,7 +474,7 @@ actor LoadDesk {
         let before = state()
         var told: [LoadStopping] = []
         for entry in book.entries.values.sorted(by: { $0.seq < $1.seq })
-        where entry.ask.periodic?.project == project && entry.ask.periodic?.run == run && entry.stops == 0
+        where entry.ask.routine?.project == project && entry.ask.routine?.run == run && entry.stops == 0
         {
             let stop: LoadStop
             if book.stopWaiting(entry.token, by: by) {
@@ -487,7 +487,7 @@ actor LoadDesk {
             streams[entry.connection]?.yield(.stop(kill: stop == .kill, by: by))
             told.append(LoadStopping(
                 stop: stop, connection: entry.connection, root: entry.ask.root, by: by,
-                periodic: entry.ask.periodic))
+                routine: entry.ask.routine))
         }
         published(from: before)
         return told
@@ -502,7 +502,7 @@ actor LoadDesk {
 
     func waitingRuns() -> Set<RunKey> {
         Set(book.queue.compactMap { entry in
-            entry.ask.periodic.map { RunKey(project: $0.project, run: $0.run) }
+            entry.ask.routine.map { RunKey(project: $0.project, run: $0.run) }
         })
     }
 
@@ -549,7 +549,7 @@ actor LoadDesk {
                 since: entry.since, heldSince: heldSince, stopping: entry.stops > 0,
                 sessionName: entry.ask.sessionName,
                 class: entry.ask.loadClass == .default ? nil : entry.ask.loadClass,
-                periodic: entry.ask.periodic, stoppingBy: entry.stops > 0 ? entry.stopBy : nil,
+                routine: entry.ask.routine, stoppingBy: entry.stops > 0 ? entry.stopBy : nil,
                 pausable: entry.canPause && entry.stops == 0 ? true : nil,
                 pausing: entry.stands && heldSince != nil ? true : nil)
         }
@@ -564,7 +564,7 @@ actor LoadDesk {
                 position: admitted.contains(entry.token) ? index + 1 : nil, stopping: entry.stops > 0,
                 sessionName: entry.ask.sessionName,
                 class: entry.ask.loadClass == .default ? nil : entry.ask.loadClass,
-                periodic: entry.ask.periodic, memoryMB: entry.standingMemoryMB)
+                routine: entry.ask.routine, memoryMB: entry.standingMemoryMB)
         }
         let waiting = queue.filter { $0.element.stoodAt == nil && $0.element.keptAt == nil }.map { index, entry in
             LoadDeskWaiter(
@@ -572,7 +572,7 @@ actor LoadDesk {
                 cwd: entry.ask.cwd, label: entry.ask.label, command: entry.ask.command,
                 since: entry.since, sessionName: entry.ask.sessionName,
                 class: entry.ask.loadClass == .default ? nil : entry.ask.loadClass,
-                periodic: entry.ask.periodic)
+                routine: entry.ask.routine)
         }
         let counted = book.counted
         return LoadDeskState(
@@ -628,7 +628,7 @@ actor LoadDesk {
             streams[entry.connection]?.yield(.stop(kill: given.stop == .kill, by: given.by))
             yieldContinuation?.yield(LoadStopping(
                 stop: given.stop, connection: entry.connection, root: entry.ask.root, by: given.by,
-                periodic: entry.ask.periodic, stood: stood.contains(given.token)))
+                routine: entry.ask.routine, stood: stood.contains(given.token)))
         }
         for token in told.keys where book.entries[token] == nil { told[token] = nil }
         for entry in book.entries.values.sorted(by: { $0.seq < $1.seq }) {

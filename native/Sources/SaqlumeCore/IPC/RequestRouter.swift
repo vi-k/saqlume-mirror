@@ -143,7 +143,7 @@ actor RequestRouter {
         _ request: RequestEnvelope,
         context: RequestContext
     ) async -> ResponseEnvelope {
-        guard let kind = HelperRouteKind(rawValue: request.type) else {
+        guard let kind = HelperRouteKind.named(request.type) else {
             return errorResponse(
                 requestID: request.requestID,
                 type: request.type,

@@ -37,7 +37,7 @@ import 'package:saqlume/panel/blocks/incidents_block.dart';
 import 'package:saqlume/panel/blocks/load_desk_block.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/session_sections.dart';
-import 'package:saqlume/panel/blocks/tracker_periodic_block.dart';
+import 'package:saqlume/panel/blocks/tracker_routine_block.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/card_beside.dart' show cardWidth;
 import 'package:saqlume/panel/compact_block.dart';
@@ -3228,7 +3228,7 @@ void main() {
         settle: const Duration(hours: 1),
         finder: findTodoAtOnce,
       );
-      Map<String, Object?> periodic(int number, String status) => {
+      Map<String, Object?> routine(int number, String status) => {
         'project': project,
         'number': number,
         'title': 'Periodic $number',
@@ -3249,7 +3249,7 @@ void main() {
                     compactBlockJson(
                       kind.name,
                       shown:
-                          kind == CompactBlockKind.trackerPeriodic ||
+                          kind == CompactBlockKind.trackerRoutine ||
                           kind == CompactBlockKind.processes,
                     ),
                 ],
@@ -3258,10 +3258,10 @@ void main() {
                 for (var i = 0; i < 30; i++) process('p$i', 100 + i),
               ],
             ),
-            'periodic_tasks': [
-              periodic(1, 'open'),
+            'routine_tasks': [
+              routine(1, 'open'),
               for (var number = 2; number < 8; number++)
-                periodic(number, 'paused'),
+                routine(number, 'paused'),
             ],
           },
         );
@@ -3273,12 +3273,12 @@ void main() {
           const ValueKey('tracker-periodic-paused-fold'),
         );
         expect(group, findsOneWidget);
-        final periodicBlock = find.byType(TrackerPeriodicBlock);
+        final routineBlock = find.byType(TrackerRoutineBlock);
         final processes = find.byKey(
           const ValueKey(CompactBlockKind.processes),
         );
         await onto(tester, 'Periodic 1');
-        final before = tester.getSize(periodicBlock).height;
+        final before = tester.getSize(routineBlock).height;
         final processesBefore = tester.getSize(processes).height;
 
         await tester.tap(group);
@@ -3286,7 +3286,7 @@ void main() {
         await tester.pump();
 
         expect(
-          tester.getSize(periodicBlock).height,
+          tester.getSize(routineBlock).height,
           greaterThan(before),
           reason: 'took the room the paused ones need at once',
         );
@@ -4551,7 +4551,7 @@ void main() {
         'openFiles',
         'mainFiles',
         'trackerWorking',
-        'trackerPeriodic',
+        'trackerRoutine',
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
@@ -4623,7 +4623,7 @@ void main() {
         'openFiles',
         'mainFiles',
         'trackerWorking',
-        'trackerPeriodic',
+        'trackerRoutine',
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
@@ -4662,7 +4662,7 @@ void main() {
         'openFiles',
         'mainFiles',
         'trackerWorking',
-        'trackerPeriodic',
+        'trackerRoutine',
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
@@ -4929,7 +4929,7 @@ void main() {
         'openFiles',
         'mainFiles',
         'trackerWorking',
-        'trackerPeriodic',
+        'trackerRoutine',
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',

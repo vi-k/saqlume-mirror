@@ -243,7 +243,7 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// The periodic tasks of every project the helper knows (task 84), each
     /// with its state, its last end and what the window has not announced:
     /// the window watches only the trackers it opened. No field for none.
-    private(set) var periodicTasks: [PeriodicSummary]?
+    private(set) var routineTasks: [RoutineSummary]?
 
     /// The Claude Code limits each login last reported through its status
     /// line, one entry per login, in the order of the account slot with the
@@ -354,13 +354,13 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// The same snapshot naming [live] as the sessions the helper calls live,
     /// and [sleeping] as those asleep: none is written as no field.
     func naming(
-        live: [String], sleeping: [String] = [], owed: [TrackerOwed] = [], periodic: [PeriodicSummary] = []
+        live: [String], sleeping: [String] = [], owed: [TrackerOwed] = [], routine: [RoutineSummary] = []
     ) -> Snapshot {
         var named = self
         named.liveSessions = live
         named.sleepingSessions = sleeping.isEmpty ? nil : sleeping
         named.trackerOwed = owed.isEmpty ? nil : owed
-        named.periodicTasks = periodic.isEmpty ? nil : periodic
+        named.routineTasks = routine.isEmpty ? nil : routine
         return named
     }
 
@@ -386,7 +386,8 @@ struct Snapshot: Codable, Equatable, Sendable {
         case liveSessions
         case sleepingSessions
         case trackerOwed
-        case periodicTasks
+        // The wire's name until the protocol's step of task 393.
+        case routineTasks
 
         case rateLimits
         case codexRateLimits
@@ -447,7 +448,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         liveSessions = try container.decodeIfPresent([String].self, forKey: .liveSessions)
         sleepingSessions = try container.decodeIfPresent([String].self, forKey: .sleepingSessions)
         trackerOwed = try container.decodeIfPresent([TrackerOwed].self, forKey: .trackerOwed)
-        periodicTasks = try container.decodeIfPresent([PeriodicSummary].self, forKey: .periodicTasks)
+        routineTasks = try container.decodeIfPresent([RoutineSummary].self, forKey: .routineTasks)
 
         rateLimits = try container.decodeIfPresent([LoginRateLimits].self, forKey: .rateLimits) ?? []
         codexRateLimits = try container.decodeIfPresent(LoginRateLimits.self, forKey: .codexRateLimits)

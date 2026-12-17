@@ -3,7 +3,7 @@ import Foundation
 /// What a tracker folder holds: a task, an epic, a release or a periodic
 /// task (task 84).
 enum TrackerItemKind: Sendable {
-    case task, epic, release, periodic
+    case task, epic, release, routine
 
     /// The item's own file in its folder.
     var file: String {
@@ -11,12 +11,13 @@ enum TrackerItemKind: Sendable {
         case .task: "task.md"
         case .epic: "epic.md"
         case .release: TrackerScan.releaseFile
-        case .periodic: PeriodicFormat.file
+        case .routine: RoutineFormat.file
         }
     }
 
-    /// Every item's file: a folder with one of them holds an item.
-    static let files = ["task.md", "epic.md", TrackerScan.releaseFile, PeriodicFormat.file]
+    /// Every item's file: a folder with one of them holds an item. A
+    /// routine's under its name before task 393 too.
+    static let files = ["task.md", "epic.md", TrackerScan.releaseFile, RoutineFormat.file, RoutineFormat.formerFile]
 }
 
 /// One task, epic or release of a project's tracker, as the scan sees it.
@@ -31,13 +32,16 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// A periodic task (task 84): a folder with `periodic.md`. It has no
     /// `status` of a task, no stages, epic or release; its own keys are in
     /// [periodic].
-    var isPeriodic = false
+    var isRoutine = false
     /// What a periodic task's header says; nil for any other item, which
     /// the wire leaves out.
-    var periodic: TrackerItemPeriodic? = nil
+    var routine: TrackerItemRoutine? = nil
     /// The periodic task whose run added this task (`periodic` of its
     /// header); nil for any other. On the wire too, left out while nil.
-    var periodicOrigin: Int? = nil
+    var routineOrigin: Int? = nil
+    /// A routine whose file is still `periodic.md` (task 393): the desk
+    /// renames it once the tracker can be written. Not on the wire.
+    var formerFile = false
     /// The number of the epic this task belongs to.
     let epic: Int?
     let title: String
@@ -144,22 +148,23 @@ struct TrackerItem: Equatable, Sendable, Codable {
         case stage, entered, skipped, accepted, heard, atGate, marked, waitSince, resumedWait
         case isRelease, release, next, foundIn, waits, woke, offers, stamp, limits
         case heldBy, heldBefore, closeOrder, sessionProcess, heardProcess, advice, adviceReason
-        case isPeriodic, periodic, periodicOrigin
+        case isRoutine, routine, routineOrigin
     }
 
     var kind: TrackerItemKind {
-        isEpic ? .epic : isRelease ? .release : isPeriodic ? .periodic : .task
+        isEpic ? .epic : isRelease ? .release : isRoutine ? .routine : .task
     }
 
-    /// The item's own file in its folder.
-    var file: String { kind.file }
+    /// The item's own file in its folder: a routine's under its name before
+    /// task 393 until the desk renames it ([formerFile]).
+    var file: String { kind == .routine && formerFile ? RoutineFormat.formerFile : kind.file }
 
     /// A task done or dropped, or a periodic task closed: what goes into the
     /// archive alone.
-    var isClosedTaskOrPeriodic: Bool {
+    var isClosedTaskOrRoutine: Bool {
         // Not while a run goes on: it ends `closed by owner` first, and
         // its line goes into the history the archive keeps.
-        if isPeriodic { return periodic.map { $0.status.isClosed && $0.run == nil } ?? false }
+        if isRoutine { return routine.map { $0.status.isClosed && $0.run == nil } ?? false }
         return kind == .task && (status == .done || status == .dropped)
     }
 
@@ -169,13 +174,13 @@ struct TrackerItem: Equatable, Sendable, Codable {
 
 /// A periodic task's header as the list carries it (task 84): the window
 /// draws its row and its tab from it.
-struct TrackerItemPeriodic: Equatable, Sendable, Codable {
-    var status: PeriodicStatus
+struct TrackerItemRoutine: Equatable, Sendable, Codable {
+    var status: RoutineStatus
     var rule: String?
     var zone: String?
     var next: String?
     var nextReason: String?
-    var runner: PeriodicRunner
+    var runner: RoutineRunner
     var command: String?
     var agent: String?
     var login: String?
@@ -184,7 +189,7 @@ struct TrackerItemPeriodic: Equatable, Sendable, Codable {
     var limit: Int
     /// The run going on: its id, phase, start and the start of its phase.
     var run: String?
-    var phase: PeriodicPhase?
+    var phase: RoutinePhase?
     var runStarted: String?
     var phaseStarted: String?
     var runs: Int
@@ -193,7 +198,7 @@ struct TrackerItemPeriodic: Equatable, Sendable, Codable {
     /// feed read.
     var editOpen: TrackerItemEditOpen?
     /// The condition over the rule, `when: away` (task 152).
-    var when: PeriodicCondition?
+    var when: RoutineCondition?
     /// What its run does once the owner is back, `on_return`; nil for the
     /// setting's.
     var onReturn: AwayReturn?
@@ -205,29 +210,29 @@ struct TrackerItemPeriodic: Equatable, Sendable, Codable {
     var isRunning: Bool { run != nil && phase != .away }
 
     init?(_ doc: TrackerDocument, zone writing: TimeZone = .current) {
-        guard let status = doc.periodicStatus, let runner = doc.periodicRunner else { return nil }
+        guard let status = doc.routineStatus, let runner = doc.routineRunner else { return nil }
         self.status = status
         rule = doc.nonEmpty("rule")
         zone = doc.nonEmpty("zone")
         next = doc.nonEmpty("next")
-        nextReason = doc.periodicNextReason
+        nextReason = doc.routineNextReason
         self.runner = runner
-        command = doc.periodicCommand
-        agent = doc.periodicAgent
-        login = doc.periodicLogin
-        model = doc.periodicModel
-        limit = doc.periodicLimit
-        let going = doc.periodicRun
+        command = doc.routineCommand
+        agent = doc.routineAgent
+        login = doc.routineLogin
+        model = doc.routineModel
+        limit = doc.routineLimit
+        let going = doc.routineRun
         run = going?.id
         phase = going?.phase
-        runStarted = going.map { PeriodicFormat.stamp($0.started, zone: writing) }
-        phaseStarted = going.map { PeriodicFormat.stamp($0.phaseStarted, zone: writing) }
-        runs = doc.periodicRuns
-        when = doc.periodicWhen
-        onReturn = doc.periodicOnReturn
-        due = going.flatMap { $0.phase == .away ? PeriodicFormat.stamp($0.due, zone: writing) : nil }
+        runStarted = going.map { RoutineFormat.stamp($0.started, zone: writing) }
+        phaseStarted = going.map { RoutineFormat.stamp($0.phaseStarted, zone: writing) }
+        runs = doc.routineRuns
+        when = doc.routineWhen
+        onReturn = doc.routineOnReturn
+        due = going.flatMap { $0.phase == .away ? RoutineFormat.stamp($0.due, zone: writing) : nil }
         editOpen = doc.openEdit.flatMap { open in
-            PeriodicEdits.edits(in: doc).first { $0.number == open }.map {
+            RoutineEdits.edits(in: doc).first { $0.number == open }.map {
                 TrackerItemEditOpen(number: open, session: $0.session, title: $0.reason)
             }
         }

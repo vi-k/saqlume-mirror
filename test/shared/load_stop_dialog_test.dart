@@ -104,7 +104,7 @@ void main() {
         command: const ['scripts/models.sh'],
         since: DateTime.utc(2026, 8, 19, 23),
         stoodAt: DateTime.utc(2026, 8, 20),
-        periodic: const LoadRunPeriodic(
+        routine: const LoadRunRoutine(
           project: '/p',
           number: 349,
           title: 'Models',
@@ -140,7 +140,7 @@ void main() {
         command: const ['scripts/models.sh'],
         since: DateTime.utc(2026, 8, 19, 23, 58),
         heldSince: DateTime.utc(2026, 8, 20),
-        periodic: const LoadRunPeriodic(
+        routine: const LoadRunRoutine(
           project: '/p',
           number: 349,
           title: 'Models',

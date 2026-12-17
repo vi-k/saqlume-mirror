@@ -75,7 +75,7 @@ extension LiveHelperDaemon {
         await noticeTrackerWorkflowChange()
         await tickTrackerStageClocks()
         await gateAwayRuns()
-        await tickPeriodicTasks()
+        await tickRoutineTasks()
         await reviewWokenTrackerHolders()
         await sampleOnce()
         // Monitoring on or off: the first cycle starts the load desk's grace,
@@ -2362,7 +2362,7 @@ extension LiveHelperDaemon {
             live: Self.liveHolders(sessions: sessions, shape: shape, rows: snapshot.agents),
             sleeping: Self.sleepingHolders(snapshot.unloadedSessions),
             owed: trackerOwed(snapshot.unloadedSessions),
-            periodic: trackerState.periodicSummary
+            routine: trackerState.routineSummary
         )
         .showing(loadDesk: loadDeskShown?.measured(by: loadRunsShown))
         .showing(presence: lastPresence.map {

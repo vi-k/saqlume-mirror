@@ -357,7 +357,7 @@ void main() {
       (
         'run 84-3 failed: 2 письма (login failed)',
         'запуск 84-3 не удался: 2 письма (сессия не вошла в аккаунт; '
-            'проверь вход в настройках задачи)',
+            'проверь вход в настройках сценария)',
       ),
       // A report that ends in brackets of its own.
       (
@@ -429,6 +429,6 @@ void main() {
             as String;
     expect(trackerOfferOf(sample('offer'))?.title, 'Мигает');
     expect(trackerQuestionOf(sample('question'))?.title, 'Какой цвет?');
-    expect(trackerPeriodicEditOf(sample('edit'))?.number, 2);
+    expect(trackerRoutineEditOf(sample('edit'))?.number, 2);
   });
 }

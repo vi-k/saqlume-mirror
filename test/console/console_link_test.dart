@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/console_link.dart';
 
@@ -466,6 +467,82 @@ void main() {
         expect(opened, [Uri.file('$folder/wip/logo.SVG')]);
       },
     );
+
+    /// Task 394: on macOS a tab shows a page in the system's `WKWebView`;
+    /// elsewhere, as above, the browser does.
+    group('on macOS', () {
+      setUp(() {
+        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      });
+
+      test('a page goes to a tab of the window', () async {
+        final tabbed = <String>[];
+        final links = linksWith(browserTakes: true)
+          ..tab = (path, {line}) {
+            tabbed.add(path);
+            return true;
+          };
+
+        await links.open('wip/preview.html', folder: folder);
+        await links.open('wip/old.htm', folder: folder);
+
+        expect(tabbed, ['$folder/wip/preview.html', '$folder/wip/old.htm']);
+        expect(browsed, isEmpty);
+        expect(opened, isEmpty);
+      });
+
+      test('a page no tab takes goes to the browser', () async {
+        final links = linksWith(browserTakes: true)
+          ..tab = (path, {line}) => false;
+
+        await links.open('wip/preview.html', folder: folder);
+
+        expect(browsed, ['$folder/wip/preview.html']);
+      });
+
+      test('a page pressed in the Explorer is a tab too', () async {
+        final previewed = <String>[];
+        final links = linksWith(browserTakes: true)
+          ..preview = (path, {required keep, changes = false}) {
+            previewed.add(path);
+            return true;
+          };
+
+        await links.openFromTree('$folder/wip/preview.html', keep: false);
+
+        expect(previewed, ['$folder/wip/preview.html']);
+        expect(browsed, isEmpty);
+      });
+
+      test('an SVG is still the system\'s', () async {
+        final links = linksWith(browserTakes: true)
+          ..editor = _Editor(text: false)
+          ..tab = (path, {line}) => true;
+
+        expect(consoleLinkInTab('/a/b.svg'), isFalse);
+        await links.open('wip/logo.SVG', folder: folder);
+
+        expect(browsed, isEmpty);
+        expect(opened, [Uri.file('$folder/wip/logo.SVG')]);
+      });
+
+      test('a page is a tab page by its extension', () {
+        for (final path in ['/a/b.html', '/a/b.HTM', '/a/b.xhtml']) {
+          expect(consoleLinkIsTabPage(path), isTrue, reason: path);
+          expect(consoleLinkInTab(path), isTrue, reason: path);
+        }
+      });
+    });
+
+    test('elsewhere a page is no tab of the window', () {
+      for (final platform in [TargetPlatform.linux, TargetPlatform.windows]) {
+        debugDefaultTargetPlatformOverride = platform;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        expect(consoleLinkIsTabPage('/a/b.html'), isFalse, reason: '$platform');
+        expect(consoleLinkInTab('/a/b.html'), isFalse, reason: '$platform');
+      }
+    });
 
     test('a page is HTML by its extension, in any case', () {
       for (final path in ['/a/b.html', '/a/b.HTM', '/a/b.xhtml']) {

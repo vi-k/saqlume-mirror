@@ -1,6 +1,6 @@
 #!/bin/bash
-# The full tier of every TLA+ model of saqlume on one commit, for a periodic
-# task that runs while the owner is away from the Mac (task 152).
+# The full tier of every TLA+ model of saqlume on one commit, for a routine
+# that runs while the owner is away from the Mac (task 152).
 #
 # The full tier of the eight models takes hours and the whole machine, so
 # nobody ran it by hand: a model broken by a change stayed unseen until a
@@ -15,8 +15,9 @@
 # Java is not run again. The run takes one place of the load desk, as
 # scripts/check.sh does, and its models take none of their own.
 #
-# A periodic task's command gets SAQLUME_PERIODIC_STATE, the task's memory,
-# and SAQLUME_PERIODIC_RESULT, its result file (README.md, "Periodic tasks").
+# A routine's command gets SAQLUME_ROUTINE_STATE, the routine's memory, and
+# SAQLUME_ROUTINE_RESULT, its result file (README.md, "Routines"); a helper
+# from before task 393 gives them as SAQLUME_PERIODIC_*, read as well.
 # Run by hand without them, it keeps no memory of the task and prints its
 # result; a run that cannot tell still counts in models-full/cannot.json.
 #
@@ -83,9 +84,10 @@ home="${common}/models-full"
 mkdir -p "${home}/runs" || exit 1
 
 # The result of the task's run: to its file, or printed when run by hand.
+result_file="${SAQLUME_ROUTINE_RESULT:-${SAQLUME_PERIODIC_RESULT:-}}"
 result() {
-  if [[ -n "${SAQLUME_PERIODIC_RESULT:-}" ]]; then
-    printf 'outcome: %s\nreport: %s\n' "$1" "$2" >"${SAQLUME_PERIODIC_RESULT}"
+  if [[ -n "${result_file}" ]]; then
+    printf 'outcome: %s\nreport: %s\n' "$1" "$2" >"${result_file}"
   fi
   printf 'outcome: %s\nreport: %s\n' "$1" "$2"
 }
@@ -122,7 +124,7 @@ commit="$(git rev-parse --verify --quiet "${ref}^{commit}")" || {
 }
 short="${commit:0:7}"
 
-memory="${SAQLUME_PERIODIC_STATE:-}"
+memory="${SAQLUME_ROUTINE_STATE:-${SAQLUME_PERIODIC_STATE:-}}"
 # What the memory says of this commit: "same" when it was checked with this
 # Java, then the keys still red.
 known="$(python3 - "${memory}" "${commit}" "${java_now}" "${home}/cannot.json" <<'PY'
@@ -157,7 +159,7 @@ case "$(printf '%s\n' "${known}" | sed -n 1p)" in
     ;;
 esac
 
-id="${SAQLUME_PERIODIC_RUN:-$(date +%Y%m%d-%H%M%S)}.$$"
+id="${SAQLUME_ROUTINE_RUN:-${SAQLUME_PERIODIC_RUN:-$(date +%Y%m%d-%H%M%S)}}.$$"
 run="${home}/runs/${id}"
 mkdir -p "${run}" || exit 1
 # The last 20 runs are kept.
@@ -218,7 +220,7 @@ done
 
 # The report, the memory and the result, from the files of results.
 python3 - "${run}" "${commit}" "${memory}" "${java_now}" "${share}" \
-  "${waited}" "$((SECONDS - started))" "${SAQLUME_PERIODIC_RESULT:-}" \
+  "${waited}" "$((SECONDS - started))" "${result_file}" \
   ${codes[@]+"${codes[@]}"} <<'PY'
 import datetime, json, os, subprocess, sys
 

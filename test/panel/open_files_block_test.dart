@@ -16,7 +16,7 @@ import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
-    show trackerPeriodicColour;
+    show trackerRoutineColour;
 import 'package:saqlume/window/window_controller.dart';
 
 import '../support/fake_helper.dart';
@@ -152,9 +152,9 @@ void main() {
     final task = trackerNewTabPath(project, 'd1');
     final inEpic = trackerNewTabPath(project, 'd2', epic: 8);
     final epic = trackerNewTabPath(project, 'd3', isEpic: true);
-    final periodic = trackerNewTabPath(project, 'd4', periodic: true);
+    final routine = trackerNewTabPath(project, 'd4', routine: true);
     open = (
-      files: [task, inEpic, epic, periodic],
+      files: [task, inEpic, epic, routine],
       shown: task,
       fleeting: const {},
     );
@@ -162,9 +162,9 @@ void main() {
 
     expect(
       [for (final row in rowsOf(tester)) row.label],
-      ['New task', 'New task in #8', 'New epic', 'New periodic task'],
+      ['New task', 'New task in #8', 'New epic', 'New routine'],
     );
-    for (final path in [task, inEpic, epic, periodic]) {
+    for (final path in [task, inEpic, epic, routine]) {
       expect(rowOf(tester, path).hint, isNull);
       expect(rowOf(tester, path).carries, isNull);
       expect(rowOf(tester, path).onSecondaryTap, isNull);
@@ -210,7 +210,7 @@ void main() {
   testWidgets('a periodic task\'s tab wears its alarm clock, open or '
       'closed', (tester) async {
     final helper = FakeHelper();
-    Map<String, Object?> item(int number, {bool periodic = false}) => {
+    Map<String, Object?> item(int number, {bool routine = false}) => {
       'number': number,
       'folder': '$number-pay',
       'is_epic': false,
@@ -224,7 +224,7 @@ void main() {
       'images': 0,
       'header_broken': false,
       'duplicate': false,
-      'is_periodic': periodic,
+      'is_routine': routine,
     };
     helper
       ..reply('tracker_list', {
@@ -236,7 +236,7 @@ void main() {
           'writable': true,
           'epics': <String, Object?>{},
         },
-        'items': [item(22), item(23, periodic: true)],
+        'items': [item(22), item(23, routine: true)],
         'aliases': <String, Object?>{},
         'notes': null,
       })
@@ -245,7 +245,7 @@ void main() {
         'rows': [
           {
             'number': 7,
-            'kind': 'periodic',
+            'kind': 'routine',
             'status': null,
             'title': 'Old 7',
             'epic': null,
@@ -280,13 +280,14 @@ void main() {
     await pump(tester, tracker: tracker);
     await tester.runAsync(pumpEventQueue);
     await tester.pumpAndSettle();
-    expect(tracker.archived(project, 7)?.isPeriodic, isTrue);
+    expect(tracker.archived(project, 7)?.isRoutine, isTrue);
 
     for (final path in [live, gone]) {
       expect(rowOf(tester, path).secondMark, isA<AgentMark>(), reason: path);
       final mark = rowOf(tester, path).secondMark! as AgentMark;
-      expect(mark.sign, AgentSign.alarm, reason: path);
-      expect(mark.color, trackerPeriodicColour(Brightness.light));
+      // Repeating: its arrows (task 393).
+      expect(mark.sign, AgentSign.repeat, reason: path);
+      expect(mark.color, trackerRoutineColour(Brightness.light));
     }
     expect(
       (rowOf(tester, task).secondMark! as Icon).icon,

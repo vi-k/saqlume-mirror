@@ -350,6 +350,13 @@ void main() {
       );
       expect(blockColoursFromJson('git'), isEmpty);
     });
+
+    test("the routines' colour a build before kept under the periodic "
+        "tasks' block is theirs (task 393)", () {
+      expect(blockColoursFromJson({'trackerPeriodic': 'sky'}), {
+        CompactBlockKind.trackerRoutine: const DrawerColour.hue(SectionHue.sky),
+      });
+    });
   });
 }
 

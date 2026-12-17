@@ -10,7 +10,7 @@ import 'package:saqlume/app/localized_app.dart' show saqlumeTheme;
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/load_desk.dart';
 import 'package:saqlume/core/model/load_pause.dart';
-import 'package:saqlume/core/model/periodic_task.dart';
+import 'package:saqlume/core/model/routine_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/load_desk_block.dart';
@@ -38,7 +38,7 @@ void main() {
     bool taking = false,
     bool stopping = false,
     bool idle = false,
-    LoadRunPeriodic? periodic,
+    LoadRunRoutine? routine,
     String? stoppingBy,
     bool pausable = false,
     bool pausing = false,
@@ -54,7 +54,7 @@ void main() {
     heldSince: taking ? null : heldSince ?? DateTime.utc(2026, 8, 20),
     stopping: stopping,
     idle: idle,
-    periodic: periodic,
+    routine: routine,
     stoppingBy: stoppingBy,
     pausable: pausable,
     pausing: pausing,
@@ -67,7 +67,7 @@ void main() {
     String? sessionName = 'denary',
     String label = 'tlc Queue',
     bool idle = false,
-    LoadRunPeriodic? periodic,
+    LoadRunRoutine? routine,
   }) => LoadWaiter(
     token: token,
     position: position,
@@ -78,10 +78,10 @@ void main() {
     command: const ['tlc', 'Queue'],
     since: DateTime.utc(2026, 8, 20, 0, 7),
     idle: idle,
-    periodic: periodic,
+    routine: routine,
   );
 
-  const night = LoadRunPeriodic(
+  const night = LoadRunRoutine(
     project: '/nowhere/saqlume',
     number: 349,
     title: 'Models',
@@ -95,7 +95,7 @@ void main() {
     DateTime? stoodAt,
     bool stopping = false,
     int? memoryMb = 4301,
-    LoadRunPeriodic? periodic = night,
+    LoadRunRoutine? routine = night,
   }) => LoadStanding(
     token: token,
     cwd: '/nowhere/saqlume',
@@ -107,19 +107,19 @@ void main() {
     stopping: stopping,
     memoryMb: memoryMb,
     idle: true,
-    periodic: periodic,
+    routine: routine,
   );
 
-  PeriodicTaskSummary nightTask({
+  RoutineTaskSummary nightTask({
     bool lowered = false,
     String run = '349-7',
     AwayReturn? onReturn,
-  }) => PeriodicTaskSummary(
+  }) => RoutineTaskSummary(
     project: '/nowhere/saqlume',
     number: 349,
     title: 'Models',
-    status: PeriodicStatus.open,
-    runner: PeriodicRunner.command,
+    status: RoutineStatus.open,
+    runner: RoutineRunner.command,
     run: run,
     lowered: lowered,
     onReturn: onReturn,
@@ -187,7 +187,7 @@ void main() {
     DateTime? at,
     String home = '',
     double width = 400,
-    List<PeriodicTaskSummary> tasks = const [],
+    List<RoutineTaskSummary> tasks = const [],
     AwayReturn awayReturn = AwayReturn.lower,
   }) => withClock(
     Clock.fixed(at ?? now),
@@ -443,7 +443,7 @@ void main() {
     testWidgets('a lowered one is quiet, not idle; another run of the task '
         'is not', (tester) async {
       final shown = desk(
-        holders: [holder(pausable: true, idle: true, periodic: night)],
+        holders: [holder(pausable: true, idle: true, routine: night)],
       );
       await pump(tester, shown, tasks: [nightTask(lowered: true)]);
       expect(_row(tester, 'run:t1').tag, 'тихо');
@@ -466,7 +466,7 @@ void main() {
     testWidgets('its card says what a return does: the task\'s word, then '
         'the settings\'', (tester) async {
       final shown = desk(
-        holders: [holder(pausable: true, idle: true, periodic: night)],
+        holders: [holder(pausable: true, idle: true, routine: night)],
       );
       await pump(tester, shown, tasks: [nightTask()]);
       await mouseOn(tester, row('run:t1'));
@@ -485,7 +485,7 @@ void main() {
     ) async {
       await pump(
         tester,
-        desk(holders: [holder(idle: true, periodic: night)]),
+        desk(holders: [holder(idle: true, routine: night)]),
         awayReturn: AwayReturn.pause,
       );
       expect(find.byKey(const Key('load-stop-t1')), findsOneWidget);
@@ -1088,7 +1088,7 @@ void main() {
   });
 
   group('the idle class and periodic runs (task 152)', () {
-    const models = LoadRunPeriodic(
+    const models = LoadRunRoutine(
       project: '/nowhere/saqlume',
       number: 152,
       title: 'Полный уровень моделей',
@@ -1108,7 +1108,7 @@ void main() {
               label: 'models full',
               command: const ['scripts/models_full.sh'],
               idle: true,
-              periodic: models,
+              routine: models,
               stopping: true,
               stoppingBy: 'yield',
             ),
@@ -1131,8 +1131,8 @@ void main() {
       await pump(
         tester,
         desk(
-          holders: [holder(session: null, idle: true, periodic: models)],
-          waiting: [waiter(idle: true, periodic: models)],
+          holders: [holder(session: null, idle: true, routine: models)],
+          waiting: [waiter(idle: true, routine: models)],
         ),
       );
       await tester.tap(row('run:t1'));
@@ -1170,7 +1170,7 @@ void main() {
         'promises no stop as he comes back (review of task 152, round 2)', (
       tester,
     ) async {
-      const scheduled = LoadRunPeriodic(
+      const scheduled = LoadRunRoutine(
         project: '/nowhere/saqlume',
         number: 7,
         title: 'Ночная сборка',
@@ -1178,7 +1178,7 @@ void main() {
       );
       await pump(
         tester,
-        desk(holders: [holder(session: null, idle: true, periodic: scheduled)]),
+        desk(holders: [holder(session: null, idle: true, routine: scheduled)]),
       );
       await mouseOn(tester, row('run:t1'));
       final card = find.byType(LoadRunHoverCard);
@@ -1190,7 +1190,7 @@ void main() {
 
     test('a periodic run reads whether it is for while the owner is away', () {
       expect(
-        LoadRunPeriodic.tryFromJson(const {
+        LoadRunRoutine.tryFromJson(const {
           'project': '/p',
           'number': 152,
           'title': 'Models',
@@ -1200,7 +1200,7 @@ void main() {
         isTrue,
       );
       expect(
-        LoadRunPeriodic.tryFromJson(const {'number': 152, 'title': 'Models'})
+        LoadRunRoutine.tryFromJson(const {'number': 152, 'title': 'Models'})
             ?.away,
         isFalse,
       );
@@ -1218,7 +1218,7 @@ void main() {
           ],
           waiting: [
             waiter(),
-            waiter(token: 'w2', position: 2, idle: true, periodic: models),
+            waiter(token: 'w2', position: 2, idle: true, routine: models),
           ],
         ),
       );
@@ -1244,7 +1244,7 @@ void main() {
               session: null,
               label: 'models full',
               idle: true,
-              periodic: models,
+              routine: models,
             ),
           ],
         ),
@@ -1255,7 +1255,7 @@ void main() {
           find.descendant(of: card, matching: find.text(text));
       expect(
         inCard(
-          'Периодическая задача: #152 «Полный уровень моделей», '
+          'Сценарий: #152 «Полный уровень моделей», '
           'запуск 152-19',
         ),
         findsOneWidget,

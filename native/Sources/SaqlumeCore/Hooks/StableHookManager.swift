@@ -205,12 +205,14 @@ struct StableHookManager: @unchecked Sendable {
     /// file it started from when a new one is renamed over it. A build that
     /// ships none — the helper alone, as the cases build it — publishes none.
     ///
-    /// `saqlume-run-periodic` goes with it (task 84): a link to it, by name,
-    /// in the same folder.
+    /// `saqlume-run-routine` goes with it (task 84): a link to it, by name,
+    /// in the same folder, and `saqlume-run-periodic`, its name before task
+    /// 393, beside it.
     func publishMCP() throws -> Bool {
         let published = try publishCompanion(at: mcpURL)
-        let linked = try linkRunCommand()
-        return published || linked
+        let linked = try linkRunCommand(at: runCommandURL)
+        let formerLinked = try linkRunCommand(at: formerRunCommandURL)
+        return published || linked || formerLinked
     }
 
     /// Where scripts find `saqlume-run`, the load desk's wrapper (task 148):
@@ -252,26 +254,31 @@ struct StableHookManager: @unchecked Sendable {
         return true
     }
 
-    /// `saqlume-run-periodic`, for scripts and git hooks: the MCP server's
+    /// `saqlume-run-routine`, for scripts and git hooks: the MCP server's
     /// binary started by that name.
     var runCommandURL: URL {
-        bridgeURL.deletingLastPathComponent().appendingPathComponent(PeriodicRunCommand.name)
+        bridgeURL.deletingLastPathComponent().appendingPathComponent(RoutineRunCommand.name)
     }
 
-    /// Puts the link `runCommandURL` → `saqlume-mcp` where the server stands,
+    /// `saqlume-run-periodic`, its name before task 393.
+    var formerRunCommandURL: URL {
+        bridgeURL.deletingLastPathComponent().appendingPathComponent(RoutineRunCommand.formerName)
+    }
+
+    /// Puts the link [url] → `saqlume-mcp` where the server stands,
     /// relative, so the server's next copy is the command's too; whatever
     /// else stands at that name gives way. True when it was made.
-    private func linkRunCommand() throws -> Bool {
+    private func linkRunCommand(at url: URL) throws -> Bool {
         guard try optionalIdentity(at: mcpURL) != nil else { return false }
         let target = mcpURL.lastPathComponent
-        if (try? FileManager.default.destinationOfSymbolicLink(atPath: runCommandURL.path)) == target {
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == target {
             return false
         }
-        let staged = runCommandURL.deletingLastPathComponent()
-            .appendingPathComponent(".\(runCommandURL.lastPathComponent).stage-\(UUID().uuidString)")
+        let staged = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).stage-\(UUID().uuidString)")
         guard symlink(target, staged.path) == 0 else { throw StableHookError.copyFailed }
         defer { _ = unlink(staged.path) }
-        guard Libc.rename(staged.path, runCommandURL.path) == 0 else { throw StableHookError.copyFailed }
+        guard Libc.rename(staged.path, url.path) == 0 else { throw StableHookError.copyFailed }
         return true
     }
 

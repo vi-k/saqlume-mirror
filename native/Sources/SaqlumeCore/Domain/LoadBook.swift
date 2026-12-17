@@ -86,7 +86,7 @@ struct LoadAsk: Equatable, Sendable {
     var loadClass: LoadClass
     /// The run of a periodic task whose command the request is of (task
     /// 152): the route finds it among the caller's ancestors.
-    var periodic: LoadPeriodic?
+    var routine: LoadRoutine?
     /// The wrapper says it lets its lock go on `pause` and takes it again
     /// (task 152); an older one is stopped where a newer one stands.
     var pauses: Bool
@@ -97,7 +97,7 @@ struct LoadAsk: Equatable, Sendable {
     init(
         label: String, command: [String] = [], cwd: String = "", session: String? = nil,
         sessionName: String? = nil, root: ProcessIdentity? = nil, loadClass: LoadClass = .default,
-        periodic: LoadPeriodic? = nil, pauses: Bool = false, keeper: ProcessIdentity? = nil
+        routine: LoadRoutine? = nil, pauses: Bool = false, keeper: ProcessIdentity? = nil
     ) {
         self.label = label
         self.command = command
@@ -106,7 +106,7 @@ struct LoadAsk: Equatable, Sendable {
         self.sessionName = sessionName
         self.root = root
         self.loadClass = loadClass
-        self.periodic = periodic
+        self.routine = routine
         self.pauses = pauses
         self.keeper = keeper
     }
@@ -144,7 +144,7 @@ struct LoadRunWord: Equatable, Sendable {
 }
 
 /// A periodic task's run, as a request of its command names it.
-struct LoadPeriodic: Equatable, Sendable, Codable {
+struct LoadRoutine: Equatable, Sendable, Codable {
     let project: String
     let number: Int
     let title: String
@@ -166,7 +166,7 @@ enum LoadStopBy: String, Equatable, Sendable, Codable {
     case hot
 
     /// A periodic run's interruption as its requests hear it.
-    init(_ why: PeriodicInterruption) {
+    init(_ why: RoutineInterruption) {
         switch why {
         case .ownerBack: self = .ownerBack
         case .yielded: self = .yield
@@ -245,10 +245,10 @@ struct LoadEntry: Equatable, Sendable {
 
     /// Whether the owner may pause it: never a usual run of tests, which
     /// would fail by its own limits.
-    var canPause: Bool { ask.pauses && (ask.loadClass == .idle || ask.periodic != nil) }
+    var canPause: Bool { ask.pauses && (ask.loadClass == .idle || ask.routine != nil) }
 
     /// The periodic run it is of.
-    var run: RunKey? { ask.periodic.map { RunKey(project: $0.project, run: $0.run) } }
+    var run: RunKey? { ask.routine.map { RunKey(project: $0.project, run: $0.run) } }
 
     /// It stands no more, whatever it was to wait for.
     mutating func goesOn() {
@@ -552,7 +552,7 @@ struct LoadBook: Equatable, Sendable {
         entry.stands = true
         entry.stoodAt = min(stoodAt, now)
         entry.frozen = true
-        if by == .owner, ask.periodic == nil { entry.reasons = [.owner] }
+        if by == .owner, ask.routine == nil { entry.reasons = [.owner] }
         entries[token] = entry
         if let run = entry.run { begun.insert(run) }
         return token
@@ -610,7 +610,7 @@ struct LoadBook: Equatable, Sendable {
         if runs[run] == nil { setRun(run, word) }
     }
 
-    /// Periodic run [run] ended, or is being stopped.
+    /// Routine run [run] ended, or is being stopped.
     mutating func forgetRun(_ run: RunKey) {
         runs[run] = nil
         begun.remove(run)

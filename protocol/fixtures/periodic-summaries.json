@@ -86,5 +86,26 @@
     "unannounced_others": 0,
     "command_changed": false,
     "edits_open": 0
+  },
+  {
+    "project": "/Users/owner/dev/app",
+    "number": 393,
+    "title": "Check the release",
+    "status": "stopped",
+    "rule": "once 2026-12-20 09:00",
+    "runner": "agent",
+    "last": {
+      "id": "393-1",
+      "started": "2026-12-20T09:00:00+05:00",
+      "ended": "2026-12-20T09:04:00+05:00",
+      "by": "schedule",
+      "outcome": "found",
+      "report": "the PR is still open",
+      "announced": true
+    },
+    "unannounced_others": 0,
+    "command_changed": false,
+    "edits_open": 0,
+    "once": true
   }
 ]

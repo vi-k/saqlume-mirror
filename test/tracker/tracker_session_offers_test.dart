@@ -391,15 +391,15 @@ void main() {
   // Task 334, finding 9 of the design's review: a session that proposed an
   // edit holds no task, and finds it by the list's row, no feed read.
   group("a session's edits of periodic tasks", () {
-    Map<String, Object?> periodic(
+    Map<String, Object?> routine(
       int number, {
       String state = 'edit',
       String? session = 'claude a1',
     }) => {
       ..._item(number, offers: [(1, state)]),
       'status': null,
-      'is_periodic': true,
-      'periodic': {
+      'is_routine': true,
+      'routine': {
         'status': 'open',
         'runner': 'agent',
         'edit_open': {'number': 1, 'session': ?session, 'title': 'Later'},
@@ -409,10 +409,10 @@ void main() {
     test('its own waiting edits are listed, held or not; another\'s, one '
         'decided and one of no session are not', () {
       final list = _list([
-        periodic(40),
-        periodic(41, session: 'claude b2'),
-        periodic(42, state: 'accepted'),
-        periodic(43, session: null),
+        routine(40),
+        routine(41, session: 'claude b2'),
+        routine(42, state: 'accepted'),
+        routine(43, session: null),
       ]);
       final offers = trackerSessionOffers(
         listOf: (_) => list,
@@ -433,7 +433,7 @@ void main() {
     });
 
     test('its note and whether it is stale are read from the feed', () async {
-      final list = _list([periodic(40)]);
+      final list = _list([routine(40)]);
       List<SessionOffer> offers(TrackerOfferNotes? notes) =>
           trackerSessionOffers(
             listOf: (_) => list,

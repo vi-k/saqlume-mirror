@@ -283,7 +283,7 @@ void main() {
     expect(opened.window.layout.left, isEmpty);
     expect(opened.window.layout.blocksOf(PanelTab.todo), [
       CompactBlockKind.trackerReleases,
-      CompactBlockKind.trackerPeriodic,
+      CompactBlockKind.trackerRoutine,
       CompactBlockKind.trackerWorking,
       CompactBlockKind.todo,
       CompactBlockKind.trackerDeferred,
@@ -304,7 +304,7 @@ void main() {
       WindowLayout.decode(opened.memory.writes.last)!.blocksOf(PanelTab.todo),
       [
         CompactBlockKind.trackerReleases,
-        CompactBlockKind.trackerPeriodic,
+        CompactBlockKind.trackerRoutine,
         CompactBlockKind.trackerWorking,
         CompactBlockKind.todo,
         CompactBlockKind.trackerDeferred,
@@ -324,7 +324,7 @@ void main() {
     );
     expect(opened.window.layout.blocksOf(PanelTab.todo), [
       CompactBlockKind.trackerReleases,
-      CompactBlockKind.trackerPeriodic,
+      CompactBlockKind.trackerRoutine,
       CompactBlockKind.trackerWorking,
       CompactBlockKind.todo,
       CompactBlockKind.trackerDeferred,

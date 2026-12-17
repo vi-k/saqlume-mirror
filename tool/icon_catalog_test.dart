@@ -28,7 +28,7 @@ import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/tracker/tracker_model.dart' show TrackerTaskType;
 import 'package:saqlume/tracker/tracker_row_parts.dart'
-    show trackerPeriodicColour, trackerTypeColour;
+    show trackerRoutineColour, trackerTypeColour;
 import 'package:saqlume/window/heat_sign.dart';
 import 'package:saqlume/window/status_bar.dart' show heatColour, statusBarQuiet;
 
@@ -66,6 +66,7 @@ const materialGlyphs = <(String, IconData)>[
   ('Выпуск', Icons.rocket_launch_outlined),
   ('Текущий тип', Icons.check),
   ('Время запуска', Icons.schedule),
+  ('Дата запуска', Icons.calendar_today),
 ];
 
 /// The Material fonts that ship with the SDK the test runs on.
@@ -204,9 +205,11 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.finderSolid ||
     AgentSign.undo ||
     AgentSign.redo ||
-    AgentSign.repeat => [('', grey, null)],
-    // A periodic task's alarm clock in its violet (task 324).
-    AgentSign.alarm => [('', trackerPeriodicColour(b), null)],
+    // A repeating routine's arrows in its violet (task 393).
+    AgentSign.repeat => [('', trackerRoutineColour(b), null)],
+    // A routine of one run's alarm clock in its violet (tasks 324 and
+    // 393).
+    AgentSign.alarm => [('', trackerRoutineColour(b), null)],
     AgentSign.bin => [('', grey, null), ('на ряду', red, null)],
     // The kinds of task (task 101), filling their box (task 324); the
     // wrench of a row's button stays its size, tech debt is its own sign.

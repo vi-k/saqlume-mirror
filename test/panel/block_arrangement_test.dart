@@ -40,7 +40,7 @@ void main() {
         'openFiles',
         'mainFiles',
         'trackerWorking',
-        'trackerPeriodic',
+        'trackerRoutine',
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
@@ -82,7 +82,7 @@ void main() {
         'openFiles',
         'mainFiles',
         'trackerWorking',
-        'trackerPeriodic',
+        'trackerRoutine',
         'trackerReleases',
         'trackerDeferred',
         'trackerArchive',
@@ -159,14 +159,50 @@ void main() {
     const files = CompactBlockKind.files;
     expect(blockFolded(const [], main), isTrue);
     expect(blockFolded(const [], files), isFalse);
-    final opened = blockFoldAsked(main, folded: false);
+    final [opened] = blockFoldsAsked(main, folded: false);
     expect(opened, (name: 'block:mainFiles.open', folded: true));
     expect(blockFolded([opened.name], main), isFalse);
-    expect(blockFoldAsked(main, folded: true).folded, isFalse);
-    expect(blockFoldAsked(files, folded: true), (
-      name: 'block:files',
-      folded: true,
-    ));
+    expect(blockFoldsAsked(main, folded: true).single.folded, isFalse);
+    expect(blockFoldsAsked(files, folded: true), [
+      (name: 'block:files', folded: true),
+    ]);
     expect(blockFolded(['block:files'], files), isTrue);
+  });
+
+  // A build before task 393 kept the routines' block as the periodic
+  // tasks': its place, hidden or shown, and its fold stay the owner's, and
+  // are written under its own name from then on.
+  test('the routines block is read under the name a build before wrote', () {
+    const routine = CompactBlockKind.trackerRoutine;
+    expect(compactBlockNamed('trackerPeriodic'), routine);
+    expect(compactBlockNamed('trackerRoutine'), routine);
+    expect(compactBlockNamed('trackerPeriodics'), isNull);
+
+    const before = [
+      CompactBlockChoice(id: 'trackerPeriodic', shown: false),
+      CompactBlockChoice(id: 'todo', shown: true),
+    ];
+    final rows = arrangedRows(before);
+    final ids = [for (final row in rows) row.id];
+    expect(ids.indexOf('trackerRoutine'), 0, reason: 'its place is kept');
+    expect(rows.first.shown, isFalse, reason: 'and so is its hiding');
+    expect(ids, isNot(contains('trackerPeriodic')));
+    expect(
+      [for (final row in writtenArrangement(before, rows)) row.id],
+      isNot(contains('trackerPeriodic')),
+      reason: 'known now, it is not kept as a block of a later build',
+    );
+
+    expect(blockFolded(const ['block:trackerPeriodic'], routine), isTrue);
+    expect(blockFolded(const ['block:trackerRoutine'], routine), isTrue);
+    expect(blockFolded(const [], routine), isFalse);
+    // Opened or folded, the fold of the build before is let go: kept, it
+    // would fold the block again.
+    for (final folded in [false, true]) {
+      expect(blockFoldsAsked(routine, folded: folded), [
+        (name: 'block:trackerRoutine', folded: folded),
+        (name: 'block:trackerPeriodic', folded: false),
+      ]);
+    }
   });
 }

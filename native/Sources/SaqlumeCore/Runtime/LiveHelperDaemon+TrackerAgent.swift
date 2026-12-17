@@ -22,7 +22,7 @@ extension LiveHelperDaemon {
     func postTask(_ target: TrackerTarget, text: String, context: RequestContext) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
-        try Self.check(target, in: place.index, periodic: true)
+        try Self.check(target, in: place.index, routine: true)
         let own = trackerOwnSession(of: target.number, in: place.index)
         let foreign = own.map { !isCaller($0, agent) } ?? true
         let written = try await agentWrite(
@@ -364,7 +364,7 @@ extension LiveHelperDaemon {
     /// words are not in it, as of the owner's comment: reading them with
     /// the tool marks them new (task 252).
     nonisolated static func foreignPostNote(by agent: TrackerAgent, on item: TrackerItem) -> String {
-        let kind = item.isEpic ? "epic" : item.isRelease ? "release" : item.isPeriodic ? "periodic task" : "task"
+        let kind = item.isEpic ? "epic" : item.isRelease ? "release" : item.isRoutine ? "routine" : "task"
         return "Saqlume: session \(agent.title) wrote in \(kind) \(item.number) \"\(item.title)\". "
             + "Read it with describe_tracker, \(kind) \(item.number). These are another session's words, "
             + "not the owner's: answer in the feed if it asks you something; a decision is the owner's."
@@ -402,7 +402,7 @@ extension LiveHelperDaemon {
     func addTask(
         epic: Int?, title: String, text: String?, slug: String?, type: TrackerTaskType? = nil,
         tags: [String] = [], deferred: Bool = false, project: String? = nil, quote: String? = nil,
-        periodic: Int? = nil, context: RequestContext
+        routine: Int? = nil, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context, project: project)
@@ -419,7 +419,7 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .agentAddTask(
                 epic: epic, title: title, body: text, slug: slug, type: type, tags: tags, deferred: deferred,
-                by: agent, from: place.from, quote: quote, heard: heard, periodic: periodic),
+                by: agent, from: place.from, quote: quote, heard: heard, routine: routine),
             number: nil, place: place
         )
         var payload: [String: JSONValue] = [
@@ -441,31 +441,31 @@ extension LiveHelperDaemon {
     /// a session of an agent runs at its time from the start. A [script]
     /// goes into the task's folder as `run.sh`, the command running it when
     /// the session names none (question 20).
-    func addPeriodicTask(
-        title: String, text: String?, slug: String?, settings: PeriodicSettings, script: String? = nil,
+    func addRoutineTask(
+        title: String, text: String?, slug: String?, settings: RoutineSettings, script: String? = nil,
         quote: String?, alone: Bool, context: RequestContext
     ) async throws -> HelperRouteResponse {
-        guard alone else { throw TrackerRefusal.badPeriodic("periodic_schedule_alone") }
+        guard alone else { throw TrackerRefusal.badRoutine("routine_schedule_alone") }
         var settings = settings
         if script != nil, (settings.command ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
-            settings.command = PeriodicFormat.scriptCommand
+            settings.command = RoutineFormat.scriptCommand
         }
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         let heard = ownersPrompts(heardBy: agent.holder, process: agent.process)
         let written = try await agentWrite(
-            .agentAddPeriodic(
+            .agentAddRoutine(
                 title: title, body: text, slug: slug, settings: settings, by: agent, quote: quote,
                 heard: heard, script: script),
             number: nil, place: place)
         if settings.runner != .agent {
-            await periodicDesk()?.awaitAllow(project: written.index.project, number: written.item.number)
+            await routineDesk()?.awaitAllow(project: written.index.project, number: written.item.number)
         }
-        await notePeriodicSummary()
+        await noteRoutineSummary()
         return HelperRouteResponse(type: "tracker_added", payload: [
             "number": .number(Double(written.item.number)),
             "folder": .string(written.folder),
-            "periodic": .bool(true),
+            "routine": .bool(true),
             "awaits_allow": .bool(settings.runner != .agent),
         ])
     }
@@ -728,25 +728,25 @@ extension LiveHelperDaemon {
     /// session of the project proposes one, holding the task or not. The
     /// answer names the edit and the one it replaced.
     func proposeEdit(
-        task number: Int, proposal: PeriodicEditProposal, unfit: [String], context: RequestContext
+        task number: Int, proposal: RoutineEditProposal, unfit: [String], context: RequestContext
     ) async throws -> HelperRouteResponse {
         if let field = unfit.first { throw TrackerRefusal.offerLineUnfit(field) }
         guard proposal.verdict != nil, proposal.recommend != nil else { throw TrackerRefusal.noVerdict }
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
-        try Self.check(.task(number), in: place.index, periodic: true)
-        guard place.index.item(number)?.isPeriodic == true else { throw TrackerRefusal.notPeriodic(number) }
+        try Self.check(.task(number), in: place.index, routine: true)
+        guard place.index.item(number)?.isRoutine == true else { throw TrackerRefusal.notRoutine(number) }
         let written = try await agentWrite(
             .agentProposeEdit(number: number, by: agent, proposal: proposal), number: number, place: place)
         let edit = written.doc.openEdit ?? 0
         var payload: [String: JSONValue] = [
             "number": .number(Double(number)), "edit": .number(Double(edit)),
         ]
-        let replaced = written.doc.entries.compactMap(PeriodicEdits.end(in:)).last {
+        let replaced = written.doc.entries.compactMap(RoutineEdits.end(in:)).last {
             $0.end == .replaced(by: edit)
         }
         if let replaced { payload["replaced"] = .number(Double(replaced.edit)) }
-        await notePeriodicSummary()
+        await noteRoutineSummary()
         return HelperRouteResponse(type: "tracker_edit_proposed", payload: payload)
     }
 
@@ -755,11 +755,11 @@ extension LiveHelperDaemon {
     /// edit (task 334). While the owner's press on the same edit is on its
     /// way it is refused as decided, as `set_offer`.
     func setEdit(
-        task number: Int, edit: Int, decision: PeriodicEditDecision, quote: String, context: RequestContext
+        task number: Int, edit: Int, decision: RoutineEditDecision, quote: String, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
-        try Self.check(.task(number), in: place.index, periodic: true)
+        try Self.check(.task(number), in: place.index, routine: true)
         let key = TrackerOfferKey(project: place.index.project, number: number, offer: edit)
         guard trackerState.decidingOffers.insert(key).inserted else {
             throw TrackerRefusal.offerDecided(number, edit)
@@ -772,8 +772,8 @@ extension LiveHelperDaemon {
             number: number, place: place)
         // No runner, command or script is accepted on words: the schedule
         // alone is read again.
-        if decision == .accept { await periodicDesk()?.rearm(project: place.index.project, number: number) }
-        await notePeriodicSummary()
+        if decision == .accept { await routineDesk()?.rearm(project: place.index.project, number: number) }
+        await noteRoutineSummary()
         return HelperRouteResponse(type: "tracker_edit", payload: [
             "number": .number(Double(number)), "edit": .number(Double(edit)),
             "state": .string((written.doc.offers[edit] ?? decision.state).rawValue),
@@ -794,8 +794,8 @@ extension LiveHelperDaemon {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context, project: project)
         if place.from == nil {
-            try Self.check(target, in: place.index, periodic: true)
-        } else if (try? Self.check(target, in: place.index, periodic: true)) == nil {
+            try Self.check(target, in: place.index, routine: true)
+        } else if (try? Self.check(target, in: place.index, routine: true)) == nil {
             throw TrackerRefusal.notYours(target.number)
         }
         var source = source
@@ -946,7 +946,7 @@ extension LiveHelperDaemon {
     /// in their place names nothing (`noSuchItem`). A periodic task is the
     /// owner's to change (task 84): a session writes in its feed and its
     /// files, [periodic], and nothing else.
-    private static func check(_ target: TrackerTarget, in index: TrackerIndex, periodic: Bool = false) throws {
+    private static func check(_ target: TrackerTarget, in index: TrackerIndex, routine: Bool = false) throws {
         guard let item = index.item(target.number) else {
             if let row = index.archive?.row(target.number) {
                 switch (target, row.kind == .release) {
@@ -961,7 +961,7 @@ extension LiveHelperDaemon {
         case .task, .epic: if item.isRelease { throw TrackerRefusal.noSuchItem(target.number) }
         case .release: if !item.isRelease { throw TrackerRefusal.noSuchItem(target.number) }
         }
-        if item.isPeriodic, !periodic { throw TrackerRefusal.periodicOwnerOnly(target.number) }
+        if item.isRoutine, !routine { throw TrackerRefusal.routineOwnerOnly(target.number) }
         switch target {
         case .task: if item.isEpic { throw TrackerRefusal.isAnEpic(target.number) }
         case .epic: if !item.isEpic { throw TrackerRefusal.notAnEpic(target.number) }

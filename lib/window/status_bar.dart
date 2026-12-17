@@ -19,7 +19,7 @@ import '../core/model/rule_catalogue.dart' show LoadBands;
 import '../core/model/settings.dart' show SleepMode;
 import '../core/native/native_control.dart' show StatusAgents;
 import '../l10n/app_localizations.dart';
-import '../panel/block_arrangement.dart' show CompactBlockKind, blockFoldAsked;
+import '../panel/block_arrangement.dart' show CompactBlockKind, blockFoldsAsked;
 import '../panel/block_colour.dart' show machineHue;
 import '../panel/block_menu.dart'
     show panelMenuDivider, panelMenuItemStyle, panelMenuStyle;
@@ -385,8 +385,11 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
     if (widget.window.layout.tabOf(kind) case final tab?) {
       widget.window.openTab(tab);
     }
-    final asked = blockFoldAsked(kind, folded: false);
-    unawaited(widget.controller.setPanelFold(asked.name, folded: asked.folded));
+    for (final asked in blockFoldsAsked(kind, folded: false)) {
+      unawaited(
+        widget.controller.setPanelFold(asked.name, folded: asked.folded),
+      );
+    }
   }
 
   /// The limits of Claude of every login in sight ([limitsInSight]), an

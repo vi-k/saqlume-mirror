@@ -102,7 +102,7 @@ import 'tab_rail.dart';
 import 'tracker_held_tabs.dart';
 import 'window_controller.dart';
 import 'window_layout.dart';
-import 'window_periodic_sessions.dart';
+import 'window_routine_sessions.dart';
 import 'window_tracker_sessions.dart';
 
 /// The app's one window: the agents and the blocks moved beside them on the
@@ -246,7 +246,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   /// What starts and ends a periodic run's session for the helper (task
   /// 84), set on the controller while the window is up.
-  late final WindowPeriodicSessions _periodicSessions = WindowPeriodicSessions(
+  late final WindowRoutineSessions _routineSessions = WindowRoutineSessions(
     launches: widget.launches,
     tracker: _tracker,
     rows: _rows,
@@ -529,7 +529,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.controller.beforeLocalDataGoes(_letGoBeforeDataGoes);
     widget.controller.captures?.addListener(_tellConsentPlaque);
     widget.controller.privacyPrompts?.addListener(_tellConsentPlaque);
-    widget.controller.periodicCalls = _periodicSessions;
+    widget.controller.routineCalls = _routineSessions;
     _fromHost.setMethodCallHandler(_answerTheHost);
     // After the handler, so a change told meanwhile is heard: the answer is
     // as new as any word the host sent before it.
@@ -610,8 +610,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.controller.runs?.removeListener(_tellConsentPlaque);
     widget.controller.captures?.removeListener(_tellConsentPlaque);
     widget.controller.privacyPrompts?.removeListener(_tellConsentPlaque);
-    if (identical(widget.controller.periodicCalls, _periodicSessions)) {
-      widget.controller.periodicCalls = null;
+    if (identical(widget.controller.routineCalls, _routineSessions)) {
+      widget.controller.routineCalls = null;
     }
     super.dispose();
   }

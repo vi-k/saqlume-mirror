@@ -45,7 +45,7 @@ final class TrackerRefusalCodeTests: XCTestCase {
     }
 
     /// The codes as the sources have them: those of `TrackerRefusal`, and
-    /// the ones a periodic task's rule and settings give `badPeriodic`.
+    /// the ones a routine's rule and settings give `badRoutine`.
     private func codes() throws -> Set<String> {
         let core = Self.root.appendingPathComponent("native/Sources/SaqlumeCore")
         let desk = try String(
@@ -57,12 +57,12 @@ final class TrackerRefusalCodeTests: XCTestCase {
         let files = try XCTUnwrap(FileManager.default.enumerator(at: core, includingPropertiesForKeys: nil))
         for case let file as URL in files where file.pathExtension == "swift" {
             let text = try String(contentsOf: file, encoding: .utf8)
-            found.formUnion(Self.matches(#"badPeriodic\("(periodic_[a-z_]+)"\)"#, in: text))
-            // What a check of the settings answers, and `PeriodicRule`'s raw
-            // values, both handed to `badPeriodic`.
-            guard file.lastPathComponent.hasPrefix("TrackerDesk") || file.lastPathComponent == "PeriodicRule.swift"
+            found.formUnion(Self.matches(#"badRoutine\("(routine_[a-z_]+)"\)"#, in: text))
+            // What a check of the settings answers, and `RoutineRule`'s raw
+            // values, both handed to `badRoutine`.
+            guard file.lastPathComponent.hasPrefix("TrackerDesk") || file.lastPathComponent == "RoutineRule.swift"
             else { continue }
-            found.formUnion(Self.matches(#"(?:return|case \w+ =) "(periodic_[a-z_]+)""#, in: text))
+            found.formUnion(Self.matches(#"(?:return|case \w+ =) "(routine_[a-z_]+)""#, in: text))
         }
         return found
     }

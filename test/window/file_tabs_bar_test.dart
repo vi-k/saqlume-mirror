@@ -685,6 +685,26 @@ void main() {
     expect(find.text('Source'), findsOneWidget);
   });
 
+  /// Task 394, its trial: a page shows as a page alone, its changes too,
+  /// until its source and changes come with the second step.
+  testWidgets(
+    'a page shown has no look to switch, changes or none',
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    (tester) async {
+      const page = '/Users/owner/work/deck/local/deck.html';
+      await show(tester, FileTabs(files: [files.first, page], shown: page));
+      expect(find.text('Text'), findsNothing);
+      expect(find.text('Source'), findsNothing);
+      await show(
+        tester,
+        FileTabs(files: [files.first, page], shown: page),
+        changes: false,
+      );
+      expect(find.text('Changes'), findsNothing);
+      expect(find.text('Source'), findsNothing);
+    },
+  );
+
   testWidgets('a file with changes has their look last; one with none, '
       'none', (tester) async {
     const code = '/Users/owner/work/lib/main.dart';

@@ -15,10 +15,10 @@ struct TrackerState {
     var desks: [String: TrackerDesk] = [:]
     /// The periodic tasks of every project (task 84), made once one is
     /// known.
-    var periodic: PeriodicDesk?
+    var routine: RoutineDesk?
     /// What the snapshot says of the periodic tasks, as the desk last
     /// summed them up.
-    var periodicSummary: [PeriodicSummary] = []
+    var routineSummary: [RoutineSummary] = []
     /// The terminal's `PATH` for the periodic commands, asked once.
     let terminalPath = TerminalPath()
     /// Every project the helper has had a desk for, this run's and those
@@ -309,17 +309,17 @@ extension LiveHelperDaemon {
             }.value) { $1 }
         // A periodic task's rule, memory, runs and the tasks its runs added
         // (task 84): its tab shows them over the feed.
-        if view.item.isPeriodic {
+        if view.item.isRoutine {
             payload.merge(
-                Self.periodicFields(of: view.item, in: index, project: index.project, runs: Self.periodicRunsInTab)
+                Self.routineFields(of: view.item, in: index, project: index.project, runs: Self.routineRunsInTab)
             ) { $1 }
             // Its edits for their cards, and what Allow sends back (task 334).
-            payload.merge(Self.periodicEditFields(of: view)) { $1 }
+            payload.merge(Self.routineEditFields(of: view)) { $1 }
             // A command edited past the window waits for the owner's Allow
             // (`command_changed`), as the snapshot's summary says it.
-            if let periodic = view.item.periodic, periodic.runner != .agent, let desk = periodicDesk() {
-                let script = PeriodicSettings.script(project: index.project, folder: view.item.folder)
-                let print = PeriodicSettings.print(runner: periodic.runner, command: periodic.command, script: script)
+            if let routine = view.item.routine, routine.runner != .agent, let desk = routineDesk() {
+                let script = RoutineSettings.script(project: index.project, folder: view.item.folder)
+                let print = RoutineSettings.print(runner: routine.runner, command: routine.command, script: script)
                 let matches = await desk.printMatches(project: index.project, number: number, print: print)
                 payload["command_changed"] = .bool(!matches)
                 // The task's script, for the owner to read before Allow
@@ -328,13 +328,13 @@ extension LiveHelperDaemon {
                 // what is allowed (task 84, review round 1).
                 if let script {
                     payload["script"] = .string(String(decoding: script, as: UTF8.self))
-                    payload["script_print"] = .string(PeriodicSettings.scriptPrint(script))
+                    payload["script_print"] = .string(RoutineSettings.scriptPrint(script))
                 }
             }
             // Where each run's log is, for the tab to open it as a file;
             // none for a log gone.
             if let runs = payload["runs"] {
-                payload["runs"] = periodicRunsWithLogs(runs, project: index.project, number: number)
+                payload["runs"] = routineRunsWithLogs(runs, project: index.project, number: number)
             }
         }
         // The owner's entries that meant to accept a gate, and did not: the
@@ -482,9 +482,9 @@ extension LiveHelperDaemon {
         // A closed periodic task's runs, as its tab showed them open (task
         // 320): its history from the snapshot, its logs while the helper
         // keeps them.
-        if row.kind == .periodic {
-            payload["runs"] = periodicRunsWithLogs(
-                Self.periodicRuns(in: folder, shown: Self.periodicRunsInTab), project: index.project, number: number)
+        if row.kind == .routine {
+            payload["runs"] = routineRunsWithLogs(
+                Self.routineRuns(in: folder, shown: Self.routineRunsInTab), project: index.project, number: number)
         }
         if row.kind == .epic {
             payload["tasks"] = .array(archive.rows.filter { $0.epic == number }.map(Self.archiveRowObject))
@@ -583,7 +583,9 @@ extension LiveHelperDaemon {
         if !row.heldBefore.isEmpty { object["held_before"] = .array(row.heldBefore.map(JSONValue.string)) }
         if let order = row.closeOrder { object["close_order"] = .number(Double(order)) }
         // The periodic task whose run added it (task 84).
-        if let origin = row.periodic { object["periodic"] = .number(Double(origin)) }
+        if let origin = row.routine { object["routine"] = .number(Double(origin)) }
+        // A periodic task's rule ran once (task 393): its sign in the list.
+        if row.once { object["once"] = .bool(true) }
         return .object(object)
     }
 
@@ -671,15 +673,15 @@ extension LiveHelperDaemon {
             // `tracker_task` reads an epic too; here that is the other
             // parameter's.
             guard !view.item.isEpic else { throw TrackerRefusal.isAnEpic(number) }
-            if view.item.isPeriodic {
-                payload.merge(Self.periodicFields(of: view.item, in: index, project: project)) { $1 }
+            if view.item.isRoutine {
+                payload.merge(Self.routineFields(of: view.item, in: index, project: project)) { $1 }
                 // Its print, which an edit names, and its edits (task 334).
-                payload.merge(Self.periodicEditFields(of: view)) { $1 }
+                payload.merge(Self.routineEditFields(of: view)) { $1 }
                 // Its feed grows by a note a found: the last ones unless
                 // the whole is asked.
-                if !feed, case let .array(entries)? = payload["entries"], entries.count > Self.periodicFeedShown {
-                    payload["entries"] = .array(Array(entries.suffix(Self.periodicFeedShown)))
-                    payload["entries_left_out"] = .number(Double(entries.count - Self.periodicFeedShown))
+                if !feed, case let .array(entries)? = payload["entries"], entries.count > Self.routineFeedShown {
+                    payload["entries"] = .array(Array(entries.suffix(Self.routineFeedShown)))
+                    payload["entries_left_out"] = .number(Double(entries.count - Self.routineFeedShown))
                 }
             }
             return HelperRouteResponse(type: "tracker_task", payload: payload)
@@ -1208,11 +1210,11 @@ extension LiveHelperDaemon {
         // What a waiting task waits on (task 135).
         if !item.waits.isEmpty { fields["waits"] = .array(item.waits.map { .number(Double($0)) }) }
         // A periodic task's own status, where a task's is null (task 84).
-        if let periodic = item.periodic {
-            fields["is_periodic"] = .bool(true)
-            fields["periodic_status"] = .string(periodic.status.rawValue)
+        if let routine = item.routine {
+            fields["is_routine"] = .bool(true)
+            fields["routine_status"] = .string(routine.status.rawValue)
         }
-        if let origin = item.periodicOrigin { fields["periodic"] = .number(Double(origin)) }
+        if let origin = item.routineOrigin { fields["routine"] = .number(Double(origin)) }
         return .object(fields)
     }
 
@@ -1252,7 +1254,7 @@ extension LiveHelperDaemon {
     ) -> [String: JSONValue] {
         // A periodic task goes by no stages (task 84): nothing calls its
         // run to set_stage.
-        if item.isPeriodic { return [:] }
+        if item.isRoutine { return [:] }
         // A task's by its type: the stages and the texts it goes by (task 104).
         let cycle = went.map(Self.cycle(of:)) ?? TrackerDesk.cycle(of: item, in: choice)
         let current = item.stage.flatMap { TrackerStageRules.isKey($0) ? $0 : nil }
@@ -1535,7 +1537,7 @@ extension LiveHelperDaemon {
         // At once, not when the feed hears it: the window that made the change
         // reads the snapshot next.
         await noteTrackerRevision(project: index.project, revision: revision)
-        await notePeriodicOwnersChange(change, desk: desk, project: index.project)
+        await noteRoutineOwnersChange(change, desk: desk, project: index.project)
         // The events of the stages, each for the live holder it names: the
         // answer gives them to the window to print into the holder's
         // console, and the helper tells the ones the window does not say it
@@ -1660,7 +1662,7 @@ extension LiveHelperDaemon {
         // `.last-number` has it now: «New release…» moves the task into it
         // next, and a new one's tab becomes its tab.
         switch change {
-        case .addTask, .addEpic, .newRelease, .addPeriodic:
+        case .addTask, .addEpic, .newRelease, .addRoutine:
             if let made = index.lastNumber { payload["made"] = .number(Double(made)) }
         // The task the owner's "a task for later" made, and its project when
         // it is another one: the window opens its tab (task 167).
@@ -2350,12 +2352,12 @@ extension LiveHelperDaemon {
             // The session that proposed it, by the id its note names, while
             // it lives: it may not hold the task, or anything (task 334).
             guard let item = after.item(number) ?? before.item(number),
-                  let open = before.item(number)?.periodic?.editOpen, open.number == edit,
+                  let open = before.item(number)?.routine?.editOpen, open.number == edit,
                   let session = open.session, let holder = Self.trackerHolder(session), trackerLive(holder)
             else { return nil }
             return (
                 holder,
-                "Saqlume: the owner \(decision == .accept ? "accepted" : "rejected") edit \(edit) of periodic task "
+                "Saqlume: the owner \(decision == .accept ? "accepted" : "rejected") edit \(edit) of routine "
                     + "\(number) \"\(item.title)\".",
                 nil)
         case let .answerQuestion(number, offer, _):
@@ -2540,7 +2542,7 @@ extension LiveHelperDaemon {
         // After the snapshot is out: a second call for the same revision,
         // heard while this one waits, returns at once, and a reader after it
         // must find the revision published.
-        await notePeriodicChange(project: project)
+        await noteRoutineChange(project: project)
     }
 
     /// Stops every watch, which nothing else frees, and every feed.
@@ -2559,9 +2561,9 @@ extension LiveHelperDaemon {
         trackerState.watches = [:]
         trackerState.feeds = [:]
         trackerState.desks = [:]
-        if isStoppingForUninstall, let desk = trackerState.periodic { removedDesk = desk }
-        trackerState.periodic = nil
-        loadDeskWiring.set(periodic: nil)
+        if isStoppingForUninstall, let desk = trackerState.routine { removedDesk = desk }
+        trackerState.routine = nil
+        loadDeskWiring.set(routine: nil)
         trackerState.revisions = [:]
         trackerState.projectWorkflowStamps = [:]
         trackerState.sweep = nil
@@ -2717,14 +2719,15 @@ struct TrackerTaskView: Sendable {
     /// mode and a task's tags and kind; nobody holds it. A release has no
     /// status, and its tasks are not in its folder.
     static func read(archived row: TrackerArchiveRow, folder: String) throws -> TrackerTaskView {
-        let isEpic = row.kind == .epic, isRelease = row.kind == .release, isPeriodic = row.kind == .periodic
-        let kind: TrackerItemKind = isEpic ? .epic : isRelease ? .release : isPeriodic ? .periodic : .task
-        let (doc, files) = try contents(of: folder, file: kind.file, number: row.number)
-        var periodic = isPeriodic ? TrackerItemPeriodic(doc) : nil
-        if isPeriodic, let closed = PeriodicStatus(rawValue: row.status.rawValue) { periodic?.status = closed }
+        let isEpic = row.kind == .epic, isRelease = row.kind == .release, isRoutine = row.kind == .routine
+        let kind: TrackerItemKind = isEpic ? .epic : isRelease ? .release : isRoutine ? .routine : .task
+        let (doc, files) = try contents(
+            of: folder, file: isRoutine ? RoutineFormat.file(in: folder) : kind.file, number: row.number)
+        var routine = isRoutine ? TrackerItemRoutine(doc) : nil
+        if isRoutine, let closed = RoutineStatus(rawValue: row.status.rawValue) { routine?.status = closed }
         var item = TrackerItem(
             number: row.number, folder: row.path, isEpic: isEpic, isRelease: isRelease,
-            isPeriodic: isPeriodic, periodic: periodic, epic: row.epic,
+            isRoutine: isRoutine, routine: routine, epic: row.epic,
             title: row.title,
             status: row.kind == .task ? TrackerStatus(rawValue: row.status.rawValue) : nil,
             order: doc.order ?? row.number * 1024, created: row.created, closed: row.closed,
@@ -2734,7 +2737,7 @@ struct TrackerTaskView: Sendable {
             stage: doc.stage, entered: doc.entered,
             skipped: doc.skipped, accepted: doc.accepted, atGate: doc.atGate,
             marked: doc.workflowMark, waitSince: doc.waitSince)
-        item.periodicOrigin = row.periodic
+        item.routineOrigin = row.routine
         return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
     }
 

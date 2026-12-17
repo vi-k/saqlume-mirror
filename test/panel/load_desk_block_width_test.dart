@@ -15,7 +15,7 @@ import 'package:saqlume/app/localized_app.dart'
     show saqlumeDarkTheme, saqlumeTheme;
 import 'package:saqlume/core/model/load_desk.dart';
 import 'package:saqlume/core/model/load_pause.dart';
-import 'package:saqlume/core/model/periodic_task.dart';
+import 'package:saqlume/core/model/routine_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/load_desk_block.dart';
@@ -95,7 +95,7 @@ void main() {
     testWidgets('the idle class stands whole in a 260 point panel, $language', (
       tester,
     ) async {
-      const periodic = LoadRunPeriodic(
+      const routine = LoadRunRoutine(
         project: '/nowhere/saqlume',
         number: 152,
         title: 'Полный уровень моделей и ещё длинный хвост слов',
@@ -117,7 +117,7 @@ void main() {
             stopping: true,
             stoppingBy: 'yield',
             idle: true,
-            periodic: periodic,
+            routine: routine,
           ),
           LoadHolder(
             token: 't2',
@@ -128,7 +128,7 @@ void main() {
             since: DateTime.utc(2026, 8, 20),
             heldSince: DateTime.utc(2026, 8, 20),
             idle: true,
-            periodic: periodic,
+            routine: routine,
             pausable: true,
             cores: 2.1,
           ),
@@ -144,7 +144,7 @@ void main() {
               stoodAt: DateTime.utc(2026, 8, 19, 23, 22),
               by: [?by],
               idle: true,
-              periodic: periodic,
+              routine: routine,
             ),
         ],
         waiting: [
@@ -156,7 +156,7 @@ void main() {
             command: const ['scripts/models_full.sh'],
             since: DateTime.utc(2026, 8, 20),
             idle: true,
-            periodic: periodic,
+            routine: routine,
           ),
         ],
       );
@@ -177,12 +177,12 @@ void main() {
                     onPause: (token, {required paused}) {},
                     onStop: (run, {required kill}) {},
                     tasks: const [
-                      PeriodicTaskSummary(
+                      RoutineTaskSummary(
                         project: '/nowhere/saqlume',
                         number: 152,
                         title: 'Полный уровень моделей',
-                        status: PeriodicStatus.open,
-                        runner: PeriodicRunner.command,
+                        status: RoutineStatus.open,
+                        runner: RoutineRunner.command,
                         run: '152-19',
                         lowered: true,
                       ),

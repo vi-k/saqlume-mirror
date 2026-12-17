@@ -141,9 +141,12 @@ echo 'openjdk version "21.0.5" 2024-10-15' >&2
     File(path('state.json')).writeAsStringSync('{}');
   });
 
+  /// [family] is the prefix of the routine's variables: a helper from
+  /// before task 393 gives them as `SAQLUME_PERIODIC_`.
   Future<ProcessResult> run({
     Map<String, String> environment = const {},
     List<String> words = const [],
+    String family = 'SAQLUME_ROUTINE_',
   }) {
     File(path('result')).deleteIfExists();
     return Process.run(
@@ -154,9 +157,9 @@ echo 'openjdk version "21.0.5" 2024-10-15' >&2
         'PATH': '${path('bin')}:${Platform.environment['PATH']}',
         'MODELS_FAKE': control,
         'REPO': repo,
-        'SAQLUME_PERIODIC_STATE': path('state.json'),
-        'SAQLUME_PERIODIC_RESULT': path('result'),
-        'SAQLUME_PERIODIC_RUN': '152-1',
+        '${family}STATE': path('state.json'),
+        '${family}RESULT': path('result'),
+        '${family}RUN': '152-1',
         'SAQLUME_RUN_BIN': path('bin/saqlume-run'),
         'CHECK_QUEUE_DIR': path('slots'),
         'SAQLUME_LOAD_PLACES_DIR': path('slots'),
@@ -241,6 +244,19 @@ echo 'openjdk version "21.0.5" 2024-10-15' >&2
     });
     expect(calls(), hasLength(2));
     expect(File('$control/wrapper').readAsLinesSync(), places);
+  });
+
+  test('a helper from before task 393: the memory, the result and the run '
+      'come under the names before', () async {
+    final first = await run(family: 'SAQLUME_PERIODIC_');
+    expect(first.exitCode, 0, reason: '${first.stdout}${first.stderr}');
+    final commit = await git(['rev-parse', 'HEAD']);
+    expect(result()['outcome'], 'nothing');
+    expect(state()['green'], commit);
+    expect(
+      (first.stdout as String).trim().split('\n').last,
+      contains('/runs/152-1.'),
+    );
   });
 
   test('one place for the whole run, no class asked: the models run inside '

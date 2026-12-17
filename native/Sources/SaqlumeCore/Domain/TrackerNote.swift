@@ -88,8 +88,8 @@ enum TrackerNote: Equatable, Sendable {
     case offerNotDecided(Int, of: Int, project: String, reason: String)
     case question(TrackerQuestion)
     case questionEnded(TrackerQuestionOutcome)
-    case edit(PeriodicEdit)
-    case editEnded(PeriodicEditOutcome)
+    case edit(RoutineEdit)
+    case editEnded(RoutineEditOutcome)
 
     // Its request, its files, its place.
     case requestEdited(by: String, reason: String, from: String, to: String)
@@ -113,9 +113,9 @@ enum TrackerNote: Equatable, Sendable {
     case acceptanceWithdrawn(Int, TrackerReleaseLeaving)
 
     /// The end of a periodic task's run.
-    case run(PeriodicRunNote)
+    case run(RoutineRunNote)
     /// The owner set a periodic task's next run once: [at] as the tracker
-    /// writes a moment (`PeriodicFormat.stamp`), [reason] theirs, one line.
+    /// writes a moment (`RoutineFormat.stamp`), [reason] theirs, one line.
     /// An entry of the owner's (`author`).
     case nextRunOnce(at: String, reason: String?)
 
@@ -293,8 +293,8 @@ enum TrackerNote: Equatable, Sendable {
             "offer \(offer) of #\(number) in \(project) was not decided: \(reason)"
         case let .question(question): TrackerFormat.questionNote(question)
         case let .questionEnded(outcome): TrackerFormat.questionEndNote(outcome)
-        case let .edit(edit): PeriodicEdits.note(edit)
-        case let .editEnded(outcome): PeriodicEdits.endNote(outcome)
+        case let .edit(edit): RoutineEdits.note(edit)
+        case let .editEnded(outcome): RoutineEdits.endNote(outcome)
         case let .requestEdited(by, reason, old, new):
             TrackerDesk.requestEditNote(by: by, reason: reason, from: old, to: new)
         case let .file(name, by): "file \(name) by \(by)"
@@ -341,10 +341,10 @@ enum TrackerGoOn: String, CaseIterable, Sendable {
 
 /// What the feed says of a run's end: the run's line when it found, stopped
 /// or failed, and what went wrong beside it, a line each.
-struct PeriodicRunNote: Equatable, Sendable {
+struct RoutineRunNote: Equatable, Sendable {
     struct End: Equatable, Sendable {
         let id: String
-        let outcome: PeriodicOutcome
+        let outcome: RoutineOutcome
         var report: String = ""
         var why: String? = nil
     }

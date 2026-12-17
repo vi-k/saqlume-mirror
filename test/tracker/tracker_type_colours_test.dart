@@ -41,43 +41,68 @@ void main() {
   // an epic and a release the list's.
   test('a periodic task\'s sign is its violet alarm clock, a task\'s its '
       'kind\'s, open or closed', () {
-    TrackerItem live(int number, {String? type, bool periodic = false}) =>
-        TrackerItem.fromJson({
-          'number': number,
-          'folder': '$number-pay',
-          'is_epic': false,
-          'title': 'Pay',
-          'status': 'working',
-          'order': 1024,
-          'created': '2026-11-19 10:00',
-          'entries': 0,
-          'images': 0,
-          'header_broken': false,
-          'duplicate': false,
-          'type': ?type,
-          'is_periodic': periodic,
-        });
-    TrackerItem closed(int number, {String kind = 'task', String? type}) =>
-        TrackerArchiveRow.fromJson({
-          'number': number,
-          'kind': kind,
-          'status': kind == 'task' ? 'done' : null,
-          'title': 'Old $number',
-          'epic': null,
-          'path': '$number-old',
-          'created': '2026-11-01T10:00:00+05:00',
-          'closed': '2026-11-30T14:02:11+05:00',
-          'commit': 'abc1234',
-          'type': ?type,
-        }).toItem();
+    TrackerItem live(
+      int number, {
+      String? type,
+      bool routine = false,
+      String? rule,
+    }) => TrackerItem.fromJson({
+      'number': number,
+      'folder': '$number-pay',
+      'is_epic': false,
+      'title': 'Pay',
+      'status': 'working',
+      'order': 1024,
+      'created': '2026-11-19 10:00',
+      'entries': 0,
+      'images': 0,
+      'header_broken': false,
+      'duplicate': false,
+      'type': ?type,
+      'is_routine': routine,
+      'routine': ?(rule == null
+          ? null
+          : {'status': 'open', 'runner': 'agent', 'rule': rule}),
+    });
+    TrackerItem closed(
+      int number, {
+      String kind = 'task',
+      String? type,
+      bool once = false,
+    }) => TrackerArchiveRow.fromJson({
+      'number': number,
+      'kind': kind,
+      'status': kind == 'task' ? 'done' : null,
+      'title': 'Old $number',
+      'epic': null,
+      'path': '$number-old',
+      'created': '2026-11-01T10:00:00+05:00',
+      'closed': '2026-11-30T14:02:11+05:00',
+      'commit': 'abc1234',
+      'type': ?type,
+      'once': ?(once ? true : null),
+    }).toItem();
     for (final ground in Brightness.values) {
       final violet = sectionHueColour(SectionHue.violet, ground);
-      expect(trackerPeriodicColour(ground), violet);
-      expect(trackerItemSign(live(1, periodic: true), ground), (
-        sign: AgentSign.alarm,
+      expect(trackerRoutineColour(ground), violet);
+      // A repeating one wears its arrows, one of one run its alarm clock
+      // (task 393).
+      expect(trackerItemSign(live(1, routine: true), ground), (
+        sign: AgentSign.repeat,
         colour: violet,
       ));
-      expect(trackerItemSign(closed(2, kind: 'periodic'), ground), (
+      expect(
+        trackerItemSign(
+          live(1, routine: true, rule: 'once 2026-12-20 09:00'),
+          ground,
+        ),
+        (sign: AgentSign.alarm, colour: violet),
+      );
+      expect(trackerItemSign(closed(2, kind: 'routine'), ground), (
+        sign: AgentSign.repeat,
+        colour: violet,
+      ));
+      expect(trackerItemSign(closed(2, kind: 'routine', once: true), ground), (
         sign: AgentSign.alarm,
         colour: violet,
       ));
@@ -219,9 +244,12 @@ void main() {
 
   // Task 324: on the plate over a console a periodic task wears its alarm
   // clock, which takes no press: a periodic task has no kind to turn.
-  testWidgets('a periodic task\'s sign on a plate is its violet alarm clock '
-      'and takes no press', (tester) async {
-    for (final theme in [saqlumeDarkTheme, saqlumeTheme]) {
+  testWidgets('a periodic task\'s sign on a plate is its violet sign of its '
+      'rule\'s kind and takes no press', (tester) async {
+    for (final (theme, once) in [
+      (saqlumeDarkTheme, false),
+      (saqlumeTheme, true),
+    ]) {
       final turned = <TrackerTaskType>[];
       await pumpIn(
         tester,
@@ -229,7 +257,8 @@ void main() {
         TrackerTypeSign(
           type: null,
           keyPrefix: 'sign',
-          periodic: true,
+          routine: true,
+          once: once,
           onChange: turned.add,
         ),
       );
@@ -239,8 +268,10 @@ void main() {
       final mark = tester.widget<AgentMark>(
         find.descendant(of: sign, matching: find.byType(AgentMark)),
       );
-      expect(mark.sign, AgentSign.alarm);
-      expect(mark.color, trackerPeriodicColour(theme.brightness));
+      // Arrows round for a repeating one, the alarm clock for one of one
+      // run (task 393).
+      expect(mark.sign, once ? AgentSign.alarm : AgentSign.repeat);
+      expect(mark.color, trackerRoutineColour(theme.brightness));
       expect(
         find.descendant(of: sign, matching: find.byType(Opacity)),
         findsNothing,
@@ -252,7 +283,7 @@ void main() {
       expect(turned, isEmpty);
       expect(
         tester.widget<Tooltip>(find.byType(Tooltip)).message,
-        lookupAppLocalizations(const Locale('en')).trackerPeriodicSign,
+        lookupAppLocalizations(const Locale('en')).trackerRoutineSign,
       );
     }
   });
@@ -303,6 +334,8 @@ void main() {
     for (final sign in [
       for (final type in TrackerTaskType.values) trackerTypeSign(type),
       AgentSign.alarm,
+      // A repeating routine's arrows (task 393).
+      AgentSign.repeat,
     ]) {
       final ink = await inkOf(sign);
       expect(
@@ -316,6 +349,14 @@ void main() {
         reason: '$sign about its middle: $ink',
       );
     }
+    // The arrows of a repeating routine fill it from within: drawn as they
+    // are, their heads went past its top and bottom (task 393).
+    final arrows = await inkOf(AgentSign.repeat);
+    expect(
+      arrows.top > 0 && arrows.bottom < side,
+      isTrue,
+      reason: 'the arrows within their box: $arrows',
+    );
     expect(
       (await inkOf(AgentSign.wrench)).width,
       lessThan(side * 0.85),
@@ -329,7 +370,7 @@ void main() {
       final lit = Color.alphaBlend(trackerLit(theme), surface);
       for (final (name, ground) in [('surface', surface), ('lit', lit)]) {
         expect(
-          contrast(trackerPeriodicColour(theme.brightness), ground),
+          contrast(trackerRoutineColour(theme.brightness), ground),
           greaterThan(3.5),
           reason: '${theme.brightness} $name',
         );

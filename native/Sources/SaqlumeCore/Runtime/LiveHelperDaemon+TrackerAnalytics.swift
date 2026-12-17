@@ -198,7 +198,7 @@ extension LiveHelperDaemon {
             let epic = epicWords()
             var items: [TrackerAnalyticsItem] = []
             // A periodic task goes by no stages (task 84): no figures.
-            for item in index.items where !item.isRelease && !item.isPeriodic && !item.duplicate {
+            for item in index.items where !item.isRelease && !item.isRoutine && !item.duplicate {
                 guard let feed = Self.liveFeed(of: item, in: index) else { continue }
                 if item.isEpic {
                     items.append(

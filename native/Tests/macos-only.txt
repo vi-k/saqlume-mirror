@@ -39,8 +39,8 @@ LocalConnectionsTests.testAPairOverIPv4 — reads a process's sockets through li
 LocalConnectionsTests.testAPairOverIPv6 — reads a process's sockets through libproc; Linux reads none yet (task 109)
 LocalConnectionsTests.testAnotherProcessUnderThePidHasNone — reads a process's sockets through libproc; Linux reads none yet (task 109)
 ParentPathTests.testTheTableIsWhatNSStringAnswers — compares with NSString, whose answer is macOS's; on Linux the table checks it
-PeriodicCommandRunnerTests.testStoppingTheTreeEndsACommandAndWhatItStarted — stops a real process tree, which needs the process table; Linux reads none yet (task 109)
-PeriodicKeeperTests.testAKilledKeeperFailsTheRunAndItsCommandGoes — stops a real process tree, which needs the process table; Linux reads none yet (task 109)
+RoutineCommandRunnerTests.testStoppingTheTreeEndsACommandAndWhatItStarted — stops a real process tree, which needs the process table; Linux reads none yet (task 109)
+RoutineKeeperTests.testAKilledKeeperFailsTheRunAndItsCommandGoes — stops a real process tree, which needs the process table; Linux reads none yet (task 109)
 PickerGuardTests.testTheGuardAsksAsOfItsProcessStart — reads process starts through sysctl KERN_PROC; Linux reads none yet (task 109)
 PmsetDisplaySleepCommandTests.testRunsOnlyTheDisplaySleepRequestAndWaitsForItsCompletion — puts the display to sleep through pmset, which Linux lacks
 PortableDigestTests.testMatchesCryptoKit — compares with CryptoKit, which Linux lacks; the published vectors check both systems

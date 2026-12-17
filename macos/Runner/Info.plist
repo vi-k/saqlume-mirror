@@ -28,6 +28,14 @@
 	     back when there is a feed that exists and answers to everyone. -->
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<!-- An html page in a tab (task 394) loads what Safari would, http too:
+	     without this App Transport Security refuses a page's resources over
+	     plain http. Web content only; the app's own requests keep ATS. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>saqlume asks Terminal and iTerm2 which window shows a session, so that pressing a row takes you to it.</string>
 	<key>CFBundleShortVersionString</key>

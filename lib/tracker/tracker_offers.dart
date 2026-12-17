@@ -403,7 +403,7 @@ List<TrackerItem> trackerOffersHolding(TrackerList list, TrackerChange change) {
 
 /// The words a refusal of the tracker is said by: in [words], what did not
 /// come out and what to do (task 361), for every code a press of the owner's
-/// gets ([trackerRefusals], [trackerPeriodicRefusals]); the helper's own
+/// gets ([trackerRefusals], [trackerRoutineRefusals]); the helper's own
 /// English for a code only a session gets, or with no [words]. [answering],
 /// the refusal is of an answer to a question.
 String trackerRefusalSaid(
@@ -422,8 +422,8 @@ String trackerRefusalSaid(
     words.trackerQuestionEndedRefused,
   // What a periodic task does not take (task 84).
   HelperProtocolException(:final code)
-      when words != null && trackerPeriodicRefusals.contains(code) =>
-    words.trackerPeriodicRefused(code),
+      when words != null && trackerRoutineRefusals.contains(code) =>
+    words.trackerRoutineRefused(code),
   HelperProtocolException(code: 'tracker_write_failed', :final message)
       when words != null =>
     _writeRefused(words, message),
@@ -573,7 +573,7 @@ const trackerNotAProject = "A tracker is kept in a project's folder";
 
 /// The codes of the helper's refusals a press of the owner's may get, which
 /// the window says in its words (`trackerRefused`). With
-/// [trackerPeriodicRefusals] and the few [trackerRefusalSaid] says by
+/// [trackerRoutineRefusals] and the few [trackerRefusalSaid] says by
 /// themselves these are `window` of `protocol/fixtures/tracker-refusals.json`,
 /// which the helper's tests hold to its code; its `session` are the rest.
 const trackerRefusals = {
@@ -618,38 +618,43 @@ const trackerRefusals = {
   'tracker_release_unfinished',
   'tracker_release_has_tasks',
   'tracker_offer_decided',
-  'tracker_not_periodic',
-  'tracker_is_periodic',
+  'tracker_not_routine',
+  'tracker_is_routine',
   'owner_only',
   'invalid_response',
 };
 
 /// The codes of the helper's refusals of a periodic task's changes that
-/// the window says in its words (`trackerPeriodicRefused`).
-const trackerPeriodicRefusals = {
-  'periodic_rule_too_often',
-  'periodic_rule_unreadable',
-  'periodic_rule_unknown_day',
-  'periodic_rule_bad_month_day',
-  'periodic_rule_no_zone',
-  'periodic_rule_unknown_zone',
-  'periodic_limit_out_of_range',
-  'periodic_no_command',
-  'periodic_no_agent',
-  'periodic_bad_value',
-  'periodic_shift_out_of_range',
-  'tracker_periodic_running',
-  'tracker_periodic_not_open',
-  'tracker_periodic_closed',
-  'tracker_periodic_not_running',
-  'periodic_bad_status',
-  'periodic_script_needs_command',
-  'periodic_script_too_long',
+/// the window says in its words (`trackerRoutineRefused`).
+const trackerRoutineRefusals = {
+  'routine_rule_too_often',
+  'routine_rule_unreadable',
+  'routine_rule_unknown_day',
+  'routine_rule_bad_month_day',
+  'routine_rule_no_zone',
+  'routine_rule_unknown_zone',
+  'routine_limit_out_of_range',
+  'routine_no_command',
+  'routine_no_agent',
+  'routine_bad_value',
+  'routine_shift_out_of_range',
+  'tracker_routine_running',
+  'tracker_routine_not_open',
+  'tracker_routine_closed',
+  'tracker_routine_not_running',
+  'routine_bad_status',
+  'routine_script_needs_command',
+  'routine_script_too_long',
   // A pause of its run (task 152).
   'cannot_pause',
   // A session's edit the owner pressed (task 334).
-  'tracker_periodic_edit_stale',
-  'tracker_periodic_edit_needs_allow',
+  'tracker_routine_edit_stale',
+  'tracker_routine_edit_needs_allow',
+  // A routine of one run (task 393).
+  'routine_rule_past',
+  'routine_once_is_rule',
+  'routine_once_needs_time',
+  'routine_not_once',
 };
 
 /// One open offer the dialog asks of: the item's number, the offer's, its

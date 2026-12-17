@@ -192,6 +192,7 @@ Map<String, Object?> _archived(
   int? epic,
   String? type = 'feature',
   List<String>? tags,
+  bool once = false,
 }) => {
   'number': number,
   'kind': kind,
@@ -204,6 +205,7 @@ Map<String, Object?> _archived(
   'commit': 'abc1234',
   'type': ?type,
   'tags': ?tags,
+  'once': ?(once ? true : null),
 };
 
 /// The list's word of an archive read, with no epic counted.
@@ -2105,14 +2107,27 @@ void main() {
       archive: _archive,
       archived: [
         _archived(6, type: null),
-        _archived(5, kind: 'periodic', type: null),
+        _archived(5, kind: 'routine', type: null),
+        _archived(4, kind: 'routine', type: null, once: true),
       ],
     );
     final mark = find.descendant(
       of: _key('tracker-archived-row-5'),
       matching: _key('tracker-periodic-mark'),
     );
-    expect(tester.widget<AgentMark>(mark).sign, AgentSign.alarm);
+    // A repeating one's arrows, one of one run's alarm clock (task 393).
+    expect(tester.widget<AgentMark>(mark).sign, AgentSign.repeat);
+    expect(
+      tester
+          .widget<AgentMark>(
+            find.descendant(
+              of: _key('tracker-archived-row-4'),
+              matching: _key('tracker-periodic-mark'),
+            ),
+          )
+          .sign,
+      AgentSign.alarm,
+    );
     expect(
       find.descendant(
         of: _key('tracker-archived-row-6'),
