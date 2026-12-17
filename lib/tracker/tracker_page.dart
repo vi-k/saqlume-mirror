@@ -342,6 +342,8 @@ TrackerPage trackerPage(
     // A brief the tracker gave a reviewer (task 388): its name a link to
     // its file in the item's folder.
     final brief = note ? trackerBriefGiven(entry.text) : null;
+    // And one it gave a judge (task 389).
+    final judge = note ? trackerJudgeBriefGiven(entry.text) : null;
     // A session's edit of the request: what it changed, drawn by words.
     final edit = note ? trackerRequestEdit(entry.text) : null;
     // A session's offer to the owner, drawn as a card: its decisions go
@@ -520,9 +522,17 @@ TrackerPage trackerPage(
               stageName?.call(brief.stage) ?? brief.stage,
             ),
           ).replaceFirst(_fileMark, '[${brief.number}](${brief.file})')
+        : judge != null
+        ? _plain(
+            words.trackerNoteJudgeBriefGiven(
+              judge.by,
+              _fileMark,
+              '${judge.on}',
+            ),
+          ).replaceFirst(_fileMark, '[${judge.number}](${judge.file})')
         : note
-        // The link to the brief a round's result names (task 388) is the
-        // note's own, not words to escape.
+        // The links to the briefs a round's result names (tasks 388, 389)
+        // are the note's own, not words to escape.
         ? _plain(shown).replaceAllMapped(
             _escapedBriefLink,
             (m) => '[${m[1]}](briefs/${m[1]}/brief.md)',
@@ -1508,6 +1518,20 @@ String? _stageNoted(
   if (_handedWithoutBrief.firstMatch(said) case final m?) {
     return words.trackerNoteHandedWithoutBrief(m[2]!, name(m[1]!));
   }
+  // A judge's brief from the tracker (task 389).
+  if (trackerJudgeBriefGiven(said) case final judge?) {
+    return words.trackerNoteJudgeBriefGiven(
+      judge.by,
+      '${judge.number}',
+      '${judge.on}',
+    );
+  }
+  if (_resultWithoutJudgeBrief.firstMatch(said) case final m?) {
+    return words.trackerNoteResultWithoutJudgeBrief(m[2]!, name(m[1]!));
+  }
+  if (_handedWithoutJudgeBrief.firstMatch(said) case final m?) {
+    return words.trackerNoteHandedWithoutJudgeBrief(m[2]!, name(m[1]!));
+  }
   return null;
 }
 
@@ -1520,6 +1544,15 @@ final _resultWithoutBrief = RegExp(
 );
 final _handedWithoutBrief = RegExp(
   "^stage $_stageKey handed without the tracker's brief by (.+)\$",
+);
+final _judgeBriefGiven = RegExp(
+  r'^judge brief ([1-9][0-9]{0,8}) on brief ([1-9][0-9]{0,8}) given to (.+)$',
+);
+final _resultWithoutJudgeBrief = RegExp(
+  "^result of stage $_stageKey without the tracker's judge brief by (.+)\$",
+);
+final _handedWithoutJudgeBrief = RegExp(
+  "^stage $_stageKey handed without the tracker's judge brief by (.+)\$",
 );
 
 /// The brief a note `brief <n> of stage <key> given to <session>` says the
@@ -1534,6 +1567,23 @@ final _handedWithoutBrief = RegExp(
   return (
     number: number,
     stage: match[2]!,
+    by: match[3]!,
+    file: 'briefs/$number/brief.md',
+  );
+}
+
+/// The brief a note `judge brief <n> on brief <r> given to <session>` says
+/// the tracker gave the judge of the report of the reviewer's brief `r`,
+/// and its file in the item's folder; null for any other note (task 389).
+({int number, int on, String by, String file})? trackerJudgeBriefGiven(
+  String text,
+) {
+  final match = _judgeBriefGiven.firstMatch(text.trim());
+  if (match == null) return null;
+  final number = int.parse(match[1]!);
+  return (
+    number: number,
+    on: int.parse(match[2]!),
     by: match[3]!,
     file: 'briefs/$number/brief.md',
   );
@@ -1560,10 +1610,14 @@ final _reviewFinding = RegExp(
 /// The line of a round's result naming the tracker's brief (task 388).
 final _reviewBrief = RegExp(r'^brief: ([1-9][0-9]{0,8})$');
 
-/// The link [_reviewNoted] makes to that brief, as [_plain] escapes it: at
-/// the end of its line, as both languages put it.
+/// The line naming the brief its judge worked by (task 389).
+final _reviewJudgeBrief = RegExp(r'^judge brief: ([1-9][0-9]{0,8})$');
+
+/// The links [_reviewNoted] makes to those briefs, as [_plain] escapes
+/// them: at the end of the line, or before the comma between the two, as
+/// both languages put them.
 final _escapedBriefLink = RegExp(
-  r'\\\[([1-9][0-9]{0,8})\\\]\(briefs/\1/brief\.md\)$',
+  r'\\\[([1-9][0-9]{0,8})\\\]\(briefs/\1/brief\.md\)(?=$|, )',
   multiLine: true,
 );
 
@@ -1579,7 +1633,7 @@ String? _reviewNoted(AppLocalizations words, String said) {
   if (head == null) return null;
   var defects = 0, notDefects = 0, unconfirmed = 0;
   String? models;
-  String? brief;
+  String? brief, judge;
   final findings = <String>[];
   for (final line in lines.skip(1).map((line) => line.trimRight())) {
     if (line.startsWith('models: ')) {
@@ -1592,6 +1646,13 @@ String? _reviewNoted(AppLocalizations words, String said) {
     if (named != null) {
       final number = named[1]!;
       brief = words.trackerNoteReviewBrief(
+        '[$number](briefs/$number/brief.md)',
+      );
+      continue;
+    }
+    if (_reviewJudgeBrief.firstMatch(line) case final named?) {
+      final number = named[1]!;
+      judge = words.trackerNoteReviewJudgeBrief(
         '[$number](briefs/$number/brief.md)',
       );
       continue;
@@ -1652,8 +1713,9 @@ String? _reviewNoted(AppLocalizations words, String said) {
   final title = head[1] != null
       ? words.trackerNoteReviewCorrected(round, reviewer, found)
       : words.trackerNoteReview(round, reviewer, found);
+  final briefs = [?brief, ?judge].join(', ');
   return [
-    [title, ?models, ?brief].join('  \n'),
+    [title, ?models, if (briefs.isNotEmpty) briefs].join('  \n'),
     if (findings.isNotEmpty) findings.join('\n'),
   ].join('\n\n');
 }

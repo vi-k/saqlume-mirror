@@ -83,6 +83,7 @@
     "tracker_fix_unreviewed",
     "tracker_gate",
     "tracker_gate_skip",
+    "tracker_judge_report",
     "tracker_no_accept",
     "tracker_no_gate_file",
     "tracker_no_review_here",

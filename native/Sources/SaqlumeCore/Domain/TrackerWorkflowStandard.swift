@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 34
+    static let version = 35
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -89,17 +89,24 @@ failure, a restart, old data, two sessions at once; decisions that cannot
 be undone later (a file format, a protocol, a shared API); a simpler way.
 It puts each finding in three lines, with no weighing words: what has to
 happen, step by step, and who does it; how often, and why so; what the user
-sees and loses and how they get out of it. Give the findings, the owner's
-questions with their options, the requirements, the design and the code it
-touches to a fresh judge, neither you nor the reviewer, with the project's
-bar. It decides by the three lines whether a finding is a defect and checks
+sees and loses and how they get out of it. Put its report into the task
+with put_file as it came and take the judge's brief from the tracker:
+judge_brief with report, the report's file. Give a fresh judge, neither you
+nor the reviewer, the line the answer names, whole, and nothing beside it:
+the brief holds the report, the reviewer's brief with the design, the
+summary of the task and the tracker's tasks. With no judge_brief, give it
+the findings, the requirements, the design, the code it touches and the
+project's bar, and say so in the feed. It decides by the three lines
+whether a finding is a defect and checks
 only defects against the design and the code; below the bar a finding gets
 a line, "not a defect", with the point of the bar; where the bar says
 nothing, ask the owner "Is it a defect when …?" with ask_owner, optional,
 with the judge's verdict, and until they answer follow the judge. Write their answer into the project's rules as a point of
-the bar. For each question the judge advises an option and a line why. Fix the defects before the gate and put the
-reviewer's and the judge's reports into the task with put_file; the
-reviewer's begins with the brief's fingerprint. A second round only when
+the bar. The owner's questions with their options another fresh judge
+judges, given the requirements, the design, the code it touches and the
+project's bar: for each question it advises an option and a line why. Fix
+the defects before the gate and put the judge's report into the task too;
+each report begins with its brief's fingerprint. A second round only when
 the fixes changed the approach; a third on the owner's word. Proposing to
 skip the stage, do no review. Handing the gate over, name the design's
 documents in files of set_task review; in auto, in files of set_stage
@@ -167,8 +174,9 @@ green.
 A finding on the way, in the code the task touches or in what it changed,
 you fix here. One beyond the task (another part of the system, its own
 requirements or design, much larger than the task) you do not weigh
-yourself: put it in three lines and give it to the judge at Review with
-the reviewer's findings.
+yourself: put it in three lines and give it to a fresh judge of its own,
+with the code, the project's bar and the tasks you found on it; the judge
+of the reviewer's report at Review gets that report alone.
 
 Showing the work to the owner is the trial's, not Build's: once it is ready
 to look at, go on to the trial. The trial comes next, and whether to enter it
@@ -239,24 +247,32 @@ bugs and for what is missing. It puts each finding in three lines, with no weigh
 what has to happen, step by step, and who does it; how often, and why so;
 what the user sees and loses and how they get out of it.
 
-A fresh agent judges the findings, neither you nor the reviewer, given
-the findings, the code, the project's bar and the tracker's tasks: the open
-and the deferred by number and title (describe_tracker), and what the
-archive holds on the findings' words. A finding a task already covers the
+A fresh agent judges the findings, neither you nor the reviewer. Put the
+reviewer's report into the task with put_file as it came and take the
+judge's brief from the tracker: judge_brief with report, the report's file.
+Give the judge the line the answer names, whole, and nothing beside it: the
+brief holds the report, the reviewer's brief, the summary of the task and
+the tracker's tasks, and the judge reads the code itself. With no
+judge_brief, say so in the feed and give it the findings, the code, the
+project's bar and the tracker's tasks: the open and the deferred by number
+and title (describe_tracker), and what the archive holds on the findings'
+words. A clean report needs no judge. A finding a task already covers the
 judge names by that task's number. For each finding it first
 decides by the three lines whether it is a defect, checks only defects
 against the code or with a test, and gives a verdict and a
 recommendation, and a defect its severity: critical, important or
-minor, its own, not the reviewer's marks. Put the reviewer's and the
-judge's reports into the task with put_file; the reviewer's begins with
-the brief's fingerprint.
+minor, its own, not the reviewer's marks. Its report ends with a table
+of all this. The fate is yours to decide. Put the judge's report into the task
+too; each report begins with its brief's fingerprint.
 
 Once the findings are judged, before fixing, hand the round's result with
 post_review: the round set_stage named, who reviewed and on which model,
 each finding with its verdict, the point of the bar and its fate, a
 defect with its severity (critical, important, minor) and from_fix
-when a fix of an earlier round brought it in, every point of the bar, and
-the brief's number in brief; a clean round is findings: []. The task goes on
+when a fix of an earlier round brought it in, every point of the bar, the
+reviewer's brief's number in brief and the judge's in judge_brief; the
+verdicts and the severities are the judge's; a clean round is
+findings: []. The task goes on
 from this stage only after it. When a verdict or a fate changes later,
 hand the last round again with corrected: true. A round begun that is
 none, such as a minor fix closed by a test, says why in no_round.
@@ -493,15 +509,22 @@ review_brief — отдай требования, проектное решен�
 которые потом не отменить (формат файла, протокол, общий API); путь проще.
 Каждую находку он описывает тремя строками, без оценок: что по шагам должно
 случиться и кто это делает; как часто и почему так; что увидит и потеряет
-пользователь и как из этого выходит. Находки, вопросы владельцу
-с вариантами, требования, проектное решение и код, который оно затрагивает,
-отдай свежему судье — не себе и не ревьюеру — с планкой проекта. Он по трём
+пользователь и как из этого выходит. Его отчёт положи в задачу через
+put_file как есть и возьми у трекера задание судье: judge_brief
+с report — файлом отчёта. Свежему судье — не себе и не ревьюеру — отдай
+строку из ответа целиком и ничего к ней не добавляй: в задании отчёт,
+задание ревьюеру с решением, выжимка о задаче и задачи трекера. Нет
+judge_brief — отдай находки, требования, проектное решение, код, который
+оно затрагивает, и планку проекта и скажи об этом в ленте. Судья по трём
 строкам решает, дефект ли находка, и только дефекты проверяет
 по проектному решению и коду; ниже планки — строка «не дефект» с пунктом
 планки; планка молчит — спроси владельца «Считать ли дефектом, когда …?»
 через ask_owner с optional и вердиктом судьи и до ответа поступай по совету судьи. Ответ запиши пунктом планки в правила
-проекта. По каждому вопросу судья советует вариант и строку почему. Дефекты исправь до ворот, отчёты ревьюера и судьи
-положи в задачу через put_file; отчёт ревьюера начинается с отпечатка
+проекта. Вопросы владельцу с вариантами судит другой свежий судья: дай ему
+требования, проектное решение, код, который оно затрагивает, и планку
+проекта. По каждому вопросу он советует вариант и строку почему. Дефекты
+исправь до ворот, отчёт судьи тоже положи в задачу; каждый отчёт
+начинается с отпечатка своего
 задания. Второй круг — только если правки сменили подход; третий — по слову
 владельца. Предлагая пропустить этап, ревью не делай. Сдавая ворота, назови
 документы решения в files у set_task review, а в авто — в files у шага
@@ -567,8 +590,9 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 Находку по ходу работы в коде, который задача трогает или изменила,
 исправь здесь. Находку вне рамок задачи (другая часть системы, свои
 требования или проект, заметно больше самой задачи) сам не меряй: опиши
-её тремя строками и отдай судье на этапе «Ревью» вместе с находками
-ревьюера.
+её тремя строками и отдай своему свежему судье с кодом, планкой проекта
+и задачами, которые ты о ней нашёл: судья отчёта ревьюера на «Ревью»
+получает только этот отчёт.
 
 Показ владельцу — дело пробы, а не реализации: готово к показу — переходи
 на пробу. Дальше идёт проба, и входить ли на неё, решается здесь. Если смотреть
@@ -637,22 +661,28 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 часто и почему так; что увидит и потеряет пользователь и как из этого
 выходит.
 
-Находки судит свежий агент — не ты и не ревьюер. Ему дают находки, код,
-планку проекта и задачи трекера: открытые и отложенные с номером
-и заголовком (describe_tracker) и что нашлось в архиве по словам находок.
+Находки судит свежий агент — не ты и не ревьюер. Отчёт ревьюера положи
+в задачу через put_file как есть и возьми у трекера задание судье:
+judge_brief с report — файлом отчёта. Отдай судье строку из ответа целиком
+и ничего к ней не добавляй: в задании отчёт, задание ревьюеру, выжимка
+о задаче и задачи трекера, а код судья читает сам. Нет judge_brief — скажи
+об этом в ленте и отдай находки, код, планку проекта и задачи трекера:
+открытые и отложенные с номером и заголовком (describe_tracker) и что
+нашлось в архиве по словам находок. Отчёту без находок судья не нужен.
 Находку, которую уже покрывает задача, судья называет номером этой задачи.
 По каждой находке он сначала по трём строкам решает,
 дефект ли это, только дефекты проверяет по коду или тестом и даёт вердикт
 и рекомендацию, а дефекту — тяжесть: critical (критичный), important
-(важный) или minor (мелкий), свою, а не метки ревьюера. Отчёты
-ревьюера и судьи положи в задачу через put_file; отчёт ревьюера
-начинается с отпечатка задания.
+(важный) или minor (мелкий), свою, а не метки ревьюера. Его отчёт кончается
+таблицей всего этого. Судьбу находки решаешь ты. Отчёт судьи тоже положи
+в задачу; каждый отчёт начинается с отпечатка своего задания.
 
 Когда находки рассужены, до правок, сдай итог круга через post_review:
 номер круга из ответа set_stage, кто ревьюил и на какой модели, каждую
 находку с вердиктом, пунктом планки и судьбой, дефект — с тяжестью
 (critical, important, minor) и с from_fix, если его внесла правка
-прошлого круга, все пункты планки и номер задания в brief; чистый круг —
+прошлого круга, все пункты планки, номер задания ревьюеру в brief
+и судье — в judge_brief; вердикты и тяжесть — судьи; чистый круг —
 findings: []. Дальше этапа задача идёт только после итога.
 Изменился потом вердикт или судьба находки — сдай последний круг заново
 с corrected: true. Начатый круг, которого не будет, например правка

@@ -37,6 +37,13 @@ enum TrackerFields {
         "files": ["set_task", "set_stage"], "brief": ["post_review"],
     ]
 
+    /// The third group (task 389), told apart from the second: the tool
+    /// `judge_brief` and the field `judge_brief` of `post_review`.
+    static let judges = ["judge_brief"]
+
+    /// The tools whose calls carry a field of the third group, by field.
+    static let judgeFields: [String: Set<String>] = ["judge_brief": ["post_review"]]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

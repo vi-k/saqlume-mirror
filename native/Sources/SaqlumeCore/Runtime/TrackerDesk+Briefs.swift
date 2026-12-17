@@ -110,20 +110,9 @@ extension TrackerDesk {
         number: Int, by caller: TrackerAgent, folder: String, files: [String]?, workflow: TrackerWorkflowChoice,
         language: AppLanguage.Resolved, expecting: TrackerHeld?
     ) throws -> Bool {
-        let item = try item(number)
-        guard !item.isEpic, !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
-        let (file, text, doc) = try readHeader(of: item)
-        if doc.status == .done || doc.status == .dropped { throw TrackerRefusal.closed(number) }
-        // Who hands the round's result gives its brief: the holder, or the
-        // epic's lead a task nobody else holds.
-        let held = doc.held
-        if let held, !isHeld(held, by: caller), held != expecting { throw TrackerRefusal.taken(number) }
-        let may = isHeld(held, by: caller)
-            || (isHeld(epicDoc(of: item)?.held, by: caller) && (held == nil || held == expecting))
-        guard may, doc.status == .working || doc.status == .review else { throw TrackerRefusal.notHeld(number) }
-        guard let cycle = Self.cycle(of: item, in: workflow), let key = doc.stage, let stage = cycle.stage(key),
-            key == Self.designStage || stage.limits.findings
-        else { throw TrackerRefusal.noReviewHere(number, doc.stage ?? "") }
+        let place = try briefPlace(number: number, by: caller, workflow: workflow, expecting: expecting)
+        let (item, file, _, doc, cycle, stage) = place
+        let key = stage.id
         let isDesign = key == Self.designStage
 
         var subject: [String] = []
@@ -137,30 +126,11 @@ extension TrackerDesk {
         facts.stage = isDesign ? "design" : "review"
         facts.files = subject.map { "subject/" + $0 }
         if !isDesign {
-            // The round post_review takes: the open one, or else the next.
-            // A task from before findings has its round under way open, as
-            // agentReview counts it.
-            let begun = TrackerStageLimits.rounds(doc.stageCounts[key], onIt: doc.stage == key)
-            let handed = doc.stageCounts[key]?.reviewed ?? max(begun - 1, 0)
-            facts.round = begun > handed ? begun : begun + 1
+            facts.round = Self.roundToHand(doc, stage: key)
             try reviewFacts(&facts, doc: doc, stage: key, cycle: cycle)
         }
 
-        let epic = item.epic.flatMap { try? self.item($0) }
-        let epicDoc = epic.flatMap { try? readHeader(of: $0).doc }
-        let about = TrackerBriefAbout.summary(
-            task: .init(number: number, doc: doc, folder: "task"),
-            epic: epic.flatMap { epic in epicDoc.map { .init(number: epic.number, doc: $0, folder: "epic") } },
-            language: language,
-            reading: TrackerBriefAbout.Reading(
-                picture: { [self] place, name in
-                    let owner = place == "epic" ? epic : item
-                    return owner.flatMap { FileManager.default.contents(atPath: absolute($0.folder + "/" + name)) }
-                },
-                blob: { [root] hash in TrackerHistory.blobs(root, [hash])?[hash] },
-                current: { [self] name in FileManager.default.contents(atPath: absolute(item.folder + "/" + name)) },
-                stageName: { cycle.stage($0)?.name ?? $0 },
-                zone: zone))
+        let about = briefAbout(of: item, doc: doc, cycle: cycle, language: language)
         var other = about.files
         other[TrackerBriefPackage.about] = Data(about.text.utf8)
         for name in subject {
@@ -191,7 +161,7 @@ extension TrackerDesk {
                 return true
             }
         }
-        let n = (doc.briefs.map(\.number).max() ?? 0) + 1
+        let n = doc.nextBriefNumber
         let made = package(n)
         try writing(into: item.folder) {
             try writePackage(made, into: briefFolder(item, n))
@@ -206,6 +176,61 @@ extension TrackerDesk {
         }
         lastBrief = TrackerBriefIssued(number: n, id: made.id, folder: briefFolder(item, n))
         return true
+    }
+
+    /// Where a brief of task [number] is given, the reviewer's or the
+    /// judge's: the task with its file, and the stage it stands on, design or
+    /// one that asks the results of rounds. Who hands the round's result
+    /// gives its briefs: the holder, or the epic's lead a task nobody else
+    /// holds.
+    func briefPlace(
+        number: Int, by caller: TrackerAgent, workflow: TrackerWorkflowChoice, expecting: TrackerHeld?
+    ) throws -> (
+        item: TrackerItem, file: String, text: String, doc: TrackerDocument, cycle: TrackerCycle, stage: TrackerStage
+    ) {
+        let item = try item(number)
+        guard !item.isEpic, !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
+        let (file, text, doc) = try readHeader(of: item)
+        if doc.status == .done || doc.status == .dropped { throw TrackerRefusal.closed(number) }
+        let held = doc.held
+        if let held, !isHeld(held, by: caller), held != expecting { throw TrackerRefusal.taken(number) }
+        let may = isHeld(held, by: caller)
+            || (isHeld(epicDoc(of: item)?.held, by: caller) && (held == nil || held == expecting))
+        guard may, doc.status == .working || doc.status == .review else { throw TrackerRefusal.notHeld(number) }
+        guard let cycle = Self.cycle(of: item, in: workflow), let key = doc.stage, let stage = cycle.stage(key),
+            key == Self.designStage || stage.limits.findings
+        else { throw TrackerRefusal.noReviewHere(number, doc.stage ?? "") }
+        return (item, file, text, doc, cycle, stage)
+    }
+
+    /// The round of [stage] post_review takes next: the open one, or else
+    /// the one after. A task from before findings has its round under way
+    /// open, as agentReview counts it.
+    static func roundToHand(_ doc: TrackerDocument, stage: String) -> Int {
+        let begun = TrackerStageLimits.rounds(doc.stageCounts[stage], onIt: doc.stage == stage)
+        let handed = doc.stageCounts[stage]?.reviewed ?? max(begun - 1, 0)
+        return begun > handed ? begun : begun + 1
+    }
+
+    /// The summary of [item] as it is now, for a brief's `about.md`.
+    func briefAbout(
+        of item: TrackerItem, doc: TrackerDocument, cycle: TrackerCycle, language: AppLanguage.Resolved
+    ) -> TrackerBriefAbout.Summary {
+        let epic = item.epic.flatMap { try? self.item($0) }
+        let epicDoc = epic.flatMap { try? readHeader(of: $0).doc }
+        return TrackerBriefAbout.summary(
+            task: .init(number: item.number, doc: doc, folder: "task"),
+            epic: epic.flatMap { epic in epicDoc.map { .init(number: epic.number, doc: $0, folder: "epic") } },
+            language: language,
+            reading: TrackerBriefAbout.Reading(
+                picture: { [self] place, name in
+                    let owner = place == "epic" ? epic : item
+                    return owner.flatMap { FileManager.default.contents(atPath: absolute($0.folder + "/" + name)) }
+                },
+                blob: { [root] hash in TrackerHistory.blobs(root, [hash])?[hash] },
+                current: { [self] name in FileManager.default.contents(atPath: absolute(item.folder + "/" + name)) },
+                stageName: { cycle.stage($0)?.name ?? $0 },
+                zone: zone))
     }
 
     /// The package's folder of brief [n] of [item], relative to `.tracker/`.
@@ -235,7 +260,7 @@ extension TrackerDesk {
     /// Writes [package] as the folder [folder], relative to `.tracker/`:
     /// whole into a folder beside it, then moved into place, so a package
     /// is never half there. One already there is never written over.
-    private func writePackage(_ package: TrackerBriefPackage, into folder: String) throws {
+    func writePackage(_ package: TrackerBriefPackage, into folder: String) throws {
         let target = absolute(folder)
         let failed = TrackerRefusal.writeFailed("could not write \(folder)")
         guard !exists(target) else { throw failed }
@@ -367,7 +392,7 @@ extension TrackerDesk {
 
     /// The stage an owner's return note names (`returned to stage <key> by
     /// owner`), nil for any other text.
-    private static func returnedTo(_ text: String) -> String? {
+    static func returnedTo(_ text: String) -> String? {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let first = line.prefix { $0 != "\n" }
         let head = "returned to stage ", tail = " by owner"

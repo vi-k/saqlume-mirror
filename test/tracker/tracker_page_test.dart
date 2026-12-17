@@ -213,6 +213,59 @@ void main() {
     );
   });
 
+  // Task 389: the brief it gave a judge lies there too, and a round's
+  // result names both on one line.
+  test("a judge's brief's number is a link to its file too", () {
+    final shown = page(
+      task([said('note', 'judge brief 4 on brief 3 given to app\n')]),
+      columns: 100,
+    );
+    expect(
+      shown.text,
+      contains(
+        "session app got the tracker's brief [4](briefs/4/brief.md) "
+        "for the judge of the reviewer's report on brief 3",
+      ),
+    );
+    expect(
+      drawn(shown, columns: 100),
+      contains(contains("session app got the tracker's brief 4 for")),
+    );
+    expect(trackerJudgeBriefGiven('judge brief 4 on brief 3 given to a: b'), (
+      number: 4,
+      on: 3,
+      by: 'a: b',
+      file: 'briefs/4/brief.md',
+    ));
+    expect(trackerJudgeBriefGiven('brief 4 of stage review given to a'), null);
+    expect(trackerBriefGiven('judge brief 4 on brief 3 given to a'), null);
+    final result = page(
+      task([
+        said(
+          'note',
+          'findings of round 1 at stage review by a: codex\n'
+              'models: reviewer m\nbrief: 3\njudge brief: 4\n',
+        ),
+      ]),
+      columns: 100,
+    );
+    expect(
+      result.text,
+      contains(
+        "by the tracker's brief [3](briefs/3/brief.md), "
+        "the judge by the tracker's brief [4](briefs/4/brief.md)",
+      ),
+    );
+    expect(
+      drawn(result, columns: 100),
+      contains(
+        contains(
+          "by the tracker's brief 3, the judge by the tracker's brief 4",
+        ),
+      ),
+    );
+  });
+
   test('a file no longer in the folder is named plain, deleted', () {
     final shown = page(
       task([
@@ -696,6 +749,32 @@ void main() {
         'Ревью, круг 1 (codex): находок нет  \n'
         'модели: ревьюер m  \n'
         'по заданию трекера № [3](briefs/3/brief.md)',
+      );
+      // And the one its judge worked by (task 389), on the same line.
+      expect(
+        trackerNoted(
+          ru,
+          'findings of round 1 at stage review by a: codex\n'
+          'models: reviewer m\nbrief: 3\njudge brief: 4\n',
+          epic: false,
+        ),
+        'Ревью, круг 1 (codex): находок нет  \n'
+        'модели: ревьюер m  \n'
+        'по заданию трекера № [3](briefs/3/brief.md), '
+        'судья — по заданию трекера № [4](briefs/4/brief.md)',
+      );
+      expect(
+        trackerNoted(ru, 'judge brief 4 on brief 3 given to a', epic: false),
+        'сессия a получила задание трекера судье № 4 '
+        'по отчёту ревьюера на задание № 3',
+      );
+      expect(
+        trackerNoted(
+          ru,
+          "result of stage review without the tracker's judge brief by a",
+          epic: false,
+        ),
+        'сессия a сдала итог этапа «review» без задания трекера судье',
       );
       // Corrected, with no findings and no models.
       expect(

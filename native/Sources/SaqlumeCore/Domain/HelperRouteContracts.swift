@@ -121,6 +121,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case setEdit = "set_edit"
     case postReview = "post_review"
     case reviewBrief = "review_brief"
+    case judgeBrief = "judge_brief"
     case takeLoadPlace = "take_load_place"
     case loadPlaceLocked = "load_place_locked"
     case loadPlaceMissed = "load_place_missed"
@@ -185,7 +186,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion, .setOffer, .postReview, .reviewBrief, .finishRun, .runRoutine,
+             .askOwner, .setQuestion, .setOffer, .postReview, .reviewBrief, .judgeBrief, .finishRun,
+             .runRoutine,
              .proposeEdit, .setEdit,
              // The owner's stop reads the process table for the run's tree
              // and waits for the wrapper's line to be written before the
@@ -831,6 +833,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// (task 388): of the working copy `folder`, an absolute path, and on
     /// design of the task's files `files` that make the design.
     case reviewBrief(task: Int, folder: String, files: [String]?)
+    /// A session asks for a brief for the judge of the reviewer's report
+    /// `report`, a file of task `task` (task 389).
+    case judgeBrief(task: Int, report: String)
     /// A heavy run asks the load desk for a place, and keeps its connection
     /// for the events that follow (`take_load_place`, task 148).
     case takeLoadPlace(LoadPlaceRequest)
@@ -965,6 +970,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .setEdit: .setEdit
         case .postReview: .postReview
         case .reviewBrief: .reviewBrief
+        case .judgeBrief: .judgeBrief
         case .finishRun: .finishRun
         case .runRoutine: .runRoutine
         case .setRequest: .setRequest

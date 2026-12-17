@@ -29,6 +29,7 @@ SOCKET = os.path.expanduser("~/Library/Application Support/Saqlume/run/helper.so
 PROTOCOL_VERSION = 1
 PATIENCE_SECONDS = 10
 CAPTURE_PATIENCE_SECONDS = 130
+BRIEF_PATIENCE_SECONDS = 60
 USAGE = "usage: saqlume-ask.py <type> ['<json payload>']"
 
 
@@ -39,7 +40,12 @@ def fail(code, message):
 
 def patience(kind):
     """How long the answer to a request of this type is waited for."""
-    return CAPTURE_PATIENCE_SECONDS if kind == "capture_screen" else PATIENCE_SECONDS
+    if kind == "capture_screen":
+        return CAPTURE_PATIENCE_SECONDS
+    # git reads the copy and the project, and a package is written twice.
+    if kind in ("review_brief", "judge_brief"):
+        return BRIEF_PATIENCE_SECONDS
+    return PATIENCE_SECONDS
 
 
 def read_answer(connection, request_id, deadline):

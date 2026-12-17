@@ -25,11 +25,11 @@ enum SaqlumeTools {
     /// its console shows, and its word that it may be ended.
     static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
 
-    /// The tracker's tools: one to read, twenty-two to write.
+    /// The tracker's tools: one to read, twenty-three to write.
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
         "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
-        "post_review", "review_brief", "finish_run", "run_routine", "propose_edit", "set_edit",
+        "post_review", "review_brief", "judge_brief", "finish_run", "run_routine", "propose_edit", "set_edit",
     ]
 
     /// Every tool a call may name; the helper decides who may use which.
@@ -368,7 +368,8 @@ enum SaqlumeTools {
             + "such a question, add_epic for a new epic, move_task to move a "
             + "task into an epic or out of one, set_type for a task's kind, set_request to correct "
             + "the request of a task or an epic, put_file for a design, plan or report, review_brief for "
-            + "the brief of a reviewer, which the tracker writes, post_review "
+            + "the brief of a reviewer and judge_brief for that of the judge of its report, which the tracker "
+            + "writes, post_review "
             + "for the result of a round of review, and propose_edit and set_edit for an edit of a routine, "
             + "which its answer gives as base and edits.",
         properties: [
@@ -421,7 +422,7 @@ enum SaqlumeTools {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
             setOfferTool, askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
-            postReviewTool, reviewBriefTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
+            postReviewTool, reviewBriefTool, judgeBriefTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
         ]
     }
 
@@ -455,6 +456,30 @@ enum SaqlumeTools {
             ]),
         ],
         required: ["task", "folder"]
+    )
+
+    /// `judge_brief` (task 389): the tracker's brief for the judge of a
+    /// reviewer's report, which the session neither writes nor retells.
+    private static let judgeBriefTool = tool(
+        "judge_brief",
+        "Gives the brief for the judge of a reviewer's findings on the task you hold, on its design stage or "
+            + "its review stage (tracker_no_review_here): the tracker writes it, and the judge gets the "
+            + "reviewer's report as it came, not your words about it. Put the report into the task with "
+            + "put_file first, unchanged, and name it in report: its first line must name the stage's last "
+            + "reviewer's brief (tracker_judge_report). Each call is a new brief, numbered on in one row with "
+            + "the reviewer's, but one the same byte for byte as the last on that report, which is that one "
+            + "again. The answer gives brief, its number; id, its fingerprint; path, its text outside the "
+            + "tracker; and line: send a fresh judge, neither you nor the reviewer, that line whole and "
+            + "nothing else, put its report into the task, and on review pass brief with post_review as "
+            + "judge_brief. Findings of your own are not in it: give them to another judge.",
+        properties: [
+            "task": taskNumber,
+            "report": .object([
+                "type": .string("string"),
+                "description": .string("The name of the task's file that is the reviewer's report."),
+            ]),
+        ],
+        required: ["task", "report"]
     )
 
     /// `propose_edit`: a session's edit of a routine, which waits for
@@ -1044,6 +1069,14 @@ enum SaqlumeTools {
                     "The number of the brief review_brief gave on review for this round: the feed marks a "
                         + "result without one, and the next round counts its delta from its commit. A "
                         + "correction without it keeps the brief of the result it corrects."),
+            ]),
+            "judge_brief": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string(
+                    "The number of the brief judge_brief gave for the judge of this round, on the report of "
+                        + "the brief named in brief: the feed marks a result with findings without one. A "
+                        + "correction without it keeps the one of the result it corrects."),
             ]),
         ],
         required: ["task"]
@@ -1838,27 +1871,44 @@ enum SaqlumeTools {
     /// (`TrackerFields.briefs`, task 388): no `review_brief`, no `files` on
     /// `set_task` and `set_stage`, no `brief` on `post_review`.
     static func withoutBriefFields(_ tools: [JSONValue]) -> [JSONValue] {
+        without("review_brief", fields: TrackerFields.briefFields, in: tools)
+    }
+
+    /// The same of the third group (`TrackerFields.judges`, task 389): no
+    /// `judge_brief`, the tool and the field of `post_review`.
+    static func withoutJudgeFields(_ tools: [JSONValue]) -> [JSONValue] {
+        without("judge_brief", fields: TrackerFields.judgeFields, in: tools)
+    }
+
+    /// [tools] without the tool [gone] and the [fields] of others, by field.
+    private static func without(
+        _ gone: String, fields: [String: Set<String>], in tools: [JSONValue]
+    ) -> [JSONValue] {
         tools.compactMap { tool in
             guard case var .object(listed) = tool, case let .string(name)? = listed["name"] else { return tool }
-            if name == "review_brief" { return nil }
-            let gone = TrackerFields.briefFields.filter { $0.value.contains(name) }.map(\.key)
-            guard !gone.isEmpty, case var .object(schema)? = listed["inputSchema"],
+            if name == gone { return nil }
+            let dropped = fields.filter { $0.value.contains(name) }.map(\.key)
+            guard !dropped.isEmpty, case var .object(schema)? = listed["inputSchema"],
                 case var .object(properties)? = schema["properties"]
             else { return tool }
-            for field in gone { properties[field] = nil }
+            for field in dropped { properties[field] = nil }
             schema["properties"] = .object(properties)
             listed["inputSchema"] = .object(schema)
             return .object(listed)
         }
     }
 
-    /// The arguments of a call of [tool] without the second group's fields
-    /// when the helper did not say it [known] them: a model may still send
-    /// what an older schema showed it, and the helper would refuse the call.
-    static func briefArguments(of tool: String, _ given: [String: JSONValue], known: Bool) -> [String: JSONValue] {
-        guard !known else { return given }
+    /// The arguments of a call of [tool] without the second and the third
+    /// group's fields when the helper did not say it knows them: a model may
+    /// still send what an older schema showed it, and the helper would
+    /// refuse the call.
+    static func briefArguments(
+        of tool: String, _ given: [String: JSONValue], known: Bool, judgesKnown: Bool
+    ) -> [String: JSONValue] {
         var arguments = given
-        for (field, tools) in TrackerFields.briefFields where tools.contains(tool) { arguments[field] = nil }
+        let gone = (known ? [:] : TrackerFields.briefFields)
+            .merging(judgesKnown ? [:] : TrackerFields.judgeFields) { mine, _ in mine }
+        for (field, tools) in gone where tools.contains(tool) { arguments[field] = nil }
         return arguments
     }
 
@@ -1904,7 +1954,7 @@ enum SaqlumeTools {
         case "capture_screen": .seconds(130)
         // git reads the copy and the project, and the package is written
         // twice (task 388).
-        case "review_brief": .seconds(60)
+        case "review_brief", "judge_brief": .seconds(60)
         default: .seconds(10)
         }
     }

@@ -29,8 +29,16 @@ and this project uses
   last round's brief. Briefs lie numbered in the task's folder, the feed says
   who got each, and a round's result names the brief it reviewed by; a result
   without one, and a design handed over without one, are marked. A workflow's
-  stage may add to the brief under `### Reviewer's brief {brief}`; the
-  standard workflow is version 34.
+  stage may add to the brief under `### Reviewer's brief {brief}`.
+- **And the judge's.** The judge of a review's findings gets the reviewer's
+  report as it came, not the session's words about it. The session puts the
+  report into the task and takes the judge's brief with `judge_brief`, which
+  holds the report, the reviewer's whole brief, the summary of the task and
+  the tracker's tasks by number and title. The judge's report ends with a
+  table of its verdicts. A round's result names the judge's brief too; a
+  result with findings without one, and a design handed over without one, are
+  marked. A workflow's stage may add to it under `### Judge's brief {judge}`,
+  the place to name your bar. The standard workflow is version 35.
 - **Commands in suggestions.** A session can suggest a command for you to
   run, written `! command`: a click runs it in the agent's console as if you
   had typed it there. In Codex too: before, the window did not know its

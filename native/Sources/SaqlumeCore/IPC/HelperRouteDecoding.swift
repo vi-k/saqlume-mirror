@@ -80,7 +80,8 @@ extension HelperRouteKind {
              // cannot name is a change it would make misread.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion, .setOffer, .postReview, .reviewBrief, .finishRun, .runRoutine,
+             .askOwner, .setQuestion, .setOffer, .postReview, .reviewBrief, .judgeBrief, .finishRun,
+             .runRoutine,
              .proposeEdit, .setEdit,
              // Numbers the owner reads off the status bar: a field this build
              // cannot name is a bridge built apart from the helper.
@@ -145,6 +146,8 @@ extension HelperRouteKind {
         case .postReview: true
         // And asks for its reviewer's brief (task 388).
         case .reviewBrief: true
+        // And for its judge's (task 389).
+        case .judgeBrief: true
         // And ends its run of a periodic task, or starts one (task 84).
         case .finishRun, .runRoutine: true
         // A heavy run of a Codex thread under the shared server is that
@@ -1070,6 +1073,10 @@ extension HelperRouteRequest {
             return .reviewBrief(
                 task: try itemNumber(payload["task"]), folder: folder,
                 files: try nullable(payload["files"], gateFiles))
+        case .judgeBrief:
+            try requireKeys(payload, kind: kind, required: ["task", "report"])
+            return .judgeBrief(
+                task: try itemNumber(payload["task"]), report: try string(payload["report"], maximum: 200))
         case .postReview:
             // The route reads the kinds of the fields; what they say, the
             // desk checks and names the field (`TrackerDesk.checked`).
@@ -1077,7 +1084,7 @@ extension HelperRouteRequest {
                 payload, kind: kind, required: ["task"],
                 optional: [
                     "round", "reviewer", "model", "effort", "judge", "author", "findings", "bar", "corrected",
-                    "no_round", "brief", "tracker_fields_known",
+                    "no_round", "brief", "judge_brief", "tracker_fields_known",
                 ])
             let words: (String) throws -> String? = { key in
                 try nullable(payload[key]) { try string($0, maximum: 8 * 1_024) }
@@ -1093,6 +1100,7 @@ extension HelperRouteRequest {
                     corrected: try nullable(payload["corrected"], flag) ?? false,
                     noRound: try words("no_round"),
                     brief: try nullable(payload["brief"], itemNumber),
+                    judgeBrief: try nullable(payload["judge_brief"], itemNumber),
                     fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false))
         case .addTask:
             // The schedule's script is its own key: the window's settings

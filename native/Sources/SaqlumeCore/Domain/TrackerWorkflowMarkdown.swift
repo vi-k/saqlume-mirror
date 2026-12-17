@@ -60,8 +60,10 @@ enum TrackerWorkflowMarkdown {
             workflow.cycles[kind]?.stages.map { stage in
                 var bytes = Dictionary(
                     uniqueKeysWithValues: stage.typeTexts.map { ($0.key.rawValue, Array(form($0.value).utf8)) })
-                // The additions to a reviewer's brief, under a key no type has.
+                // The additions to a reviewer's brief and a judge's, under
+                // keys no type has.
                 if !stage.brief.isEmpty { bytes["{brief}"] = Array(form(stage.brief).utf8) }
+                if !stage.judge.isEmpty { bytes["{judge}"] = Array(form(stage.judge).utf8) }
                 return bytes
             }
         }
@@ -123,6 +125,11 @@ enum TrackerWorkflowMarkdown {
                 if !stage.brief.isEmpty {
                     sections.append(
                         section("### \(briefName(language)) {\(TrackerWorkflowReading.briefTag)}", written(stage.brief)))
+                }
+                // And to a judge's (task 389).
+                if !stage.judge.isEmpty {
+                    sections.append(
+                        section("### \(judgeName(language)) {\(TrackerWorkflowReading.judgeTag)}", written(stage.judge)))
                 }
             }
             for event in [TrackerEvent.returned, .done, .dropped] {
@@ -195,6 +202,14 @@ enum TrackerWorkflowMarkdown {
         switch language {
         case .en: "Reviewer's brief"
         case .ru: "Задание ревьюеру"
+        }
+    }
+
+    /// The same of its additions to a judge's brief.
+    private static func judgeName(_ language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en: "Judge's brief"
+        case .ru: "Задание судье"
         }
     }
 

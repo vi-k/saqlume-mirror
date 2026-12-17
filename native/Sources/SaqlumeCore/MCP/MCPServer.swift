@@ -73,6 +73,8 @@ public actor MCPServer {
     private var fieldsKnown = false
     /// The helper named the second group, of task 388 (`TrackerFields.briefs`).
     private var briefsKnown = false
+    /// And the third, of task 389 (`TrackerFields.judges`).
+    private var judgesKnown = false
     private var initialized = false
 
     /// The question `initialize` asked, until it is answered: a `tools/list`
@@ -160,7 +162,8 @@ public actor MCPServer {
             tools = foreign || unheard || settling ? SaqlumeTools.leaseList : []
         }
         let shown = fieldsKnown ? tools : SaqlumeTools.withoutTrackerFields(tools)
-        return briefsKnown ? shown : SaqlumeTools.withoutBriefFields(shown)
+        let briefed = briefsKnown ? shown : SaqlumeTools.withoutBriefFields(shown)
+        return judgesKnown ? briefed : SaqlumeTools.withoutJudgeFields(briefed)
     }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
@@ -189,7 +192,7 @@ public actor MCPServer {
             var arguments = SaqlumeTools.briefArguments(
                 of: name,
                 SaqlumeTools.trackerArguments(of: name, SaqlumeTools.arguments(of: name, given), known: fieldsKnown),
-                known: briefsKnown)
+                known: briefsKnown, judgesKnown: judgesKnown)
             if forThreads, case let .object(meta)? = params["_meta"],
                case let .string(thread)? = meta["threadId"] {
                 arguments["thread"] = .string(thread)
@@ -243,6 +246,7 @@ public actor MCPServer {
         settling = heard?.settling ?? false
         fieldsKnown = heard?.fieldsKnown ?? false
         briefsKnown = heard?.briefsKnown ?? false
+        judgesKnown = heard?.judgesKnown ?? false
     }
 
     /// Whether the helper says the caller is in an own session, whether it
@@ -250,7 +254,8 @@ public actor MCPServer {
     /// whether it knows the fields of task 322, or nothing when it says
     /// nothing in time.
     private func callerStanding() async -> (
-        own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool, briefsKnown: Bool
+        own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool, briefsKnown: Bool,
+        judgesKnown: Bool
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -264,7 +269,8 @@ public actor MCPServer {
             caller["for_threads"] == .bool(true),
             caller["standing"] == .string("foreign"),
             named.isSuperset(of: TrackerFields.known),
-            named.isSuperset(of: TrackerFields.briefs)
+            named.isSuperset(of: TrackerFields.briefs),
+            named.isSuperset(of: TrackerFields.judges)
         )
     }
 

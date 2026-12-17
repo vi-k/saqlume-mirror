@@ -580,4 +580,39 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
         XCTAssertEqual(task.stage("review")?.brief, "Only this.")
         XCTAssertEqual(task.stage("review")?.text, "Review it here.")
     }
+
+    // The judge's section goes the same way (task 389).
+    func testAnAdditionAddsToTheJudgesBriefAndReplaceTakesOnlyTheAdditions() throws {
+        let base = try TrackerWorkflow.parse(
+            """
+            # Task
+            ## Design {id: design, gate}
+            Sketch it.
+            ### Judge {judge}
+            The owner's line.
+            ## Review {id: review, rounds: 3, findings}
+            Review it.
+            ### Judge {judge}
+            Read the bar.
+            ## Accept {id: accept, gate}
+            """
+        ).get()
+        let composed = try compose(
+            """
+            # Task
+            ## Design {id: design}
+            ### Judge {judge}
+            The project's line.
+            ## Review {id: review, rounds: 3, findings, replace}
+            Review it here.
+            ### Judge {judge}
+            Only this.
+            """, over: base
+        ).get()
+        let task = try XCTUnwrap(composed.cycles[.task])
+        XCTAssertEqual(task.stage("design")?.judge, "The owner's line.\n\nThe project's line.")
+        XCTAssertEqual(task.stage("design")?.text, "Sketch it.")
+        XCTAssertEqual(task.stage("design")?.brief, "")
+        XCTAssertEqual(task.stage("review")?.judge, "Only this.")
+    }
 }

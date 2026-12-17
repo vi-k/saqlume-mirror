@@ -1481,9 +1481,17 @@ final class TrackerRouteTests: XCTestCase {
             .postReview(
                 task: 14,
                 review: TrackerReviewPost(round: 1, reviewer: "codex", model: "gpt-6.2-sol", findings: [], brief: 3)),
+            // And the one its judge worked by (task 389).
+            .postReview(
+                task: 14,
+                review: TrackerReviewPost(
+                    round: 1, reviewer: "codex", model: "gpt-6.2-sol", judge: "claude-opus-5-5", findings: [],
+                    brief: 3, judgeBrief: 4)),
             // A reviewer's brief (task 388): of the design's files, and of the work.
             .reviewBrief(task: 14, folder: "/Users/owner/dev/app/.claude/worktrees/login", files: ["design.md"]),
             .reviewBrief(task: 14, folder: "/Users/owner/dev/app/.claude/worktrees/login", files: nil),
+            // A judge's brief (task 389).
+            .judgeBrief(task: 14, report: "review-1.md"),
         ])
     }
 
@@ -8845,7 +8853,7 @@ final class TrackerRouteTests: XCTestCase {
     /// The twelve routes a session writes through.
     private static let agentRoutes: [HelperRouteKind] = [
         .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile, .takeRelease, .setRelease, .setType,
-        .addEpic, .moveTask, .offerTask, .postReview, .reviewBrief,
+        .addEpic, .moveTask, .offerTask, .postReview, .reviewBrief, .judgeBrief,
     ]
 
     private static func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) throws -> HelperRouteRequest {

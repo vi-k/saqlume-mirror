@@ -609,6 +609,8 @@ extension LiveHelperDaemon {
                 outcome: TrackerStageOutcome(text: outcome, asked: known), files: files, context: context)
         case let .reviewBrief(task, folder, files):
             return try await reviewBrief(task: task, folder: folder, files: files, context: context)
+        case let .judgeBrief(task, report):
+            return try await judgeBrief(task: task, report: report, context: context)
         case let .postReview(task, review):
             return try await postReview(task: task, review: review, context: context)
         case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .stopLoadRun,

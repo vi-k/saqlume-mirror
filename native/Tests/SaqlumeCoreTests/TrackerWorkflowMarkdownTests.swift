@@ -522,6 +522,8 @@ final class TrackerWorkflowMarkdownTests: XCTestCase {
             Red first.
             ### Mine {brief}
             Read the bar.
+            ### His {judge}
+            Judge by the bar.
             ## Accept {id: accept, gate}
             """
         ).get()
@@ -531,6 +533,8 @@ final class TrackerWorkflowMarkdownTests: XCTestCase {
             XCTAssertTrue(text.contains(language == .ru ? "### Задание ревьюеру {brief}" : "### Reviewer's brief {brief}"), text)
             let read = try TrackerWorkflow.parse(text).get()
             XCTAssertEqual(read.cycles[.task]?.stage("review")?.brief, "Read the bar.")
+            XCTAssertTrue(text.contains(language == .ru ? "### Задание судье {judge}" : "### Judge's brief {judge}"), text)
+            XCTAssertEqual(read.cycles[.task]?.stage("review")?.judge, "Judge by the bar.")
             assertSame(read, workflow)
         }
     }

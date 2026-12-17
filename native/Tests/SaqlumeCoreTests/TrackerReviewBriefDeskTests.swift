@@ -194,6 +194,20 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
 
     // MARK: The header
 
+    /// A judge's briefs (task 389) share the numbers of the reviewer's, and
+    /// an item that does not read is passed over.
+    func testTheJudgesBriefsShareTheNumbers() {
+        var doc = TrackerFormat.parse("---\nstatus: working\nbriefs: 1=review:abc, 3=review:def\n---\n")
+        doc.setJudgeBriefs([TrackerJudgeBriefIssue(number: 2, on: 1), TrackerJudgeBriefIssue(number: 4, on: 3)])
+        let read = TrackerFormat.parse(TrackerFormat.replacingHeader(in: "---\n---\n", with: doc))
+        XCTAssertEqual(read.value("judge_briefs"), "2=1, 4=3")
+        XCTAssertEqual(read.judgeBriefs.map(\.on), [1, 3])
+        XCTAssertEqual(read.briefs.map(\.number), [1, 3])
+        XCTAssertEqual(read.nextBriefNumber, 5)
+        let broken = TrackerFormat.parse("---\njudge_briefs: 2, 0=1, 3=x, 6=5\n---\n")
+        XCTAssertEqual(broken.judgeBriefs, [TrackerJudgeBriefIssue(number: 6, on: 5)])
+    }
+
     func testTheHeaderKeysReadBackAsWritten() {
         var doc = TrackerFormat.parse("---\nstatus: working\n---\n")
         doc.setBriefs([
@@ -210,6 +224,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         let read = TrackerFormat.parse(TrackerFormat.replacingHeader(in: "---\n---\n", with: doc))
         XCTAssertEqual(read.value("briefs"), "1=design:abc, 2=review:")
         XCTAssertEqual(read.briefs.map(\.commit), ["abc", nil])
+        XCTAssertEqual(read.nextBriefNumber, 3)
         XCTAssertEqual(read.value("accepted_files"), "requirements:req.md=a1, design:design.md=c3")
         XCTAssertEqual(
             TrackerAcceptedFile(written: "design:design.md=b2:auto"),
@@ -649,7 +664,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         let again = await desk.lastBrief
         XCTAssertEqual(again?.number, 1)
         _ = try await desk.apply(hand(["design.md"]))
-        XCTAssertFalse(notes().contains { $0.hasPrefix("stage design handed without") }, "\(notes())")
+        XCTAssertFalse(notes().contains { $0.hasPrefix("stage design handed without the tracker's brief") }, "\(notes())")
     }
 
     func testAResultNamingNoBriefOfReviewIsRefused() async throws {
@@ -673,7 +688,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         put("design.md", "решение")
         _ = try await briefed.apply(brief())
         _ = try await briefed.apply(hand(["design.md"]))
-        XCTAssertFalse(notes().contains { $0.hasPrefix("stage design handed without") }, "\(notes())")
+        XCTAssertFalse(notes().contains { $0.hasPrefix("stage design handed without the tracker's brief") }, "\(notes())")
     }
 }
 

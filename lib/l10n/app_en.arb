@@ -9288,6 +9288,31 @@
       "stage": {"type": "String"}
     }
   },
+  "trackerNoteJudgeBriefGiven": "session {name} got the tracker's brief {brief} for the judge of the reviewer's report on brief {on}",
+  "@trackerNoteJudgeBriefGiven": {
+    "description": "A service entry of a tracker feed (note judge brief <n> on brief <r> given to <session>): the tracker gave the session named {name} the brief numbered {brief} (the number a link to its file) for the judge of the report a reviewer wrote by the brief numbered {on} (task 389).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "brief": {"type": "String"},
+      "on": {"type": "String"}
+    }
+  },
+  "trackerNoteResultWithoutJudgeBrief": "session {name} handed the result of stage “{stage}” without the tracker's brief for the judge",
+  "@trackerNoteResultWithoutJudgeBrief": {
+    "description": "A service entry of a tracker feed (note result of stage <key> without the tracker's judge brief by <session>): the session named {name} handed a round's result of the stage named {stage} with findings and no judge's brief of the tracker named: the judge got the session's own words (task 389).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteHandedWithoutJudgeBrief": "session {name} handed stage “{stage}” over without the tracker's brief for the judge",
+  "@trackerNoteHandedWithoutJudgeBrief": {
+    "description": "A service entry of a tracker feed (note stage <key> handed without the tracker's judge brief by <session>): the session named {name} handed the stage named {stage} over, or passed it in auto mode, with no brief of the tracker given for the judge of its review (task 389).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "stage": {"type": "String"}
+    }
+  },
   "trackerNoteNoRound": "session {name}: there was no round of stage “{stage}”: {reason}",
   "@trackerNoteNoRound": {
     "description": "A service entry of a tracker feed (note no round at stage <key> by <session>: <reason>): the round of review the session named {name} began on the stage named {stage} was none, for {reason}, in the session's words (task 269).",
@@ -9367,6 +9392,13 @@
   "trackerNoteReviewBrief": "by the tracker's brief {brief}",
   "@trackerNoteReviewBrief": {
     "description": "The line under trackerNoteReview naming the tracker's brief the round reviewed by (task 388): {brief} is its number, a link to its file.",
+    "placeholders": {
+      "brief": {"type": "String"}
+    }
+  },
+  "trackerNoteReviewJudgeBrief": "the judge by the tracker's brief {brief}",
+  "@trackerNoteReviewJudgeBrief": {
+    "description": "Beside trackerNoteReviewBrief, after a comma: the tracker's brief the judge of the round's findings worked by (task 389): {brief} is its number, a link to its file.",
     "placeholders": {
       "brief": {"type": "String"}
     }

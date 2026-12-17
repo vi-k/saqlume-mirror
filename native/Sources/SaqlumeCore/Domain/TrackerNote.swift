@@ -95,6 +95,16 @@ enum TrackerNote: Equatable, Sendable {
     /// given since the session entered it.
     case handedWithoutBrief(stage: String, by: String)
 
+    // A judge's brief from the tracker (task 389).
+    /// The tracker gave the session brief [number] for the judge of the
+    /// report of the reviewer's brief [on].
+    case judgeBriefGiven(Int, on: Int, by: String)
+    /// A round's result with findings handed with no judge's brief named.
+    case resultWithoutJudgeBrief(stage: String, by: String)
+    /// A stage handed over, or passed in auto, with no judge's brief given
+    /// since the session entered it.
+    case handedWithoutJudgeBrief(stage: String, by: String)
+
     // Findings, questions and edits put to the owner.
     case offer(TrackerOffer)
     case offerDecided(TrackerOfferDecision)
@@ -151,6 +161,7 @@ enum TrackerNote: Equatable, Sendable {
         case stageAcceptedOnWord, returned, outcome, mode, gatePassed
         case round, noRound, review, timeReached, stoppedByOwner, goesOn, limitsAnew, goesOnOnWord, pastItsTime
         case briefGiven, gateFiles, resultWithoutBrief, handedWithoutBrief
+        case judgeBriefGiven, resultWithoutJudgeBrief, handedWithoutJudgeBrief
         case offer, offerDecided, offerDecidedOnWord, offerNotDecided, question, questionEnded, edit, editEnded
         case requestEdited, file, title, movedInto, movedOut, movedBetween, oldNameTaken
         case nextRelease, nextTakenOff, nextStarted, releaseGathered, releaseChosen, releaseLeft
@@ -210,6 +221,9 @@ enum TrackerNote: Equatable, Sendable {
         case .gateFiles: .gateFiles
         case .resultWithoutBrief: .resultWithoutBrief
         case .handedWithoutBrief: .handedWithoutBrief
+        case .judgeBriefGiven: .judgeBriefGiven
+        case .resultWithoutJudgeBrief: .resultWithoutJudgeBrief
+        case .handedWithoutJudgeBrief: .handedWithoutJudgeBrief
         case .offer: .offer
         case .offerDecided: .offerDecided
         case .offerDecidedOnWord: .offerDecidedOnWord
@@ -306,6 +320,11 @@ enum TrackerNote: Equatable, Sendable {
             "documents of stage \(stage) by \(by): \(files.joined(separator: ", "))"
         case let .resultWithoutBrief(stage, by): "result of stage \(stage) without the tracker's brief by \(by)"
         case let .handedWithoutBrief(stage, by): "stage \(stage) handed without the tracker's brief by \(by)"
+        case let .judgeBriefGiven(number, on, by): "judge brief \(number) on brief \(on) given to \(by)"
+        case let .resultWithoutJudgeBrief(stage, by):
+            "result of stage \(stage) without the tracker's judge brief by \(by)"
+        case let .handedWithoutJudgeBrief(stage, by):
+            "stage \(stage) handed without the tracker's judge brief by \(by)"
         case let .offer(offer):
             TrackerFormat.offerNote(
                 number: offer.number, by: offer.by, title: offer.title, text: offer.text, project: offer.project,

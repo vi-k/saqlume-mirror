@@ -28,6 +28,32 @@ struct TrackerBriefIssue: Equatable, Sendable {
     }
 }
 
+/// A judge's brief the tracker gave (task 389), as a task's header keeps it
+/// in `judge_briefs`: `<number>=<the reviewer's brief whose report it
+/// judges>`. The numbers are one row with the reviewer's briefs; the stage
+/// and the commit are the reviewer's brief's.
+struct TrackerJudgeBriefIssue: Equatable, Sendable {
+    let number: Int
+    /// The number of the reviewer's brief.
+    let on: Int
+
+    var written: String { "\(number)=\(on)" }
+
+    init(number: Int, on: Int) {
+        self.number = number
+        self.on = on
+    }
+
+    /// One item of `judge_briefs`, or nil when it does not read as one.
+    init?(written: String) {
+        let parts = written.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, let number = Int(parts[0]), number > 0, let on = Int(parts[1]), on > 0 else {
+            return nil
+        }
+        self.init(number: number, on: on)
+    }
+}
+
 /// A document of a stage's gate the reviewer's summary takes, as the
 /// task's header keeps it in `accepted_files` (task 388):
 /// `<stage>:<name>=<blob>`, and `:auto` after it when the session passed the
@@ -77,6 +103,15 @@ extension TrackerDocument {
     /// read are left out.
     var briefs: [TrackerBriefIssue] { keys("briefs").compactMap(TrackerBriefIssue.init(written:)) }
 
+    /// The judge's briefs the tracker gave, in the order given (task 389).
+    var judgeBriefs: [TrackerJudgeBriefIssue] {
+        keys("judge_briefs").compactMap(TrackerJudgeBriefIssue.init(written:))
+    }
+
+    /// The number the next brief of the task takes, a reviewer's or a
+    /// judge's: their packages lie side by side in `briefs/`.
+    var nextBriefNumber: Int { max(briefs.map(\.number).max() ?? 0, judgeBriefs.map(\.number).max() ?? 0) + 1 }
+
     /// The documents the session named handing the current gate over.
     var gateFiles: [String] { keys("gate_files") }
 
@@ -87,6 +122,10 @@ extension TrackerDocument {
 
     mutating func setBriefs(_ briefs: [TrackerBriefIssue]) {
         setKeys("briefs", briefs.map(\.written))
+    }
+
+    mutating func setJudgeBriefs(_ briefs: [TrackerJudgeBriefIssue]) {
+        setKeys("judge_briefs", briefs.map(\.written))
     }
 
     /// Records the documents of `stage` passed now, in place of what it

@@ -1386,6 +1386,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(LiveHelperDaemon.trackerFields, .array([
             .string("outcome"), .string("severity"), .string("from_fix"),
             .string("review_brief"), .string("files"), .string("brief"),
+            .string("judge_brief"),
         ]))
     }
 
@@ -1422,6 +1423,37 @@ final class MCPServerTests: XCTestCase {
             _ = try await resultOf(server.handle(call(
                 3, "set_stage", ["task": .number(1), "stage": .string("plan"), "files": .array([.string("d.md")])])))
             XCTAssertEqual(helper.asked.last?.arguments["files"] != nil, known)
+        }
+    }
+
+    /// The third group (task 389) goes by its own word too: a helper that
+    /// knows the reviewer's brief alone lists no judge_brief, the tool and
+    /// the field, and the field a model still sends is dropped.
+    func testTheJudgeGroupIsShownAndSentOnlyWhenTheHelperNamesIt() async throws {
+        guard case var .object(fields) = briefingCaller(ownCaller), case let .array(named)? = fields["tracker_fields"]
+        else { return XCTFail("no fields named") }
+        fields["tracker_fields"] = .array(named + TrackerFields.judges.map(JSONValue.string))
+        for (caller, known) in [(briefingCaller(ownCaller), false), (JSONValue.object(fields), true)] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", caller)
+            helper.answer("post_review", .object(["number": .number(1)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let result = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+            XCTAssertEqual(tools.contains { $0["name"] as? String == "judge_brief" }, known)
+            XCTAssertTrue(tools.contains { $0["name"] as? String == "review_brief" }, "the second group stays")
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "post_review" })
+            let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+            let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
+            XCTAssertEqual(properties["judge_brief"] != nil, known)
+            XCTAssertNotNil(properties["brief"], "the second group stays")
+
+            _ = try await resultOf(server.handle(call(
+                3, "post_review", ["task": .number(1), "brief": .number(3), "judge_brief": .number(4)])))
+            XCTAssertEqual(helper.asked.last?.arguments["judge_brief"] != nil, known)
+            XCTAssertEqual(helper.asked.last?.arguments["brief"], .number(3))
         }
     }
 

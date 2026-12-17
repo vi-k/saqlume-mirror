@@ -318,6 +318,11 @@ enum TrackerChange: Equatable, Sendable {
     case reviewBrief(
         number: Int, by: TrackerAgent, folder: String, files: [String]?, workflow: TrackerWorkflowChoice,
         language: AppLanguage.Resolved, expecting: TrackerHeld? = nil)
+    /// `judge_brief` of a session (task 389): a brief for the judge of the
+    /// reviewer's report [report], a file of the task (`issueJudgeBrief`).
+    case judgeBrief(
+        number: Int, by: TrackerAgent, report: String, workflow: TrackerWorkflowChoice,
+        language: AppLanguage.Resolved, expecting: TrackerHeld? = nil)
     case agentStage(
         number: Int, by: TrackerAgent, stage: String, skip: String?,
         workflow: TrackerWorkflowChoice, expecting: TrackerHeld? = nil, rework: Bool = false,
@@ -557,6 +562,7 @@ extension TrackerChange {
             let .stageLimit(number, _, _, _, _), let .returnToStage(number, _, _, _),
             let .agentUndefer(number, _, _, _), let .agentOffer(number, _, _, _, _, _, _, _),
             let .agentReview(number, _, _, _, _), let .reviewBrief(number, _, _, _, _, _, _),
+            let .judgeBrief(number, _, _, _, _, _),
             let .decideOffer(number, _, _, _, _),
             let .agentAsk(number, _, _, _, _), let .answerQuestion(number, _, _),
             let .agentEndQuestion(number, _, _, _, _), let .agentEditRequest(number, _, _, _, _),
@@ -632,6 +638,7 @@ extension TrackerChange {
         case let .agentStatus(number, _, status, _, _, _, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
         case let .agentStage(number, _, stage, _, _, _, _, _, _): "#\(number) on stage \(stage) by a session"
         case let .reviewBrief(number, _, _, _, _, _, _): "A reviewer's brief for #\(number)"
+        case let .judgeBrief(number, _, _, _, _, _): "A judge's brief for #\(number)"
         case let .acceptStage(number, stage, _, _, _, _): "Stage \(stage) of #\(number) accepted"
         case let .closeRelease(number, _, _): "Close release #\(number) by a session"
         case let .takeRelease(number, _, _, _): "Release #\(number) led by a session"
@@ -905,6 +912,10 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// The working copy holds work not committed: the task, the paths and
     /// how many more.
     case uncommitted(Int, [String], more: Int)
+    /// The file `judge_brief` names is no report by the stage's last
+    /// reviewer's brief (task 389): the task, the file, and that brief's
+    /// fingerprint and number, nil when the stage has none.
+    case judgeReport(Int, String, expected: TrackerBriefIssued?)
     case fileTooLarge
     /// The file to copy is not a regular file.
     case notAFile
@@ -1113,6 +1124,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .briefFiles: "tracker_brief_files"
         case .briefFolder: "tracker_brief_folder"
         case .uncommitted: "tracker_uncommitted"
+        case .judgeReport: "tracker_judge_report"
         case .fileTooLarge: "tracker_file_too_large"
         case .notAFile, .noSuchFile: "tracker_not_a_file"
         case .outsideProject: "tracker_file_outside"
@@ -1462,7 +1474,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             "Task #\(number) has no file \(name): files names the documents of the stage, files you put "
                 + "into the task with put_file, by the names put_file gave them. Put it first, or leave it out."
         case let .noReviewHere(number, stage):
-            "Task #\(number) is on stage \(stage.isEmpty ? "none" : stage): a reviewer's brief is given on the "
+            "Task #\(number) is on stage \(stage.isEmpty ? "none" : stage): a reviewer's or a judge's brief is given on the "
                 + "design stage and on a stage of review rounds only."
         case let .briefFiles(number):
             "Task #\(number) is on the design stage: files names the files of the task that make the design, "
@@ -1474,6 +1486,15 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             "The copy holds work not committed, and the reviewer sees only the commit of task #\(number): "
                 + paths.joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")
                 + ". Commit it, or take it out of the copy, then ask again."
+        case let .judgeReport(number, report, expected):
+            if let expected {
+                "\(report) of task #\(number) is no report by the stage's last reviewer's brief, \(expected.number): "
+                    + "its first line must be «Задание \(expected.id)» or “Brief \(expected.id)”. Put the report of "
+                    + "that brief's reviewer with put_file as it came, and name it."
+            } else {
+                "Task #\(number) has no reviewer's brief on this stage, so no report for a judge: ask review_brief, "
+                    + "and put the reviewer's report with put_file."
+            }
         case .fileTooLarge:
             "A file put into a task can be at most 20 MB, a text at most 1 MB."
         case .notAFile:
@@ -2735,6 +2756,9 @@ actor TrackerDesk {
             return try issueBrief(
                 number: number, by: by, folder: folder, files: files, workflow: workflow, language: language,
                 expecting: expecting)
+        case let .judgeBrief(number, by, report, workflow, language, expecting):
+            return try issueJudgeBrief(
+                number: number, by: by, report: report, workflow: workflow, language: language, expecting: expecting)
         case let .agentStage(number, by, stage, skip, workflow, expecting, rework, outcome, files):
             return try agentStage(
                 number: number, by: by, stage: stage, skip: skip, workflow: workflow, expecting: expecting,
@@ -3685,10 +3709,29 @@ actor TrackerDesk {
                 "brief", "names no brief the tracker gave on review: ask review_brief for one")
         }
         let brief = post.brief ?? (post.corrected ? results.last?.brief : nil)
+        // And the one its judge worked by (task 389): on the report of that
+        // same brief. A correction that names another reviewer's brief keeps
+        // no judge's of the old one.
+        if let judge = post.judgeBrief {
+            guard let given = doc.judgeBriefs.first(where: { $0.number == judge }) else {
+                throw TrackerRefusal.badReview(
+                    "judge_brief", "names no brief the tracker gave a judge of this task: ask judge_brief for one")
+            }
+            guard given.on == brief else {
+                throw TrackerRefusal.badReview(
+                    "judge_brief", "is on the report of the reviewer's brief \(given.on): name that one in brief")
+            }
+        }
+        let kept = post.corrected && results.last?.brief == brief ? results.last?.judgeBrief : nil
+        let judgeBrief = post.judgeBrief ?? kept
         if post.noRound == nil {
             let round = post.corrected ? results.last?.round ?? handed : counts[key]?.reviewed ?? begun
             // The mark before the result: the result stays the feed's last.
             if brief == nil { notes.append(.resultWithoutBrief(stage: key, by: by.name)) }
+            // A clean round has nothing to judge.
+            if judgeBrief == nil, !(post.findings ?? []).isEmpty {
+                notes.append(.resultWithoutJudgeBrief(stage: key, by: by.name))
+            }
             notes.append(
                 .review(
                     TrackerReviewResult(
@@ -3697,7 +3740,7 @@ actor TrackerDesk {
                             reviewer: post.model ?? "unknown", effort: post.effort, judge: post.judge,
                             author: post.author),
                         bar: post.bar ?? [], findings: post.findings ?? [], corrected: post.corrected,
-                        brief: brief)))
+                        brief: brief, judgeBrief: judgeBrief)))
         }
         foldClock(number, into: &counts)
         changed.setStageCounts(counts, order: cycle.order)
@@ -3726,7 +3769,7 @@ actor TrackerDesk {
         var post = review
         if let reason = review.noRound {
             guard review.round == nil, review.reviewer == nil, review.model == nil, review.findings == nil,
-                review.bar == nil, !review.corrected, review.brief == nil
+                review.bar == nil, !review.corrected, review.brief == nil, review.judgeBrief == nil
             else { throw bad("no_round", "goes alone, with task only") }
             post.noRound = try word(reason, "no_round", longest: TrackerReviewPost.longestReason, spaces: true)
             return post
@@ -5011,6 +5054,9 @@ actor TrackerDesk {
                     // entered: no reviewer of the tracker's saw it.
                     if stage == Self.designStage, !Self.briefSinceEntry(doc, stage: stage) {
                         outcomeNotes.append(.handedWithoutBrief(stage: stage, by: by.name))
+                    }
+                    if stage == Self.designStage, !Self.judgeBriefSinceEntry(doc, stage: stage) {
+                        outcomeNotes.append(.handedWithoutJudgeBrief(stage: stage, by: by.name))
                     }
                 }
             }
@@ -6317,6 +6363,9 @@ actor TrackerDesk {
                 }
                 if left == Self.designStage, !Self.briefSinceEntry(doc, stage: left) {
                     notes.append(.handedWithoutBrief(stage: left, by: by.name))
+                }
+                if left == Self.designStage, !Self.judgeBriefSinceEntry(doc, stage: left) {
+                    notes.append(.handedWithoutJudgeBrief(stage: left, by: by.name))
                 }
             }
             recordGateFiles(of: left, in: &changed, item: item, byOwner: passed != nil || doc.accepted == left)

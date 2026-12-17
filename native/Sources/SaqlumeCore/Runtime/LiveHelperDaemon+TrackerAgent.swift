@@ -263,6 +263,28 @@ extension LiveHelperDaemon {
     func reviewBrief(task number: Int, folder: String, files: [String]?, context: RequestContext) async throws
         -> HelperRouteResponse
     {
+        try await giveBrief(task: number, context: context) { agent, workflow, language, held in
+            .reviewBrief(
+                number: number, by: agent, folder: folder, files: files, workflow: workflow, language: language,
+                expecting: held)
+        }
+    }
+
+    /// `judge_brief` (task 389): the same for the judge of the reviewer's
+    /// report [report], a file of the task (`TrackerDesk.issueJudgeBrief`).
+    func judgeBrief(task number: Int, report: String, context: RequestContext) async throws -> HelperRouteResponse {
+        try await giveBrief(task: number, context: context) { agent, workflow, language, held in
+            .judgeBrief(
+                number: number, by: agent, report: report, workflow: workflow, language: language, expecting: held)
+        }
+    }
+
+    /// Gives the brief [change] asks for and lays its copy where its reader
+    /// reads it.
+    private func giveBrief(
+        task number: Int, context: RequestContext,
+        _ change: (TrackerAgent, TrackerWorkflowChoice, AppLanguage.Resolved, TrackerHeld?) -> TrackerChange
+    ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(.task(number), in: place.index)
@@ -270,12 +292,7 @@ extension LiveHelperDaemon {
         let workflow = trackerWorkflow(project: place.index.project)
         let language = shared.settings().language.resolved(
             preferring: dependencies.preferredLanguages.preferredLanguages)
-        let written = try await agentWrite(
-            .reviewBrief(
-                number: number, by: agent, folder: folder, files: files, workflow: workflow, language: language,
-                expecting: held),
-            number: number, place: place
-        )
+        let written = try await agentWrite(change(agent, workflow, language, held), number: number, place: place)
         guard let brief = written.brief else { throw TrackerRefusal.writeFailed("no brief was given") }
         let source = place.index.project + "/" + TrackerScan.folderName + "/" + brief.folder
         let copy = Self.briefCopy(base: baseDirectory.path, project: place.index.project, task: number, brief: brief.number)

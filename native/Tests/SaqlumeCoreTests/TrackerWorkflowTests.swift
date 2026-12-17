@@ -986,7 +986,7 @@ final class TrackerWorkflowTests: XCTestCase {
                     "says why in no_round",
                 ],
                 "trial": ["with rework: true when the owner asked for a change"],
-                "build": ["you do not weigh yourself", "give it to the judge at Review"],
+                "build": ["you do not weigh yourself", "give it to a fresh judge of its own"],
                 "verify": ["all of them green but for failures not yours", "it is not yours",
                            "if that task is archived, give the failure to a fresh judge"],
             ],
@@ -1013,7 +1013,7 @@ final class TrackerWorkflowTests: XCTestCase {
                     "no_round с причиной",
                 ],
                 "trial": ["с rework: true, когда владелец просил изменить"],
-                "build": ["сам не меряй", "отдай судье на этапе «Ревью»"],
+                "build": ["сам не меряй", "отдай своему свежему судье"],
                 "verify": ["все они зелёные, кроме чужих падений", "оно чужое",
                            "если она в архиве — отдай падение свежему судье"],
             ],
@@ -1139,9 +1139,12 @@ final class TrackerWorkflowTests: XCTestCase {
                     "the line the answer names, whole, and nothing beside it",
                     "name the design's documents in files of set_task review",
                     "A check of the design the project's rules ask for is the review below",
-                    "the owner's questions with their options, the requirements, the design and the code it touches to a fresh judge",
+                    // Task 389: the judge's brief is the tracker's too, and
+                    // holds the report alone; the questions go to another.
+                    "judge_brief with report, the report's file",
+                    "The owner's questions with their options another fresh judge judges",
                     "checks only defects against the design and the code",
-                    "For each question the judge advises an option and a line why",
+                    "for each question it advises an option and a line why",
                     "Fix the defects before the gate",
                     "A second round only when the fixes changed the approach; a third on the owner's word",
                     "Proposing to skip the stage, do no review",
@@ -1173,9 +1176,10 @@ final class TrackerWorkflowTests: XCTestCase {
                     "отдай строку из ответа целиком и ничего к ней не добавляй",
                     "назови документы решения в files у set_task review",
                     "Проверка проектного решения, которой просят правила проекта, — это ревью ниже",
-                    "вопросы владельцу с вариантами, требования, проектное решение и код, который оно затрагивает, отдай свежему судье",
+                    "judge_brief с report — файлом отчёта",
+                    "Вопросы владельцу с вариантами судит другой свежий судья",
                     "только дефекты проверяет по проектному решению и коду",
-                    "По каждому вопросу судья советует вариант и строку почему",
+                    "По каждому вопросу он советует вариант и строку почему",
                     "Дефекты исправь до ворот",
                     "Второй круг — только если правки сменили подход; третий — по слову владельца",
                     "Предлагая пропустить этап, ревью не делай",
@@ -1236,7 +1240,11 @@ final class TrackerWorkflowTests: XCTestCase {
                 "review": [
                     "take the reviewer's brief from the tracker: review_brief with folder",
                     "the line the answer names, whole, and nothing beside it",
-                    "the brief's number in brief",
+                    "the reviewer's brief's number in brief and the judge's in judge_brief",
+                    "take the judge's brief from the tracker: judge_brief with report",
+                    "Give the judge the line the answer names, whole, and nothing beside it",
+                    "With no judge_brief, say so in the feed and give it the findings",
+                    "A clean report needs no judge",
                     "With no review_brief, give the diff",
                 ],
                 "requirements": ["name the requirements' document in files of set_task review"],
@@ -1245,7 +1253,11 @@ final class TrackerWorkflowTests: XCTestCase {
                 "review": [
                     "возьми задание ревьюеру у трекера: review_brief с folder",
                     "отдай строку из ответа целиком и ничего к ней не добавляй",
-                    "номер задания в brief",
+                    "номер задания ревьюеру в brief и судье — в judge_brief",
+                    "возьми у трекера задание судье: judge_brief с report",
+                    "Отдай судье строку из ответа целиком и ничего к ней не добавляй",
+                    "Нет judge_brief — скажи об этом в ленте и отдай находки",
+                    "Отчёту без находок судья не нужен",
                     "Нет review_brief — отдай дифф",
                 ],
                 "requirements": ["назови документ требований в files у set_task review"],
@@ -1262,7 +1274,7 @@ final class TrackerWorkflowTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(TrackerWorkflowStandard.version, 34)
+        XCTAssertEqual(TrackerWorkflowStandard.version, 35)
     }
 
     // The last stage is every type's: a task closes there, so a type without
@@ -1502,5 +1514,33 @@ final class TrackerWorkflowTests: XCTestCase {
         let work = workflow.cycles[.epic]!.stage("work")!
         XCTAssertEqual(work.text, "Work.\n### Brief {brief}\nStays.")
         XCTAssertEqual(work.brief, "")
+    }
+
+    // A `### … {judge}` section is the same for a judge's brief (task 389),
+    // and the two never mix.
+    func testAJudgeSectionIsApartFromTheBriefAndTheText() {
+        let workflow = parsed(
+            """
+            # Task
+            ## Review {id: review, rounds: 3, findings}
+            Review it.
+            ### Reviewer's brief {brief}
+            Look at the logs.
+            ### Judge's brief {judge}
+            The bar is docs/bar.md.
+            ### Bug {type: bug}
+            Red first.
+            ### Judge again {judge, type: bug}
+            And its last point.
+            ## Accept {id: accept, gate}
+            """)
+        let review = workflow.cycles[.task]!.stage("review")!
+        XCTAssertEqual(review.text, "Review it.")
+        XCTAssertEqual(review.brief, "Look at the logs.")
+        XCTAssertEqual(review.judge, "The bar is docs/bar.md.\n\nAnd its last point.")
+        XCTAssertEqual(workflow.cycles[.task]!.variant(for: .bug).stage("review")?.judge, review.judge)
+        XCTAssertEqual(workflow.cycles[.task]!.stage("accept")?.judge, "")
+        // Only its type tag warns.
+        XCTAssertEqual(workflow.warnings.filter { $0.line > 1 }.map(\.line), [10], "\(workflow.warnings)")
     }
 }

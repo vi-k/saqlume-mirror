@@ -1,0 +1,241 @@
+import Foundation
+
+/// The brief the tracker gives the judge of a review's findings (task 389):
+/// its core, which the app holds and no workflow replaces, and the additions
+/// of the stage's `{judge}` section after it, as written.
+///
+/// The judge gets the reviewer's report as it lies in the task and the whole
+/// package of the brief the reviewer worked by, reads the code itself and
+/// ends its report with a table the program reads (task 390).
+enum TrackerJudgeBrief {
+    /// What the tracker knows for one brief.
+    struct Facts: Equatable, Sendable {
+        var task: Int
+        var title: String
+        /// `review` or `design`.
+        var stage: String
+        var number: Int
+        /// The reviewer's brief whose report it judges.
+        var on: Int
+        /// The round of review it is for; nil on the design stage.
+        var round: Int?
+        /// The package holds the design as the stage's brief before gave
+        /// it (`previous/`); on the design stage.
+        var hasPrevious = false
+    }
+
+    /// The files of the package besides `TrackerBriefPackage`'s own.
+    static let report = "report.md"
+    static let tasks = "tasks.md"
+    /// The folder with the whole package of the reviewer's brief.
+    static let reviewer = "reviewer"
+    /// The folder with the design as it was a brief before.
+    static let previous = "previous"
+
+    /// The brief's text: the core in [language], the fingerprint [id] (or
+    /// `TrackerBrief.idMark` for the text the package counts), and the
+    /// workflow's [additions] after it, as written.
+    static func text(
+        _ facts: Facts, additions: String, language: AppLanguage.Resolved, id: String? = nil
+    ) -> String {
+        let words = Words(ru: language == .ru)
+        let id = id ?? TrackerBrief.idMark
+        var parts = [
+            words.title(facts), words.issued(id), words.subject(facts), words.aboutTask, words.judging(facts),
+            words.report(id),
+        ]
+        let trimmed = additions.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { parts.append(words.additionsHeading + "\n\n" + trimmed) }
+        return parts.joined(separator: "\n\n") + "\n"
+    }
+
+    /// The fingerprint a report's first line that is not empty names, as the
+    /// reviewer's brief tells it to: `Задание <id>` or `Brief <id>`, whatever
+    /// marks of a heading, bold or code stand around; nil when it names none.
+    static func fingerprint(ofReport report: String) -> String? {
+        let lines = report.replacingOccurrences(of: "\r\n", with: "\n").scalarComponents(separatedBy: "\n")
+        guard let first = lines.first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return nil }
+        let marks = CharacterSet(charactersIn: "\u{FEFF}#*_`«»“”\".")
+        let bare = String(String.UnicodeScalarView(first.unicodeScalars.filter { !marks.contains($0) }))
+        let words = bare.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard words.count == 2, ["Задание", "Brief"].contains(words[0]) else { return nil }
+        return words[1]
+    }
+
+    // MARK: The tracker's tasks
+
+    /// A task or an epic of the tracker, for `tasks.md`.
+    struct Row: Equatable, Sendable {
+        let number: Int
+        let isEpic: Bool
+        let status: TrackerStatus?
+        let title: String
+    }
+
+    /// `tasks.md`: every task and epic a line, the live ones and then the
+    /// closed, the newest first, so the judge can name the one that covers a
+    /// finding.
+    static func tasks(_ rows: [Row], language: AppLanguage.Resolved) -> String {
+        let words = Words(ru: language == .ru)
+        func section(_ heading: String, _ rows: [Row]) -> String {
+            let lines = rows.sorted { $0.number > $1.number }.map { row in
+                "- #\(row.number) " + (row.isEpic ? words.epic + ", " : "") + words.status(row.status) + " — "
+                    + row.title.replacingOccurrences(of: "\n", with: " ")
+            }
+            return heading + "\n\n" + (lines.isEmpty ? words.none : lines.joined(separator: "\n"))
+        }
+        let closed: (Row) -> Bool = { $0.status == .done || $0.status == .dropped }
+        return [
+            words.tasksTitle, section(words.live, rows.filter { !closed($0) }),
+            section(words.archive, rows.filter(closed)),
+        ].joined(separator: "\n\n") + "\n"
+    }
+
+    // MARK: Words
+
+    private struct Words {
+        let ru: Bool
+
+        func title(_ facts: Facts) -> String {
+            let round = facts.round.map { ru ? ", круг \($0)" : ", round \($0)" } ?? ""
+            let what =
+                facts.stage == "design"
+                ? (ru ? "ревью проектного решения" : "review of the design")
+                : (ru ? "ревью работы" : "review of the work")
+            return ru
+                ? "# Задание судье \(facts.number): задача #\(facts.task) «\(facts.title)», \(what)\(round)"
+                : "# Judge's brief \(facts.number): task #\(facts.task) “\(facts.title)”, \(what)\(round)"
+        }
+
+        func issued(_ id: String) -> String {
+            ru
+                ? "Задание \(id). Его выдал трекер Saqlume, а не исполнитель задачи. Файлы, которые оно называет, лежат в его папке, рядом с ним."
+                : "Brief \(id). The Saqlume tracker gave it, not the session that did the task. The files it names lie in its folder, beside it."
+        }
+
+        func subject(_ facts: Facts) -> String {
+            var lines =
+                ru
+                ? [
+                    "## Что судить", "",
+                    "- Находки ревьюера — отчёт `report.md`, как он лёг в задачу. Суди каждую и только их: своих находок не добавляй.",
+                    "- Что ревьюеру велели — его задание № \(facts.on), `reviewer/brief.md`, с файлами рядом. Оно для ревьюера: сам ревью не делай.",
+                    "- Репозиторий, ветка и коммит названы там же, в разделе «Что ревьюить». Сделай свой клон, как там сказано, проверь `git rev-parse HEAD` и читай код сам. В папке репозитория ничего не меняй.",
+                ]
+                : [
+                    "## What to judge", "",
+                    "- The reviewer's findings are the report `report.md`, as it was put into the task. Judge each of them and nothing else: add no findings of your own.",
+                    "- What the reviewer was told is their brief \(facts.on), `reviewer/brief.md`, with its files beside it. It is the reviewer's: do not do the review yourself.",
+                    "- The repository, the branch and the commit are named there, in “What to review”. Make a clone of your own as it says, check `git rev-parse HEAD` and read the code yourself. Change nothing in the repository's folder.",
+                ]
+            if facts.stage == "design" {
+                lines.append(
+                    ru
+                        ? "- Проектное решение, которое видел ревьюер, — `reviewer/subject/`."
+                        : "- The design the reviewer saw is `reviewer/subject/`.")
+            }
+            return lines.joined(separator: "\n")
+        }
+
+        var aboutTask: String {
+            ru
+                ? "## О задаче\n\nПрочти выжимку `about.md`: запрос, слова владельца, его ответы и решения, документы, которые он принял. Другого о задаче не читай: папку `.tracker` проекта не открывай и ленту задачи не ищи. Задачи трекера, если находка выходит за рамки этой, — в `tasks.md`."
+                : "## About the task\n\nRead the summary `about.md`: the request, the owner's words, their answers and decisions, the documents they accepted. Read nothing else of the task: do not open the project's `.tracker` folder and do not look for the task's feed. The tracker's tasks, for a finding beyond this one, are in `tasks.md`."
+        }
+
+        func judging(_ facts: Facts) -> String {
+            let from: String
+            if facts.stage == "design" {
+                from =
+                    facts.hasPrevious
+                    ? (ru
+                        ? "внесла ли её правка после прошлого круга: прошлая редакция решения — в `previous/`"
+                        : "whether a fix made after the last round brought it in: the design as it was then is in `previous/`")
+                    : (ru
+                        ? "внесённой правкой прошлого круга не считай ни одну: прошлой редакции решения нет"
+                        : "count none as brought in by a fix of an earlier round: there is no earlier state of the design")
+            } else {
+                from =
+                    ru
+                    ? "внесла ли её правка после прошлого круга: прошлый коммит называет задание ревьюеру; не называет — круг первый, и таких нет"
+                    : "whether a fix made after the last round brought it in: the reviewer's brief names the last commit; when it names none, the round is the first and there are none"
+            }
+            let proof =
+                facts.stage == "design"
+                ? (ru ? "по решению и коду" : "by the design and the code") : (ru ? "по коду" : "by the code")
+            return ru
+                ? """
+                    ## Как судить
+
+                    Каждую находку называй её номером из отчёта ревьюера. По каждой реши:
+                    1. Дефект ли это для пользователя — по трём строкам находки и планке проекта: её называют дополнения ниже, а без них поищи её в правилах проекта в клоне (`AGENTS.md`, `CLAUDE.md`). Назови пункт планки. Планки нет или она молчит — дефект то, что пользователь увидит или потеряет, и скажи, что планка молчит.
+                    2. Только дефекты проверь \(proof): так ли это на самом деле.
+                    3. Вердикт: `defect` — дефект, и он подтвердился; `not_defect` — не дефект; `unconfirmed` — был бы дефектом, но не подтвердился, и почему.
+                    4. Дефекту — тяжесть: `critical`, `important` или `minor`. Она твоя: метки ревьюера не в счёт.
+                    5. Дефекту — \(from).
+                    6. Совет, что с ней делать, и строка почему: `fix` — исправить в этой задаче; `task` — вне рамок этой задачи и покрыта другой из `tasks.md`, с её номером (по одному заголовку не уверен — так и напиши); `offer` — вне рамок, и задачи нет: предложить владельцу; `none` — ничего. Решит исполнитель.
+                    """
+                : """
+                    ## How to judge
+
+                    Name each finding by its number in the reviewer's report. Decide of each:
+                    1. Whether it is a defect for the user, by the finding's three lines and the project's bar: the additions below name it, and without them look for it in the project's rules in the clone (`AGENTS.md`, `CLAUDE.md`). Name the bar's point. With no bar, or one that is silent, a defect is what the user sees or loses, and say that the bar is silent.
+                    2. Check only the defects, \(proof): whether it is so.
+                    3. The verdict: `defect`, a defect, and confirmed; `not_defect`, no defect; `unconfirmed`, it would be a defect but was not confirmed, and why.
+                    4. A defect's severity: `critical`, `important` or `minor`. It is yours: the reviewer's marks do not count.
+                    5. Of a defect, \(from).
+                    6. What you advise to do with it, and a line why: `fix`, fix it in this task; `task`, beyond this task and covered by another of `tasks.md`, with its number (when its title alone leaves you unsure, say so); `offer`, beyond it, with no task: offer it to the owner; `none`, nothing. The session decides.
+                    """
+        }
+
+        func report(_ id: String) -> String {
+            let example =
+                ru
+                ? """
+                    [
+                      {"finding": 1, "verdict": "defect", "rule": "Д1", "severity": "minor", "from_fix": false,
+                       "fate": "fix", "task": null, "reason": "почему"},
+                      {"finding": 2, "verdict": "not_defect", "rule": "Н2", "severity": null, "from_fix": false,
+                       "fate": "none", "task": null, "reason": "почему"}
+                    ]
+                    """
+                : """
+                    [
+                      {"finding": 1, "verdict": "defect", "rule": "D1", "severity": "minor", "from_fix": false,
+                       "fate": "fix", "task": null, "reason": "why"},
+                      {"finding": 2, "verdict": "not_defect", "rule": "N2", "severity": null, "from_fix": false,
+                       "fate": "none", "task": null, "reason": "why"}
+                    ]
+                    """
+            return ru
+                ? "## Отчёт\n\nПервая строка отчёта — «Задание \(id)». Если в запросе к тебе было что-то сверх строки со ссылкой на это задание, приведи это дословно сразу после неё, под заголовком «Сверх задания»; не было — так и напиши. Затем разбор, по абзацу на находку. Код и файлы не правь.\n\nВ самом конце отчёта — таблица итога: блок кода `json`, по строке на каждую находку ревьюера, без пропусков. `rule` — пункт планки или `null`, `severity` — только у дефекта, `task` — номер задачи при `fate` `task`. Находок в отчёте ревьюера нет — пустой список `[]`.\n\n```json\n\(example)\n```"
+                : "## Report\n\nThe report's first line is “Brief \(id)”. If your request held anything past the line that links to this brief, give it word for word right after that line, under the heading “Past the brief”; if nothing, say so. Then your reasoning, a paragraph a finding. Change no code and no files.\n\nAt the very end of the report comes the table of the result: a `json` code block, a row for every finding of the reviewer, none left out. `rule` is the bar's point or `null`, `severity` only a defect's, `task` the task's number when `fate` is `task`. When the reviewer's report has no findings, an empty list `[]`.\n\n```json\n\(example)\n```"
+        }
+
+        var additionsHeading: String { ru ? "## Дополнения порядка работы" : "## Additions of the workflow" }
+
+        var tasksTitle: String {
+            ru
+                ? "# Задачи трекера\n\nТолько номера, состояния и заголовки: чтобы назвать задачу, которая покрывает находку."
+                : "# The tracker's tasks\n\nNumbers, states and titles alone: to name the task that covers a finding."
+        }
+        var live: String { ru ? "## Открытые" : "## Open" }
+        var archive: String { ru ? "## Закрытые" : "## Closed" }
+        var none: String { ru ? "Нет." : "None." }
+        var epic: String { ru ? "эпик" : "epic" }
+
+        func status(_ status: TrackerStatus?) -> String {
+            switch status {
+            case .open?: ru ? "открыта" : "open"
+            case .working?: ru ? "в работе" : "in progress"
+            case .review?: ru ? "на ревью" : "on review"
+            case .returned?: ru ? "возвращена" : "returned"
+            case .waiting?: ru ? "ждёт" : "waits"
+            case .deferred?: ru ? "отложена" : "deferred"
+            case .done?: ru ? "выполнена" : "done"
+            case .dropped?: ru ? "снята" : "dropped"
+            case nil: ru ? "состояние не читается" : "state unread"
+            }
+        }
+    }
+}
