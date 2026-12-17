@@ -4093,11 +4093,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   }
 
   /// What periodic task [task] is at, its run as the snapshot has it.
-  RoutineTaskSummary? _routineSummary(TrackerTask task) =>
-      task.routineSummary(
-        widget.project,
-        live: widget.book.routineLive(widget.project, task.item.number),
-      );
+  RoutineTaskSummary? _routineSummary(TrackerTask task) => task.routineSummary(
+    widget.project,
+    live: widget.book.routineLive(widget.project, task.item.number),
+  );
 
   /// The bar of periodic task [task]: its buttons while the tab takes
   /// changes and the task is not closed; Run now while no run goes, Pause
@@ -4168,10 +4167,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// Allow of periodic task [task]: its settings saved as they are, after
   /// the owner read its script when it has one.
-  Future<void> _allowRoutine(
-    TrackerTask task,
-    TrackerRoutine routine,
-  ) async {
+  Future<void> _allowRoutine(TrackerTask task, TrackerRoutine routine) async {
     final settings = RoutineSettingsDraft.of(routine);
     final allowing = await _allowScript(task, settings);
     if (allowing == null || !mounted) return;
@@ -4291,19 +4287,15 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   }
 
   /// New time of routine of one run [task] (task 393): its moment asked in
-  /// a calendar and a clock, then the rule of one run at it.
+  /// a calendar and a clock, then the rule of one run at it. The moment is
+  /// the Mac's, as the dialog judged it passed or not by the Mac's clock:
+  /// it goes with no zone, the helper's (the review of task 393).
   Future<void> _routineOnceAt(TrackerTask task) async {
     final routine = task.item.routine;
     if (routine == null) return;
     final rule = await trackerAskOnceAt(context, rule: routine.rule);
     if (rule == null || !mounted) return;
-    await _change(
-      TrackerRoutineOnceAt(
-        number: task.item.number,
-        rule: rule,
-        zone: routine.zone,
-      ),
-    );
+    await _change(TrackerRoutineOnceAt(number: task.item.number, rule: rule));
   }
 
   /// The owner's Run now of periodic task [number]: a refusal is said in

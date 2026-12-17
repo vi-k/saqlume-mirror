@@ -242,7 +242,10 @@ class _CentrePagesState extends State<CentrePages> {
   /// bring it into sight even when it was shown already
   /// ([FileTabsBar.reveals]).
   final _reveals = _Asks();
-  final _unwritten = <(String, String), int>{};
+
+  /// The places not yet written to the layout, by row and path: a Markdown
+  /// file's ([_places]), and an html page's scroll with its anchor.
+  final _unwritten = <(String, String), ({int place, String? anchor})>{};
   Timer? _placeTimer;
   static const _placeWait = Duration(milliseconds: 500);
 
@@ -297,6 +300,11 @@ class _CentrePagesState extends State<CentrePages> {
     super.initState();
     _bases.addListener(_recount);
     _holdLinks(widget.links);
+    _htmlPages.listen(
+      open: (address) => unawaited(widget.links.openFromPage(address)),
+      // The page tells it at most every 300 ms while it scrolls.
+      place: _pagePlaced,
+    );
     _watchTabs();
     _offersBook = widget.tracker?..addListener(_forgetDoneOffers);
     _forgetDoneOffers(building: true);
@@ -355,6 +363,7 @@ class _CentrePagesState extends State<CentrePages> {
     _ownBases?.dispose();
     _shownChanges.dispose();
     _letLinksGo(widget.links);
+    _htmlPages.dispose();
     _tabs.removeListener(_tabsChanged);
     _offersBook?.removeListener(_forgetDoneOffers);
     widget.controller.removeListener(_controllerSpoke);
@@ -489,7 +498,16 @@ class _CentrePagesState extends State<CentrePages> {
       _jump = null;
     }
     _places[path] = place;
-    _unwritten[(key, path)] = place;
+    _unwritten[(key, path)] = (place: place, anchor: null);
+    _placeTimer?.cancel();
+    _placeTimer = Timer(_placeWait, _writePlaces);
+  }
+
+  /// The html page of [path] among the tabs of [key] read at [place], its
+  /// scroll, and [anchor]: kept through a restart, as a Markdown file's
+  /// place is (task 394). Its page keeps it while its tab is open.
+  void _pagePlaced(String key, String path, int place, String? anchor) {
+    _unwritten[(key, path)] = (place: place, anchor: anchor);
     _placeTimer?.cancel();
     _placeTimer = Timer(_placeWait, _writePlaces);
   }
@@ -499,8 +517,9 @@ class _CentrePagesState extends State<CentrePages> {
     _placeTimer = null;
     final unwritten = {..._unwritten};
     _unwritten.clear();
-    for (final MapEntry(key: (key, path), value: place) in unwritten.entries) {
-      widget.window.setFilePlace(key, path, place);
+    for (final MapEntry(key: (key, path), value: (:place, :anchor))
+        in unwritten.entries) {
+      widget.window.setFilePlace(key, path, place, anchor: anchor);
     }
   }
 
@@ -1107,6 +1126,7 @@ class _CentrePagesState extends State<CentrePages> {
         final file = _onDisk(path, folder: true);
         if (file != null) unawaited(widget.links.revealFile(file));
       },
+      onBrowse: (path) => unawaited(widget.links.browseFile(path)),
       relativeOf: widget.links.relativePath,
       home: widget.links.home,
       onLook: (look) {
@@ -1467,77 +1487,33 @@ class _CentrePagesState extends State<CentrePages> {
                                   ? _pictureZooms.remove(shown)
                                   : _pictureZooms[shown] = zoom,
                             )
-                          else if (consoleLinkIsTabPage(shown))
-                            // An html file, as Safari shows it (task 394).
-                            // Keyed by its path: a platform view is made
-                            // anew only for its own key. Its page lives
-                            // while its tab is open.
-                            HtmlPageView(
-                              key: ValueKey(shown),
-                              path: shown,
-                              tab: files == null
-                                  ? null
-                                  : htmlTabKey(files, shown),
-                              onDismiss: _escOn(files, shown),
+                          else if (consoleLinkIsTabPage(shown) &&
+                              !tabs!.sources.contains(shown))
+                            // An html file, as Safari shows it (task 394),
+                            // or its changes while it has them and its tab
+                            // is in them. Keyed by its path: a platform
+                            // view is made anew only for its own key. Its
+                            // page lives while its tab is open, in its
+                            // source too.
+                            ValueListenableBuilder(
+                              valueListenable: _shownChanges,
+                              builder: (context, changes, _) =>
+                                  changes?.path == shown &&
+                                      tabs.changes.contains(shown)
+                                  ? _fileView(files, tabs, shown)
+                                  : HtmlPageView(
+                                      key: ValueKey(shown),
+                                      path: shown,
+                                      tab: files == null
+                                          ? null
+                                          : htmlTabKey(files, shown),
+                                      place: tabs.places[shown],
+                                      anchor: tabs.anchors[shown],
+                                      onDismiss: _escOn(files, shown),
+                                    ),
                             )
                           else
-                            _HeldFile(
-                              key: ValueKey(shown),
-                              book: widget.todo,
-                              path: shown,
-                              builder: (document) => ValueListenableBuilder(
-                                valueListenable: _shownChanges,
-                                builder: (context, changes, _) {
-                                  // Shown as its changes while it has them
-                                  // and its tab is in them; as before
-                                  // otherwise.
-                                  final base =
-                                      changes?.path == shown &&
-                                          tabs!.changes.contains(shown)
-                                      ? changes!.base
-                                      : null;
-                                  return MarkdownView(
-                                    path: shown,
-                                    document: document,
-                                    links: widget.links,
-                                    folder: _centreFolder(),
-                                    plain: consoleLinkIsPlain(shown),
-                                    language: codeLanguageOfPath(shown),
-                                    // A TLA+ file's switch: its symbols until
-                                    // its source is asked for.
-                                    symbols:
-                                        codeHasSymbols(
-                                          codeLanguageOfPath(shown),
-                                        ) &&
-                                        !tabs!.sources.contains(shown) &&
-                                        base == null,
-                                    look: base != null
-                                        ? MdLook.changes
-                                        : consoleLinkIsPlain(shown) ||
-                                              tabs!.sources.contains(shown)
-                                        ? MdLook.source
-                                        : MdLook.text,
-                                    base: base,
-                                    place:
-                                        _places[shown] ?? tabs!.places[shown],
-                                    jump: switch (_jump) {
-                                      (
-                                        key: final at,
-                                        path: final file,
-                                        :final line,
-                                        :final number,
-                                      )
-                                          when at == files && file == shown =>
-                                        (line: line, number: number),
-                                      _ => null,
-                                    },
-                                    onPlace: (place) =>
-                                        _placed(files!, shown, place),
-                                    onDismiss: _escOn(files, shown),
-                                  );
-                                },
-                              ),
-                            ),
+                            _fileView(files, tabs, shown),
                         ],
                       ),
                     ],
@@ -1575,6 +1551,57 @@ class _CentrePagesState extends State<CentrePages> {
         ),
       );
     },
+  );
+
+  /// The file [shown] among the tabs [tabs] of [files] as its text, its
+  /// source or its changes: a Markdown file, a text or code file, an html
+  /// file's source (task 394).
+  Widget _fileView(String? files, FileTabs? tabs, String shown) => _HeldFile(
+    key: ValueKey(shown),
+    book: widget.todo,
+    path: shown,
+    builder: (document) => ValueListenableBuilder(
+      valueListenable: _shownChanges,
+      builder: (context, changes, _) {
+        // Shown as its changes while it has them and its tab is in them;
+        // as before otherwise.
+        final base = changes?.path == shown && tabs!.changes.contains(shown)
+            ? changes!.base
+            : null;
+        return MarkdownView(
+          path: shown,
+          document: document,
+          links: widget.links,
+          folder: _centreFolder(),
+          // An html file's source is code: its page is the other look.
+          plain: consoleLinkIsPlain(shown) || consoleLinkIsTabPage(shown),
+          language: consoleLinkIsTabPage(shown)
+              ? 'markup'
+              : codeLanguageOfPath(shown),
+          // A TLA+ file's switch: its symbols until its source is asked
+          // for.
+          symbols:
+              codeHasSymbols(codeLanguageOfPath(shown)) &&
+              !tabs!.sources.contains(shown) &&
+              base == null,
+          look: base != null
+              ? MdLook.changes
+              : consoleLinkIsPlain(shown) || tabs!.sources.contains(shown)
+              ? MdLook.source
+              : MdLook.text,
+          base: base,
+          place: _places[shown] ?? tabs!.places[shown],
+          jump: switch (_jump) {
+            (key: final at, path: final file, :final line, :final number)
+                when at == files && file == shown =>
+              (line: line, number: number),
+            _ => null,
+          },
+          onPlace: (place) => _placed(files!, shown, place),
+          onDismiss: _escOn(files, shown),
+        );
+      },
+    ),
   );
 
   /// [page], the tab of an item of [project], under the cards of

@@ -22,9 +22,13 @@ final class HtmlPageTests: XCTestCase {
 
   /// A page made again for its tab, the owner's answer of 2026-12-17: «А:
   /// страница живёт, пока вкладка открыта».
-  private func arguments(_ path: String, key: String?) throws -> HtmlPageArguments {
+  private func arguments(
+    _ path: String, key: String?, place: Int? = nil, anchor: String? = nil
+  ) throws -> HtmlPageArguments {
     var map: [String: Any] = ["path": path, "root": "/work"]
     map["key"] = key
+    map["place"] = place
+    map["anchor"] = anchor
     return try XCTUnwrap(HtmlPageArguments(map))
   }
 
@@ -334,4 +338,166 @@ private final class KeyRecorder: NSView {
   override func keyDown(with event: NSEvent) { keys.append("down") }
   override func keyUp(with event: NSEvent) { keys.append("up") }
   override func flagsChanged(with event: NSEvent) { keys.append("flags") }
+}
+
+/// A link out of the page: the owner's requirements of 2026-12-16, a site
+/// goes to the browser, another file as a Cmd-click does.
+extension HtmlPageTests {
+  func testThePageStaysWithinItsOwnFile() throws {
+    let file = URL(fileURLWithPath: "/p/deck.html")
+    let anchor = try XCTUnwrap(URL(string: "file:///p/deck.html#end"))
+    XCTAssertTrue(HtmlPage.stays(file, inMainFrame: true, file: file), "its own load")
+    XCTAssertTrue(HtmlPage.stays(anchor, inMainFrame: true, file: file), "an anchor")
+    XCTAssertTrue(
+      HtmlPage.stays(try XCTUnwrap(URL(string: "about:blank")), inMainFrame: true, file: file))
+    XCTAssertTrue(
+      HtmlPage.stays(try XCTUnwrap(URL(string: "https://example.com")), inMainFrame: false, file: file),
+      "a frame inside the page loads what it loads")
+
+    XCTAssertFalse(
+      HtmlPage.stays(try XCTUnwrap(URL(string: "https://example.com")), inMainFrame: true, file: file))
+    XCTAssertFalse(
+      HtmlPage.stays(URL(fileURLWithPath: "/p/other.html"), inMainFrame: true, file: file))
+    XCTAssertFalse(
+      HtmlPage.stays(try XCTUnwrap(URL(string: "mailto:a@b.c")), inMainFrame: true, file: file))
+    XCTAssertFalse(HtmlPage.stays(anchor, inMainFrame: nil, file: file), "a new window")
+    XCTAssertFalse(HtmlPage.stays(file, inMainFrame: true, file: nil))
+  }
+
+  /// `target=_blank`, and a script's `window.open`: the address goes to
+  /// Dart, and no window is made.
+  func testANewWindowGoesToTheWindow() throws {
+    let pages = HtmlPages()
+    var left: [String] = []
+    pages.leave = { left.append($0.absoluteString) }
+    let web = pages.page(for: try arguments("/p/deck.html", key: "row\n/p/deck.html"))
+
+    var decided: WKNavigationActionPolicy?
+    pages.webView(web, decidePolicyFor: GoingTo("https://example.com/a")) { decided = $0 }
+    XCTAssertEqual(decided, .cancel)
+    let made = pages.webView(
+      web, createWebViewWith: WKWebViewConfiguration(), for: GoingTo("https://example.com/b"),
+      windowFeatures: WKWindowFeatures())
+    XCTAssertNil(made)
+    _ = pages.webView(
+      web, createWebViewWith: WKWebViewConfiguration(), for: GoingTo("about:blank"),
+      windowFeatures: WKWindowFeatures())
+    XCTAssertEqual(left, ["https://example.com/a", "https://example.com/b"])
+  }
+}
+
+/// A step of a page to [address], in no frame: into a new window.
+private final class GoingTo: WKNavigationAction {
+  private let address: String
+  init(_ address: String) { self.address = address }
+  override var request: URLRequest { URLRequest(url: URL(string: address)!) }
+}
+
+/// A page loads anew when its file is written: the owner's answer of
+/// 2026-12-16, «Б: html и ресурсы в его папке».
+extension HtmlPageTests {
+  func testReloadReadsTheNamedPagesAgainFromTheDisk() throws {
+    let pages = HtmlPages(make: { ReloadCounter($0) })
+    let a = try XCTUnwrap(pages.page(for: try arguments("/work/a.html", key: "a")) as? ReloadCounter)
+    let b = try XCTUnwrap(pages.page(for: try arguments("/work/b.html", key: "b")) as? ReloadCounter)
+
+    XCTAssertNil(
+      HtmlPage.answer(FlutterMethodCall(methodName: "reload", arguments: ["a", "gone"]), pages: pages))
+    XCTAssertEqual(a.reloads, 1)
+    XCTAssertEqual(b.reloads, 0)
+  }
+}
+
+/// The place a page was read at, through a restart: task 394, «вкладка
+/// переживает рестарт, как вкладка md».
+extension HtmlPageTests {
+  /// A tab shown again keeps its page wherever the layout last said it was.
+  func testThePlaceGivenIsNoPartOfThePagesSameness() throws {
+    let pages = HtmlPages(make: { LoadRecorder($0) })
+    let first = pages.page(for: try arguments("/work/a.html", key: "a", place: 40, anchor: "#one"))
+    let again = pages.page(for: try arguments("/work/a.html", key: "a", place: 900))
+    XCTAssertTrue(first === again)
+  }
+
+  /// A page made with a place opens at its anchor and scrolls to its place
+  /// once it has loaded, once; a reload of its own keeps its scroll itself.
+  /// After its process ended it loads at the place it told last.
+  func testAPageOpensWhereItWasRead() throws {
+    let page = try XCTUnwrap(
+      HtmlPages(make: { LoadRecorder($0) })
+        .page(for: try arguments("/work/a.html", key: "a", place: 340, anchor: "#two"))
+        as? LoadRecorder)
+    XCTAssertEqual(page.loads.map(\.absoluteString), ["file:///work/a.html#two"])
+    page.loaded()
+    page.loaded()
+    XCTAssertEqual(page.scripts, ["window.scrollTo(0, 340)"])
+
+    page.told(["place": 512, "anchor": ""])
+    page.load()
+    page.loaded()
+    XCTAssertEqual(page.loads.last?.absoluteString, "file:///work/a.html")
+    XCTAssertEqual(page.scripts.last, "window.scrollTo(0, 512)")
+  }
+
+  /// A page at the top, with no place, scrolls nowhere.
+  func testAPageWithNoPlaceScrollsNowhere() throws {
+    let page = try XCTUnwrap(
+      HtmlPages(make: { LoadRecorder($0) }).page(for: try arguments("/work/a.html", key: "a"))
+        as? LoadRecorder)
+    page.loaded()
+    XCTAssertEqual(page.loads.map(\.absoluteString), ["file:///work/a.html"])
+    XCTAssertEqual(page.scripts, [])
+  }
+
+  /// The place a page tells goes on with its tab's key, each change once; an
+  /// empty anchor is none.
+  func testThePlaceToldGoesOnWithTheTabsKey() throws {
+    let pages = HtmlPages(make: { LoadRecorder($0) })
+    var told: [String] = []
+    pages.placed = { key, place, anchor in told.append("\(key) \(place) \(anchor ?? "-")") }
+    let page = pages.page(for: try arguments("/work/a.html", key: "row\n/work/a.html"))
+
+    page.told(["place": 120, "anchor": "#two"])
+    page.told(["place": 120, "anchor": "#two"])
+    page.told(["place": 0, "anchor": ""])
+    page.told(["anchor": "#no-place"])
+    XCTAssertEqual(told, ["row\n/work/a.html 120 #two", "row\n/work/a.html 0 -"])
+  }
+
+  /// The address of a file at its anchor, as `location.hash` gives it.
+  func testTheAddressOfAFileAtItsAnchor() {
+    let file = URL(fileURLWithPath: "/work/deck one.html")
+    XCTAssertEqual(
+      HtmlPage.address(of: file, at: "#/3").absoluteString, "file:///work/deck%20one.html#/3")
+    XCTAssertEqual(
+      HtmlPage.address(of: file, at: "#%D0%B0").absoluteString,
+      "file:///work/deck%20one.html#%D0%B0")
+    XCTAssertEqual(HtmlPage.address(of: file, at: "#"), file)
+    XCTAssertEqual(HtmlPage.address(of: file, at: nil), file)
+    XCTAssertEqual(HtmlPage.address(of: file, at: "two"), file)
+  }
+}
+
+/// A page that records what it loads and what it runs, and loads nothing.
+private final class LoadRecorder: PageWebView {
+  var loads: [URL] = []
+  var scripts: [String] = []
+  override func loadFileURL(_ url: URL, allowingReadAccessTo readAccessURL: URL) -> WKNavigation? {
+    loads.append(url)
+    return nil
+  }
+  override func evaluateJavaScript(
+    _ javaScriptString: String, completionHandler: (@MainActor (Any?, (any Error)?) -> Void)? = nil
+  ) {
+    scripts.append(javaScriptString)
+  }
+}
+
+/// A page that counts its loads anew from the disk.
+private final class ReloadCounter: PageWebView {
+  var reloads = 0
+  override func reloadFromOrigin() -> WKNavigation? {
+    reloads += 1
+    return nil
+  }
 }

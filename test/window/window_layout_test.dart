@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/console/held_sends.dart' show heldSendDelay;
@@ -3712,6 +3714,84 @@ void main() {
       expect(identical(opened.withFilePlace(job, a, -1), opened), isTrue);
       final fresh = WindowLayout.initial.withFileOpened(job, a);
       expect(jsonEncode(fresh.toJson()), isNot(contains('places')));
+    });
+
+    // Task 394: an html page's place is its scroll and its anchor.
+    test("a page remembers its scroll and its anchor across a restart", () {
+      // A page has a tab of its own on macOS alone.
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const page = '/p/deck.html';
+      const c = '/p/docs/deck.html';
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFileOpened(job, page)
+          .withFilePlace(job, page, 640, anchor: '#/3')
+          .withFilePlace(job, a, 9);
+      expect(opened.fileTabs[job]!.places, {page: 640, a: 9});
+      expect(opened.fileTabs[job]!.anchors, {page: '#/3'});
+      final read = WindowLayout.decode(opened.encode())!;
+      expect(read.fileTabs, opened.fileTabs);
+      expect(read.fileTabs[job]!.anchors, {page: '#/3'});
+      expect(
+        identical(opened.withFilePlace(job, page, 640, anchor: '#/3'), opened),
+        isTrue,
+      );
+      // A new anchor, or none, replaces it.
+      expect(
+        opened
+            .withFilePlace(job, page, 640, anchor: '#/4')
+            .fileTabs[job]!
+            .anchors,
+        {page: '#/4'},
+      );
+      for (final none in [null, '', '#', 'two']) {
+        expect(
+          opened
+              .withFilePlace(job, page, 640, anchor: none)
+              .fileTabs[job]!
+              .anchors,
+          isEmpty,
+          reason: '$none',
+        );
+      }
+      // It goes where the tab goes, and with it.
+      expect(opened.withFileRenamed(job, page, c).fileTabs[job]!.anchors, {
+        c: '#/3',
+      });
+      expect(opened.withFileMoved(job, page, 0).fileTabs[job]!.anchors, {
+        page: '#/3',
+      });
+      expect(opened.withFileShown(job, a).fileTabs[job]!.anchors, {
+        page: '#/3',
+      });
+      expect(opened.withFileClosed(job, page).fileTabs[job]!.anchors, isEmpty);
+      expect(
+        jsonEncode(opened.withFilePlace(job, page, 0).toJson()),
+        isNot(contains('anchors')),
+      );
+    });
+
+    test('a stored anchor of no open file, or no anchor, is let go', () {
+      final stored = WindowLayout.initial.withFileOpened(job, a).toJson();
+      (stored['file_tabs'] as Map)[job] = {
+        'files': [a],
+        'anchors': {a: '#top', b: '#x', 'odd': '#y'},
+      };
+      expect(WindowLayout.decode(jsonEncode(stored))!.fileTabs[job]!.anchors, {
+        a: '#top',
+      });
+      for (final odd in ['top', '#', 3, null]) {
+        (stored['file_tabs'] as Map)[job] = {
+          'files': [a],
+          'anchors': {a: odd},
+        };
+        expect(
+          WindowLayout.decode(jsonEncode(stored))!.fileTabs[job]!.anchors,
+          isEmpty,
+          reason: '$odd',
+        );
+      }
     });
 
     test('a stored place of no open file, or no offset, is let go', () {

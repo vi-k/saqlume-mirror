@@ -21,6 +21,17 @@ void main() {
     why: why,
   );
 
+  test('the Russian words of a routine\'s state and its closing agree with '
+      '«сценарий», a masculine noun (the review of task 393)', () {
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    expect(ru.trackerRoutinePill('overdue'), 'ПРОСРОЧЕН');
+    expect(
+      ru.trackerRoutineOverdueSince('14 дек.'),
+      'Просрочен: срок был 14 дек.',
+    );
+    expect(ru.trackerRoutineCloseAs('done'), 'Выполнен');
+  });
+
   test('a run failed says why, and a folder Claude Code does not trust what '
       'to do about it (task 84)', () {
     expect(

@@ -772,6 +772,28 @@ final class RoutineDeskTests: XCTestCase {
         XCTAssertEqual(header().routineStatus, .open)
     }
 
+    /// A routine of one run whose session's command the owner allows ten
+    /// minutes past its moment runs late, and no missed line says the
+    /// helper was down: it was up and waited for them (the review of task
+    /// 393, finding 4).
+    func testAMomentAllowedLateRunsWithNoMissedLine() async throws {
+        let desk = try await makeTask(
+            ["status: open", "rule: once 2026-12-13 09:55", "zone: UTC", "runner: command",
+             "command: tool/mail.sh", "next: \(stamp(start.addingTimeInterval(-300)))", "limit: 10m", "runs: 0"],
+            printed: false)
+        await desk.awaitAllow(project: project, number: 1)
+        await desk.tick(RoutineTickFacts(windowOpen: false))
+        XCTAssertTrue(commands.orders.isEmpty, "it waits for the Allow")
+        clock.pass(300)
+        await desk.saved(
+            project: project, number: 1,
+            settings: RoutineSettings(rule: "once 2026-12-13 09:55", zone: "UTC", runner: .command, command: "tool/mail.sh"))
+        await desk.tick(RoutineTickFacts(windowOpen: false))
+        XCTAssertEqual(commands.orders.count, 1, "allowed, it runs at once")
+        XCTAssertNil(runs().first { $0.outcome == .missed }, "the helper was up: nothing was missed")
+        XCTAssertEqual(header().routineRun?.by, .catchUp)
+    }
+
     /// Settings saved on a task whose session's script waits, the script
     /// not read, keep it waiting quietly (review round 2).
     func testSettingsSavedWithTheScriptUnreadKeepItWaitingQuietly() async throws {

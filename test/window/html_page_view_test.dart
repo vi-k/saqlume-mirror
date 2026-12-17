@@ -1,13 +1,18 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/project/folder_watcher.dart';
 import 'package:saqlume/window/html_page_view.dart';
 import 'package:saqlume/window/window_layout.dart';
 
 /// An html file in a tab (task 394): the native page it asks for, a new one
 /// for another file, and Esc.
 void main() {
+  _freshness();
+
   /// What the window's engine was asked: `create` with its view type and
   /// parameters, `dispose` with the view's id.
   late List<MethodCall> calls;
@@ -89,6 +94,25 @@ void main() {
     );
   });
 
+  test('a page is made where it was read before a restart', () {
+    expect(
+      HtmlPageView.arguments(
+        '/work/a.html',
+        tab: 'k',
+        place: 640,
+        anchor: '#/3',
+        exists: inGit,
+      ),
+      {
+        'path': '/work/a.html',
+        'root': '/work',
+        'key': 'k',
+        'place': 640,
+        'anchor': '#/3',
+      },
+    );
+  });
+
   /// The owner's answer of 2026-12-17: «А: страница живёт, пока вкладка
   /// открыта». The window names the open html tabs; the pages of the others
   /// go.
@@ -166,6 +190,66 @@ void main() {
         <String>{},
       ]);
     });
+
+    test('hand on an address a page went to away from itself', () async {
+      final pages = HtmlPages();
+      final opened = <Uri>[];
+      pages.listen(open: opened.add);
+      addTearDown(pages.dispose);
+
+      Future<void> say(MethodCall call) => TestDefaultBinaryMessengerBinding
+          .instance
+          .defaultBinaryMessenger
+          .handlePlatformMessage(
+            HtmlPages.channelName,
+            const StandardMethodCodec().encodeMethodCall(call),
+            (_) {},
+          );
+      await say(const MethodCall('open', 'https://example.com/a#b'));
+      await say(const MethodCall('open', 'file:///w/next.html'));
+      await say(const MethodCall('other', 'https://example.com/c'));
+
+      expect(opened, [
+        Uri.parse('https://example.com/a#b'),
+        Uri.parse('file:///w/next.html'),
+      ]);
+    });
+
+    test("hand on where a page is read, its tab's row and file", () async {
+      final pages = HtmlPages();
+      final placed = <String>[];
+      pages.listen(
+        open: (_) {},
+        place: (row, path, place, anchor) =>
+            placed.add('$row|$path|$place|${anchor ?? '-'}'),
+      );
+      addTearDown(pages.dispose);
+
+      Future<void> say(Object? arguments) => TestDefaultBinaryMessengerBinding
+          .instance
+          .defaultBinaryMessenger
+          .handlePlatformMessage(
+            HtmlPages.channelName,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('place', arguments),
+            ),
+            (_) {},
+          );
+      await say({'key': 'job:1\n/w/a.html', 'place': 640, 'anchor': '#/3'});
+      await say({'key': 'job:1\n/w/a.html', 'place': 0, 'anchor': ''});
+      await say({'key': 'job:1\n/w/a.html', 'place': 5});
+      // Neither a key of a tab, nor a place.
+      await say({'key': '/w/a.html', 'place': 9, 'anchor': '#x'});
+      await say({'key': 'job:1\n/w/a.html', 'place': -1});
+      await say({'key': 'job:1\n/w/a.html', 'place': '9'});
+      await say('job:1\n/w/a.html');
+
+      expect(placed, [
+        'job:1|/w/a.html|640|#/3',
+        'job:1|/w/a.html|0|-',
+        'job:1|/w/a.html|5|-',
+      ]);
+    });
   });
 
   testWidgets('the native page is asked for with the file and its root', (
@@ -211,6 +295,133 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape),
       isFalse,
       reason: 'not handled',
+    );
+  });
+}
+
+/// A page loads anew when its file or a resource beside it is written: the
+/// owner's answer of 2026-12-16, «Б: html и ресурсы в его папке».
+void _freshness() {
+  group('the pages load anew', () {
+    late Directory room;
+    late List<List<String>> reloads;
+    const channel = MethodChannel(HtmlPages.channelName);
+
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      room = Directory.systemTemp.createTempSync('saqlume-html-pages');
+      reloads = [];
+      TestWidgetsFlutterBinding.ensureInitialized();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'reload') {
+              reloads.add((call.arguments as List).cast<String>()..sort());
+            }
+            return null;
+          });
+    });
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      room.deleteSync(recursive: true);
+    });
+
+    /// Pages open on [files] in a row, watching their folders.
+    Future<HtmlPages> open(List<String> files) async {
+      final pages = HtmlPages(settle: const Duration(milliseconds: 50));
+      addTearDown(pages.dispose);
+      pages.keep({'row': FileTabs(files: files, shown: files.first)});
+      for (final folder in {for (final file in files) File(file).parent.path}) {
+        await FolderWatcher.shared.ready(folder);
+      }
+      return pages;
+    }
+
+    /// Waits for [count] reloads, up to five seconds, and a while after
+    /// for any more.
+    Future<void> settled(int count) async {
+      final until = DateTime.now().add(const Duration(seconds: 5));
+      while (reloads.length < count && DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+
+    File file(String name, [String text = '']) =>
+        File('${room.path}/$name')..writeAsStringSync(text);
+
+    test('the page written, and only it', () async {
+      final a = file('a.html', '<p>a</p>');
+      final b = file('b.html', '<p>b</p>');
+      await open([a.path, b.path]);
+
+      a.writeAsStringSync('<p>a, again</p>');
+      await settled(1);
+
+      expect(reloads, [
+        ['row\n${a.path}'],
+      ]);
+    });
+
+    test('every page of the folder for a resource beside them', () async {
+      final a = file('a.html');
+      final b = file('b.html');
+      final style = file('deck.css');
+      await open([a.path, b.path]);
+
+      style.writeAsStringSync('p { color: red }');
+      await settled(1);
+
+      expect(reloads, [
+        ['row\n${a.path}', 'row\n${b.path}'],
+      ]);
+    });
+
+    test('not for a log, nor another page, nor a folder further', () async {
+      final a = file('a.html');
+      final log = file('check.log');
+      final other = file('other.html');
+      Directory('${room.path}/assets').createSync();
+      final further = File('${room.path}/assets/deck.css')
+        ..writeAsStringSync('');
+      await open([a.path]);
+
+      log.writeAsStringSync('ok');
+      other.writeAsStringSync('<p>other</p>');
+      further.writeAsStringSync('p { color: red }');
+      await settled(0);
+
+      expect(reloads, isEmpty);
+    });
+
+    test('once for writes in a row', () async {
+      final a = file('a.html');
+      final style = file('deck.css');
+      await open([a.path]);
+
+      a.writeAsStringSync('<p>1</p>');
+      style.writeAsStringSync('p {}');
+      a.writeAsStringSync('<p>2</p>');
+      await settled(1);
+
+      expect(reloads, [
+        ['row\n${a.path}'],
+      ]);
+    });
+
+    test(
+      'not for a page whose file is gone: it shows what it read last',
+      () async {
+        final a = file('a.html');
+        await open([a.path]);
+
+        a.deleteSync();
+        await settled(0);
+
+        expect(reloads, isEmpty);
+      },
     );
   });
 }

@@ -93,6 +93,7 @@ class FileTabsBar extends StatelessWidget {
     this.onClosePage,
     required this.onEdit,
     required this.onReveal,
+    this.onBrowse,
     this.relativeOf,
     this.home,
     required this.onLook,
@@ -159,6 +160,9 @@ class FileTabsBar extends StatelessWidget {
   final VoidCallback? onClosePage;
   final ValueChanged<String> onEdit;
   final ValueChanged<String> onReveal;
+
+  /// «Open in Browser» of an html file's tab (task 394); no item without it.
+  final ValueChanged<String>? onBrowse;
 
   /// A tab's path from its git checkout's root, for «Copy Relative Path»;
   /// null where it lies in none.
@@ -364,12 +368,10 @@ class FileTabsBar extends StatelessWidget {
           // operators' symbols and its source, the owner's word of
           // 2026-11-28: «переключатель в строке вкладок как сейчас у .md
           // файлов». A text file with changes since its last commit has
-          // the look of them too, last (task 27). An html page has one
-          // look on the trial of task 394, its page: its source and its
-          // changes come after the owner has seen it.
+          // the look of them too, last (task 27). An html file's are its
+          // page, as a browser draws it, and its source (task 394).
           if (shown != null &&
               !consoleLinkIsImage(shown) &&
-              !consoleLinkIsTabPage(shown) &&
               !isTrackerTab(shown) &&
               (!_oneLook(shown) || changes != null)) ...[
             const SizedBox(
@@ -379,7 +381,9 @@ class FileTabsBar extends StatelessWidget {
             if (!_oneLook(shown))
               _Tab(
                 key: const ValueKey('file-look-text'),
-                label: consoleLinkIsPlain(shown)
+                label: consoleLinkIsTabPage(shown)
+                    ? words.fileLookPage
+                    : consoleLinkIsPlain(shown)
                     ? words.codeLookSymbols
                     : words.markdownLookText,
                 shown: changes != true && !tabs.sources.contains(shown),
@@ -498,6 +502,10 @@ class FileTabsBar extends StatelessWidget {
         onClose: () => onClose(path),
         onEdit: () => onEdit(path),
         onReveal: () => onReveal(path),
+        onBrowse: switch (onBrowse) {
+          final browse? when consoleLinkIsTabPage(path) => () => browse(path),
+          _ => null,
+        },
         relativeOf: relativeOf,
         home: home,
       );
@@ -939,6 +947,7 @@ class _FileTab extends StatefulWidget {
     required this.onClose,
     required this.onEdit,
     required this.onReveal,
+    this.onBrowse,
     this.relativeOf,
     this.home,
   });
@@ -963,6 +972,9 @@ class _FileTab extends StatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onEdit;
   final VoidCallback onReveal;
+
+  /// «Open in Browser», an html file's alone.
+  final VoidCallback? onBrowse;
   final String? Function(String path)? relativeOf;
   final String? home;
 
@@ -1001,6 +1013,16 @@ class _FileTabState extends State<_FileTab> {
       style: panelMenuStyle(theme),
       menuChildren: [
         if (onDisk) ...[
+          // Over «Open in Editor»: slides full screen (task 394).
+          if (widget.onBrowse case final browse?)
+            MenuItemButton(
+              style: item,
+              onPressed: acted(
+                tabAct(OwnerAction.fileBrowse, path, place: ActOf.tab),
+                browse,
+              ),
+              child: Text(words.menuOpenInBrowser),
+            ),
           MenuItemButton(
             style: item,
             onPressed: acted(

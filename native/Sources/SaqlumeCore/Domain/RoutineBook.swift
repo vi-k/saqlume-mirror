@@ -34,10 +34,14 @@ enum RoutineBook {
         var missed: RoutineRunLine? = nil
         var by = RoutineTrigger.schedule
         if world.now.timeIntervalSince(next) > missedAfter {
-            runs += 1
-            missed = missedLine(
-                task, counter: runs, from: next, world,
-                why: world.asleep ? .asleep : .helperDown)
+            // A moment of one run passed while its command waited for the
+            // owner's Allow: late, and no run was missed.
+            if !(rule.isOnce && world.allowedAfterWaiting) {
+                runs += 1
+                missed = missedLine(
+                    task, counter: runs, from: next, world,
+                    why: world.asleep ? .asleep : .helperDown)
+            }
             by = .catchUp
         }
         if task.whenAway, world.away != nil {
@@ -168,7 +172,7 @@ enum RoutineBook {
             session: end.session, next: asked, nextReason: asked == nil ? nil : reason)
         return RoutineFinish(
             line: line, status: status, next: nil, nextReason: nil, lapsedShift: false,
-            noted: [.found, .failed, .stopped].contains(end.outcome))
+            noted: [.found, .failed, .stopped].contains(end.outcome), askedOnce: asked != nil)
     }
 
     /// What a command's end does: a run of `command` ends; a found of
@@ -374,6 +378,10 @@ struct RoutineWorld: Equatable, Sendable {
     /// The command is one a session set, which the owner has not allowed
     /// yet (task 84): its runs wait for the Allow, without a failed run.
     var awaitsAllow: Bool = false
+    /// The owner allowed that command since it waited: a routine of one run
+    /// whose moment passed meanwhile runs late, and no missed line says the
+    /// helper was down (the review of task 393).
+    var allowedAfterWaiting: Bool = false
     /// This helper started the command going on and watches it.
     var ownsCommand: Bool = false
     /// The session of a run in phase `agent`, or in `launching` the one
@@ -518,6 +526,10 @@ struct RoutineFinish: Equatable, Sendable {
     var lapsedShift: Bool
     /// The outcome goes into the feed: found, failed or stopped.
     var noted: Bool
+    /// A run of a routine of one run asked for another at its line's next,
+    /// which is not taken: the feed says it, for the owner to see (the
+    /// review of task 393).
+    var askedOnce: Bool = false
     /// The run that begins in the same commit: an interrupted run's next,
     /// waiting in phase `away`. Written only if the header is still open
     /// at the commit — a pause or a close meanwhile wins.

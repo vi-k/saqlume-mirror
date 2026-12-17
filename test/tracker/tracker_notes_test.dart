@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:saqlume/app/formatting.dart' show formatDayAndTime;
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_edits.dart';
 import 'package:saqlume/tracker/tracker_offers.dart';
@@ -15,6 +17,7 @@ import 'package:saqlume/tracker/tracker_questions.dart';
 /// note, as `TrackerNoteTests` on the Swift side keeps it: a kind added there
 /// and not here fails the first case below.
 void main() {
+  setUpAll(initializeDateFormatting);
   final en = lookupAppLocalizations(const Locale('en'));
   final ru = lookupAppLocalizations(const Locale('ru'));
   final samples = (jsonDecode(
@@ -383,6 +386,21 @@ void main() {
             'время следующего запуска, о котором просила команда, уже прошло: '
             'срок посчитан по правилу\n'
             'ход Codex не остановлен: останови его в консоли его беседы',
+      ),
+      // A run of a routine of one run that asked to run again (the review
+      // of task 393).
+      (
+        'run 84-3 found: PR открыт\n'
+            'the run asked to run again at 2026-12-20T18:00:00Z: ждёт ревью',
+        'запуск 84-3 нашёл: PR открыт\n'
+            'запуск просил повтор ${formatDayAndTime(ru, DateTime.utc(2026, 12, 20, 18))}: '
+            'ждёт ревью; разовый сценарий сам его не назначает — нужен «Новый '
+            'срок»',
+      ),
+      (
+        'the run asked to run again at 2026-12-20T18:00:00Z',
+        'запуск просил повтор ${formatDayAndTime(ru, DateTime.utc(2026, 12, 20, 18))}; '
+            'разовый сценарий сам его не назначает — нужен «Новый срок»',
       ),
     ]) {
       expect(said(ru, text, on: 'periodic'), russian);

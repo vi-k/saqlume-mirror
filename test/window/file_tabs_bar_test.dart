@@ -41,6 +41,7 @@ void main() {
   final pressed = <String?>[];
   final closed = <String>[];
   final looks = <MdLook>[];
+  final browsed = <String>[];
   var pagesClosed = 0;
 
   Future<void> show(
@@ -102,6 +103,7 @@ void main() {
                     : null,
                 onEdit: (_) {},
                 onReveal: (_) {},
+                onBrowse: browsed.add,
                 home: home,
                 onLook: looks.add,
                 changes: changes,
@@ -685,23 +687,59 @@ void main() {
     expect(find.text('Source'), findsOneWidget);
   });
 
-  /// Task 394, its trial: a page shows as a page alone, its changes too,
-  /// until its source and changes come with the second step.
+  /// Task 394: an html file's looks are its page, as a browser draws it,
+  /// and its source, and its changes while it has them.
   testWidgets(
-    'a page shown has no look to switch, changes or none',
+    'a page shown switches between its page, its source and its changes',
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     (tester) async {
       const page = '/Users/owner/work/deck/local/deck.html';
       await show(tester, FileTabs(files: [files.first, page], shown: page));
+      expect(find.text('Page'), findsOneWidget);
       expect(find.text('Text'), findsNothing);
-      expect(find.text('Source'), findsNothing);
+      expect(find.text('Source'), findsOneWidget);
+      expect(find.text('Changes'), findsNothing);
+      await tester.tap(find.text('Source'));
+      await tester.tap(find.text('Page'));
+      expect(looks, [MdLook.source, MdLook.text]);
+
       await show(
         tester,
         FileTabs(files: [files.first, page], shown: page),
         changes: false,
       );
-      expect(find.text('Changes'), findsNothing);
-      expect(find.text('Source'), findsNothing);
+      expect(find.text('Changes'), findsOneWidget);
+      await tester.tap(find.text('Changes'));
+      expect(looks.last, MdLook.changes);
+    },
+  );
+
+  /// Task 394, requirement 6: an html file's tab opens it in the browser,
+  /// to show slides full screen; a Markdown file's has no such item.
+  testWidgets(
+    "an html file's tab, and only it, opens it in the browser",
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    (tester) async {
+      const page = '/Users/owner/work/deck/local/deck.html';
+      await show(
+        tester,
+        FileTabs(files: [files.first, page], shown: page),
+        width: 1200,
+      );
+
+      await rightClick(tester, find.text('deck.html'));
+      expect(find.text('Open in Browser'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Open in Browser')).dy,
+        lessThan(tester.getTopLeft(find.text('Open in Code Editor')).dy),
+      );
+      await tester.tap(find.text('Open in Browser'));
+      await tester.pumpAndSettle();
+      expect(browsed, [page]);
+
+      await rightClick(tester, find.text(files.first.split('/').last));
+      expect(find.text('Open in Code Editor'), findsOneWidget);
+      expect(find.text('Open in Browser'), findsNothing);
     },
   );
 

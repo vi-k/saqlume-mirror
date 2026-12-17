@@ -25,7 +25,7 @@ import 'package:saqlume/panel/blocks/agent_marks.dart'
 import 'package:saqlume/panel/blocks/section_colours.dart'
     show SectionHue, defaultSectionPaint, sectionHueColour;
 import 'package:saqlume/tracker/routine_rule_choice.dart'
-    show routineWeekdays, routineWorkdays;
+    show RoutineRuleKind, routineWeekdays, routineWorkdays;
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
 import 'package:saqlume/tracker/tracker_model.dart';
@@ -430,18 +430,59 @@ void main() {
       expect((lastChange()['settings']! as Map)['rule'], 'at 10:05 mon,wed');
     });
 
+    // «не вмещается» (the owner at the trial of task 393): five kinds as
+    // equal segments broke «промежуток» in a form as narrow as the window's.
+    testWidgets('the kinds of When fit a narrow form in Russian, each on one '
+        'line, going onto a second line together (task 393)', (tester) async {
+      final form = RoutineSettingsForm();
+      addTearDown(form.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ru'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 420,
+                child: SingleChildScrollView(
+                  child: RoutineSettingsFields(form: form),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final kinds = [
+        for (final kind in RoutineRuleKind.values)
+          _key('periodic-settings-rule-${kind.name}'),
+      ];
+      final line = tester.getSize(kinds.first).height;
+      for (final kind in kinds) {
+        expect(tester.getSize(kind).height, line, reason: '$kind');
+        expect(tester.getBottomRight(kind).dx, lessThanOrEqualTo(420));
+      }
+      final rows = {for (final kind in kinds) tester.getTopLeft(kind).dy};
+      expect(rows.length, greaterThan(1), reason: 'too wide for one line');
+    });
+
     testWidgets('one time is a date and a time an hour or more on, with the '
         'Mac\'s zone; a time of today gone is said, and nothing goes (task '
         '393)', (tester) async {
       await withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () async {
         await routineTab(tester);
-        final kinds = [
+        // In reading order: a line, then the next, across the chips' wrap.
+        final kinds = <Offset>[
           for (final kind in ['once', 'every', 'daily', 'at', 'month'])
-            tester.getTopLeft(_key('periodic-settings-rule-$kind')).dx,
+            tester.getTopLeft(_key('periodic-settings-rule-$kind')),
         ];
+        int read(Offset a, Offset b) =>
+            a.dy == b.dy ? a.dx.compareTo(b.dx) : a.dy.compareTo(b.dy);
         expect(
           kinds,
-          orderedEquals([...kinds]..sort()),
+          orderedEquals(List<Offset>.of(kinds)..sort(read)),
           reason: 'one time is the first choice (the trial of task 393)',
         );
         await press(tester, 'periodic-settings-rule-once');

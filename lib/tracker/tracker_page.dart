@@ -1090,8 +1090,24 @@ final _runEnded = RegExp(
   dotAll: true,
 );
 
+/// What a run of a routine of one run asked for, not taken (the review of
+/// task 393): `the run asked to run again at <moment>[: <why>]`.
+final _runAsked = RegExp(r'^the run asked to run again at (\S+)(?:: (.*))?$');
+
 /// Why a run failed, after the report it left: `<report> (<why>)`.
 final _runBecause = RegExp(r'^(.+) \(([^()]+)\)$', dotAll: true);
+
+/// A run's ask to run again at [stamp], for [reason] if it gave one: the
+/// moment as the Mac's clock reads it, the stamp itself if unreadable.
+String _askedWords(AppLocalizations words, String stamp, String? reason) {
+  final moment = DateTime.tryParse(stamp);
+  final when = moment == null
+      ? stamp
+      : formatDayAndTime(words, moment.toLocal());
+  return reason == null
+      ? words.trackerNoteRunAsked(when)
+      : words.trackerNoteRunAskedWhy(when, reason);
+}
 
 /// What a note of a periodic task's run says, in [words]: how the run ended
 /// and its report, then a line for each thing that went wrong beside it
@@ -1109,7 +1125,10 @@ String? _runNoted(AppLocalizations words, String said) {
         words.trackerNoteRunLapsed,
       "the Codex turn is not stopped: stop it in its thread's console" =>
         words.trackerNoteRunCodexGoesOn,
-      _ => null,
+      final asked => switch (_runAsked.firstMatch(asked)) {
+        final m? => _askedWords(words, m[1]!, m[2]),
+        null => null,
+      },
     };
     if (line == null) break;
     beside.insert(0, line);

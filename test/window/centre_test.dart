@@ -869,6 +869,48 @@ void main() {
             'job:975e0f1b\n$path',
         });
         expect(kept.last, contains('job:975e0f1b\n$second'));
+
+        // A link of the page to another file opens it as a Cmd-click does:
+        // in a tab beside.
+        final third = '${room.path}/c.html';
+        File(third).writeAsStringSync('<p>c</p>');
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          HtmlPages.channelName,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('open', '${Uri.file(third)}#top'),
+          ),
+          (_) {},
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(
+          tester.widget<HtmlPageView>(find.byType(HtmlPageView)).path,
+          third,
+        );
+
+        // Where a page is read is kept in the layout, once the scrolling
+        // stops, for its page after a restart.
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          HtmlPages.channelName,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('place', {
+              'key': 'job:975e0f1b\n$second',
+              'place': 640,
+              'anchor': '#/3',
+            }),
+          ),
+          (_) {},
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(window.layout.fileTabs['job:975e0f1b']!.places, isEmpty);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(window.layout.fileTabs['job:975e0f1b']!.places, {second: 640});
+        expect(window.layout.fileTabs['job:975e0f1b']!.anchors, {
+          second: '#/3',
+        });
+        await cmdClick(tester, consoles, second);
+        final page = tester.widget<HtmlPageView>(find.byType(HtmlPageView));
+        expect((page.path, page.place, page.anchor), (second, 640, '#/3'));
       },
     );
 
@@ -1320,6 +1362,83 @@ void main() {
       // Its changes, had it any, a press away: the base was read.
       expect(bases.of(b)?.text, '# B\n');
     });
+
+    // Task 394: an html file's looks are its page, its source as code, and
+    // its changes while it has them.
+    testWidgets(
+      'a page shows as a page, its source as code, its changes as a '
+      "text file's",
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      (tester) async {
+        for (final channel in [
+          SystemChannels.platform_views,
+          const MethodChannel(HtmlPages.channelName),
+        ]) {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            (call) async => null,
+          );
+          addTearDown(
+            () => tester.binding.defaultBinaryMessenger
+                .setMockMethodCallHandler(channel, null),
+          );
+        }
+        final page = '${room.path}/deck.html';
+        File(page).writeAsStringSync('<p>new</p>\n');
+        final bases = FileBases(
+          findGit: () => '/usr/bin/git',
+          runner: (_) =>
+              (arguments, {required folder}) async => switch (arguments) {
+                ['rev-parse', ...] => (
+                  code: 0,
+                  out: utf8.encode('${room.path}/.git\n${room.path}/.git\n'),
+                ),
+                ['cat-file', _, 'HEAD:deck.html'] => (
+                  code: 0,
+                  out: utf8.encode('<p>old</p>\n'),
+                ),
+                _ => (code: 1, out: const <int>[]),
+              },
+          watch: (_) => const Stream.empty(),
+          exists: (path) => path == '${room.path}/.git',
+        );
+        addTearDown(bases.dispose);
+        final (_, consoles) = await console(tester, bases: bases);
+        MarkdownView view() =>
+            tester.widget<MarkdownView>(find.byType(MarkdownView));
+        Finder look(String name) => find.byKey(ValueKey('file-look-$name'));
+
+        expect(
+          consoles.links.preview!(page, keep: false, changes: true),
+          isTrue,
+        );
+        await tester.pumpAndSettle();
+        await settleTodoIo(
+          tester,
+          () =>
+              find.byType(MarkdownView).evaluate().isNotEmpty &&
+              view().look == MdLook.changes,
+        );
+        await tester.pumpAndSettle();
+        expect(view().base, '<p>old</p>\n');
+        expect(view().plain, isTrue);
+        expect(view().language, 'markup');
+        expect(find.byType(HtmlPageView), findsNothing);
+
+        await tester.tap(look('text'));
+        await tester.pumpAndSettle();
+        expect(find.byType(HtmlPageView), findsOneWidget);
+        expect(find.byType(MarkdownView), findsNothing);
+        expect(look('changes'), findsOneWidget);
+
+        await tester.tap(look('source'));
+        await tester.pumpAndSettle();
+        expect(find.byType(HtmlPageView), findsNothing);
+        expect(view().look, MdLook.source);
+        expect(view().language, 'markup');
+        expect(view().base, isNull);
+      },
+    );
 
     // The Open Files block reads the tabs, shows and closes them through
     // the links, as the tabs themselves do.

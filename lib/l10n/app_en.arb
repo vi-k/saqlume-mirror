@@ -2866,6 +2866,14 @@
   "@trackerRoutineRunLogGone": {"description": "Said of a routine's run whose log the helper no longer keeps."},
   "trackerRoutineRunConsole": "console",
   "@trackerRoutineRunConsole": {"description": "The link of a routine's run whose session lives: it shows the session's console."},
+  "trackerRoutineRunAsked": "asked to run again {next}",
+  "@trackerRoutineRunAsked": {"description": "Said under a run of a routine of one run that asked to run again: not taken (task 393).", "placeholders": {"next": {"type": "String"}}},
+  "trackerRoutineRunAskedWhy": "asked to run again {next}: {reason}",
+  "@trackerRoutineRunAskedWhy": {"description": "The same, with the run's reason.", "placeholders": {"next": {"type": "String"}, "reason": {"type": "String"}}},
+  "trackerNoteRunAsked": "the run asked to run again on {when}; a routine of one run takes no next: set New time for it",
+  "@trackerNoteRunAsked": {"description": "A feed note: a run of a routine of one run asked to run again (task 393).", "placeholders": {"when": {"type": "String"}}},
+  "trackerNoteRunAskedWhy": "the run asked to run again on {when}: {reason}; a routine of one run takes no next: set New time for it",
+  "@trackerNoteRunAskedWhy": {"description": "The same, with the run's reason.", "placeholders": {"when": {"type": "String"}, "reason": {"type": "String"}}},
   "trackerRoutineRunNext": "next {next}: {reason}",
   "@trackerRoutineRunNext": {"description": "Said under a routine's run that moved the next run once.", "placeholders": {"next": {"type": "String"}, "reason": {"type": "String"}}},
   "trackerRoutineRefused": "{code, select, cannot_pause{The run can't be paused, or it is over.} routine_rule_too_often{Runs are at least 5 minutes apart.} routine_rule_unreadable{The rule does not read: write every 30m, at 09:00 daily, at 10:00 mon,wed, at 10:00 monthly 15 or once 2026-12-20 09:00.} routine_rule_unknown_day{The rule names a day it does not know: mon, tue, wed, thu, fri, sat, sun.} routine_rule_bad_month_day{The day of the month is one number from 1 to 31.} routine_rule_no_zone{A rule by a time of day needs a time zone.} routine_rule_unknown_zone{The time zone is not known.} routine_limit_out_of_range{The limit is from 1 minute to 24 hours.} routine_no_command{Write the command.} routine_no_agent{Choose the agent.} routine_bad_value{A field holds a line break.} routine_shift_out_of_range{The next run is moved at most 90 days ahead, and not into the past.} tracker_routine_running{A run is going on already.} tracker_routine_not_open{The routine is paused, stopped or closed.} tracker_routine_closed{The routine is closed.} tracker_routine_edit_stale{The routine changed after this edit: it can only be rejected.} tracker_routine_edit_needs_allow{The command or the script changed after they were shown: open the edit again.} tracker_routine_not_running{That run is over already.} routine_bad_status{A routine has no such status: it is paused, resumed or closed.} routine_script_needs_command{A script is run by a command: choose a run with a command.} routine_script_too_long{The script is too long: the limit is 64 KB.} routine_rule_past{That moment has passed: choose a later time.} routine_once_is_rule{A one-time routine runs at its rule: give it a new time.} routine_once_needs_time{This one-time routine has run: give it a new time.} routine_not_once{Only a one-time routine takes a new time.} other{The routine does not take that.}}",
@@ -5827,6 +5835,10 @@
   "@menuOpenInEditor": {
     "description": "Item of the app's File menu (⌘O): the folder of the conversation in the console, in a code editor."
   },
+  "menuOpenInBrowser": "Open in Browser",
+  "@menuOpenInBrowser": {
+    "description": "Item of the menu of an html file's tab, over Open in Code Editor: the page in the system's browser, for instance to show slides full screen."
+  },
   "menuRevealInFinder": "Show in Finder",
   "@menuRevealInFinder": {
     "description": "Item of the app's File menu (⌥⌘R): the folder of the conversation in the console, in a Finder window."
@@ -7669,6 +7681,10 @@
   "fileLookChanges": "Changes",
   "@fileLookChanges": {
     "description": "Switch on the right of the tabs over the window's centre, while a file with changes since its last commit is shown: shows the whole file with the lines added and removed since then on their grounds."
+  },
+  "fileLookPage": "Page",
+  "@fileLookPage": {
+    "description": "Switch on the right of the tabs over the window's centre, while an html file is shown: the page as a browser draws it, with its styles and scripts; the other looks are its Source and, with changes, Changes."
   },
   "markdownLookSource": "Source",
   "@markdownLookSource": {

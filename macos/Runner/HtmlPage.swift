@@ -27,16 +27,25 @@ enum HtmlPage {
     channel.setMethodCallHandler { call, result in
       result(answer(call, pages: pages))
     }
+    pages.leave = { [weak channel] url in
+      channel?.invokeMethod("open", arguments: url.absoluteString)
+    }
+    pages.placed = { [weak channel] key, place, anchor in
+      channel?.invokeMethod("place", arguments: ["key": key, "place": place, "anchor": anchor])
+    }
     self.channel = channel
   }
 
   /// What the channel answers [call]: `keep` with the keys of the open html
-  /// tabs lets the other pages go.
+  /// tabs lets the other pages go; `reload` with the keys of some loads
+  /// their pages anew, their files written.
   static func answer(_ call: FlutterMethodCall, pages: HtmlPages) -> Any? {
-    guard call.method == "keep", let keys = call.arguments as? [String] else {
-      return FlutterMethodNotImplemented
+    guard let keys = call.arguments as? [String] else { return FlutterMethodNotImplemented }
+    switch call.method {
+    case "keep": pages.keep(Set(keys))
+    case "reload": pages.reload(keys)
+    default: return FlutterMethodNotImplemented
     }
-    pages.keep(Set(keys))
     return nil
   }
 
@@ -62,8 +71,52 @@ enum HtmlPage {
       && flags.isDisjoint(with: [.command, .option])
   }
 
+  /// Whether the page goes to [url] itself rather than give it away: the
+  /// owner's words of 2026-12-16 in the task's requirements, a link out of
+  /// the page opens as a Cmd-click in a console does, a site in the
+  /// browser. A frame inside the page loads what it loads; the page's own
+  /// window goes only within its [file] — an anchor, its own load, a reload —
+  /// and to the blank and inline addresses a script makes. Into a new
+  /// window ([inMainFrame] nil) nothing goes.
+  static func stays(_ url: URL?, inMainFrame: Bool?, file: URL?) -> Bool {
+    guard let inMainFrame else { return false }
+    if !inMainFrame { return true }
+    guard let url else { return true }
+    if isBlank(url) { return true }
+    guard let file, url.isFileURL else { return false }
+    return url.resolvingSymlinksInPath().path == file.resolvingSymlinksInPath().path
+  }
+
+  /// An address that is no place of its own: `about:`, `data:`, `blob:`,
+  /// `javascript:`.
+  static func isBlank(_ url: URL) -> Bool {
+    ["about", "data", "blob", "javascript"].contains(url.scheme?.lowercased() ?? "")
+  }
+
   /// Tab's key code, the same on every layout.
   static let tabKeyCode: UInt16 = 48
+
+  /// The address of [file] at [anchor], `#…` as the page's `location.hash`
+  /// gave it; the file's own when there is none, or it makes no address.
+  static func address(of file: URL, at anchor: String?) -> URL {
+    guard let anchor, anchor.count > 1, anchor.hasPrefix("#"),
+      let url = URL(string: file.absoluteString + anchor)
+    else { return file }
+    return url
+  }
+}
+
+/// Hears a page's script tell its place ([PageWebView.placeScript]). The
+/// page's content controller holds it, and it holds the page weakly: the page
+/// holds its controller.
+private final class PlaceHandler: NSObject, WKScriptMessageHandler {
+  weak var page: PageWebView?
+
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    page?.told(message.body)
+  }
 }
 
 /// The page's `WKWebView`: the window's own keys ([HtmlPage.isWindowKey]) go
@@ -74,16 +127,55 @@ enum HtmlPage {
 /// `WKWebView` takes it there for the page while it is the first responder:
 /// it never comes down to `keyDown`. So the press goes up from here; its
 /// release, which no key equivalent sees, from `keyUp`.
-final class PageWebView: WKWebView {
+class PageWebView: WKWebView {
   /// What the page was asked to load, for the cases: a `WKWebView` without a
   /// window says nothing of a load until it has run.
   let page: HtmlPageArguments?
+
+  /// Where the page was read last, its scroll in points and its anchor, as
+  /// its script tells ([placeScript]): kept by Dart through a restart, and
+  /// by the page through a load after its process ended.
+  private(set) var place: (place: Int, anchor: String?)?
+
+  /// Told each time the page tells its place.
+  var placed: ((Int, String?) -> Void)?
+
+  /// The place to scroll to once the page has loaded: the one it was read at
+  /// before a restart, or before its process ended. A load of the page's own,
+  /// a reload, keeps its scroll by itself.
+  private var due: Int?
+
+  /// The script the page tells its place by, at most every 300 ms while it
+  /// scrolls, and when its anchor changes.
+  static let placeScript = """
+    (() => {
+      let due = null;
+      const tell = () => {
+        due = null;
+        window.webkit.messageHandlers.\(placeHandler).postMessage(
+          {place: Math.round(window.scrollY), anchor: location.hash});
+      };
+      const soon = () => { if (due === null) due = setTimeout(tell, 300); };
+      addEventListener('scroll', soon, {passive: true});
+      addEventListener('hashchange', soon);
+    })();
+    """
+
+  /// The name the page's script tells its place under.
+  static let placeHandler = "saqlumePlace"
 
   init(_ page: HtmlPageArguments?) {
     self.page = page
     let configuration = WKWebViewConfiguration()
     configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+    let places = PlaceHandler()
+    configuration.userContentController.add(places, name: Self.placeHandler)
+    configuration.userContentController.addUserScript(
+      WKUserScript(
+        source: Self.placeScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+    if let start = page?.place { place = (start, page?.anchor) }
     super.init(frame: .zero, configuration: configuration)
+    places.page = self
     autoresizingMask = [.width, .height]
     // The tab's ground under the page while it loads: no white flash on the
     // dark theme. The page then draws its own colours.
@@ -95,10 +187,33 @@ final class PageWebView: WKWebView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-  /// Loads the file anew, reading its root.
+  /// Loads the file anew, reading its root, at the place it was read last:
+  /// its anchor, then its scroll once it has loaded ([loaded]).
   func load() {
     guard let page else { return }
-    loadFileURL(page.file, allowingReadAccessTo: page.root)
+    due = place.flatMap { $0.place > 0 ? $0.place : nil }
+    loadFileURL(
+      HtmlPage.address(of: page.file, at: place?.anchor), allowingReadAccessTo: page.root)
+  }
+
+  /// The page has loaded: it scrolls to the place it was at, once.
+  func loaded() {
+    guard let due else { return }
+    self.due = nil
+    evaluateJavaScript("window.scrollTo(0, \(due))")
+  }
+
+  /// The page's script told its place: [body] as it sends it.
+  func told(_ body: Any) {
+    guard
+      let map = body as? [String: Any],
+      let number = map["place"] as? NSNumber
+    else { return }
+    let anchor = (map["anchor"] as? String).flatMap { $0.count > 1 ? $0 : nil }
+    let told = (place: max(0, number.intValue), anchor: anchor)
+    if let place, place == told { return }
+    place = told
+    placed?(told.place, told.anchor)
   }
 
   /// The page takes the keys when its tab comes to the front, and gives them
@@ -202,9 +317,19 @@ struct HtmlPageArguments: Equatable {
   /// The tab's key, its row's and its file's: the page lives while a tab of
   /// this key is open ([HtmlPages]). None, and the page lives as its view.
   let key: String?
+  /// Where the page was read before the window last closed: its scroll in
+  /// points and its anchor, `#…`. Not part of the page's sameness: a tab
+  /// shown again keeps its page wherever Dart last heard it was.
+  let place: Int?
+  let anchor: String?
 
-  /// From the map Dart sends, `{path, root, key}`; nil for anything else, which
-  /// makes an empty view rather than a page of some other file.
+  static func == (one: Self, other: Self) -> Bool {
+    one.file == other.file && one.root == other.root && one.key == other.key
+  }
+
+  /// From the map Dart sends, `{path, root, key, place, anchor}`; nil for
+  /// anything else, which makes an empty view rather than a page of some
+  /// other file.
   init?(_ arguments: Any?) {
     guard
       let map = arguments as? [String: Any],
@@ -214,6 +339,8 @@ struct HtmlPageArguments: Equatable {
     file = URL(fileURLWithPath: path)
     self.root = URL(fileURLWithPath: root, isDirectory: true)
     key = map["key"] as? String
+    place = (map["place"] as? NSNumber)?.intValue
+    anchor = map["anchor"] as? String
   }
 }
 
@@ -222,8 +349,23 @@ struct HtmlPageArguments: Equatable {
 /// с неё на другую вкладку?», «А: страница живёт, пока вкладка открыта».
 /// A tab left and shown again gets its own page back, scrolled, on its slide,
 /// its scripts where they were; a tab closed lets it go.
-final class HtmlPages: NSObject, WKNavigationDelegate {
+final class HtmlPages: NSObject, WKNavigationDelegate, WKUIDelegate {
   private(set) var pages: [String: PageWebView] = [:]
+
+  /// Makes a page; a case's counts what is asked of it.
+  private let make: (HtmlPageArguments?) -> PageWebView
+
+  init(make: @escaping (HtmlPageArguments?) -> PageWebView = { PageWebView($0) }) {
+    self.make = make
+  }
+
+  /// Where an address the page goes to away from itself is sent: Dart, which
+  /// opens it as a Cmd-click would ([HtmlPage.register]).
+  var leave: ((URL) -> Void)?
+
+  /// Where a page's place goes, with its tab's key: Dart, which keeps it in
+  /// the window's layout through a restart ([HtmlPage.register]).
+  var placed: ((String, Int, String?) -> Void)?
 
   /// The page for [page]: the one its tab had, taken out of the view it was
   /// in, while it shows the same file; a new one, loading it, else.
@@ -232,9 +374,13 @@ final class HtmlPages: NSObject, WKNavigationDelegate {
       kept.removeFromSuperview()
       return kept
     }
-    let made = PageWebView(page)
+    let made = make(page)
     made.navigationDelegate = self
-    if let key = page?.key { pages[key] = made }
+    made.uiDelegate = self
+    if let key = page?.key {
+      pages[key] = made
+      made.placed = { [weak self] place, anchor in self?.placed?(key, place, anchor) }
+    }
     return made
   }
 
@@ -243,6 +389,46 @@ final class HtmlPages: NSObject, WKNavigationDelegate {
   /// goes.
   func keep(_ keys: Set<String>) {
     pages = pages.filter { keys.contains($0.key) }
+  }
+
+  /// Loads the pages of [keys] anew, the file and what it reads from the
+  /// disk, not from the cache: the page or a file beside it was written.
+  func reload(_ keys: [String]) {
+    for key in keys { pages[key]?.reloadFromOrigin() }
+  }
+
+  /// A link followed, a form sent, a script's `location`: the page goes
+  /// within its own file ([HtmlPage.stays]); anywhere else, and into a new
+  /// window, the address goes to Dart and the page stays as it is.
+  func webView(
+    _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    let file = (webView as? PageWebView)?.page?.file
+    let url = navigationAction.request.url
+    if HtmlPage.stays(
+      url, inMainFrame: navigationAction.targetFrame?.isMainFrame, file: file)
+    {
+      decisionHandler(.allow)
+      return
+    }
+    decisionHandler(.cancel)
+    if let url { leave?(url) }
+  }
+
+  /// `window.open` of a script: no window of the page's own, the address
+  /// goes to Dart.
+  func webView(
+    _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+    for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+  ) -> WKWebView? {
+    if let url = navigationAction.request.url, !HtmlPage.isBlank(url) { leave?(url) }
+    return nil
+  }
+
+  /// The page has loaded: it scrolls to where it was read.
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    (webView as? PageWebView)?.loaded()
   }
 
   /// A page whose process ended — a crash, or the system took its memory —

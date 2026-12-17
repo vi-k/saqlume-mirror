@@ -515,6 +515,68 @@ void main() {
         expect(browsed, isEmpty);
       });
 
+      /// «Open in Browser» of a page's tab: the browser, the system when it
+      /// did not take it, the beep when the page is gone.
+      test("a page's tab opens it in the browser", () async {
+        final browser = linksWith(browserTakes: true);
+        await browser.browseFile('$folder/wip/preview.html');
+        expect(browsed, ['$folder/wip/preview.html']);
+        expect(opened, isEmpty);
+
+        final none = linksWith(browserTakes: false);
+        await none.browseFile('$folder/wip/preview.html');
+        expect(opened, [Uri.file('$folder/wip/preview.html')]);
+
+        await none.browseFile('$folder/wip/gone.html');
+        expect(browsed, hasLength(2), reason: 'a page gone is asked of none');
+      });
+
+      /// A link out of a page in a tab: as a Command-click opens it.
+      test('a page\'s link to a file opens as a Command-click', () async {
+        final tabbed = <String>[];
+        final links = linksWith(browserTakes: true)
+          ..tab = (path, {line}) {
+            tabbed.add(path);
+            return true;
+          };
+
+        await links.openFromPage(Uri.file('$folder/wip/preview.html'));
+        await links.openFromPage(
+          Uri.parse('file://$folder/wip/notes.md?x=1#top'),
+        );
+
+        expect(tabbed, ['$folder/wip/preview.html', '$folder/wip/notes.md']);
+        expect(opened, isEmpty);
+      });
+
+      test('a page\'s link to a site or mail is the system\'s', () async {
+        final links = linksWith(browserTakes: true)
+          ..tab = (path, {line}) => true;
+
+        await links.openFromPage(Uri.parse('https://example.com/a?b=c'));
+        await links.openFromPage(Uri.parse('mailto:a@b.c'));
+
+        expect(opened, [
+          Uri.parse('https://example.com/a?b=c'),
+          Uri.parse('mailto:a@b.c'),
+        ]);
+        expect(browsed, isEmpty);
+      });
+
+      test('a page\'s link to a file no tab shows goes on as a '
+          'Command-click\'s', () async {
+        final links = linksWith(browserTakes: true)
+          ..tab = (path, {line}) => false;
+
+        await links.openFromPage(Uri.file('$folder/wip/preview.html'));
+        await links.openFromPage(Uri.file('$folder/wip/notes.md'));
+
+        expect(browsed, ['$folder/wip/preview.html']);
+        expect((links.editor! as _Editor).edited, [
+          ('$folder/wip/notes.md', null, null),
+        ]);
+      });
+
       test('an SVG is still the system\'s', () async {
         final links = linksWith(browserTakes: true)
           ..editor = _Editor(text: false)

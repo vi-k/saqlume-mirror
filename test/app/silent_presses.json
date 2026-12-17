@@ -216,6 +216,7 @@
     "PlainPress.onPressed: console",
     "OutlinedButton.icon.onPressed: enabled ? () async { final picked = await showTimePicker( context: con…",
     "OutlinedButton.icon.onPressed: enabled ? () async { final picked = await showDatePicker( context: con…",
+    "ChoiceChip.onSelected: enabled ? (_) => form.chooseKind(kind) : null",
     "FilterChip.onSelected: enabled ? (on) => form.changeChoice( (now) => now.copyWith( days: on ?…",
     "Checkbox.onChanged: enabled ? (on) => form.setAway(on ?? false) : null",
     "TextButton.onPressed: enabled ? () async { final file = await choose( choices.startingAt ?? …",

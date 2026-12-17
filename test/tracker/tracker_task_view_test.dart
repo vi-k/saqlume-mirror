@@ -9650,6 +9650,30 @@ void main() {
       expect(_key('tracker-periodic-once-at'), findsNothing);
     });
 
+    test('a moment of one run chosen anew goes with no zone, the Mac\'s '
+        'the form judged it by; a kept one keeps its own (the review of task '
+        '393)', () {
+      withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () {
+        final form = RoutineSettingsForm(
+          from: const TrackerRoutine(
+            status: RoutineStatus.open,
+            runner: RoutineRunner.command,
+            rule: 'once 2026-12-21 09:00',
+            zone: 'Asia/Almaty',
+            command: 'tool/x.sh',
+          ),
+        );
+        addTearDown(form.dispose);
+        expect(form.draft().toJson(), containsPair('zone', 'Asia/Almaty'));
+        form.changeChoice((now) => now.copyWith(hour: 10));
+        expect(
+          form.draft().toJson(),
+          containsPair('rule', 'once 2026-12-21 10:00'),
+        );
+        expect(form.draft().toJson().containsKey('zone'), isFalse);
+      });
+    });
+
     testWidgets('New time sends the moment chosen as the rule of one run, '
         'and takes none that has passed', (tester) async {
       await withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () async {
@@ -9674,7 +9698,8 @@ void main() {
           'number': 13,
           'action': 'once_at',
           'rule': 'once 2026-12-20 16:00',
-          'zone': 'Asia/Almaty',
+          // The Mac's moment, as the dialog judged it: no zone, the
+          // helper's, not the header's Almaty (the review of task 393).
         });
 
         // Today at an hour gone: refused in the dialog.
@@ -10189,6 +10214,61 @@ void main() {
       );
       expect(find.text(words.trackerRoutineFirstRun), findsNothing);
       expect(find.text(words.trackerRoutineFirstRunPaused), findsOneWidget);
+    });
+
+    // The review of task 393, finding 5: a run of a routine of one run
+    // that asked to run again was said as a next run set, and not at all
+    // with no reason.
+    testWidgets('a run of a routine of one run that asked to run again says '
+        'it as an ask, with no reason too; a repeating one says its next only '
+        'with one', (tester) async {
+      await withClock(Clock.fixed(DateTime(2026, 12, 20, 14, 20)), () async {
+        Future<String> line({required bool once, String? reason}) async {
+          await tester.pumpWidget(
+            MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              home: Material(
+                child: TrackerRoutineRuns(
+                  runs: [
+                    RoutineRunLine(
+                      id: '13-1',
+                      started: DateTime(2026, 12, 20, 14),
+                      ended: DateTime(2026, 12, 20, 14, 5),
+                      outcome: RoutineOutcome.found,
+                      report: 'PR открыт',
+                      next: DateTime(2026, 12, 20, 18),
+                      nextReason: reason,
+                    ),
+                  ],
+                  count: 1,
+                  once: once,
+                  style: const TextStyle(),
+                  quiet: const Color(0xff888888),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          return tester
+              .widgetList<Text>(find.byType(Text))
+              .map((text) => text.data ?? text.textSpan?.toPlainText() ?? '')
+              .join(' | ');
+        }
+
+        expect(await line(once: true), contains('asked to run again 18:00'));
+        expect(
+          await line(once: true, reason: 'ждёт ревью'),
+          allOf(
+            contains('asked to run again 18:00: ждёт ревью'),
+            isNot(contains('next 18:00')),
+          ),
+        );
+        expect(await line(once: false), isNot(contains('18:00')));
+        expect(
+          await line(once: false, reason: 'ждёт ревью'),
+          contains('next 18:00: ждёт ревью'),
+        );
+      });
     });
 
     testWidgets('a routine of one run with no run says its one run in Runs, '

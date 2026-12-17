@@ -146,6 +146,24 @@ final class RoutineOnceTests: XCTestCase {
         XCTAssertEqual(RoutineBook.tick(repeating, world), .arm(at(35)))
     }
 
+    // The review of task 393, finding 4: the owner's Allow late is no
+    // missed run of a helper that was down.
+    func testAMomentAllowedLateRunsAsACatchUpWithNoMissedLine() {
+        var allowed = world(10)
+        allowed.allowedAfterWaiting = true
+        guard case .begin(let late) = RoutineBook.tick(task(next: t0), allowed) else {
+            return XCTFail("no run")
+        }
+        XCTAssertEqual(late.run.by, .catchUp)
+        XCTAssertNil(late.missed, "the helper was up: nothing was missed")
+        XCTAssertEqual(late.runs, 1)
+        // A repeating rule has moved on meanwhile: the flag is no matter.
+        var repeating = task(next: t0)
+        repeating.rule = .every(seconds: 1800)
+        guard case .begin(let other) = RoutineBook.tick(repeating, allowed) else { return XCTFail("no run") }
+        XCTAssertEqual(other.missed?.outcome, .missed)
+    }
+
     func testNothingFoundClosesItAndAnyOtherEndStopsIt() {
         let running = task(next: t0, run: going(), runs: 1)
         let nothing = RoutineBook.finish(running, end(.nothing), zone: utc)
@@ -182,6 +200,20 @@ final class RoutineOnceTests: XCTestCase {
         XCTAssertEqual(asked?.status, .stopped)
         XCTAssertEqual(asked?.line.next, RoutineFormat.stamp(at(120), zone: utc))
         XCTAssertEqual(asked?.line.nextReason, "PR ещё открыт")
+        // The feed says the ask, not taken, for the owner (the review of
+        // task 393, finding 5), and with no reason too.
+        XCTAssertEqual(
+            asked.flatMap { RoutineDesk.note($0, denied: false) }?.text,
+            "run 7-1 found: r\nthe run asked to run again at \(RoutineFormat.stamp(at(120), zone: utc)): PR ещё открыт")
+        let bare = RoutineBook.finish(running, end(.found, next: at(120)), zone: utc)
+        XCTAssertEqual(
+            bare.flatMap { RoutineDesk.note($0, denied: false) }?.text,
+            "run 7-1 found: r\nthe run asked to run again at \(RoutineFormat.stamp(at(120), zone: utc))")
+        // A repeating rule's next is taken, and its feed says nothing of it.
+        var repeating = running
+        repeating.rule = .every(seconds: 1800)
+        let taken = RoutineBook.finish(repeating, end(.found, next: at(120), reason: "PR"), zone: utc)
+        XCTAssertEqual(taken.flatMap { RoutineDesk.note($0, denied: false) }?.text, "run 7-1 found: r")
         // A command's `next:`, handed to the session.
         let handed = task(
             next: t0, run: going(), report: RoutineCommandReport(report: "x", next: "2026-12-14T03:00:00Z", reason: "завтра"),

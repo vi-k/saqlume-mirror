@@ -294,9 +294,9 @@ final class WindowController extends ChangeNotifier {
       _change(_layout.withFileLook(key, path, look));
 
   /// The file [path] of the row [key] read from [place], its source offset
-  /// at the top.
-  void setFilePlace(String key, String path, int place) =>
-      _change(_layout.withFilePlace(key, path, place));
+  /// at the top, or an html page's scroll at its [anchor].
+  void setFilePlace(String key, String path, int place, {String? anchor}) =>
+      _change(_layout.withFilePlace(key, path, place, anchor: anchor));
 
   /// The file [path] of the row [key] carried to [to] among its files.
   void moveFileTab(String key, String path, int to) =>

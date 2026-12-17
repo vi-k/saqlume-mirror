@@ -374,6 +374,10 @@ struct RoutineRunNote: Equatable, Sendable {
     }
 
     var end: End?
+    /// The moment a run of a routine of one run asked to run again at, and
+    /// why: not taken, said for the owner (the review of task 393).
+    var askedNext: String? = nil
+    var askedReason: String? = nil
     /// macOS refused the command something.
     var denied = false
     var lapsedShift = false
@@ -390,6 +394,9 @@ struct RoutineRunNote: Equatable, Sendable {
             let said = end.report.isEmpty ? (end.why ?? "") : end.report
             let because = end.outcome == .failed && !end.report.isEmpty ? end.why.map { " (\($0))" } ?? "" : ""
             lines.append("run \(end.id) \(end.outcome.rawValue): \(said)\(because)")
+        }
+        if let askedNext {
+            lines.append("the run asked to run again at \(askedNext)" + (askedReason.map { ": \($0)" } ?? ""))
         }
         if denied {
             lines.append(

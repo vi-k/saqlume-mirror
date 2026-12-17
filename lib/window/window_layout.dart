@@ -1440,6 +1440,7 @@ final class WindowLayout {
         sources: fileTabs[key]?.sources ?? const {},
         changes: fileTabs[key]?.changes ?? const {},
         places: fileTabs[key]?.places ?? const {},
+        anchors: fileTabs[key]?.anchors ?? const {},
       ),
     );
   }
@@ -1459,6 +1460,7 @@ final class WindowLayout {
         sources: tabs.sources,
         changes: tabs.changes,
         places: tabs.places,
+        anchors: tabs.anchors,
       ),
     );
   }
@@ -1498,16 +1500,29 @@ final class WindowLayout {
           if (changes) path,
         }),
         places: tabs.places,
+        anchors: tabs.anchors,
       ),
     );
   }
 
   /// The file [path] of the row [key] read from [place], the source offset
-  /// at its top; a file not open there changes nothing.
-  WindowLayout withFilePlace(String key, String path, int place) {
+  /// at its top, or an html page's scroll in points, at its [anchor] (task
+  /// 394); a file not open there changes nothing.
+  WindowLayout withFilePlace(
+    String key,
+    String path,
+    int place, {
+    String? anchor,
+  }) {
     final tabs = fileTabs[key];
     if (tabs == null || !tabs.files.contains(path) || place < 0) return this;
-    if (tabs.places[path] == place) return this;
+    // `#…` alone, as `location.hash` gives it; `''` is none.
+    if (anchor != null && (!anchor.startsWith('#') || anchor.length < 2)) {
+      anchor = null;
+    }
+    if (tabs.places[path] == place && tabs.anchors[path] == anchor) {
+      return this;
+    }
     return _withFileTabs(
       key,
       FileTabs(
@@ -1517,6 +1532,11 @@ final class WindowLayout {
         sources: tabs.sources,
         changes: tabs.changes,
         places: Map.unmodifiable({...tabs.places, path: place}),
+        anchors: Map.unmodifiable({
+          for (final MapEntry(key: other, :value) in tabs.anchors.entries)
+            if (other != path) other: value,
+          path: ?anchor,
+        }),
       ),
     );
   }
@@ -1544,6 +1564,7 @@ final class WindowLayout {
         sources: tabs.sources,
         changes: tabs.changes,
         places: tabs.places,
+        anchors: tabs.anchors,
       ),
     );
   }
@@ -1591,6 +1612,10 @@ final class WindowLayout {
           for (final MapEntry(key: path, :value) in tabs.places.entries)
             path == from ? to : path: value,
         }),
+        anchors: Map.unmodifiable({
+          for (final MapEntry(key: path, :value) in tabs.anchors.entries)
+            path == from ? to : path: value,
+        }),
       ),
     );
   }
@@ -1628,6 +1653,10 @@ final class WindowLayout {
               }),
               places: Map.unmodifiable({
                 for (final MapEntry(key: other, :value) in tabs.places.entries)
+                  if (other != path) other: value,
+              }),
+              anchors: Map.unmodifiable({
+                for (final MapEntry(key: other, :value) in tabs.anchors.entries)
                   if (other != path) other: value,
               }),
             ),
@@ -1752,6 +1781,13 @@ final class WindowLayout {
                   ])
                     if (!let.contains(key)) key: value,
                 }),
+                anchors: Map.unmodifiable({
+                  for (final MapEntry(:key, :value) in [
+                    ...?tabs?.anchors.entries,
+                    for (final page in pages) ...page.anchors.entries,
+                  ])
+                    if (!let.contains(key)) key: value,
+                }),
               ),
       );
     }
@@ -1789,6 +1825,7 @@ final class WindowLayout {
         sources: tabs?.sources ?? const {},
         changes: tabs?.changes ?? const {},
         places: tabs?.places ?? const {},
+        anchors: tabs?.anchors ?? const {},
       ),
     );
   }
@@ -2297,6 +2334,7 @@ final class WindowLayout {
             if (tabs.sources.isNotEmpty) 'sources': [...tabs.sources],
             if (tabs.changes.isNotEmpty) 'changes': [...tabs.changes],
             if (tabs.places.isNotEmpty) 'places': tabs.places,
+            if (tabs.anchors.isNotEmpty) 'anchors': tabs.anchors,
           },
       },
     // Under a name of its own: the builds before 2026-11-06 wrote
@@ -2932,6 +2970,7 @@ final class FileTabs {
     this.sources = const {},
     this.changes = const {},
     this.places = const {},
+    this.anchors = const {},
   });
 
   /// The tabs open in their order, those of [held] open first, in its
@@ -2969,6 +3008,11 @@ final class FileTabs {
   /// помни через рестарт»).
   final Map<String, int> places;
 
+  /// The anchor each html page was at, `#…` of its address, which it opens
+  /// at again after a restart with its [places] (task 394): a slide of a
+  /// deck that goes by its anchor.
+  final Map<String, String> anchors;
+
   @override
   bool operator ==(Object other) =>
       other is FileTabs &&
@@ -2977,7 +3021,8 @@ final class FileTabs {
       listEquals(other.held, held) &&
       setEquals(other.sources, sources) &&
       setEquals(other.changes, changes) &&
-      mapEquals(other.places, places);
+      mapEquals(other.places, places) &&
+      mapEquals(other.anchors, anchors);
 
   @override
   int get hashCode => Object.hash(
@@ -2989,12 +3034,15 @@ final class FileTabs {
     Object.hashAllUnordered([
       for (final MapEntry(:key, :value) in places.entries) (key, value),
     ]),
+    Object.hashAllUnordered([
+      for (final MapEntry(:key, :value) in anchors.entries) (key, value),
+    ]),
   );
 
   @override
   String toString() =>
       'FileTabs($files, shown: $shown, held: $held, sources: $sources, '
-      'changes: $changes, places: $places)';
+      'changes: $changes, places: $places, anchors: $anchors)';
 }
 
 /// Whether [key] names a row whose console can have files beside it:
@@ -3114,6 +3162,17 @@ Map<String, FileTabs> _fileTabsFromJson(Object? value) {
                 place is int &&
                 place >= 0)
               path: place,
+      }),
+      // Written since task 394; a build before it lets it go.
+      anchors: Map.unmodifiable({
+        if (stored['anchors'] case final Map anchors)
+          for (final MapEntry(key: path, value: anchor) in anchors.entries)
+            if (path is String &&
+                files.contains(path) &&
+                anchor is String &&
+                anchor.startsWith('#') &&
+                anchor.length > 1)
+              path: anchor,
       }),
     );
   }

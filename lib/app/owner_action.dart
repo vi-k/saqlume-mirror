@@ -276,6 +276,9 @@ enum OwnerAction {
   /// A file was opened in a code editor.
   fileEdit,
 
+  /// An html file was opened in the browser, from its tab's menu.
+  fileBrowse,
+
   /// A file or a folder was made, renamed, deleted or carried: `what`.
   fileChange,
 

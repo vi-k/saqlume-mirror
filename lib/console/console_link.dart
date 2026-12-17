@@ -879,6 +879,32 @@ final class ConsoleLinks {
     return whole;
   }
 
+  /// An address a page in a tab went to away from itself — by a link, a
+  /// form, a script — opened as a Command-click opens it (task 394, the
+  /// owner's requirements of 2026-12-16): a file in a tab of the window when
+  /// one shows it, a folder in the Finder, a page no tab takes in the
+  /// browser, any other file in the code editor or by the system; a site,
+  /// mail, any other address by the system, a site in the browser.
+  Future<void> openFromPage(Uri address) async {
+    if (!address.isScheme('file')) {
+      _note('page link: address');
+      await _openOrSay(address, 'address');
+      return;
+    }
+    _note('page link: file');
+    // A file's place in it, `#…` or `?…`, says nothing of which file it is.
+    final path = address.replace(query: '', fragment: '').toFilePath();
+    if (_isFolder(path)) {
+      await _openOrSay(Uri.directory(path), 'folder');
+      return;
+    }
+    if (consoleLinkInTab(path) && (tab?.call(path) ?? false)) return;
+    if (consoleLinkIsPage(path) && _exists(path) && await _browse(path)) {
+      return;
+    }
+    await editFile(path);
+  }
+
   /// «Open in Tab» of the right button's menu: the file at [path] in a tab
   /// of the window; the beep when no tab takes it.
   void openInTab(String path, {int? line}) {
@@ -1038,6 +1064,19 @@ final class ConsoleLinks {
       await editor.edit(path, line: line, column: column);
       return;
     }
+    await _openOrSay(Uri.file(path), 'file');
+  }
+
+  /// «Open in Browser» of an html file's tab: the page at [path] in the
+  /// browser, to show slides full screen (task 394, requirement 6), and by
+  /// the system when no browser took it; the beep when it is gone, or
+  /// neither opened it.
+  Future<void> browseFile(String path) async {
+    if (!_exists(path)) {
+      _beep();
+      return;
+    }
+    if (await _browse(path)) return;
     await _openOrSay(Uri.file(path), 'file');
   }
 

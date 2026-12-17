@@ -40,6 +40,11 @@ actor RoutineDesk {
     /// command would end a run not yet there (review round 1 of task 84).
     private var beginning: Set<RunKey> = []
     private var startingTasks: Set<TaskKey> = []
+    /// Routines whose command a session set and the owner allowed since
+    /// it waited: a routine of one run allowed past its moment runs late,
+    /// with no missed line saying the helper was down (the review of task
+    /// 393). Gone once its run begins.
+    private var allowedAfterWaiting: Set<TaskKey> = []
     private var endedEarly: [RunKey: RoutineCommandResult] = [:]
     /// Runs whose end is being written: no one else ends them meanwhile.
     private var finishing: Set<RunKey> = []
@@ -388,6 +393,7 @@ actor RoutineDesk {
             now: clock(), zone: zone(), windowOpen: facts.windowOpen, asleep: asleep,
             printMatches: printMatches(project: project, number: number, folder: folder, doc: doc))
         world.awaitsAllow = prints.awaitsAllow(project: project, number: number)
+        world.allowedAfterWaiting = allowedAfterWaiting.contains(TaskKey(project: project, number: number))
         world.away = away.hold
         world.sessionsSeen = facts.sessionsSeen
         if let run = task.run {
@@ -436,6 +442,7 @@ actor RoutineDesk {
         case let .arm(next):
             await write(project, number, .arm(next))
         case let .begin(begin):
+            allowedAfterWaiting.remove(TaskKey(project: project, number: number))
             await start(begin, project: project, number: number, doc: doc)
         case let .fail(failure):
             await fail(failure, project: project, number: number, doc: doc, world: world)
@@ -720,6 +727,8 @@ actor RoutineDesk {
         let note = RoutineRunNote(
             end: finish.noted
                 ? RoutineRunNote.End(id: line.id, outcome: line.outcome, report: line.report, why: line.why) : nil,
+            askedNext: finish.askedOnce ? line.next : nil,
+            askedReason: finish.askedOnce ? line.nextReason : nil,
             denied: denied, lapsedShift: finish.lapsedShift)
         return note.isEmpty ? nil : note
     }
@@ -1026,6 +1035,7 @@ actor RoutineDesk {
     /// allowed, a script waits for it too.
     func saved(project: String, number: Int, settings: RoutineSettings, allowing: String? = nil) {
         refresh(project: project)
+        let waited = prints.awaitsAllow(project: project, number: number)
         // A session's script the owner did not read goes on waiting quietly
         // for their Allow, rather than failing at each run (review round 2).
         if allowing == nil, settings.runner != .agent, prints.awaitsAllow(project: project, number: number),
@@ -1037,6 +1047,7 @@ actor RoutineDesk {
         prints.set(
             project: project, number: number,
             print: RoutineSettings.print(runner: settings.runner, command: settings.command, scriptPrint: allowing))
+        if waited { allowedAfterWaiting.insert(TaskKey(project: project, number: number)) }
     }
 
     /// The owner accepted an edit of task [number] that leaves its runner,

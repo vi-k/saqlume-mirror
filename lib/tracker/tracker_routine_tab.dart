@@ -395,7 +395,18 @@ class TrackerRoutineRuns extends StatelessWidget {
         ?took,
         if (by.isNotEmpty) by,
         routineRunOutcomeWords(words, run),
-        if (next != null && reason != null)
+        // A routine of one run takes no next its run asks for: said as an
+        // ask, with no reason too (the review of task 393).
+        if (once && next != null)
+          reason == null
+              ? words.trackerRoutineRunAsked(
+                  formatTimeNear(words, next, now: now),
+                )
+              : words.trackerRoutineRunAskedWhy(
+                  formatTimeNear(words, next, now: now),
+                  reason,
+                )
+        else if (next != null && reason != null)
           words.trackerRoutineRunNext(
             formatTimeNear(words, next, now: now),
             reason,
@@ -698,10 +709,18 @@ final class RoutineSettingsForm extends ChangeNotifier {
     }
 
     final rule = text(this.rule);
+    // A moment of one run chosen anew is the Mac's, as the form judged it
+    // passed or not by the Mac's clock: none, the helper's zone (the review
+    // of task 393). A kept one keeps the zone it was written in.
+    final onceAnew =
+        rule != null && rule.startsWith('once ') && rule != _hadRule?.trim();
     return RoutineSettingsDraft(
       runner: runner,
       rule: rule,
-      zone: rule != null && (rule.startsWith('at ') || rule.startsWith('once '))
+      zone:
+          !onceAnew &&
+              rule != null &&
+              (rule.startsWith('at ') || rule.startsWith('once '))
           ? zone
           : null,
       command: runner.hasCommand ? text(command) : null,
@@ -879,18 +898,26 @@ class RoutineSettingsFields extends StatelessWidget {
         );
         final rule = <Widget>[
           heading(words.trackerRoutineWhenLabel),
-          segments<RoutineRuleKind>(
-            'periodic-settings-rule-kind',
-            [
+          // Chips, each as wide as its words, going onto a second line in a
+          // narrow form: five kinds as equal segments broke their words there
+          // (the owner at the trial of task 393: «не вмещается»).
+          Wrap(
+            key: const ValueKey('periodic-settings-rule-kind'),
+            spacing: 6,
+            runSpacing: 4,
+            children: [
               for (final kind in RoutineRuleKind.values)
-                (
-                  kind,
-                  words.trackerRoutineRuleKind(kind.name),
-                  'periodic-settings-rule-${kind.name}',
+                ChoiceChip(
+                  label: Text(
+                    words.trackerRoutineRuleKind(kind.name),
+                    key: ValueKey('periodic-settings-rule-${kind.name}'),
+                    softWrap: false,
+                  ),
+                  selected: choice?.kind == kind,
+                  showCheckmark: false,
+                  onSelected: enabled ? (_) => form.chooseKind(kind) : null,
                 ),
             ],
-            choice?.kind,
-            form.chooseKind,
           ),
           if (choice == null)
             Padding(
