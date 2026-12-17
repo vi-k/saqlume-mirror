@@ -45,7 +45,16 @@ final class TrackerQuestion {
   /// What the judge found of it, when one judged it (task 266): then
   /// [recommended] is the judge's.
   final String? verdict;
+
+  /// Whether the app asked it of a class of cases the bar of findings is
+  /// silent about (task 390): only an option answers it, and the answer
+  /// corrects the review's result. The helper takes no words for it.
+  bool get byButton => by == trackerAppName;
 }
+
+/// The name the app writes under what it writes into a tracker itself: the
+/// review it runs, its result, its questions (task 390).
+const trackerAppName = 'Saqlume';
 
 /// The session's name runs to the first «: », as the helper reads it.
 final _questionHead = RegExp(

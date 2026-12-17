@@ -41,12 +41,14 @@ struct TrackerStage: Equatable, Sendable {
     /// The additions to a judge's brief of the stage (`### … {judge}`, task
     /// 389), as written: not a part of `text`.
     let judge: String
+    /// Who reviews and who judges (`### … {agents}`, task 390).
+    var agents: ReviewAgents
 
     init(
         id: String, name: String, gate: Bool, optional: Bool, gateOnEntry: Bool = false,
         text: String, line: Int, except: Set<TrackerTaskType> = [],
         typeTexts: [TrackerTaskType: String] = [:], limits: TrackerStageLimit = .none,
-        acceptName: String? = nil, brief: String = "", judge: String = ""
+        acceptName: String? = nil, brief: String = "", judge: String = "", agents: ReviewAgents = ReviewAgents()
     ) {
         self.id = id
         self.name = name
@@ -61,6 +63,7 @@ struct TrackerStage: Equatable, Sendable {
         self.acceptName = gate ? acceptName : nil
         self.brief = brief
         self.judge = judge
+        self.agents = agents
     }
 }
 
@@ -184,7 +187,7 @@ struct TrackerCycle: Equatable, Sendable {
                 gateOnEntry: stage.gateOnEntry,
                 text: stage.text.isEmpty ? more : stage.text + "\n\n" + more, line: stage.line,
                 except: stage.except, typeTexts: stage.typeTexts, limits: stage.limits,
-                acceptName: stage.acceptName, brief: stage.brief, judge: stage.judge)
+                acceptName: stage.acceptName, brief: stage.brief, judge: stage.judge, agents: stage.agents)
         }
         return TrackerCycle(stages: kept, events: events, order: order)
     }
@@ -903,7 +906,9 @@ enum TrackerWorkflowReading {
     /// The tag of a stage's section of additions to a judge's brief (task
     /// 389).
     static let judgeTag = "judge"
-    static let additionTags: Set<String> = [briefTag, judgeTag]
+    /// The tag of a stage's section of who reviews and who judges (task 390).
+    static let agentsTag = "agents"
+    static let additionTags: Set<String> = [briefTag, judgeTag, agentsTag]
 
     /// A section's own text and the texts of its type sections by task type
     /// (task 104), each joined, several of one type by an empty line. Type
@@ -911,11 +916,12 @@ enum TrackerWorkflowReading {
     /// elsewhere, and with no type it knows, a section warns and its lines
     /// stay in the text where they stand.
     static func texts(_ heading: TrackerWorkflowHeading, typed: Bool, warn: Warn)
-        -> (text: String, types: [TrackerTaskType: String], brief: String, judge: String)
+        -> (text: String, types: [TrackerTaskType: String], brief: String, judge: String, agents: ReviewAgents)
     {
         var own: [String] = []
         var parts: [TrackerTaskType: [String]] = [:]
         var additions: [String: [String]] = [:]
+        var agents = ReviewAgents()
         for chunk in heading.chunks {
             guard let opened = chunk.typed else {
                 own += chunk.lines
@@ -933,6 +939,10 @@ enum TrackerWorkflowReading {
                     warn(opened.line, "Unknown tag \"\(tag.key)\" is ignored.")
                 }
                 let text = TrackerWorkflowScan.joined(Array(chunk.lines.dropFirst()))
+                if addition == agentsTag {
+                    agents = agents.under(ReviewAgents.parse(text) { warn(opened.line, $0) })
+                    continue
+                }
                 if !text.isEmpty { additions[addition, default: []].append(text) }
                 continue
             }
@@ -955,7 +965,8 @@ enum TrackerWorkflowReading {
             TrackerWorkflowScan.joined(own),
             parts.mapValues { $0.joined(separator: "\n\n") },
             (additions[briefTag] ?? []).joined(separator: "\n\n"),
-            (additions[judgeTag] ?? []).joined(separator: "\n\n")
+            (additions[judgeTag] ?? []).joined(separator: "\n\n"),
+            agents
         )
     }
 
@@ -1196,7 +1207,7 @@ private struct Parser {
                         : .none,
                     acceptName: TrackerWorkflowReading.accept(
                         tags.accept, gate: tags.gate, line: heading.line, warn: { warn($0, $1) }),
-                    brief: texts.brief, judge: texts.judge))
+                    brief: texts.brief, judge: texts.judge, agents: texts.agents))
             draft = current
         }
         if let done = draft {

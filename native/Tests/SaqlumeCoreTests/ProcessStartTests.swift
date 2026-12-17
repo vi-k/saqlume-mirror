@@ -1,18 +1,19 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 import XCTest
 @testable import SaqlumeCore
 
-#if os(macOS)
 /// Naming a process for good: its pid and when it started, read from the
 /// kernel, for a process of any user.
 final class ProcessStartTests: XCTestCase {
     func testAProcessHasOneStart() throws {
-        let starts = SysctlProcessStarts()
+        let starts = SystemServices.processStarts()
 
         let own = try XCTUnwrap(starts.startTime(of: getpid()))
 
@@ -24,7 +25,7 @@ final class ProcessStartTests: XCTestCase {
 
     /// `sudo` runs as root, and so does `launchd`.
     func testAProcessOfRootIsReadWithoutPrivileges() {
-        XCTAssertNotNil(SysctlProcessStarts().startTime(of: 1))
+        XCTAssertNotNil(SystemServices.processStarts().startTime(of: 1))
     }
 
     func testAProcessGoneHasNone() throws {
@@ -33,10 +34,9 @@ final class ProcessStartTests: XCTestCase {
         try child.run()
         child.waitUntilExit()
 
-        XCTAssertNil(SysctlProcessStarts().startTime(of: child.processIdentifier))
+        XCTAssertNil(SystemServices.processStarts().startTime(of: child.processIdentifier))
     }
 }
-#endif
 
 /// What a caller of a bounded command hears of its child.
 final class BoundedCommandSpawnTests: XCTestCase {

@@ -16,7 +16,7 @@ final class ProtocolCodecTests: XCTestCase {
                 let request = try ProtocolCodec.decodeRequest(Data(line.utf8))
                 XCTAssertEqual(request.type, kind.rawValue)
                 let route = try HelperRouteRequest.decode(kind: kind, payload: request.payload)
-                XCTAssertEqual(route.kind, kind)
+                XCTAssertEqual(route.kind, kind.readAs)
             }
         }
     }

@@ -11,7 +11,13 @@ import 'state_points.dart';
 
 const Color thermalFairColour = Color(0xFFE8B517);
 
-int thermalStep(HostSeriesBucket bucket) => bucket.thermalState.index;
+/// The step of the machine's heat, coolest first; nothing where there was
+/// no reading ([ThermalLevel.unknown], Linux without thermal zones), as the
+/// screen and the network leave a gap where they were not read.
+int? thermalStep(HostSeriesBucket bucket) => switch (bucket.thermalState) {
+  ThermalLevel.unknown => null,
+  final level => level.index - ThermalLevel.nominal.index,
+};
 int lidStep(HostSeriesBucket bucket) =>
     (bucket.lidDisplayState?.lidClosed ?? bucket.lidClosed) ? 0 : 1;
 int? screenStep(HostSeriesBucket bucket) =>
@@ -108,7 +114,8 @@ enum MachineChartKind {
           : null,
       stepLabels: switch (this) {
         thermal => [
-          for (final level in ThermalLevel.values) heatLabel(words, level),
+          for (final level in ThermalLevel.values)
+            if (level != ThermalLevel.unknown) heatLabel(words, level),
         ],
         lid => [words.chartLidClosed, words.chartLidOpen],
         network => [words.chartNetworkUnavailable, words.chartNetworkAvailable],

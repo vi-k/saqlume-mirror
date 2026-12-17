@@ -52,8 +52,8 @@ struct TopConsumer: Codable, Equatable, Sendable {
     /// Absent on a process no session claimed: another user's, the owner's own
     /// from a shell, and the agent's own root process, which is a session rather
     /// than something a session started.
-    let sessionID: String?
-    let sessionName: String?
+    var sessionID: String?
+    var sessionName: String?
 
     /// Whether this process outlived the tree it was claimed in: a session
     /// claimed it, it is not a session itself, and launchd is its parent now.
@@ -137,7 +137,7 @@ struct PinnedPrograms: Codable, Equatable, Sendable {
 struct Snapshot: Codable, Equatable, Sendable {
     let capturedAt: Date
     let host: HostSample
-    let agents: [AgentSession]
+    private(set) var agents: [AgentSession]
     let incidents: [Incident]
     let settings: Settings
     /// Sibling of `settings` rather than part of it: settings travel back to the
@@ -351,6 +351,14 @@ struct Snapshot: Codable, Equatable, Sendable {
         return shown
     }
 
+    /// The same snapshot with the rows of [holders] that wait for the review
+    /// of their task marked so, and no other (`AgentSession.reviewing`).
+    func marking(reviewing holders: Set<String>) -> Snapshot {
+        var marked = self
+        marked.agents = agents.map { $0.marked(reviewing: holders) }
+        return marked
+    }
+
     /// The same snapshot naming [live] as the sessions the helper calls live,
     /// and [sleeping] as those asleep: none is written as no field.
     func naming(
@@ -499,7 +507,7 @@ struct DeviceLeaseJournalEntry: Codable, Equatable, Sendable {
     /// Null rather than absent when the bridge read no app id, so a reader
     /// sees the field either way.
     let app: String?
-    let holder: LeaseHolderView
+    var holder: LeaseHolderView
 
     private enum CodingKeys: String, CodingKey {
         case device, platform, at, what, app, holder
@@ -540,10 +548,10 @@ struct DeviceLeaseEntry: Codable, Equatable, Sendable {
     /// than 2026-11-18.
     var title: String? = nil
     let platform: DevicePlatform
-    let holder: LeaseHolderView
+    var holder: LeaseHolderView
     let until: Date
     let apps: [String]
-    let waiting: [LeaseWaiterEntry]
+    var waiting: [LeaseWaiterEntry]
     /// The owner's hand-over of this lease, while one is under way.
     var handover: LeaseHandoverEntry? = nil
 }
@@ -557,7 +565,7 @@ struct LeaseHandoverEntry: Codable, Equatable, Sendable {
 
 /// One place in the queue for a phone, and how long its holder will wait.
 struct LeaseWaiterEntry: Codable, Equatable, Sendable {
-    let holder: LeaseHolderView
+    var holder: LeaseHolderView
     let until: Date
 }
 
@@ -572,11 +580,11 @@ struct LeaseHolderView: Codable, Equatable, Sendable {
     /// `session` or `owner`.
     let kind: String
     let vendor: AgentVendor?
-    let name: String?
+    var name: String?
     /// As the snapshot writes folders: `~/…` under the home folder.
-    let cwd: String?
+    var cwd: String?
     /// The row of the session in this snapshot's `agents`.
-    let rowId: String?
+    var rowId: String?
     /// Absent for the owner, who is always there.
     let live: Bool?
 

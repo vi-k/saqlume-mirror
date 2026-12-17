@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -16,6 +18,11 @@ struct TrackerState {
     /// The periodic tasks of every project (task 84), made once one is
     /// known.
     var routine: RoutineDesk?
+    /// The reviews the app runs (task 390), made on first use.
+    var review: ReviewDesk?
+    /// The sessions that wait for a review of theirs, as the desk last named
+    /// them, for the snapshot.
+    var reviewHolders: Set<String> = []
     /// What the snapshot says of the periodic tasks, as the desk last
     /// summed them up.
     var routineSummary: [RoutineSummary] = []
@@ -336,6 +343,12 @@ extension LiveHelperDaemon {
             if let runs = payload["runs"] {
                 payload["runs"] = routineRunsWithLogs(runs, project: index.project, number: number)
             }
+        }
+        // The log of the review the app runs of the task (task 390).
+        if let run = view.item.reviewRun,
+            let path = reviewLogPath(project: index.project, number: number, run: run)
+        {
+            payload["review_log_path"] = .string(path)
         }
         // The owner's entries that meant to accept a gate, and did not: the
         // window offers «Accept» under each, for the item it names, a task's
@@ -2543,6 +2556,7 @@ extension LiveHelperDaemon {
         // heard while this one waits, returns at once, and a reader after it
         // must find the revision published.
         await noteRoutineChange(project: project)
+        await noteReviewChange(project: project)
         await sweepBriefCopies(project: project)
     }
 

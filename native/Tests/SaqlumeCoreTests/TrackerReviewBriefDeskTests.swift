@@ -276,6 +276,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         let desk = try await working("design", entered: "design")
         put("design.md", "решение")
         put("sheet.html", "<p>лист</p>")
+        try await ReviewFlow.layDesignReviewed(taskFile(), zone: zone, desk: desk)
         _ = try await desk.apply(hand(["design.md", "sheet.html", "design.md"]))
         XCTAssertEqual(doc().gateFiles, ["design.md", "sheet.html"])
         XCTAssertTrue(
@@ -300,6 +301,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
     func testANameThatIsNoFileOfTheTaskIsRefusedAndNothingWritten() async throws {
         let desk = try await working("design", entered: "design")
         put("design.md", "решение")
+        try await ReviewFlow.layDesignReviewed(taskFile(), zone: zone, desk: desk)
         let before = try String(contentsOfFile: taskFile(), encoding: .utf8)
         for name in ["missing.md", "task.md", "../design.md", "a,b.md"] {
             do {
@@ -319,6 +321,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
     func testInAutoTheStepFromTheGateRecordsTheDocumentsAsNotAccepted() async throws {
         let desk = try await working("design", entered: "design", more: [("mode", "auto")])
         put("design.md", "решение")
+        try await ReviewFlow.layDesignReviewed(taskFile(), zone: zone, desk: desk)
         _ = try await desk.apply(
             .agentStage(
                 number: 1, by: a, stage: "plan", skip: nil, workflow: gated, expecting: nil, files: ["design.md"]))
@@ -336,6 +339,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
     func testAHandingOverWithoutDocumentsTakesTheOldListAway() async throws {
         let desk = try await working("design", entered: "design")
         put("design.md", "решение")
+        try await ReviewFlow.layDesignReviewed(taskFile(), zone: zone, desk: desk)
         _ = try await desk.apply(hand(["design.md"]))
         _ = try await desk.apply(hand(nil, reason: "нужен ответ"))
         XCTAssertEqual(doc().gateFiles, ["design.md"])
@@ -348,8 +352,25 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
     private func brief(
         _ folder: String? = nil, files: [String]? = ["design.md"], workflow: TrackerWorkflowChoice? = nil
     ) -> TrackerChange {
-        .reviewBrief(
-            number: 1, by: a, folder: folder ?? project, files: files, workflow: workflow ?? gated, language: .ru)
+        .startReview(
+            number: 1, by: a,
+            start: ReviewStart(
+                folder: folder ?? project, files: files, id: ReviewFlow.newID(),
+                reviewer: .run(ReviewFlow.reviewer, out: []), judge: .run(ReviewFlow.judge, out: [])),
+            workflow: workflow ?? gated, language: .ru)
+    }
+
+    /// The round asked for with `brief` comes back with no findings.
+    private func clean(_ desk: TrackerDesk, workflow: TrackerWorkflowChoice? = nil) async throws {
+        try await ReviewFlow(desk: desk, by: a, folder: project, workflow: workflow ?? gated).reviewed([])
+    }
+
+    /// The owner stops the round asked for, and lets it go again.
+    private func again(_ desk: TrackerDesk, _ files: [String]) async throws {
+        let flow = ReviewFlow(desk: desk, by: a, folder: project, workflow: gated)
+        try await flow.change(.stopped)
+        _ = try await desk.apply(.comment(number: 1, text: "ещё раз", images: [], workflow: gated))
+        _ = try await desk.apply(flow.start(files: files, quote: "ещё раз"))
     }
 
     private func package(_ n: Int) -> [String: Data] {
@@ -378,27 +399,22 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         let brief = text(1)
         XCTAssertTrue(brief.hasPrefix("# Задание ревьюеру 1: задача #1 «Задача», ревью проектного решения\n"), brief)
         XCTAssertTrue(brief.contains("Задание \(given.id)."))
-        XCTAssertTrue(brief.contains("на коммит `\(head)`"))
+        XCTAssertTrue(brief.contains("его готовый клон на коммите `\(head)`"))
         XCTAssertTrue(brief.contains("`subject/design.md`"))
         XCTAssertEqual(doc().briefs, [TrackerBriefIssue(number: 1, stage: "design", commit: head)])
         XCTAssertTrue(
-            doc().entries.contains { $0.text.trimmingCharacters(in: .newlines) == "brief 1 of stage design given to a" },
+            doc().entries.contains { $0.text.trimmingCharacters(in: .newlines) == "brief 1 of stage design given to Saqlume" },
             "\(doc().entries.map(\.text))")
     }
 
-    /// The same brief again is that one: a reviewer that fell starts again
-    /// on it. A document changed since is a new one.
-    func testTheSameBriefAgainIsThatOneAndAChangeIsANewOne() async throws {
+    /// The owner's words since are in the summary of the task, so the brief
+    /// asked for anew is another, and the one before stays as it was.
+    func testABriefAskedForAnewIsAnotherAndTheOldOneStays() async throws {
         let desk = try await working("design", entered: "design")
         put("design.md", "решение")
         _ = try await desk.apply(brief())
-        let entries = doc().entries.count
-        _ = try await desk.apply(brief())
-        let again = await desk.lastBrief
-        XCTAssertEqual(again?.number, 1)
-        XCTAssertEqual(doc().entries.count, entries, "nothing written")
         put("design.md", "решение, правка")
-        _ = try await desk.apply(brief())
+        try await again(desk, ["design.md"])
         let changed = await desk.lastBrief
         XCTAssertEqual(changed?.number, 2)
         XCTAssertEqual(String(decoding: package(2)["subject/design.md"]!, as: UTF8.self), "решение, правка")
@@ -412,6 +428,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         put("design.md", "решение")
         put("sheet.html", "лист")
         _ = try await desk.apply(brief(files: ["sheet.html", "design.md"]))
+        try await clean(desk)
         _ = try await desk.apply(hand(nil))
         XCTAssertEqual(doc().gateFiles, ["design.md", "sheet.html"])
     }
@@ -448,10 +465,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         try fm.createDirectory(atPath: copy + "/sub", withIntermediateDirectories: true)
         let desk = try await working("design", entered: "design")
         put("design.md", "решение")
-        _ = try await desk.apply(brief(copy + "/sub"))
-        let root = try XCTUnwrap(ProjectGit.root(of: copy))
-        XCTAssertTrue(text(1).contains("Репозиторий `\(root)`, ветка `work`"), text(1))
-
+        // Refused first: once begun, the review going is the refusal.
         let other = project + "-other"
         try fm.createDirectory(atPath: other, withIntermediateDirectories: true)
         defer { try? fm.removeItem(atPath: other) }
@@ -459,6 +473,11 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         await XCTAssertThrowsAsync(try await desk.apply(brief(other))) {
             XCTAssertEqual(($0 as? TrackerRefusal)?.routeFailureCode, "tracker_brief_folder")
         }
+        XCTAssertNil(doc().reviewRun)
+
+        _ = try await desk.apply(brief(copy + "/sub"))
+        let root = try XCTUnwrap(ProjectGit.root(of: copy))
+        XCTAssertTrue(text(1).contains("Репозиторий `\(root)`, ветка `work`"), text(1))
     }
 
     /// A review of the work: the base from the start, what the main branch
@@ -515,21 +534,12 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
 
     // MARK: The brief of a round's result
 
-    private func result(_ round: Int, brief: Int?, corrected: Bool = false) -> TrackerChange {
-        .agentReview(
-            number: 1, by: a,
-            review: TrackerReviewPost(
-                round: round, reviewer: "codex", model: "m", findings: [], corrected: corrected, brief: brief),
-            workflow: workflow, expecting: nil)
-    }
-
     private func notes() -> [String] {
         doc().entries.filter { $0.author == "note" }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
-    /// A result names its brief; one without is marked; the next round
-    /// counts its delta from the named brief's commit; the owner's Return
-    /// makes the review a full one again.
+    /// The next round counts its delta from the commit of the last one's
+    /// brief; the owner's Return makes the review a full one again.
     func testARoundsBriefNamesItsDeltaAndAReturnMakesItFull() async throws {
         let desk = try await working("plan", entered: "plan")
         _ = try await desk.apply(step("build"))
@@ -537,22 +547,14 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         _ = try await desk.apply(step("review"))
         _ = try await desk.apply(brief(files: nil, workflow: workflow))
         XCTAssertTrue(text(1).contains("Ревью полное"), text(1))
-        _ = try await desk.apply(result(1, brief: 1))
+        try await clean(desk, workflow: workflow)
         XCTAssertEqual(TrackerFormat.reviewResults(in: doc()).last?.brief, 1)
-        XCTAssertFalse(notes().contains { $0.hasPrefix("result of stage review without the tracker's brief") })
 
-        _ = try await desk.apply(step("review"))
         let second = commit("w2")
         _ = try await desk.apply(brief(files: nil, workflow: workflow))
         XCTAssertTrue(text(2).contains("круг 2\n"), text(2))
         XCTAssertTrue(text(2).contains("`git diff \(first) \(second)`"), text(2))
-        _ = try await desk.apply(result(2, brief: nil))
-        // Before the mark of no judge's brief (task 389) and the result.
-        XCTAssertEqual(notes().suffix(3).first, "result of stage review without the tracker's brief by a")
-        // A correction without a brief keeps the one it corrects: none here.
-        _ = try await desk.apply(result(2, brief: 2, corrected: true))
-        _ = try await desk.apply(result(2, brief: nil, corrected: true))
-        XCTAssertEqual(TrackerFormat.reviewResults(in: doc()).last?.brief, 2)
+        try await clean(desk, workflow: workflow)
 
         _ = try await desk.apply(.returnToStage(number: 1, stage: "build", text: "переделай", workflow: workflow))
         _ = try await desk.apply(.agentStatus(number: 1, by: a, status: .working, slug: nil, expecting: nil))
@@ -575,7 +577,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         defer { try? fm.removeItem(atPath: copy) }
         _ = try await desk.apply(step("review"))
         _ = try await desk.apply(brief(copy, files: nil, workflow: workflow))
-        _ = try await desk.apply(result(1, brief: 1))
+        try await clean(desk, workflow: workflow)
         commit("other")
         let rebase = Process()
         rebase.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
@@ -592,17 +594,6 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         XCTAssertTrue(text(2).contains("`git range-diff \(start)..\(before) \(start)..\(after)`"), text(2))
     }
 
-    /// The round the brief names is the one post_review takes: a task from
-    /// before results, its round begun, has it open (trial of task 388).
-    func testTheBriefsRoundIsTheOnePostReviewTakes() async throws {
-        let desk = try await working("review", entered: "plan, build, review", more: [("rounds", "review 1")])
-        _ = try await desk.apply(brief(files: nil, workflow: workflow))
-        XCTAssertTrue(text(1).contains("ревью работы, круг 1\n"), text(1))
-        _ = try await desk.apply(result(1, brief: 1))
-        _ = try await desk.apply(brief(files: nil, workflow: workflow))
-        XCTAssertTrue(text(2).contains("ревью работы, круг 2\n"), text(2))
-    }
-
     /// A task that entered build before starts were recorded counts from
     /// the main branch's tip when it did, by its note's time: a show merged
     /// the work into the tip since, and the range from the tip now would be
@@ -616,7 +607,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
         let entered = formatter.string(from: Date())
         try await Task.sleep(nanoseconds: 1_100_000_000)
         let work = commit("work")
-        let desk = try await working("review", entered: "plan, build, review", more: [("rounds", "review 1")])
+        let desk = try await working("review", entered: "plan, build, review", more: [("rounds", "review 1"), ("reviewed", "review 0")])
         let path = tracker + "/1-zadacha/task.md"
         let header = try String(contentsOfFile: path, encoding: .utf8)
         try (header + "\n## \(entered) · note\nstage build by a\n").write(
@@ -648,48 +639,6 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
             TrackerDesk.previousCommit(doc([result, corrected]), stage: "review", cycle: cycle), "abc",
             "a correction keeps the brief of the result it corrects")
         XCTAssertNil(TrackerDesk.previousCommit(doc([result, "reopened by the owner"]), stage: "review", cycle: cycle))
-    }
-
-    /// The same brief given again after the stage was entered anew is
-    /// noted, and the hand-over is not marked as without one (review of
-    /// task 388, round 1, finding 8).
-    func testTheSameBriefGivenOnANewEntryIsNoted() async throws {
-        let desk = try await working("design", entered: "design")
-        put("design.md", "решение")
-        _ = try await desk.apply(brief())
-        _ = try await desk.apply(hand(["design.md"]))
-        _ = try await desk.apply(.returnToStage(number: 1, stage: "design", text: nil, workflow: gated))
-        _ = try await desk.apply(.agentStatus(number: 1, by: a, status: .working, slug: nil, expecting: nil))
-        XCTAssertTrue(notes().contains("returned to stage design by owner"), "\(notes())")
-        _ = try await desk.apply(brief())
-        let again = await desk.lastBrief
-        XCTAssertEqual(again?.number, 1)
-        _ = try await desk.apply(hand(["design.md"]))
-        XCTAssertFalse(notes().contains { $0.hasPrefix("stage design handed without the tracker's brief") }, "\(notes())")
-    }
-
-    func testAResultNamingNoBriefOfReviewIsRefused() async throws {
-        let desk = try await working("plan", entered: "plan")
-        _ = try await desk.apply(step("build"))
-        _ = try await desk.apply(step("review"))
-        await XCTAssertThrowsAsync(try await desk.apply(result(1, brief: 7))) {
-            XCTAssertEqual(($0 as? TrackerRefusal)?.routeFailureCode, "tracker_bad_review")
-        }
-    }
-
-    /// Design handed over with no brief since it was entered is marked;
-    /// with one, not.
-    func testADesignHandedOverWithoutABriefIsMarked() async throws {
-        let desk = try await working("design", entered: "design")
-        put("design.md", "решение")
-        _ = try await desk.apply(hand(["design.md"]))
-        XCTAssertTrue(notes().contains("stage design handed without the tracker's brief by a"), "\(notes())")
-
-        let briefed = try await working("design", entered: "design")
-        put("design.md", "решение")
-        _ = try await briefed.apply(brief())
-        _ = try await briefed.apply(hand(["design.md"]))
-        XCTAssertFalse(notes().contains { $0.hasPrefix("stage design handed without the tracker's brief") }, "\(notes())")
     }
 }
 

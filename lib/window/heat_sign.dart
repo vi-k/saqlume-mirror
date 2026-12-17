@@ -4,7 +4,8 @@ import '../core/model/host_sample.dart';
 
 /// A thermometer whose column stands as high as the machine is hot: a
 /// quarter of the tube at [ThermalLevel.nominal], half at fair, three
-/// quarters at serious, all of it at critical. The column and the bulb are
+/// quarters at serious, all of it at critical; the glass alone, bulb empty
+/// too, at [ThermalLevel.unknown] (no reading, task 109). The column and the bulb are
 /// drawn in [fill], the glass around them in [glass].
 ///
 /// The owner's pick of 2026-11-11 off the sheet of seven, «по термометру:
@@ -32,6 +33,8 @@ class HeatSign extends StatelessWidget {
 
   /// How much of the tube the column fills at [level].
   static double heightOf(ThermalLevel level) => switch (level) {
+    // No reading: the glass alone, an empty thermometer.
+    ThermalLevel.unknown => 0,
     ThermalLevel.nominal => 0.25,
     ThermalLevel.fair => 0.5,
     ThermalLevel.serious => 0.75,
@@ -95,6 +98,9 @@ class _HeatPainter extends CustomPainter {
         ..strokeWidth = _line
         ..strokeJoin = StrokeJoin.round,
     );
+    // No reading: the glass alone, neither bulb nor column, so it does not
+    // pass for a cool machine.
+    if (height == 0) return;
     final ink = Paint()..color = fill;
     canvas.drawCircle(_bulb, _bulbInside, ink);
     final top = _columnFoot - (_columnFoot - _columnTop) * height;

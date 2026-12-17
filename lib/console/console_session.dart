@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 import 'package:xterm2/xterm.dart';
@@ -195,6 +196,11 @@ final class ConsoleSession extends ChangeNotifier {
   }
 
   final ConsoleRuntime _runtime;
+
+  /// How long the keys wait for a paste of the window's own at most
+  /// ([holdForPaste]): writing a large photo from the clipboard takes under
+  /// two seconds, and past this the owner's typing would seem dead.
+  static const pasteHoldLimit = Duration(seconds: 5);
 
   /// The job the console was opened on; for a launch, the one it learned,
   /// null until then.
@@ -703,7 +709,72 @@ final class ConsoleSession extends ChangeNotifier {
   /// the owner's pointer may pick another conversation before the helper
   /// says so ([follow] comes with its next snapshot): a text given `alone`
   /// is dropped then, as on a key (the first review of tasks 178 and 180).
+  /// What went to the program while a paste of the window's own was in
+  /// flight, in order, each paste in its place ([holdForPaste]).
+  final _held = Queue<_HeldOutput>();
+
+  /// Whether [_held] is being let go: what it runs goes straight on.
+  var _lettingGo = false;
+
+  /// Holds what goes to the program from now on until the call returned,
+  /// which puts `paste` in its place, before the keys pressed meanwhile:
+  /// Command-V that writes the clipboard's picture to a file first, and an
+  /// Enter pressed at once would send the words without it (codex's review
+  /// of task 401, finding 2). Past [pasteHoldLimit] the keys go on without
+  /// the paste, which then goes as it comes.
+  void Function(void Function()? paste) holdForPaste() {
+    final place = _HeldOutput();
+    _held.add(place);
+    final limit = Timer(pasteHoldLimit, () {
+      if (place.done) return;
+      place.done = true;
+      _letHeldGo();
+    });
+    return (paste) {
+      limit.cancel();
+      if (place.done) {
+        // Let go without it already: it goes now, as it came.
+        if (paste != null && !_disposed) _letGoWith(paste);
+        return;
+      }
+      place
+        ..run = paste
+        ..done = true;
+      _letHeldGo();
+    };
+  }
+
+  /// [_held] let go from its head as far as a paste still in flight.
+  void _letHeldGo() {
+    while (_held.isNotEmpty && _held.first.done && !_disposed) {
+      final next = _held.removeFirst();
+      if (next.run case final run?) _letGoWith(run);
+    }
+  }
+
+  void _letGoWith(void Function() run) {
+    final was = _lettingGo;
+    _lettingGo = true;
+    try {
+      run();
+    } finally {
+      _lettingGo = was;
+    }
+  }
+
   void _keyed(String data) {
+    // The terminal's own answers and the window's text wait for no key.
+    if (_held.isNotEmpty &&
+        !_lettingGo &&
+        !_pasting &&
+        !_reports.hasMatch(data)) {
+      _held.add(
+        _HeldOutput()
+          ..run = (() => _keyed(data))
+          ..done = true,
+      );
+      return;
+    }
     if (_pasting) {
     } else if (_reports.hasMatch(data)) {
       if (!_pressed(data)) {
@@ -1416,4 +1487,16 @@ final class _Told {
     _key = key;
     _sent = _book.add(key, withImageLabels(text, images), images: images);
   }
+}
+
+/// A place in what goes to the program while a paste is in flight
+/// ([ConsoleSession.holdForPaste]): a key's bytes, or the paste itself once
+/// it comes.
+final class _HeldOutput {
+  /// What goes in this place; null for a paste that brought nothing.
+  void Function()? run;
+
+  /// Whether this place may go: a key's at once, a paste's once it came or
+  /// its wait ran out.
+  var done = false;
 }

@@ -1,7 +1,12 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
+#if os(Linux)
+import SystemLibC
 #endif
 #if os(Linux)
 import CSaqlumeLinux
@@ -122,7 +127,7 @@ struct ConversationStarts: Sendable {
         var nanoseconds: UInt32 = 0
         var mode: UInt32 = 0
         guard saqlume_birth_time(url.path, &seconds, &nanoseconds, &mode) == 0,
-              mode & UInt32(Glibc.S_IFMT) == UInt32(Glibc.S_IFREG) else { return nil }
+              mode & UInt32(SystemLibC.S_IFMT) == UInt32(SystemLibC.S_IFREG) else { return nil }
         return Date(timeIntervalSince1970: TimeInterval(seconds) + TimeInterval(nanoseconds) / 1e9)
         #endif
     }

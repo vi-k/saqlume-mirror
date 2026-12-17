@@ -96,6 +96,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerEventsMissed = "tracker_events_missed"
     case routineRun = "routine_run"
     case routineAnnounced = "routine_announced"
+    case reviewStop = "review_stop"
+    case reviewAgain = "review_again"
     case trackerNotesTake = "tracker_notes_take"
     case trackerNotesDone = "tracker_notes_done"
     case trackerNotesReturn = "tracker_notes_return"
@@ -120,6 +122,9 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case proposeEdit = "propose_edit"
     case setEdit = "set_edit"
     case postReview = "post_review"
+    case startReview = "start_review"
+    /// The name `start_review` had before task 390, which a session
+    /// started before asks by: read as it.
     case reviewBrief = "review_brief"
     case judgeBrief = "judge_brief"
     case takeLoadPlace = "take_load_place"
@@ -134,6 +139,10 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case finishRun = "finish_run"
     case runRoutine = "run_routine"
     case describeLoad = "describe_load"
+
+    /// The route a request of this kind is read as: itself, or the route
+    /// of a name kept from before.
+    var readAs: HelperRouteKind { self == .reviewBrief ? .startReview : self }
 
     /// Whether the answer waits on a daemon that is not Saqlume's — the adb
     /// server or `usbmuxd` — and so is given outside the connection's line.
@@ -186,7 +195,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion, .setOffer, .postReview, .reviewBrief, .judgeBrief, .finishRun,
+             .askOwner, .setQuestion, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
              .runRoutine,
              .proposeEdit, .setEdit,
              // The owner's stop reads the process table for the run's tree
@@ -685,6 +694,12 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// other than the window — `saqlume-run-routine` — a trigger, refused
     /// unless the task is open (`tracker_routine_not_open`).
     case routineRun(project: String, number: Int)
+    /// The owner's "Stop" on the review the app runs for task `number`
+    /// (task 390): its program goes and the review stands stopped.
+    case reviewStop(project: String, number: Int)
+    /// The owner's "Again" on a review that waits or was stopped: its step
+    /// begins anew with the first agent free.
+    case reviewAgain(project: String, number: Int)
     /// The window announced the ends `ids` of periodic task `number`
     /// (task 84): their lines say so, and the summary no longer brings them.
     /// Refused to any caller but the window.
@@ -803,7 +818,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// does not fit: the route refuses such an offer and says why.
     case offerTask(
         TrackerTarget, title: String, text: String, project: String? = nil, advice: TrackerOfferAdvice? = nil,
-        verdict: String? = nil, unfit: [String] = [])
+        verdict: String? = nil, finding: Int? = nil, unfit: [String] = [])
     /// A session's question to the owner (task 267): its number and its
     /// author are the helper's to fill in. `optional` may go unanswered.
     /// Task 266: `show`, when given, asks the tracker's own question whether
@@ -826,16 +841,21 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A session decides edit `edit` of periodic task `task` on the
     /// owner's words `quote`.
     case setEdit(task: Int, edit: Int, decision: RoutineEditDecision, quote: String)
-    /// A session hands the result of a round of review of task `task`, or
-    /// why the round was none (task 269); the desk checks the fields.
+    /// A session says what it does with findings of a round of review of task
+    /// `task` otherwise than the judge advised (task 390), or why the round
+    /// was none (task 269); the desk checks the fields.
     case postReview(task: Int, review: TrackerReviewPost)
-    /// A session asks for a brief for the reviewer of task `task`'s stage
-    /// (task 388): of the working copy `folder`, an absolute path, and on
-    /// design of the task's files `files` that make the design.
-    case reviewBrief(task: Int, folder: String, files: [String]?)
-    /// A session asks for a brief for the judge of the reviewer's report
-    /// `report`, a file of task `task` (task 389).
-    case judgeBrief(task: Int, report: String)
+    /// A session has the app review task `task`'s stage (task 390): the
+    /// working copy `folder`, an absolute path, and on design the task's
+    /// files `files` that make the design. `reason` says how a design's
+    /// approach changed, for its second review; `quote` is the owner's words
+    /// that let the review go on. `review_brief`, the tool of sessions
+    /// started before, asks the same.
+    case startReview(
+        task: Int, folder: String, files: [String]? = nil, reason: String? = nil, quote: String? = nil)
+    /// `judge_brief` of a session started before task 390: the app gives the
+    /// judge its brief itself, and the session is told so.
+    case judgeBrief(task: Int)
     /// A heavy run asks the load desk for a place, and keeps its connection
     /// for the events that follow (`take_load_place`, task 148).
     case takeLoadPlace(LoadPlaceRequest)
@@ -945,6 +965,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .trackerEventsSeen: .trackerEventsSeen
         case .trackerEventsMissed: .trackerEventsMissed
         case .routineRun: .routineRun
+        case .reviewStop: .reviewStop
+        case .reviewAgain: .reviewAgain
         case .routineAnnounced: .routineAnnounced
         case .trackerNotesTake: .trackerNotesTake
         case .trackerNotesDone: .trackerNotesDone
@@ -969,7 +991,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .proposeEdit: .proposeEdit
         case .setEdit: .setEdit
         case .postReview: .postReview
-        case .reviewBrief: .reviewBrief
+        case .startReview: .startReview
         case .judgeBrief: .judgeBrief
         case .finishRun: .finishRun
         case .runRoutine: .runRoutine

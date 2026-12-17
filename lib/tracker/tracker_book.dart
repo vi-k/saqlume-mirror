@@ -1099,6 +1099,20 @@ final class TrackerBook extends ChangeNotifier {
     return _controller.routineRun(_keyOf(project), number);
   }
 
+  /// The owner's Stop of the review the app runs of task [number] (task
+  /// 390).
+  Future<void> stopReview(String project, int number) {
+    act(Act(OwnerAction.reviewPress, item: number, what: ActOf.stop));
+    return _controller.reviewStop(_keyOf(project), number);
+  }
+
+  /// The owner's Try again of the review of task [number] that waits or was
+  /// stopped (task 390).
+  Future<void> reviewAgain(String project, int number) {
+    act(Act(OwnerAction.reviewPress, item: number, what: ActOf.again));
+    return _controller.reviewAgain(_keyOf(project), number);
+  }
+
   ///
   /// The change is the owner's press, and goes into the journal of their
   /// actions ([trackerAct]); one that is not, or is told already, says so
@@ -2230,6 +2244,8 @@ final class TrackerBook extends ChangeNotifier {
     _folders[key] = list.exists || created;
     _followArchive(key, list.archiveVersion);
     _confirmVanished(key);
+    // A review nobody is left to run is said out loud (task 390).
+    if (list.exists) _controller.announceStuckReviews(list.project, list.items);
     _notify();
   }
 

@@ -75,6 +75,8 @@ struct TrackerOffer: Equatable, Sendable {
     /// What the judge found of it, one line; nil for an offer from before
     /// task 266.
     var verdict: String? = nil
+    /// The finding of a review it is of (task 390).
+    var finding: TrackerOfferFinding? = nil
 
     /// The request of a task the owner makes of it: what the judge found,
     /// named in the user's [language], then the session's text. The request
@@ -1000,10 +1002,12 @@ extension TrackerFormat {
     /// gave one (task 185): `into:` stays the second line, where a reader
     /// from before the recommendation looks for it, and the header is not
     /// touched, since nobody decides a recommendation. What the judge found
-    /// is the last line before the blank one, `verdict: <words>` (task 266).
+    /// is the next line, `verdict: <words>` (task 266), and the finding of a
+    /// review it is of the last before the blank one, `finding: <brief>.<n>`
+    /// (task 390).
     static func offerNote(
         number: Int, by: String, title: String, text: String, project: String?, advice: TrackerOfferAdvice? = nil,
-        verdict: String? = nil
+        verdict: String? = nil, finding: TrackerOfferFinding? = nil
     ) -> String {
         let name = singleLine(by).replacingOccurrences(of: ": ", with: " - ")
         var note = "offer \(number) by \(name): \(singleLine(title).trimmingCharacters(in: .whitespaces))\n"
@@ -1014,11 +1018,13 @@ extension TrackerFormat {
             note += reason.isEmpty ? "\n" : ": \(reason)\n"
         }
         if let verdict { note += "\(verdictPrefix)\(singleLine(verdict).trimmingCharacters(in: .whitespaces))\n" }
+        if let finding { note += "\(findingPrefix)\(finding.written)\n" }
         return note + "\n" + text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
     }
 
     private static let recommendPrefix = "recommend: "
     private static let verdictPrefix = "verdict: "
+    private static let findingPrefix = "finding: "
 
     /// The recommendation a `recommend:` line names: its decision when the
     /// tracker knows it and it is not `open`, and its reason, the rest after
@@ -1071,10 +1077,18 @@ extension TrackerFormat {
             if !said.isEmpty { verdict = said }
             lines.removeFirst()
         }
+        var finding: TrackerOfferFinding?
+        if let line = lines.first, line.hasPrefix(findingPrefix),
+            let named = TrackerOfferFinding(written: line.dropFirst(findingPrefix.count))
+        {
+            finding = named
+            lines.removeFirst()
+        }
         return TrackerOffer(
             number: number, title: String(first[title]),
             text: lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
-            by: String(first[by]), project: project, advice: advice, verdict: verdict)
+            by: String(first[by]), project: project, advice: advice, verdict: verdict,
+            finding: finding)
     }
 
     /// The item's offers in the order their notes stand in the feed, each

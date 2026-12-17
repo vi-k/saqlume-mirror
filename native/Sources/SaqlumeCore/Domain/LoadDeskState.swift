@@ -19,7 +19,7 @@ struct LoadDeskState: Codable, Equatable, Sendable {
     /// The requests granted or holding a place, by place.
     var holders: [LoadDeskHolder]
     /// The queue, in the order it is served.
-    let waiting: [LoadDeskWaiter]
+    var waiting: [LoadDeskWaiter]
     /// The places locked by runs the desk does not count, by place.
     let outside: [LoadTakenPlace]
     /// `hw.ncpu` of this Mac, for «of 14 cores»; nil before a cycle measured.
@@ -133,7 +133,7 @@ extension LoadSessionRun: Codable {
 struct LoadDeskHolder: Codable, Equatable, Sendable {
     let token: String
     let place: Int
-    let session: String?
+    var session: String?
     let cwd: String
     let label: String
     let command: [String]
@@ -164,7 +164,7 @@ struct LoadDeskHolder: Codable, Equatable, Sendable {
 /// memory kept.
 struct LoadDeskStanding: Codable, Equatable, Sendable {
     let token: String
-    let session: String?
+    var session: String?
     let cwd: String
     let label: String
     let command: [String]
@@ -194,7 +194,7 @@ struct LoadDeskWaiter: Codable, Equatable, Sendable {
     let token: String
     /// From 1.
     let position: Int
-    let session: String?
+    var session: String?
     let cwd: String
     let label: String
     let command: [String]

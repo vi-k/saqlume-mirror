@@ -34,6 +34,7 @@ import 'tracker_offers.dart';
 import 'tracker_pill.dart';
 import 'tracker_questions.dart' show trackerQuestionsLapsing;
 import 'tracker_release_parts.dart';
+import 'tracker_review_bar.dart' show trackerReviewRowLine;
 import 'tracker_row_entries.dart';
 import 'tracker_row_parts.dart';
 import 'tracker_search.dart' show trackerArchiveNewestFirst;
@@ -3690,6 +3691,21 @@ class _TrackerRowsState extends State<TrackerRows>
             ),
           ),
         ?under,
+        // The review the app runs of it, in a word (task 390); nobody left
+        // to run it calls the owner.
+        if (trackerReviewRowLine(words, item.reviewRun) case final line?)
+          Text(
+            line.text,
+            key: ValueKey('tracker-review-row-${item.number}'),
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: smaller(theme, theme.textTheme.bodySmall)?.copyWith(
+              color: line.calling
+                  ? theme.colorScheme.error
+                  : trackerQuiet(theme, tint),
+            ),
+          ),
         // Its open offers wait for the owner (task 167).
         if (item.waitingOffers.isNotEmpty)
           Padding(

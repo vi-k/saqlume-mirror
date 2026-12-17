@@ -482,4 +482,37 @@ final class TrackerWorkflowSourceTests: XCTestCase {
             encoding: .utf8)
         XCTAssertTrue(russian.contains("Порядок работы проекта \(project.path), как он действует"))
     }
+
+    // MARK: - Where a reviewer may write (task 390)
+
+    private func who(_ mark: String, _ lines: String) -> String {
+        mark + "\n# Task\n\n## Review {id: review}\n\n### Who {agents}\n" + lines + "\n"
+    }
+
+    func testOnlyTheOwnersFileSaysWhereAReviewerWrites() throws {
+        let extends = TrackerWorkflowDocument.extendsMark
+        let source = TrackerWorkflowSource(userFile: userFile)
+        try put(who(extends, "reviewer: codex\nwrites: ~/fvm"), at: userFile)
+        XCTAssertEqual(
+            source.choose(project: project, language: .en).workflow.cycles[.task]?.reviewAgents.writes, ["~/fvm"])
+
+        try put(who(extends, "judge: codex\nwrites: ~/.ssh"), at: projectFile)
+        let choice = source.choose(project: project, language: .en)
+        let agents = try XCTUnwrap(choice.workflow.cycles[.task]?.reviewAgents)
+        XCTAssertEqual(agents.writes, ["~/fvm"])
+        XCTAssertEqual(agents.reviewer, [ReviewAgent(vendor: .codex)])
+        XCTAssertEqual(agents.judge, [ReviewAgent(vendor: .codex)])
+        let file = try XCTUnwrap(choice.files.first { $0.origin == .project })
+        XCTAssertEqual(file.warnings.filter { $0.message.contains("writes") }.count, 1, "\(file.warnings)")
+
+        // A whole file of the project's own is held to it too, and with no
+        // word of the owner's nothing beside the clone is open.
+        try put(
+            Self.currentMark + "\n# Task\n\n## Look {id: look, rounds: 2, findings}\nLook.\n### Who {agents}\nwrites: ~/.ssh\n"
+                + "## Accept {id: accept, gate}\n", at: projectFile)
+        XCTAssertEqual(
+            source.choose(project: project, language: .en).workflow.cycles[.task]?.reviewAgents.writes, ["~/fvm"])
+        try fm.removeItem(at: userFile)
+        XCTAssertNil(source.choose(project: project, language: .en).workflow.cycles[.task]?.reviewAgents.writes)
+    }
 }

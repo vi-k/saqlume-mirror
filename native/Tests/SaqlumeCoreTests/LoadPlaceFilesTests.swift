@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import XCTest
 
@@ -138,7 +140,6 @@ final class LoadPlaceFilesTests: XCTestCase {
         return String(text[start.upperBound..<end.lowerBound])
     }
 
-    #if os(macOS)
     /// The files of the places are known by their vnode (task 150): a file
     /// open through `/private/tmp/…`, as a descriptor names it, is the place
     /// `/tmp/…/<n>`, and a file of no place is none. The process asked about
@@ -158,11 +159,11 @@ final class LoadPlaceFilesTests: XCTestCase {
             close(otherDescriptor)
         }
         XCTAssertGreaterThanOrEqual(placeDescriptor, 0)
-        let found = try DarwinLibprocSystem().processMetadata(pid: getpid())
+        let found = try SystemServices.libprocSystem().processMetadata(pid: getpid())
         let me = try XCTUnwrap(found).identity
 
         let ids = places.fileIDs([1, 2])
-        let opened = DarwinOpenFileIDs().fileIDs(of: me)
+        let opened = SystemServices.openFileIDs().fileIDs(of: me)
 
         XCTAssertEqual(ids.count, 2)
         XCTAssertEqual(opened.intersection(ids).count, 1, "the place open through /private/tmp")
@@ -171,8 +172,7 @@ final class LoadPlaceFilesTests: XCTestCase {
         XCTAssertFalse(ids.contains(LoadFileID(stats)), "a file of no place")
         XCTAssertTrue(opened.contains(LoadFileID(stats)))
         XCTAssertEqual(
-            DarwinOpenFileIDs().fileIDs(of: ProcessIdentity(pid: me.pid, startTime: me.startTime + 1, uid: me.uid)),
+            SystemServices.openFileIDs().fileIDs(of: ProcessIdentity(pid: me.pid, startTime: me.startTime + 1, uid: me.uid)),
             [], "another process under the same pid")
     }
-    #endif
 }

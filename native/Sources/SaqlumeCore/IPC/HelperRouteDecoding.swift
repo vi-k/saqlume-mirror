@@ -68,6 +68,8 @@ extension HelperRouteKind {
              // The owner's presses on a periodic task: a field this build
              // cannot name is a run started or an end announced misread.
              .routineRun, .routineAnnounced,
+             // The owner's presses on a review the app runs (task 390).
+             .reviewStop, .reviewAgain,
              // The window's taking of a session's notes and giving them back:
              // a field this build cannot name is a note lost or typed twice.
              .trackerNotesTake, .trackerNotesDone, .trackerNotesReturn,
@@ -80,7 +82,7 @@ extension HelperRouteKind {
              // cannot name is a change it would make misread.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
              .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
-             .askOwner, .setQuestion, .setOffer, .postReview, .reviewBrief, .judgeBrief, .finishRun,
+             .askOwner, .setQuestion, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
              .runRoutine,
              .proposeEdit, .setEdit,
              // Numbers the owner reads off the status bar: a field this build
@@ -142,12 +144,11 @@ extension HelperRouteKind {
         // And proposes edits of periodic tasks, and decides them on the
         // owner's words (task 334).
         case .proposeEdit, .setEdit: true
-        // And hands the results of its rounds of review (task 269).
+        // And says what it does with the findings of a review (task 390).
         case .postReview: true
-        // And asks for its reviewer's brief (task 388).
-        case .reviewBrief: true
-        // And for its judge's (task 389).
-        case .judgeBrief: true
+        // And has the app review its work, by the tool's name before task
+        // 390 too.
+        case .startReview, .reviewBrief, .judgeBrief: true
         // And ends its run of a periodic task, or starts one (task 84).
         case .finishRun, .runRoutine: true
         // A heavy run of a Codex thread under the shared server is that
@@ -784,6 +785,11 @@ extension HelperRouteRequest {
             try requireKeys(payload, kind: kind, required: ["project", "ids"])
             return .trackerEventsMissed(
                 project: try projectPath(payload["project"]), ids: try eventIDs(payload["ids"]))
+        case .reviewStop, .reviewAgain:
+            try requireKeys(payload, kind: kind, required: ["project", "number"])
+            let (project, number) = (try projectPath(payload["project"]), try itemNumber(payload["number"]))
+            return kind == .reviewStop
+                ? .reviewStop(project: project, number: number) : .reviewAgain(project: project, number: number)
         case .routineRun:
             try requireKeys(payload, kind: kind, required: ["project", "number"])
             return .routineRun(project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]))
@@ -946,7 +952,7 @@ extension HelperRouteRequest {
             // title alone is no offer (task 167).
             try requireKeys(
                 payload, kind: kind, required: ["title", "text"],
-                optional: ["task", "epic", "project", "recommend", "reason", "verdict"])
+                optional: ["task", "epic", "project", "recommend", "reason", "verdict", "finding"])
             let target = try trackerTarget(payload)
             if case .release = target { throw HelperRouteValidationError.invalidPayload }
             let text = try trackerText(payload["text"])
@@ -958,7 +964,7 @@ extension HelperRouteRequest {
             return .offerTask(
                 target, title: try trackerTitle(payload["title"]), text: text,
                 project: try nullable(payload["project"], anotherProject), advice: advice,
-                verdict: verdict.line,
+                verdict: verdict.line, finding: try nullable(payload["finding"], itemNumber),
                 unfit: (verdict.fits ? [] : ["verdict"]) + (reasonFits ? [] : ["reason"]))
         case .askOwner:
             let asked = ["question", "text", "options", "recommend", "reason", "verdict", "optional"]
@@ -1066,42 +1072,36 @@ extension HelperRouteRequest {
                 outcome: try nullable(payload["outcome"], stageOutcome),
                 fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false,
                 files: files)
-        case .reviewBrief:
-            try requireKeys(payload, kind: kind, required: ["task", "folder"], optional: ["files"])
+        case .startReview, .reviewBrief:
+            try requireKeys(
+                payload, kind: kind, required: ["task", "folder"], optional: ["files", "reason", "quote"])
             let folder = try string(payload["folder"], maximum: 4_096)
             guard folder.hasPrefix("/") else { throw HelperRouteValidationError.invalidPayload }
-            return .reviewBrief(
+            return .startReview(
                 task: try itemNumber(payload["task"]), folder: folder,
-                files: try nullable(payload["files"], gateFiles))
+                files: try nullable(payload["files"], gateFiles), reason: try nullable(payload["reason"], skipReason),
+                quote: try nullable(payload["quote"], skipReason))
         case .judgeBrief:
-            try requireKeys(payload, kind: kind, required: ["task", "report"])
-            return .judgeBrief(
-                task: try itemNumber(payload["task"]), report: try string(payload["report"], maximum: 200))
+            return .judgeBrief(task: try itemNumber(payload["task"]))
         case .postReview:
             // The route reads the kinds of the fields; what they say, the
-            // desk checks and names the field (`TrackerDesk.checked`).
+            // desk checks and names the field (`TrackerDesk.agentReview`).
+            // The verdicts a session started before task 390 hands are not
+            // read: the desk says who writes them.
+            let verdicts: Set = [
+                "reviewer", "model", "effort", "judge", "author", "findings", "bar", "corrected", "brief", "judge_brief",
+            ]
             try requireKeys(
                 payload, kind: kind, required: ["task"],
-                optional: [
-                    "round", "reviewer", "model", "effort", "judge", "author", "findings", "bar", "corrected",
-                    "no_round", "brief", "judge_brief", "tracker_fields_known",
-                ])
-            let words: (String) throws -> String? = { key in
-                try nullable(payload[key]) { try string($0, maximum: 8 * 1_024) }
-            }
+                optional: verdicts.union(["round", "fates", "no_round", "tracker_fields_known"]))
+            _ = try nullable(payload[TrackerFields.markKey], flag)
             return .postReview(
                 task: try itemNumber(payload["task"]),
                 review: TrackerReviewPost(
                     round: try nullable(payload["round"], integer),
-                    reviewer: try words("reviewer"), model: try words("model"), effort: try words("effort"),
-                    judge: try words("judge"), author: try words("author"),
-                    findings: try nullable(payload["findings"], reviewFindings),
-                    bar: try nullable(payload["bar"], reviewBar),
-                    corrected: try nullable(payload["corrected"], flag) ?? false,
-                    noRound: try words("no_round"),
-                    brief: try nullable(payload["brief"], itemNumber),
-                    judgeBrief: try nullable(payload["judge_brief"], itemNumber),
-                    fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false))
+                    fates: try nullable(payload["fates"], reviewFates),
+                    noRound: try nullable(payload["no_round"]) { try string($0, maximum: 8 * 1_024) },
+                    hasVerdicts: verdicts.contains { payload[$0].map { $0 != .null } ?? false }))
         case .addTask:
             // The schedule's script is its own key: the window's settings
             // have none.
@@ -1587,40 +1587,24 @@ extension HelperRouteRequest {
         return options
     }
 
-    /// The findings of `post_review` (task 269): at most a thousand objects
-    /// of title, verdict, rule and fate; the desk takes at most a hundred
-    /// and says so.
-    private static func reviewFindings(_ value: JSONValue?) throws -> [TrackerFinding] {
+    /// The findings of `post_review` a session decides otherwise than the
+    /// judge advised.
+    private static func reviewFates(_ value: JSONValue?) throws -> [TrackerFateGiven] {
         guard case let .array(items)? = value, items.count <= 1_000 else {
             throw HelperRouteValidationError.invalidPayload
         }
         return try items.map { item in
             guard case let .object(fields) = item else { throw HelperRouteValidationError.invalidPayload }
             try requireKeys(
-                fields, kind: .postReview, required: ["title", "verdict", "fate"],
-                optional: ["rule", "severity", "from_fix"])
-            guard let verdict = TrackerFindingVerdict(rawValue: try string(fields["verdict"], maximum: 16)),
-                let fate = TrackerFindingFate(rawValue: try string(fields["fate"], maximum: 16))
-            else { throw HelperRouteValidationError.invalidPayload }
-            let severity = try nullable(fields["severity"]) { value in
-                guard let severity = TrackerFindingSeverity(reading: try string(value, maximum: 16)) else {
-                    throw HelperRouteValidationError.invalidPayload
-                }
-                return severity
+                fields, kind: .postReview, required: ["finding", "fate", "reason"], optional: ["task"])
+            guard let fate = TrackerFindingFate(rawValue: try string(fields["fate"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
             }
-            return TrackerFinding(
-                title: try string(fields["title"], maximum: 8 * 1_024), verdict: verdict,
-                rule: try nullable(fields["rule"]) { try string($0, maximum: 1_024) }, fate: fate,
-                severity: severity, fromFix: try nullable(fields["from_fix"], flag) ?? false)
+            return TrackerFateGiven(
+                finding: try itemNumber(fields["finding"]), fate: fate,
+                task: try nullable(fields["task"], itemNumber),
+                reason: try string(fields["reason"], maximum: 8 * 1_024))
         }
-    }
-
-    /// The points of the bar of `post_review`: at most a thousand words.
-    private static func reviewBar(_ value: JSONValue?) throws -> [String] {
-        guard case let .array(items)? = value, items.count <= 1_000 else {
-            throw HelperRouteValidationError.invalidPayload
-        }
-        return try items.map { try string($0, maximum: 1_024) }
     }
 
     /// Tags as the owner typed them between commas: the helper cuts each to

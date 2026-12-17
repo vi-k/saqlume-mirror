@@ -100,34 +100,24 @@ extension TrackerDesk {
     /// The stage of design, whose brief reviews the design's files.
     static let designStage = "design"
 
-    /// `review_brief` (task 388): a new brief for a reviewer of task
-    /// [number]'s stage, its package written into the task's `briefs/<N>/`,
-    /// its number into the header and a note into the feed; `lastBrief`
-    /// says which. Built again with the number and paths of the stage's
-    /// last brief and the same byte for byte, it is that one, and nothing is
-    /// written: a reviewer that fell is started again on it.
-    func issueBrief(
-        number: Int, by caller: TrackerAgent, folder: String, files: [String]?, workflow: TrackerWorkflowChoice,
-        language: AppLanguage.Resolved, expecting: TrackerHeld?
-    ) throws -> Bool {
-        let place = try briefPlace(number: number, by: caller, workflow: workflow, expecting: expecting)
-        let (item, file, _, doc, cycle, stage) = place
-        let key = stage.id
-        let isDesign = key == Self.designStage
-
-        var subject: [String] = []
-        if isDesign {
-            guard let files, !files.isEmpty else { throw TrackerRefusal.briefFiles(number) }
-            subject = try gateFiles(files, of: item)
-        }
-        var facts = try copyFacts(folder, task: number)
-        facts.task = number
+    /// The brief for the reviewer of the stage [place] stands on (task 388),
+    /// its package written into the task's `briefs/<N>/`: of the working copy
+    /// [facts] are of and, on design, the task's files [subject]. Built again
+    /// with the number and paths of the stage's last brief and the same byte
+    /// for byte, it is that one: a review started again goes on it. The
+    /// caller writes its number into the header.
+    func makeBrief(
+        _ place: BriefPlace, facts given: TrackerBrief.Facts, subject: [String], language: AppLanguage.Resolved
+    ) throws -> BriefMade {
+        let (item, _, _, doc, cycle, stage) = place
+        let isDesign = stage.id == Self.designStage
+        var facts = given
         facts.title = doc.title ?? item.title
         facts.stage = isDesign ? "design" : "review"
         facts.files = subject.map { "subject/" + $0 }
         if !isDesign {
-            facts.round = Self.roundToHand(doc, stage: key)
-            try reviewFacts(&facts, doc: doc, stage: key, cycle: cycle)
+            facts.round = Self.roundToHand(doc, stage: stage.id)
+            try reviewFacts(&facts, doc: doc, stage: stage.id, cycle: cycle)
         }
 
         let about = briefAbout(of: item, doc: doc, cycle: cycle, language: language)
@@ -136,58 +126,56 @@ extension TrackerDesk {
         for name in subject {
             other["subject/" + name] = FileManager.default.contents(atPath: absolute(item.folder + "/" + name))
         }
-        func package(_ n: Int) -> TrackerBriefPackage {
+        return try made(doc.briefs.last { $0.stage == facts.stage }?.number, of: item, doc, commit: facts.commit) { n in
             var numbered = facts
             numbered.number = n
             return TrackerBriefPackage(
                 brief: { TrackerBrief.text(numbered, additions: stage.brief, language: language, id: $0) },
                 other: other)
         }
+    }
 
-        // The same as the stage's last brief: that one again.
-        if let last = doc.briefs.last(where: { $0.stage == facts.stage }) {
-            let again = package(last.number)
-            if packageFiles(item, last.number) == again.files {
-                lastBrief = TrackerBriefIssued(number: last.number, id: again.id, folder: briefFolder(item, last.number))
-                // Given again on an entry of the stage since: the feed says
-                // so, or the hand-over would be marked as without one
-                // (review of task 388, round 1, finding 8).
-                guard !Self.briefSinceEntry(doc, stage: facts.stage) else { return false }
-                try writing(into: item.folder) {
-                    let out = TrackerFormat.appending(
-                        entry(note: .briefGiven(last.number, stage: facts.stage, by: caller.name)), to: try read(file))
-                    try commit(out, file: file, folder: item.folder)
-                }
-                return true
+    /// The brief [package] builds under a number: brief [last] again when it
+    /// is the same, else a new one, written into the task.
+    func made(
+        _ last: Int?, of item: TrackerItem, _ doc: TrackerDocument, commit: String?,
+        _ package: (Int) -> TrackerBriefPackage
+    ) throws -> BriefMade {
+        if let last {
+            let again = package(last)
+            if packageFiles(item, last) == again.files {
+                return BriefMade(
+                    issued: TrackerBriefIssued(number: last, id: again.id, folder: briefFolder(item, last)),
+                    isNew: false, commit: commit)
             }
         }
         let n = doc.nextBriefNumber
-        let made = package(n)
-        try writing(into: item.folder) {
-            try writePackage(made, into: briefFolder(item, n))
-            let now = try read(file)
-            var changed = TrackerFormat.parse(now)
-            guard !changed.headerBroken else { throw TrackerRefusal.headerBroken(number) }
-            changed.setBriefs(changed.briefs + [TrackerBriefIssue(number: n, stage: facts.stage, commit: facts.commit)])
-            let out = TrackerFormat.appending(
-                entry(note: .briefGiven(n, stage: facts.stage, by: caller.name)),
-                to: TrackerFormat.replacingHeader(in: now, with: changed))
-            try commit(out, file: file, folder: item.folder)
-        }
-        lastBrief = TrackerBriefIssued(number: n, id: made.id, folder: briefFolder(item, n))
-        return true
+        let new = package(n)
+        try writing(into: item.folder) { try writePackage(new, into: briefFolder(item, n)) }
+        return BriefMade(
+            issued: TrackerBriefIssued(number: n, id: new.id, folder: briefFolder(item, n)), isNew: true,
+            commit: commit)
     }
 
-    /// Where a brief of task [number] is given, the reviewer's or the
-    /// judge's: the task with its file, and the stage it stands on, design or
-    /// one that asks the results of rounds. Who hands the round's result
-    /// gives its briefs: the holder, or the epic's lead a task nobody else
-    /// holds.
+    /// A task a brief is given for: its file, and the stage it stands on.
+    typealias BriefPlace = (
+        item: TrackerItem, file: String, text: String, doc: TrackerDocument, cycle: TrackerCycle, stage: TrackerStage
+    )
+
+    /// A brief given, or the last one again.
+    struct BriefMade {
+        let issued: TrackerBriefIssued
+        let isNew: Bool
+        let commit: String?
+    }
+
+    /// Where session [caller] asks a review of task [number]: the task with
+    /// its file, and the stage it stands on, design or one that asks the
+    /// results of rounds. The holder asks it, or the epic's lead of a task
+    /// nobody else holds.
     func briefPlace(
         number: Int, by caller: TrackerAgent, workflow: TrackerWorkflowChoice, expecting: TrackerHeld?
-    ) throws -> (
-        item: TrackerItem, file: String, text: String, doc: TrackerDocument, cycle: TrackerCycle, stage: TrackerStage
-    ) {
+    ) throws -> BriefPlace {
         let item = try item(number)
         guard !item.isEpic, !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
         let (file, text, doc) = try readHeader(of: item)
@@ -197,10 +185,17 @@ extension TrackerDesk {
         let may = isHeld(held, by: caller)
             || (isHeld(epicDoc(of: item)?.held, by: caller) && (held == nil || held == expecting))
         guard may, doc.status == .working || doc.status == .review else { throw TrackerRefusal.notHeld(number) }
-        guard let cycle = Self.cycle(of: item, in: workflow), let key = doc.stage, let stage = cycle.stage(key),
-            key == Self.designStage || stage.limits.findings
-        else { throw TrackerRefusal.noReviewHere(number, doc.stage ?? "") }
-        return (item, file, text, doc, cycle, stage)
+        return try reviewed(at: (item, file, text, doc), in: workflow)
+    }
+
+    /// [read] with the stage it stands on, when that is one of review.
+    func reviewed(
+        at read: (item: TrackerItem, file: String, text: String, doc: TrackerDocument), in workflow: TrackerWorkflowChoice
+    ) throws -> BriefPlace {
+        guard let cycle = Self.cycle(of: read.item, in: workflow), let key = read.doc.stage,
+            let stage = cycle.stage(key), key == Self.designStage || stage.limits.findings
+        else { throw TrackerRefusal.noReviewHere(read.item.number, read.doc.stage ?? "") }
+        return (read.item, read.file, read.text, read.doc, cycle, stage)
     }
 
     /// The round of [stage] post_review takes next: the open one, or else
@@ -290,7 +285,7 @@ extension TrackerDesk {
     /// What the working copy [folder] says: its root, branch and commit,
     /// refused when it is no copy of the project's repository or holds
     /// work not committed. A project outside git is looked at in place.
-    private func copyFacts(_ folder: String, task number: Int) throws -> TrackerBrief.Facts {
+    func copyFacts(_ folder: String, task number: Int) throws -> TrackerBrief.Facts {
         var facts = TrackerBrief.Facts(
             task: number, title: "", stage: "", number: 0, round: nil, repository: project, branch: nil,
             commit: nil, base: nil, about: TrackerBriefPackage.about)
@@ -358,6 +353,7 @@ extension TrackerDesk {
         // task again resets as a return does: it is new work, or a round
         // begun anew (finding 5).
         var last: (result: TrackerReviewResult, standing: Bool)?
+        var results: [TrackerReviewResult] = []
         for entry in doc.entries {
             if entry.author == "note",
                 (returnedTo(entry.text).map { (cycle.index(of: $0) ?? Int.max) <= at } ?? false)
@@ -365,9 +361,13 @@ extension TrackerDesk {
             {
                 last?.standing = false
             } else if let result = TrackerFormat.reviewResult(in: entry) {
+                let corrected = result.corrected ? TrackerFormat.corrects(result, in: results) : nil
+                let ofLast = corrected == results.indices.last
+                if let corrected { results[corrected] = result } else { results.append(result) }
                 if result.corrected {
-                    // It corrects the last result handed, of its stage.
-                    if let before = last, before.result.stage == result.stage {
+                    // It corrects the last result handed, of its stage; one
+                    // of an earlier round (task 390) moves no delta.
+                    if let before = last, ofLast, before.result.stage == result.stage {
                         var kept = result
                         kept.brief = kept.brief ?? before.result.brief
                         last = (kept, before.standing)
@@ -400,19 +400,30 @@ extension TrackerDesk {
         return String(first.dropFirst(head.count).dropLast(tail.count))
     }
 
-    /// Whether the stage's brief was given since the task last entered
-    /// [stage] (task 388): a design handed over without one is marked.
+    /// Whether a session was given a brief for the reviewer of [stage]
+    /// since the task last entered it (task 388). Those the app takes for
+    /// its own reviews say [app] and do not count.
     static func briefSinceEntry(_ doc: TrackerDocument, stage: String) -> Bool {
-        for entry in doc.entries.reversed() where entry.author == "note" {
+        sinceEntry(doc, stage: stage).contains { entry in
             let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.hasPrefix("brief "), text.contains(" of stage \(stage) given to ") { return true }
-            if text.hasPrefix("stage \(stage) by ") || returnedTo(text) == stage { return false }
+            return entry.author == "note" && text.hasPrefix("brief ")
+                && text.contains(" of stage \(stage) given to ") && !text.hasSuffix(" given to \(app)")
         }
-        return false
+    }
+
+    /// The entries of [doc]'s feed since the task last entered [stage], by a
+    /// step, by the owner's return or opened again; all with no such note.
+    static func sinceEntry(_ doc: TrackerDocument, stage: String) -> ArraySlice<TrackerEntry> {
+        let entered = doc.entries.lastIndex { entry in
+            guard entry.author == "note" else { return false }
+            let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.hasPrefix("stage \(stage) by ") || returnedTo(text) == stage || text == "reopened by the owner"
+        }
+        return doc.entries[(entered.map { $0 + 1 } ?? 0)...]
     }
 }
 
-/// The brief `review_brief` gave (task 388): its number, its fingerprint
+/// A brief the tracker gave (task 388): its number, its fingerprint
 /// and its package's folder relative to `.tracker/`.
 struct TrackerBriefIssued: Equatable, Sendable {
     let number: Int

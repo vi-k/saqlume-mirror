@@ -76,7 +76,9 @@ extension LiveHelperDaemon {
         await tickTrackerStageClocks()
         await gateAwayRuns()
         await tickRoutineTasks()
+        await tickReviewTasks()
         await reviewWokenTrackerHolders()
+        await retryTelegramWhileStoreLocked()
         await sampleOnce()
         // Monitoring on or off: the first cycle starts the load desk's grace,
         // and a waiter back from the helper before is served after it
@@ -279,6 +281,19 @@ extension LiveHelperDaemon {
     /// a third of a core each is already a machine in trouble, and the twenty-first
     /// would say nothing the first twenty do not.
     static let maxDescendantsPerCycle = 20
+
+    /// The sessions a rule may name this cycle (`Snapshot.rulesMayName`):
+    /// the rows the last cycle marked the owner's, and the ended ones marked
+    /// so before that a rule's input still points at — a process an own
+    /// session left behind keeps its name. A session with a row is named by
+    /// its row alone: one the owner made foreign again is not named.
+    func sessionsRulesMayName(referenced: Set<String>) -> Set<String>? {
+        let rows = shared.snapshot()?.agents ?? []
+        guard let ownNow = Snapshot.rulesMayName(rows) else { return nil }
+        rulesNamedSessions = rulesNamedSessions.intersection(referenced)
+            .subtracting(rows.map(\.id)).union(ownNow)
+        return rulesNamedSessions
+    }
 
     /// What agents left running, as the rules need to see it.
     ///
@@ -1079,7 +1094,7 @@ extension LiveHelperDaemon {
         // actor, the parse, dates most of all, held it two seconds of every
         // thirty under a load of thirty, measured 2026-11-18.
         let systemProcessRead = Task.detached { [listing = dependencies.systemProcesses] in
-            Result { SystemProcessReader.parse(try listing.list()) }
+            Result { try listing.samples() }
         }
         let jobsRead = readClaudeJobs()
         reapOrphans(processes)
@@ -1242,6 +1257,10 @@ extension LiveHelperDaemon {
         )
         let measured = stamped(host)
         held = heldBeforePs + (ContinuousClock.now - resumed)
+        // Only the owner's sessions are named on Linux: what the rules say
+        // leaves the helper as it is said (task 109).
+        let mayName = sessionsRulesMayName(
+            referenced: Set(delta.sessions.map(\.id)).union(descendants.map(\.sessionID)))
         await supervisor.accept(
             sample: measured,
             ruleInput: RuleInput(
@@ -1250,8 +1269,8 @@ extension LiveHelperDaemon {
                 swapGrowthSince: windows.swapGrowthSince,
                 newProcessCountInLastTwoMinutes: windows.newProcessCountInLastTwoMinutes,
                 newProcessesSince: windows.newProcessesSince,
-                agents: agentRuleInputs,
-                descendants: descendants,
+                agents: agentRuleInputs.map { $0.named(by: mayName) },
+                descendants: descendants.map { $0.named(by: mayName) },
                 stuckCandidates: stuckCandidates,
                 lidHold: lastLidHold,
                 hasNameService: host.hasNameService,
@@ -2364,13 +2383,16 @@ extension LiveHelperDaemon {
             owed: trackerOwed(snapshot.unloadedSessions),
             routine: trackerState.routineSummary
         )
+        .marking(reviewing: trackerState.reviewHolders)
         .showing(loadDesk: loadDeskShown?.measured(by: loadRunsShown))
         .showing(presence: lastPresence.map {
             SnapshotPresence(away: $0.away, why: $0.why, since: $0.since, hold: lastAwayGate?.hold)
         })
         .showing(codexRateLimits: codexRateLimitBook.entry)
         let generation = shared.set(snapshot: snapshot)
-        await socket?.router.updateSnapshot(snapshot, generation: generation)
+        // The helper keeps the whole snapshot; the window gets what may leave
+        // it (on Linux, the owner's own sessions alone).
+        await socket?.router.updateSnapshot(snapshot.outward(), generation: generation)
     }
 
     func publishIncidentSnapshot() async {

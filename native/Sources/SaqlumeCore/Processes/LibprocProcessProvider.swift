@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -87,8 +89,9 @@ final class TerminalNames: @unchecked Sendable {
         return String(cString: name)
     }
     #else
+    /// Linux numbers its terminals by rule (`tty_nr`): no folder to search.
     static func devname(_ device: UInt32) -> String? {
-        nil  // Linux: terminal names come with the process table (#109).
+        linuxTerminalName(device)
     }
     #endif
 }

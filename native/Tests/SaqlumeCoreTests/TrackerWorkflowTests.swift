@@ -749,13 +749,9 @@ final class TrackerWorkflowTests: XCTestCase {
             let phrases: [String] = switch language {
             case .en: [
                 "(describe_tracker: open, deferred, archive) and give the judge what you found.",
-                "the project's bar and the tracker's tasks: the open and the deferred by number and title (describe_tracker), and what the archive holds on the findings' words.",
-                "A finding a task already covers the judge names by that task's number.",
             ]
             case .ru: [
                 "(describe_tracker: открытые, отложенные, архив) и дай судье, что нашёл.",
-                "планку проекта и задачи трекера: открытые и отложенные с номером и заголовком (describe_tracker) и что нашлось в архиве по словам находок.",
-                "Находку, которую уже покрывает задача, судья называет номером этой задачи.",
             ]
             }
             for phrase in phrases {
@@ -916,7 +912,6 @@ final class TrackerWorkflowTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 29)
         let words: [AppLanguage.Resolved: [String]] = [
             .en: [
-                "and a defect its severity: critical, important or minor, its own, not the reviewer's marks.",
                 "A large fix on that round goes to the owner before it too.",
                 "(a record's format, a data schema, the order of parsing)",
                 "brings findings of its own, and no round is left to find them.",
@@ -925,7 +920,6 @@ final class TrackerWorkflowTests: XCTestCase {
                 "Write that the findings grow finer only if their severity falls.",
             ],
             .ru: [
-                "а дефекту — тяжесть: critical (критичный), important (важный) или minor (мелкий), свою, а не метки ревьюера.",
                 "Крупная правка на этом круге — тоже до правки к владельцу.",
                 "(формат записи, схему данных, порядок разбора)",
                 "вносит свои находки, а круга, который их найдёт, уже не будет.",
@@ -965,24 +959,20 @@ final class TrackerWorkflowTests: XCTestCase {
         let words: [AppLanguage.Resolved: [String: [String]]] = [
             .en: [
                 "review": [
-                    "It puts each finding in three lines, with no weighing words",
-                    "neither you nor the reviewer",
-                    "checks only defects against the code",
+                    "then a fresh judge, neither of them you",
                     "The project's rules set the bar",
-                    "ask the owner about the kind of finding",
-                    "Write their answer into the project's rules as a point of the bar",
+                    "Saqlume asks the owner \"Is it a defect when …?\" itself",
+                    "Write it into the project's rules as a point of the bar",
                     "neither fixed nor offered",
                     "Rounds after the first go on the delta: only the fix and what it touched",
                     "with no new round",
                     "call the owner before you fix it",
-                    "what the user sees and loses",
-                    "do not wait: until they answer, follow the judge's recommendation",
+                    "follows the judge until they answer",
                     "unless the point of the bar says otherwise",
                     "if it is archived or there is none, offer_task",
                     "finish what is running and start no new round",
-                    "before fixing, hand the round's result with post_review",
-                    "a clean round is findings: []",
-                    "hand the last round again with corrected: true",
+                    "say so with post_review: the finding by its number in the result, its fate and why",
+                    "the verdict, the point of the bar and the severity stay the judge's",
                     "says why in no_round",
                 ],
                 "trial": ["with rework: true when the owner asked for a change"],
@@ -992,24 +982,20 @@ final class TrackerWorkflowTests: XCTestCase {
             ],
             .ru: [
                 "review": [
-                    "Каждую находку он описывает тремя строками, без оценок",
-                    "не ты и не ревьюер",
-                    "только дефекты проверяет по коду",
+                    "а за ним свежему судье — не тебе",
                     "Планку задают правила проекта",
-                    "спроси владельца о классе находок",
-                    "Ответ запиши пунктом планки в правила проекта",
+                    "Saqlume сам спросит владельца «Считать ли дефектом, когда …?»",
+                    "Запиши его пунктом планки в правила проекта",
                     "не чинят и не предлагают",
                     "Круги после первого — по дельте: только правка и то, что она задела",
                     "без нового круга",
                     "зови владельца до правки",
-                    "что увидит и потеряет пользователь",
-                    "ответа не жди: до него поступай по рекомендации судьи",
+                    "до ответа поступает по совету судьи",
                     "если пункт планки не велит иного",
                     "в архиве или нет её — offer_task",
                     "доведи начатое и нового круга не начинай",
-                    "до правок, сдай итог круга через post_review",
-                    "чистый круг — findings: []",
-                    "сдай последний круг заново с corrected: true",
+                    "скажи это через post_review: находку её номером в итоге, судьбу и почему",
+                    "вердикт, пункт планки и тяжесть остаются судьи",
                     "no_round с причиной",
                 ],
                 "trial": ["с rework: true, когда владелец просил изменить"],
@@ -1132,21 +1118,16 @@ final class TrackerWorkflowTests: XCTestCase {
         let words: [AppLanguage.Resolved: Words] = [
             .en: Words(
                 design: [
-                    "Before the gate, give the design for review",
-                    "It holds the design against the requirements",
-                    // Task 388: the tracker's brief, the line whole.
-                    "review_brief with folder, the copy of the work, and files, the design's documents",
-                    "the line the answer names, whole, and nothing beside it",
+                    "Before the gate, have the design reviewed",
+                    // Task 390: Saqlume runs the reviewer and the judge.
+                    "call start_review with folder, the copy of the work, and files, the design's documents; then end your turn",
                     "name the design's documents in files of set_task review",
                     "A check of the design the project's rules ask for is the review below",
-                    // Task 389: the judge's brief is the tracker's too, and
-                    // holds the report alone; the questions go to another.
-                    "judge_brief with report, the report's file",
+                    "The fates and the bar go as at Review",
                     "The owner's questions with their options another fresh judge judges",
-                    "checks only defects against the design and the code",
                     "for each question it advises an option and a line why",
                     "Fix the defects before the gate",
-                    "A second round only when the fixes changed the approach; a third on the owner's word",
+                    "A second round only when the fixes changed the approach, with reason, how; a third on the owner's word, with quote",
                     "Proposing to skip the stage, do no review",
                     "put a sheet for the owner into the task with put_file, as a picture",
                     "It does not retell the design",
@@ -1162,26 +1143,20 @@ final class TrackerWorkflowTests: XCTestCase {
                     "\"Your choice\"", "\"Decided without you\"", "\"What cannot be undone later\"",
                     "the mockup, when the task changes what a user sees", "\"Step by step\"",
                 ],
-                shared: [
-                    "in three lines, with no weighing words", "\"Is it a defect when …?\"",
-                    "Write their answer into the project's rules as a point of the bar",
-                ],
+                shared: ["start_review with folder, the copy of the work", "end your turn"],
                 acceptance: "In auto name the choices you made for the owner at Design",
                 gone: "Options the owner is to choose from go here too"),
             .ru: Words(
                 design: [
                     "До ворот отдай проектное решение на ревью",
-                    "Ревьюер сверяет решение с требованиями",
-                    "review_brief с folder — копией работы — и files — документами решения",
-                    "отдай строку из ответа целиком и ничего к ней не добавляй",
+                    "позови start_review с folder — копией работы — и files — документами решения, затем кончи ход",
                     "назови документы решения в files у set_task review",
                     "Проверка проектного решения, которой просят правила проекта, — это ревью ниже",
-                    "judge_brief с report — файлом отчёта",
+                    "Судьбы находок и планка — как на «Ревью»",
                     "Вопросы владельцу с вариантами судит другой свежий судья",
-                    "только дефекты проверяет по проектному решению и коду",
                     "По каждому вопросу он советует вариант и строку почему",
                     "Дефекты исправь до ворот",
-                    "Второй круг — только если правки сменили подход; третий — по слову владельца",
+                    "Второй круг — только если правки сменили подход, с reason — чем; третий — по слову владельца, с quote",
                     "Предлагая пропустить этап, ревью не делай",
                     "Владельцу на воротах положи лист — картинку через put_file",
                     "не пересказывает проектное решение",
@@ -1195,10 +1170,7 @@ final class TrackerWorkflowTests: XCTestCase {
                     "«Тебе выбрать»", "«Решено без тебя»", "«Что потом не отменить»",
                     "макет, если задача меняет то, что видит пользователь", "«По шагам»",
                 ],
-                shared: [
-                    "тремя строками, без оценок", "«Считать ли дефектом, когда …?»",
-                    "Ответ запиши пунктом планки в правила проекта",
-                ],
+                shared: ["start_review с folder — копией работы", "кончи ход"],
                 acceptance: "В авто назови и выборы, которые ты сделал за владельца на проектировании",
                 gone: "Варианты, из которых выбирает владелец, тоже здесь"),
         ]
@@ -1232,39 +1204,34 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
-    // Task 388: the review and the gates of requirements and design name
-    // the tracker's brief, its number in the result and the documents.
-    func testTheStagesNameTheTrackersBrief() throws {
+    // Task 390: the review and the design call start_review and end the
+    // turn; the briefs, the judge and the result are Saqlume's, and a
+    // copy hears of it by version 36. The gate of requirements names its
+    // document (task 388).
+    func testTheStagesHaveSaqlumeReview() throws {
         let words: [AppLanguage.Resolved: [String: [String]]] = [
             .en: [
                 "review": [
-                    "take the reviewer's brief from the tracker: review_brief with folder",
-                    "the line the answer names, whole, and nothing beside it",
-                    "the reviewer's brief's number in brief and the judge's in judge_brief",
-                    "take the judge's brief from the tracker: judge_brief with report",
-                    "Give the judge the line the answer names, whole, and nothing beside it",
-                    "With no judge_brief, say so in the feed and give it the findings",
-                    "A report with no findings goes to the judge too",
-                    "With no review_brief, give the diff",
+                    "have Saqlume review it: start_review with folder, the copy of the work; then end your turn",
+                    "It tells you when the round is judged, or why the review waits",
+                    "A finding advised offer you offer with offer_task with finding",
+                    "It begins with set_stage onto this same stage and start_review",
                 ],
                 "requirements": ["name the requirements' document in files of set_task review"],
             ],
             .ru: [
                 "review": [
-                    "возьми задание ревьюеру у трекера: review_brief с folder",
-                    "отдай строку из ответа целиком и ничего к ней не добавляй",
-                    "номер задания ревьюеру в brief и судье — в judge_brief",
-                    "возьми у трекера задание судье: judge_brief с report",
-                    "Отдай судье строку из ответа целиком и ничего к ней не добавляй",
-                    "Нет judge_brief — скажи об этом в ленте и отдай находки",
-                    "Отчёт без находок тоже отдай судье",
-                    "Нет review_brief — отдай дифф",
+                    "отдай её на ревью Saqlume: start_review с folder — копией работы, затем кончи ход",
+                    "Когда круг рассужен или почему ревью ждёт, Saqlume скажет тебе сам",
+                    "Находку с советом offer предложи через offer_task с finding",
+                    "Начинает его set_stage на этот же этап и start_review",
                 ],
                 "requirements": ["назови документ требований в files у set_task review"],
             ],
         ]
         for language in AppLanguage.Resolved.allCases {
             let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            XCTAssertEqual(workflow.warnings, [], "\(language)")
             let task = try XCTUnwrap(workflow.cycles[.task])
             for (id, phrases) in try XCTUnwrap(words[language]) {
                 let text = try XCTUnwrap(task.stages.first { $0.id == id }).text
@@ -1272,9 +1239,18 @@ final class TrackerWorkflowTests: XCTestCase {
                 for phrase in phrases {
                     XCTAssertTrue(text.contains(phrase), "\(language) \(id): \(phrase)")
                 }
+                // The session neither takes the briefs nor hands verdicts.
+                for gone in ["review_brief", "judge_brief", "corrected: true", "findings: []"] {
+                    XCTAssertFalse(text.contains(gone), "\(language) \(id): \(gone)")
+                }
             }
+            // Who reviews and judges is the standard's own, and it is what
+            // the app takes with nothing named.
+            let review = try XCTUnwrap(task.stages.first { $0.id == "review" })
+            XCTAssertEqual(review.agents, ReviewAgents.standard, "\(language)")
+            XCTAssertFalse(review.text.contains("reviewer:"), "\(language)")
         }
-        XCTAssertEqual(TrackerWorkflowStandard.version, 35)
+        XCTAssertEqual(TrackerWorkflowStandard.version, 36)
     }
 
     // The last stage is every type's: a task closes there, so a type without

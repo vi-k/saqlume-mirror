@@ -272,7 +272,8 @@ extension ThermalLevel {
     /// The order the levels actually stand in, which the raw values do not give.
     var severity: Int {
         switch self {
-        case .nominal: 0
+        // No reading holds nothing back, as `nominal` does not.
+        case .unknown, .nominal: 0
         case .fair: 1
         case .serious: 2
         case .critical: 3

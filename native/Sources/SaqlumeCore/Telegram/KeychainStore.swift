@@ -7,6 +7,13 @@ protocol SecretStore: Sendable {
     func setToken(_ token: String) throws
     func token() throws -> String?
     func removeToken() throws
+    /// Throws what a write would meet now: a locked store or none to write
+    /// to. Asked before a step that ends in a write, such as a binding.
+    func checkWritable() throws
+}
+
+extension SecretStore {
+    func checkWritable() throws {}
 }
 
 protocol TelegramCredentialStore: SecretStore, TelegramBindingStoring {}
@@ -41,13 +48,26 @@ protocol KeychainAccessing: Sendable {
     func set(_ item: KeychainItem) throws
     func data(service: String, account: String) throws -> Data?
     func remove(service: String, account: String) throws
+    /// Whether a write could go through now, without writing; macOS's
+    /// Keychain says it only by writing, and its answer is nothing.
+    func checkWritable() throws
+}
+
+extension KeychainAccessing {
+    func checkWritable() throws {}
 }
 
 enum KeychainStoreError: Error, Equatable, LocalizedError, Sendable {
     case operationFailed
     case invalidStoredValue
-    /// The system has no store Saqlume can keep a secret in (Linux until task 109).
+    /// The system has no store Saqlume can keep a secret in: Linux without a
+    /// Secret Service on the session bus, or with one that has no `default`
+    /// collection (KWallet before its first wallet is made, which takes a
+    /// dialog Saqlume does not open).
     case unavailable
+    /// The store is there and locked (KWallet before it is opened), and
+    /// Saqlume opens no prompt to unlock it (task 109).
+    case locked
 
     var errorDescription: String? {
         switch self {
@@ -57,6 +77,34 @@ enum KeychainStoreError: Error, Equatable, LocalizedError, Sendable {
             "The secure credential store contains an invalid value."
         case .unavailable:
             "This system has no secure credential store."
+        case .locked:
+            "The secure credential store is locked."
+        }
+    }
+}
+
+/// A locked store and a missing one are said to the window by their own
+/// codes, with sentences the owner can act on (task 109); the other two stay
+/// the generic `request_failed`, word for word what the router says of any
+/// error. Fixed literals: no token reaches them.
+extension KeychainStoreError: HelperRouteFailure {
+    var routeFailureCode: String {
+        switch self {
+        case .locked: "secret_store_locked"
+        case .unavailable: "secret_store_unavailable"
+        case .operationFailed, .invalidStoredValue: "request_failed"
+        }
+    }
+
+    var routeFailureMessage: String {
+        switch self {
+        case .locked:
+            "The secret store is locked: open KWallet, and saqlume will use it."
+        case .unavailable:
+            "This system has no secret store saqlume can keep the Telegram token in: "
+                + "no Secret Service, or KWallet has no wallet yet."
+        case .operationFailed, .invalidStoredValue:
+            "The helper request could not be completed"
         }
     }
 }
@@ -151,6 +199,10 @@ final class KeychainStore: SecretStore, @unchecked Sendable {
 
     func removeToken() throws {
         try client.remove(service: service, account: Self.tokenAccount)
+    }
+
+    func checkWritable() throws {
+        try client.checkWritable()
     }
 
     func setBindingValue(_ binding: TelegramBinding) throws {

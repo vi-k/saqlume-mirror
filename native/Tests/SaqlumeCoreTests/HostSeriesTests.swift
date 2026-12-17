@@ -158,6 +158,47 @@ final class HostSeriesTests: XCTestCase {
         XCTAssertEqual(inMemory.first?.thermalState, .serious)
     }
 
+    /// A Linux machine without thermal zones has no reading (task 109): a
+    /// stretch of nothing but that stays no reading in both stores, and any
+    /// reading in the stretch outranks it.
+    func testAStretchWithoutAThermalReadingSaysSo() async throws {
+        let base = Date(timeIntervalSince1970: 1_777_000_060)
+        let levels: [ThermalLevel] = [.unknown, .unknown, .unknown, .unknown, .fair, .unknown]
+        let samples: [HostSample] = try levels.enumerated().map { offset, level in
+            try HostSample(
+                // 160 s into a bucket: two, three and one sample to a bucket.
+                capturedAt: base.addingTimeInterval(Double(offset) * 100),
+                cpuPercent: MachineCPUShare(percent: 10),
+                memoryUsedBytes: 1_000,
+                memoryTotalBytes: 8_000,
+                swapDeltaBytes: 0,
+                thermalState: level
+            )
+        }
+
+        let store = try await openStore()
+        defer { close(store) }
+        for sample in samples { try await store.insert(host: sample) }
+        let fromSQL = try await store.hostSeries(
+            from: base.addingTimeInterval(-3_600),
+            to: base.addingTimeInterval(3_600),
+            bucketSeconds: 300
+        )
+        let inMemory = HostSeriesBuilder.buckets(from: samples, bucketSeconds: 300)
+
+        XCTAssertEqual(fromSQL.map(\.thermalState), inMemory.map(\.thermalState))
+        XCTAssertEqual(inMemory.map(\.thermalState), [.unknown, .fair, .unknown])
+        XCTAssertEqual(try JSONEncoder().encode(ThermalLevel.unknown), Data(#""unknown""#.utf8))
+    }
+
+    /// No reading holds nothing back: sleep, the heat rule and the gate of
+    /// runs take it for `nominal`.
+    func testNoThermalReadingDecidesAsNominal() {
+        XCTAssertEqual(ThermalLevel.unknown.severity, ThermalLevel.nominal.severity)
+        XCTAssertLessThan(ThermalLevel.unknown.severityRank, ThermalLevel.nominal.severityRank)
+        XCTAssertEqual(ThermalLevel.ofRank(0), .unknown)
+    }
+
     /// The lid is not a level but a doing, and a stretch it happened anywhere in
     /// is a stretch it happened: half a bucket of holding is still holding, and
     /// an average of a flag would say nothing anyone could read off a row.

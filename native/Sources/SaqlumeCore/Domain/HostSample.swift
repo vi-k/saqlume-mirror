@@ -21,6 +21,11 @@ enum MemoryPressureLevel: String, Codable, Equatable, Sendable {
 }
 
 enum ThermalLevel: String, Codable, Equatable, Sendable {
+    /// No reading: a Linux machine without thermal zones that name their
+    /// trip points (task 109). Decisions — sleep, rules, the gate of runs —
+    /// take it for `nominal`, as Linux was taken before it read anything;
+    /// the panel says it has no data. macOS always has a reading.
+    case unknown
     case nominal
     case fair
     case serious

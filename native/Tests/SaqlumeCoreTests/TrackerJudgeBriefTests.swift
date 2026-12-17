@@ -21,6 +21,7 @@ final class TrackerJudgeBriefTests: XCTestCase {
         XCTAssertTrue(text.contains("папку `.tracker` проекта не открывай"))
         XCTAssertTrue(text.contains("`tasks.md`"))
         XCTAssertTrue(text.contains("прошлый коммит называет задание ревьюеру"))
+        XCTAssertTrue(text.contains("готовый клон на этом коммите"))
         XCTAssertTrue(text.contains("проверь `git rev-parse HEAD`"))
         XCTAssertTrue(text.contains("Первая строка отчёта — «Задание {{id}}»"))
         XCTAssertTrue(text.contains("«Сверх задания»"))
@@ -63,24 +64,23 @@ final class TrackerJudgeBriefTests: XCTestCase {
         XCTAssertEqual(given, marked.replacingOccurrences(of: "Brief {{id}}", with: "Brief 1234abcd5678"))
     }
 
-    /// The table the brief shows is the one the program reads later (task
-    /// 390): its words are those of a finding of `post_review`.
+    /// The table the brief shows is the one the program reads (task 390).
     func testTheTableShownReadsAsFindings() throws {
         for language in [AppLanguage.Resolved.ru, .en] {
             let text = TrackerJudgeBrief.text(facts(), additions: "", language: language)
-            let start = try XCTUnwrap(text.range(of: "```json\n"))
-            let end = try XCTUnwrap(text.range(of: "\n```", range: start.upperBound..<text.endIndex))
-            let rows = try XCTUnwrap(
-                JSONSerialization.jsonObject(with: Data(text[start.upperBound..<end.lowerBound].utf8)) as? [[String: Any]])
-            XCTAssertEqual(rows.map { $0["finding"] as? Int }, [1, 2])
-            for row in rows {
+            let block = try XCTUnwrap(ReviewReports.lastBlock(text))
+            let report = "Brief 1234abcd5678\n\n```json\n\(block)\n```"
+            let read = try ReviewReports.judge(report, id: "1234abcd5678", findings: [1, 2]).get()
+            XCTAssertEqual(read.bar.count, 2)
+            XCTAssertEqual(read.rows.map(\.verdict), [.defect, .notDefect])
+            XCTAssertEqual(read.rows[0].severity, .minor)
+            let table = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any])
+            for row in try XCTUnwrap(table["findings"] as? [[String: Any]]) {
                 XCTAssertEqual(
                     Set(row.keys),
-                    ["finding", "verdict", "rule", "severity", "from_fix", "fate", "task", "reason"])
-                XCTAssertNotNil((row["verdict"] as? String).flatMap(TrackerFindingVerdict.init(rawValue:)))
-                XCTAssertNotNil((row["fate"] as? String).flatMap(TrackerFindingFate.init(rawValue:)))
+                    ["finding", "verdict", "rule", "severity", "from_fix", "fate", "task", "reason", "ask"])
             }
-            XCTAssertNotNil((rows[0]["severity"] as? String).flatMap(TrackerFindingSeverity.init(rawValue:)))
+            XCTAssertTrue(text.contains(TrackerBrief.wholeReport(ru: language == .ru)))
             for word in TrackerFindingVerdict.allCases.map(\.rawValue) + TrackerFindingFate.allCases.map(\.rawValue)
                 + TrackerFindingSeverity.allCases.map(\.rawValue)
             {

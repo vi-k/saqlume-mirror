@@ -615,4 +615,33 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
         XCTAssertEqual(task.stage("design")?.brief, "")
         XCTAssertEqual(task.stage("review")?.judge, "Only this.")
     }
+
+    // Who reviews is a setting, not a text: a key an addition names stands in
+    // for the base's, and one it does not name stays (task 390).
+    func testAnAdditionNamesWhoReviewsInPlaceOfTheBase() throws {
+        let base = try TrackerWorkflow.parse(
+            """
+            # Task
+            ## Review {id: review, rounds: 3, findings}
+            Review it.
+            ### Who {agents}
+            reviewer: codex
+            judge: claude opus high
+            ## Accept {id: accept, gate}
+            """
+        ).get()
+        let composed = try compose(
+            """
+            # Task
+            ## Review {id: review}
+            ### Who {agents}
+            reviewer: claude, codex gpt-6 low
+            """, over: base
+        ).get()
+        let review = try XCTUnwrap(composed.cycles[.task]?.stage("review"))
+        XCTAssertEqual(review.agents.text, "reviewer: claude, codex gpt-6 low\njudge: claude opus high")
+        XCTAssertEqual(review.text, "Review it.")
+        XCTAssertEqual(composed.cycles[.task]?.reviewAgents, review.agents)
+        XCTAssertEqual(composed.cycles[.task]?.variant(for: .bug).stage("review")?.agents, review.agents)
+    }
 }

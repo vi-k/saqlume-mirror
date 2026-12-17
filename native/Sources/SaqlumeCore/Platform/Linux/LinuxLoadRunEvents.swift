@@ -1,6 +1,6 @@
 #if os(Linux)
 import CSaqlumeLinux
-import Glibc
+import SystemLibC
 
 /// The wrapper's one place to wait on Linux, as `kqueue` is on macOS: its
 /// socket, the signals it watches and its command's end, in one `poll`.
@@ -36,10 +36,15 @@ final class LoadRunEvents {
         loadRunSignalPipe = pipeWrite
         for signal in signals {
             var action = sigaction()
-            action.__sigaction_handler.sa_handler = { number in
+            let handler: @convention(c) (Int32) -> Void = { number in
                 var byte = UInt8(truncatingIfNeeded: number)
-                _ = Glibc.write(loadRunSignalPipe, &byte, 1)
+                _ = SystemLibC.write(loadRunSignalPipe, &byte, 1)
             }
+            #if canImport(Glibc)
+            action.__sigaction_handler.sa_handler = handler
+            #else
+            action.__sa_handler.sa_handler = handler
+            #endif
             action.sa_flags = SA_RESTART
             sigemptyset(&action.sa_mask)
             _ = sigaction(signal, &action, nil)

@@ -803,15 +803,13 @@ extension AgentRecognizerTests {
         XCTAssertNil(KernelRunningExecutableInspector.executablePath(in: [1, 0, 0, 0] + Array("claude".utf8) + [0]))
     }
 
-    #if os(macOS)
     /// What the kernel says is about whatever holds the PID now.
     func testTheKernelIsNotTakenForAProcessThatIsNoLongerTheOneAskedAbout() throws {
-        let own = try XCTUnwrap(try DarwinLibprocSystem().processMetadata(pid: getpid())).identity
+        let own = try XCTUnwrap(try SystemServices.libprocSystem().processMetadata(pid: getpid())).identity
         let earlier = ProcessIdentity(pid: own.pid, startTime: own.startTime &- 1, uid: own.uid)
 
         XCTAssertNil(KernelRunningExecutableInspector().executable(of: earlier))
     }
-    #endif
 }
 
 private struct FixedRunningExecutable: RunningExecutableInspecting {

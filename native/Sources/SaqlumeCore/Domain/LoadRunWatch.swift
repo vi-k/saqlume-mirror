@@ -18,9 +18,9 @@ struct LoadSessionRun: Equatable, Sendable {
     /// The run's root as `<pid>-<start>`: a pid used again is another run.
     let key: String
     /// The session's row.
-    let session: String?
+    var session: String?
     /// The session's name as the window draws it.
-    let sessionName: String?
+    var sessionName: String?
     let cwd: String
     /// What the agent typed, in words, cut as the desk cuts a command.
     let command: [String]

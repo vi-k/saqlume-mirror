@@ -389,8 +389,9 @@ struct TrackerAnalytics: Equatable, Sendable {
                 let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let result = TrackerFormat.reviewResult(in: entry) {
                     handedOn.insert(result.stage)
-                    if result.corrected, let last = results.last {
-                        results[results.count - 1] = Result(result: result, at: last.at, series: last.series, nth: last.nth)
+                    if result.corrected, let place = TrackerFormat.corrects(result, in: results.map(\.result)) {
+                        let held = results[place]
+                        results[place] = Result(result: result, at: held.at, series: held.series, nth: held.nth)
                     } else {
                         inSeries += 1
                         results.append(Result(result: result, at: at, series: series, nth: inSeries))

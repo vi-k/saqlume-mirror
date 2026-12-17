@@ -60,6 +60,11 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RateLimits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ReleaseStatus.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RememberedAdbAddress.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RememberedIosDevice.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ReviewAgents.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ReviewBook.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ReviewReports.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ReviewRun+Wire.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ReviewRun.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RuleCatalogue.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RuleMeasurement.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RulePhrasebook.swift
@@ -284,6 +289,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ios.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadRuns.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+OwnSessions.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Review.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Routine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Permission.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Picker.swift
@@ -306,6 +312,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadPlaceFiles.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ObservedTelegramCredentialStore.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProjectGit.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ReviewCommands.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ReviewDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineCommandRunner.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineKeeper.swift
@@ -331,6 +339,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Routine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+RoutineEdits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Questions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Releases.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+ReviewRuns.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerFolderContent.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerHistory.swift
@@ -358,3 +367,14 @@ $(SRCROOT)/../scripts/build_native.sh
 $(SRCROOT)/../scripts/install-lid-grant.sh
 $(SRCROOT)/../scripts/agent-versions.sh
 $(SRCROOT)/Runner/LaunchAgents/com.saqlume.Saqlume.helper.plist
+$(SRCROOT)/../native/Sources/SaqlumeCore/Entry/HelperEntry.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Entry/HookEntry.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Entry/MCPEntry.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Entry/ProgramRole.swift
+$(SRCROOT)/../native/Sources/SaqlumeMultiCall/main.swift
+$(SRCROOT)/../native/Sources/SystemLibC/SystemLibC.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SnapshotOutward.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/DBus/DBusConnection.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/DBus/DBusMessage.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/LinuxHostMetrics.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/ProcFileSystem.swift

@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 import XCTest
@@ -149,7 +151,6 @@ final class RoutineKeeperTests: XCTestCase {
         XCTAssertEqual(result.at, ended)
     }
 
-    #if os(macOS)
     /// A keeper killed from outside took the command's end with it: what is
     /// left of the command is stopped, and the run says so.
     func testAKilledKeeperFailsTheRunAndItsCommandGoes() throws {
@@ -167,7 +168,6 @@ final class RoutineKeeperTests: XCTestCase {
         XCTAssertEqual(box.withLock { $0 }?.why, "command gone")
         XCTAssertTrue(waitFor { ProcessIdentity.current(started.pid) == nil }, "the command was left behind")
     }
-    #endif
 
     /// The Mac restarted: nothing is stopped — another process may have the
     /// pid now — and the run says why.

@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -17,18 +19,54 @@ struct RunTreeStop: Sendable {
 
     /// The processes now; nil when the table could not be read.
     let table: @Sendable () -> [ProcessSnapshot]?
-    /// Sends [signal] to the process if it is still the one named.
+    /// Whether the process is still the one named. Every member of a tree
+    /// is asked before the first signal goes, and the signals then go back
+    /// to back: a check between two of them let a shell hear its child's end
+    /// before its own TERM, and `wait` answered that end 0, so a stopped
+    /// periodic run said it ended well. The check reads `/proc` on Linux,
+    /// long enough for that under load (task 109).
+    let named: @Sendable (ProcessIdentity) -> Bool
+    /// Sends [signal] to the process; [named] has just said it is the one.
     let signal: @Sendable (ProcessIdentity, Int32) -> Void
     /// Runs the work after the delay.
     let later: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
 
-    static let live = RunTreeStop(
-        table: { try? LibprocProcessProvider().snapshot() },
-        signal: { identity, signal in
-            guard ProcessIdentity.current(identity.pid) == identity else { return }
-            Libc.kill(identity.pid, signal)
-        },
-        later: { delay, work in DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work) })
+    init(
+        table: @escaping @Sendable () -> [ProcessSnapshot]?,
+        named: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
+        signal: @escaping @Sendable (ProcessIdentity, Int32) -> Void,
+        later: @escaping @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
+    ) {
+        self.table = table
+        self.named = named
+        self.signal = signal
+        self.later = later
+    }
+
+    static let live = checked { ProcessIdentity.current($0.pid) == $0 }
+
+    /// The kernel's tree, its processes named by [named]: `live`, or a case's
+    /// slower check.
+    static func checked(_ named: @escaping @Sendable (ProcessIdentity) -> Bool) -> RunTreeStop {
+        RunTreeStop(
+            table: { try? LibprocProcessProvider().snapshot() },
+            named: named,
+            signal: { identity, signal in Libc.kill(identity.pid, signal) },
+            later: { delay, work in DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work) })
+    }
+
+    /// [signal] to those of [processes] still named, in their order: every
+    /// one asked first, then the signals back to back.
+    private func send(_ signal: Int32, to processes: [ProcessIdentity]) {
+        Self.send(signal, to: processes, named: named, signal: self.signal)
+    }
+
+    private static func send(
+        _ signal: Int32, to processes: [ProcessIdentity], named: (ProcessIdentity) -> Bool,
+        signal send: (ProcessIdentity, Int32) -> Void
+    ) {
+        for process in processes.filter(named) { send(process, signal) }
+    }
 
     /// TERM to [root]'s tree but [sparing], CONT after it to what stands —
     /// a stopped process hears no TERM till it goes on — and KILL after
@@ -41,10 +79,11 @@ struct RunTreeStop: Sendable {
         guard let processes = table() else { return [] }
         let tree = Self.tree(of: root, in: processes).filter { !sparing.contains($0) }
         guard !tree.isEmpty else { return [] }
-        for process in tree { signal(process, SIGTERM) }
+        send(SIGTERM, to: tree)
         let standing = Set(processes.filter(\.stopped).map(\.identity))
-        for process in tree where standing.contains(process) { signal(process, SIGCONT) }
+        send(SIGCONT, to: tree.filter(standing.contains))
         let table = self.table
+        let named = self.named
         let signal = self.signal
         later(grace) {
             let fresh = table() ?? []
@@ -55,7 +94,7 @@ struct RunTreeStop: Sendable {
                     living.append(process)
                 }
             }
-            for process in living { signal(process, SIGKILL) }
+            Self.send(SIGKILL, to: living, named: named, signal: signal)
         }
         return Set(tree)
     }
@@ -63,9 +102,7 @@ struct RunTreeStop: Sendable {
     /// KILL to [root]'s tree but [sparing], now: the second press.
     func kill(_ root: ProcessIdentity, sparing: Set<ProcessIdentity> = []) {
         guard let processes = table() else { return }
-        for process in Self.tree(of: root, in: processes) where !sparing.contains(process) {
-            signal(process, SIGKILL)
-        }
+        send(SIGKILL, to: Self.tree(of: root, in: processes).filter { !sparing.contains($0) })
     }
 
     /// The root's tree, and the trees of its group's members the root no

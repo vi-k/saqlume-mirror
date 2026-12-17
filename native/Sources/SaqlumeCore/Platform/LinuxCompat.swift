@@ -1,7 +1,7 @@
 #if os(Linux)
 import CSaqlumeLinux
 import Foundation
-import Glibc
+import SystemLibC
 
 // macOS names the helper's code calls, given to Linux with the same signature
 // and the nearest meaning, so that the code itself does not change. Each says
@@ -99,21 +99,27 @@ public func clock_gettime_nsec_np(_ clock: clockid_t) -> UInt64 {
 
 // MARK: Sockets
 
-/// Glibc types the socket kinds as an enum; macOS code passes them as `Int32`.
-public let SOCK_STREAM = Int32(Glibc.SOCK_STREAM.rawValue)
-public let SOCK_DGRAM = Int32(Glibc.SOCK_DGRAM.rawValue)
+/// Glibc types the socket kinds as an enum; macOS code passes them as `Int32`,
+/// and so does musl.
+#if canImport(Glibc)
+public let SOCK_STREAM = Int32(SystemLibC.SOCK_STREAM.rawValue)
+public let SOCK_DGRAM = Int32(SystemLibC.SOCK_DGRAM.rawValue)
+#else
+public let SOCK_STREAM = SystemLibC.SOCK_STREAM
+public let SOCK_DGRAM = SystemLibC.SOCK_DGRAM
+#endif
 
-public let SHUT_RD = Int32(Glibc.SHUT_RD)
-public let SHUT_WR = Int32(Glibc.SHUT_WR)
-public let SHUT_RDWR = Int32(Glibc.SHUT_RDWR)
+public let SHUT_RD = Int32(SystemLibC.SHUT_RD)
+public let SHUT_WR = Int32(SystemLibC.SHUT_WR)
+public let SHUT_RDWR = Int32(SystemLibC.SHUT_RDWR)
 
 /// Glibc gives the interface flags as `Int`; macOS code masks them as `Int32`.
-public let IFF_UP = Int32(Glibc.IFF_UP)
-public let IFF_LOOPBACK = Int32(Glibc.IFF_LOOPBACK)
+public let IFF_UP = Int32(SystemLibC.IFF_UP)
+public let IFF_LOOPBACK = Int32(SystemLibC.IFF_LOOPBACK)
 
 /// Glibc gives the message flags as an enum; macOS code passes them as `Int32`.
-public let MSG_PEEK = Int32(Glibc.MSG_PEEK)
-public let MSG_DONTWAIT = Int32(Glibc.MSG_DONTWAIT)
+public let MSG_PEEK = Int32(SystemLibC.MSG_PEEK)
+public let MSG_DONTWAIT = Int32(SystemLibC.MSG_DONTWAIT)
 
 extension sockaddr_in {
     /// macOS `sin_len`: Linux addresses carry no length; writes are dropped.
@@ -216,14 +222,14 @@ extension FileHandle {
 
 public func posix_spawn_file_actions_init(_ actions: UnsafeMutablePointer<posix_spawn_file_actions_t?>) -> Int32 {
     var made = posix_spawn_file_actions_t()
-    let result = Glibc.posix_spawn_file_actions_init(&made)
+    let result = SystemLibC.posix_spawn_file_actions_init(&made)
     actions.pointee = made
     return result
 }
 
 public func posix_spawn_file_actions_destroy(_ actions: UnsafeMutablePointer<posix_spawn_file_actions_t?>) -> Int32 {
     guard var held = actions.pointee else { return EINVAL }
-    let result = Glibc.posix_spawn_file_actions_destroy(&held)
+    let result = SystemLibC.posix_spawn_file_actions_destroy(&held)
     actions.pointee = nil
     return result
 }
@@ -242,33 +248,42 @@ public func posix_spawn_file_actions_addopen(
     _ actions: UnsafeMutablePointer<posix_spawn_file_actions_t?>, _ descriptor: Int32,
     _ path: UnsafePointer<CChar>, _ flags: Int32, _ mode: mode_t
 ) -> Int32 {
-    change(actions) { Glibc.posix_spawn_file_actions_addopen($0, descriptor, path, flags, mode) }
+    change(actions) { SystemLibC.posix_spawn_file_actions_addopen($0, descriptor, path, flags, mode) }
 }
 
 public func posix_spawn_file_actions_adddup2(
     _ actions: UnsafeMutablePointer<posix_spawn_file_actions_t?>, _ descriptor: Int32, _ target: Int32
 ) -> Int32 {
-    change(actions) { Glibc.posix_spawn_file_actions_adddup2($0, descriptor, target) }
+    change(actions) { SystemLibC.posix_spawn_file_actions_adddup2($0, descriptor, target) }
 }
 
 public func posix_spawn_file_actions_addclose(
     _ actions: UnsafeMutablePointer<posix_spawn_file_actions_t?>, _ descriptor: Int32
 ) -> Int32 {
-    change(actions) { Glibc.posix_spawn_file_actions_addclose($0, descriptor) }
+    change(actions) { SystemLibC.posix_spawn_file_actions_addclose($0, descriptor) }
 }
 
 public func posix_spawn_file_actions_addchdir_np(
     _ actions: UnsafeMutablePointer<posix_spawn_file_actions_t?>, _ path: UnsafePointer<CChar>
 ) -> Int32 {
-    change(actions) { Glibc.posix_spawn_file_actions_addchdir_np($0, path) }
+    change(actions) { SystemLibC.posix_spawn_file_actions_addchdir_np($0, path) }
 }
 
-/// Close every descriptor from `lowest` up in the child: Linux's way to give
-/// it only what was named, where macOS sets `POSIX_SPAWN_CLOEXEC_DEFAULT`.
+/// Keep every descriptor from `lowest` up from the child: Linux's way to
+/// give it only what was named, where macOS sets
+/// `POSIX_SPAWN_CLOEXEC_DEFAULT`.
+///
+/// Not an action of the child's: musl has no `addclosefrom_np`, and glibc
+/// only from 2.34. This process marks those descriptors close-on-exec at
+/// once, so `exec` drops them; what the child is to get it gets through
+/// `adddup2`, which clears the mark on the child's copy. A descriptor
+/// another thread opens without `O_CLOEXEC` between this call and the spawn
+/// still slips through: the window is that short (task 109).
 public func posix_spawn_file_actions_addclosefrom_np(
     _ actions: UnsafeMutablePointer<posix_spawn_file_actions_t?>, _ lowest: Int32
 ) -> Int32 {
-    change(actions) { Glibc.posix_spawn_file_actions_addclosefrom_np($0, lowest) }
+    guard actions.pointee != nil else { return EINVAL }
+    return saqlume_cloexec_from(lowest) == 0 ? 0 : errno
 }
 
 /// macOS: give the child this descriptor even though it is close-on-exec.
@@ -286,14 +301,14 @@ public let POSIX_SPAWN_CLOEXEC_DEFAULT: Int32 = 0
 
 public func posix_spawnattr_init(_ attributes: UnsafeMutablePointer<posix_spawnattr_t?>) -> Int32 {
     var made = posix_spawnattr_t()
-    let result = Glibc.posix_spawnattr_init(&made)
+    let result = SystemLibC.posix_spawnattr_init(&made)
     attributes.pointee = made
     return result
 }
 
 public func posix_spawnattr_destroy(_ attributes: UnsafeMutablePointer<posix_spawnattr_t?>) -> Int32 {
     guard var held = attributes.pointee else { return EINVAL }
-    let result = Glibc.posix_spawnattr_destroy(&held)
+    let result = SystemLibC.posix_spawnattr_destroy(&held)
     attributes.pointee = nil
     return result
 }
@@ -309,23 +324,23 @@ private func change(
 }
 
 public func posix_spawnattr_setflags(_ attributes: UnsafeMutablePointer<posix_spawnattr_t?>, _ flags: Int16) -> Int32 {
-    change(attributes) { Glibc.posix_spawnattr_setflags($0, flags) }
+    change(attributes) { SystemLibC.posix_spawnattr_setflags($0, flags) }
 }
 
 public func posix_spawnattr_setsigmask(
     _ attributes: UnsafeMutablePointer<posix_spawnattr_t?>, _ mask: UnsafePointer<sigset_t>
 ) -> Int32 {
-    change(attributes) { Glibc.posix_spawnattr_setsigmask($0, mask) }
+    change(attributes) { SystemLibC.posix_spawnattr_setsigmask($0, mask) }
 }
 
 public func posix_spawnattr_setsigdefault(
     _ attributes: UnsafeMutablePointer<posix_spawnattr_t?>, _ signals: UnsafePointer<sigset_t>
 ) -> Int32 {
-    change(attributes) { Glibc.posix_spawnattr_setsigdefault($0, signals) }
+    change(attributes) { SystemLibC.posix_spawnattr_setsigdefault($0, signals) }
 }
 
 public func posix_spawnattr_setpgroup(_ attributes: UnsafeMutablePointer<posix_spawnattr_t?>, _ group: pid_t) -> Int32 {
-    change(attributes) { Glibc.posix_spawnattr_setpgroup($0, group) }
+    change(attributes) { SystemLibC.posix_spawnattr_setpgroup($0, group) }
 }
 
 public func posix_spawn(
@@ -337,7 +352,7 @@ public func posix_spawn(
     var heldAttributes = attributes?.pointee
     return withOptionalPointer(&heldActions) { actionsPointer in
         withOptionalPointer(&heldAttributes) { attributesPointer in
-            Glibc.posix_spawn(pid, path, actionsPointer, attributesPointer, argv, envp)
+            SystemLibC.posix_spawn(pid, path, actionsPointer, attributesPointer, argv, envp)
         }
     }
 }
@@ -351,7 +366,7 @@ public func posix_spawnp(
     var heldAttributes = attributes?.pointee
     return withOptionalPointer(&heldActions) { actionsPointer in
         withOptionalPointer(&heldAttributes) { attributesPointer in
-            Glibc.posix_spawnp(pid, file, actionsPointer, attributesPointer, argv, envp)
+            SystemLibC.posix_spawnp(pid, file, actionsPointer, attributesPointer, argv, envp)
         }
     }
 }

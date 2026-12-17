@@ -2,7 +2,7 @@
 import CSaqlumeLinux
 import Dispatch
 import Foundation
-import Glibc
+import SystemLibC
 
 /// Dispatch's process source where libdispatch has none: the end of a
 /// process, heard as its `pidfd` becoming readable. The helper waits on it the

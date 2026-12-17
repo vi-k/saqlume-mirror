@@ -5,7 +5,8 @@ import Foundation
 /// facts the tracker learned itself, and the additions of the stage's
 /// `{brief}` section after it, as written.
 ///
-/// The core keeps the reviewer to the brief: a clone of the named commit,
+/// The core keeps the reviewer to the brief: the clone the app made it at the
+/// named commit (task 390),
 /// the summary of the task and nothing else of it, findings in three lines,
 /// the brief's fingerprint on the report's first line and, word for word,
 /// anything the reviewer was told past the line that sent it here.
@@ -83,6 +84,14 @@ enum TrackerBrief {
         }
     }
 
+    /// How a report is handed over, the reviewer's and the judge's: the app
+    /// takes the program's last answer alone (task 390).
+    static func wholeReport(ru: Bool) -> String {
+        ru
+            ? "Весь отчёт — одним последним сообщением: его заберёт программа, а сказанное раньше пропадёт. Файла с отчётом не пиши, вопросов не задавай — отвечать некому."
+            : "The whole report is your one last message: a program takes it, and what you say before is lost. Write no file of it, and ask nothing: there is nobody to answer."
+    }
+
     // MARK: Words
 
     private struct Words {
@@ -120,8 +129,8 @@ enum TrackerBrief {
             let branch = facts.branch.map { ru ? ", ветка `\($0)`" : ", branch `\($0)`" } ?? ""
             lines.append(
                 ru
-                    ? "- Репозиторий `\(facts.repository)`\(branch). Сделай его клон во временном каталоге, перейди в клоне на коммит `\(commit)` и проверь, что `git rev-parse HEAD` в клоне — ровно он. В папке репозитория ничего не меняй."
-                    : "- The repository `\(facts.repository)`\(branch). Clone it into a temporary folder, check out the commit `\(commit)` there and see that `git rev-parse HEAD` in the clone is exactly it. Change nothing in the repository's folder.")
+                    ? "- Репозиторий `\(facts.repository)`\(branch). Твоя рабочая папка — его готовый клон на коммите `\(commit)`: проверь, что `git rev-parse HEAD` — ровно он, и работай в нём. Другого клона не делай, в папке репозитория ничего не меняй."
+                    : "- The repository `\(facts.repository)`\(branch). Your working folder is a clone of it, made for you, at the commit `\(commit)`: see that `git rev-parse HEAD` is exactly it, and work there. Make no other clone, and change nothing in the repository's folder.")
             if facts.stage == "design" {
                 lines += designFiles(facts)
                 lines.append(
@@ -202,9 +211,14 @@ enum TrackerBrief {
         }
 
         func report(_ id: String) -> String {
-            ru
-                ? "## Отчёт\n\nПервая строка отчёта — «Задание \(id)». Если в запросе к тебе было что-то сверх строки со ссылкой на это задание, приведи это дословно сразу после неё, под заголовком «Сверх задания»; не было — так и напиши. Затем раздел «ПРОГОН»: какие команды ты действительно выполнил и что видел. Затем находки, пронумерованные. Код и файлы не правь."
-                : "## Report\n\nThe report's first line is “Brief \(id)”. If your request held anything past the line that links to this brief, give it word for word right after that line, under the heading “Past the brief”; if nothing, say so. Then a section “RUN”: which commands you really ran and what you saw. Then the findings, numbered. Change no code and no files."
+            let whole = TrackerBrief.wholeReport(ru: ru)
+            let example =
+                ru
+                ? #"[{"finding": 1, "title": "суть первой"}, {"finding": 2, "title": "суть второй"}]"#
+                : #"[{"finding": 1, "title": "the first one's gist"}, {"finding": 2, "title": "the second one's"}]"#
+            return ru
+                ? "## Отчёт\n\nПервая строка отчёта — «Задание \(id)». Если в запросе к тебе было что-то сверх строки со ссылкой на это задание, приведи это дословно сразу после неё, под заголовком «Сверх задания»; не было — так и напиши. Затем раздел «ПРОГОН»: какие команды ты действительно выполнил и что видел. Затем находки, пронумерованные. Код и файлы не правь.\n\n\(whole)\n\nВ самом конце — список находок для программы: блок кода `json`, по строке на находку, `title` — её суть одной строкой. Находок нет — пустой список `[]`.\n\n```json\n\(example)\n```"
+                : "## Report\n\nThe report's first line is “Brief \(id)”. If your request held anything past the line that links to this brief, give it word for word right after that line, under the heading “Past the brief”; if nothing, say so. Then a section “RUN”: which commands you really ran and what you saw. Then the findings, numbered. Change no code and no files.\n\n\(whole)\n\nAt the very end comes the list of the findings for the program: a `json` code block, a row a finding, `title` its gist on one line. With no findings, an empty list `[]`.\n\n```json\n\(example)\n```"
         }
 
         var additionsHeading: String { ru ? "## Дополнения порядка работы" : "## Additions of the workflow" }

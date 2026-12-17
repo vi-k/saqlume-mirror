@@ -43,7 +43,7 @@ def patience(kind):
     if kind == "capture_screen":
         return CAPTURE_PATIENCE_SECONDS
     # git reads the copy and the project, and a package is written twice.
-    if kind in ("review_brief", "judge_brief"):
+    if kind in ("start_review", "review_brief", "judge_brief"):
         return BRIEF_PATIENCE_SECONDS
     return PATIENCE_SECONDS
 

@@ -238,7 +238,7 @@ enum DefaultRules {
         }
     ) { input, dateOverride, _, sensitivity in
         let disposition: RuleDisposition = switch input.host.thermalState {
-        case .nominal, .fair: .clear
+        case .unknown, .nominal, .fair: .clear
         case .serious: reportsTheLesserState(sensitivity) ? .triggered(.warning) : .clear
         case .critical: .triggered(.critical)
         }

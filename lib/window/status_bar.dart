@@ -1002,7 +1002,7 @@ Color loadColour(ThemeData theme, double percent, LoadBands bands) =>
 /// quiet grey where the lane is green: «и вместо зеленого серый» (the owner,
 /// 2026-11-11).
 Color heatColour(ThemeData theme, ThermalLevel level) => switch (level) {
-  ThermalLevel.nominal => statusBarQuiet(theme),
+  ThermalLevel.unknown || ThermalLevel.nominal => statusBarQuiet(theme),
   ThermalLevel.fair => thermalFairColour,
   ThermalLevel.serious => MetricChart.warmColour,
   ThermalLevel.critical => MetricChart.hotColour,

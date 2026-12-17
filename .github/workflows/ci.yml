@@ -206,6 +206,27 @@ jobs:
       - name: Swift build and tests
         run: su builder -c "cd '${GITHUB_WORKSPACE}' && scripts/check-linux.sh"
 
+  # The helper as Linux ships it (task 109): one static binary against musl,
+  # then every role started on an Alpine with nothing of Swift.
+  helper-linux-static:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}:/src" -w /src swift:6.3.2-noble bash -c '
+            apt-get update && apt-get install -y --no-install-recommends curl binutils &&
+            SWIFT_TOOLCHAIN=/ scripts/build-linux-static.sh /src/static'
+
+      - name: Every role on Alpine
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}:/src:ro" alpine:3.25 \
+            sh /src/scripts/smoke-linux-static.sh /src/static
+
   checks:
     needs: gate
     if: needs.gate.outputs.run == 'true'

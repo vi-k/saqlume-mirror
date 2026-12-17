@@ -346,6 +346,14 @@ extension LiveHelperDaemon {
             if settings.telegramEnabled {
                 do {
                     try await startTelegram()
+                } catch KeychainStoreError.locked {
+                    // The channel stays on: the cycle starts it once the
+                    // wallet opens, as the answer promises. A channel already
+                    // waiting so is no reason to refuse another setting
+                    // (task 109).
+                    await publishIncidentSnapshot()
+                    if !previous.telegramEnabled { throw KeychainStoreError.locked }
+                    return try response(type: "settings_updated", value: settings)
                 } catch {
                     // The start awaited the network: the sections as they are now.
                     let disabled = Self.withTelegramEnabled(false, from: settings)
@@ -502,6 +510,9 @@ extension LiveHelperDaemon {
             }
             return HelperRouteResponse(type: "telegram_token_set", payload: [:])
         case .beginBinding:
+            // A chat bound is written to the store: a locked or missing one
+            // is said now, not after the owner has typed the code (task 109).
+            try credentials.checkWritable()
             let challenge = try await binding.beginBinding()
             return HelperRouteResponse(type: "binding_challenge", payload: [
                 "display_code": .string(challenge.displayCode),
@@ -568,6 +579,10 @@ extension LiveHelperDaemon {
             return try await trackerEventsMissed(project: project, ids: ids, context: context)
         case let .routineRun(project, number):
             return try await routineRun(project: project, number: number, context: context)
+        case let .reviewStop(project, number):
+            return try await ownersReview(project: project, number: number, again: false, context: context)
+        case let .reviewAgain(project, number):
+            return try await ownersReview(project: project, number: number, again: true, context: context)
         case let .routineAnnounced(project, number, ids, through):
             return try await routineAnnounced(
                 project: project, number: number, ids: ids, through: through, context: context)
@@ -611,10 +626,11 @@ extension LiveHelperDaemon {
             return try await setStage(
                 target, stage: stage, skip: skip, rework: rework,
                 outcome: TrackerStageOutcome(text: outcome, asked: known), files: files, context: context)
-        case let .reviewBrief(task, folder, files):
-            return try await reviewBrief(task: task, folder: folder, files: files, context: context)
-        case let .judgeBrief(task, report):
-            return try await judgeBrief(task: task, report: report, context: context)
+        case let .startReview(task, folder, files, reason, quote):
+            return try await startReview(
+                task: task, folder: folder, files: files, reason: reason, quote: quote, context: context)
+        case let .judgeBrief(task):
+            throw TrackerRefusal.reviewByApp(task)
         case let .postReview(task, review):
             return try await postReview(task: task, review: review, context: context)
         case .takeLoadPlace, .loadPlaceLocked, .loadPlaceMissed, .loadPlacePaused, .setLoadHold, .stopLoadRun,
@@ -639,10 +655,10 @@ extension LiveHelperDaemon {
                 nextReason: nextReason, context: context)
         case let .runRoutine(task):
             return try await runRoutine(task, context: context)
-        case let .offerTask(target, title, text, project, advice, verdict, unfit):
+        case let .offerTask(target, title, text, project, advice, verdict, finding, unfit):
             return try await offerTask(
                 target, title: title, text: text, project: project, advice: advice, verdict: verdict,
-                unfit: unfit, context: context)
+                finding: finding, unfit: unfit, context: context)
         case let .askOwner(target, question, optional, show, unfit):
             return try await askOwner(
                 target, question: question, optional: optional, show: show, unfit: unfit, context: context)

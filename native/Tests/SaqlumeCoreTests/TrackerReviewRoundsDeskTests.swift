@@ -4,7 +4,9 @@ import XCTest
 @testable import SaqlumeCore
 
 /// Task 269 on the desk, on the disk: the rounds of a stage with
-/// `findings`, which `post_review` closes. A round is open while fewer
+/// `findings`, which a result closes (the app's since task 390: here its
+/// note and its count are laid by hand, the way there is
+/// `TrackerReviewRunDeskTests`). A round is open while fewer
 /// results are handed (`reviewed`) than rounds begun (`rounds`). The design
 /// is task 269's `design.md`, part 2, the table of steps.
 final class TrackerReviewRoundsDeskTests: XCTestCase {
@@ -143,8 +145,8 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         let refused = await refusal(desk, step("verify"))
         XCTAssertEqual(refused, .reviewOwed(1, "review", round: 1))
         XCTAssertEqual(refused?.routeFailureCode, "tracker_review_owed")
-        XCTAssertTrue(refused?.routeFailureMessage.contains("post_review {task: 1, round: 1}") == true)
-        XCTAssertTrue(refused?.routeFailureMessage.contains("restart the session") == true)
+        XCTAssertTrue(refused?.routeFailureMessage.contains("start_review {task: 1, folder}") == true)
+        XCTAssertTrue(refused?.routeFailureMessage.contains("call review_brief with the same fields") == true)
         XCTAssertEqual(read(), before)
         _ = try await desk.apply(step("build"))
         XCTAssertEqual(value("stage"), "build")
@@ -313,16 +315,28 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
 
     // MARK: post_review
 
+    /// The result of round [round] of review laid into the task.
     private func review(
-        _ round: Int?, findings: [TrackerFinding] = [], bar: [String]? = nil, corrected: Bool = false,
-        known: Bool = false
-    ) -> TrackerChange {
-        .agentReview(
-            number: 1, by: a,
-            review: TrackerReviewPost(
-                round: round, reviewer: "codex", model: "gpt-6.2-sol", effort: "xhigh", author: "claude-opus-5-5",
-                findings: findings, bar: bar, corrected: corrected, fieldsKnown: known),
-            workflow: workflow)
+        _ desk: TrackerDesk, _ round: Int, findings: [TrackerFinding] = [], corrected: Bool = false
+    ) async throws {
+        var changed = doc()
+        if !corrected {
+            changed.set("rounds", "review \(round)")
+            changed.set("reviewed", "review \(round)")
+        }
+        try await lay(
+            desk,
+            note: TrackerFormat.reviewNote(
+                TrackerReviewResult(
+                    round: round, stage: "review", by: "Saqlume", reviewer: "codex",
+                    models: TrackerReviewModels(reviewer: "gpt-6.2-sol"), bar: [], findings: findings,
+                    corrected: corrected)),
+            in: TrackerFormat.replacingHeader(in: read(), with: changed))
+    }
+
+    private func start() -> TrackerChange {
+        ReviewFlow(desk: TrackerDesk(project: project, clock: { Date() }, zone: zone), by: a, folder: project,
+            workflow: workflow).start()
     }
 
     private func noRound(_ reason: String) -> TrackerChange {
@@ -331,298 +345,15 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
 
     private func results() -> [TrackerReviewResult] { TrackerFormat.reviewResults(in: doc()) }
 
-    // The result of the open round closes it, its note in the feed; then
-    // the step forward goes.
-    func testTheResultOfTheOpenRoundClosesIt() async throws {
-        let desk = try await working("build")
-        _ = try await desk.apply(step("review"))
-        let finding = TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: "Д1", fate: .fix)
-        _ = try await desk.apply(review(1, findings: [finding], bar: ["Д1", "Н1"]))
-        XCTAssertEqual(value("rounds"), "review 1")
-        XCTAssertEqual(value("reviewed"), "review 1")
-        XCTAssertEqual(
-            notes().last,
-            """
-            findings of round 1 at stage review by a: codex
-            models: reviewer gpt-6.2-sol xhigh, author claude-opus-5-5
-            bar: Д1 Н1
-            - defect Д1 fix: Счёт врёт
-            """)
-        XCTAssertEqual(results().map(\.findings), [[finding]])
-        _ = try await desk.apply(step("trial"))
-        XCTAssertEqual(value("stage"), "trial")
-    }
-
-    // Task 322: a defect's severity. A session shown the field gives it with
-    // every defect; one whose schema lacks it is not stopped; a severity
-    // goes with a defect alone; a corrected round may be one written before
-    // the field.
-    func testADefectCarriesItsSeverityWhenTheFieldIsKnown() async throws {
-        let desk = try await working("build")
-        _ = try await desk.apply(step("review"))
-        let bare = TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: nil, fate: .fix)
-        let missing = await refusal(desk, review(1, findings: [bare], known: true))
-        XCTAssertEqual(missing, .badReview("findings[0].severity", "is missing: critical, important or minor, as the judge rated it"))
-        XCTAssertEqual(missing?.routeFailureCode, "tracker_bad_review")
-        var below = TrackerFinding(title: "Серое", verdict: .notDefect, rule: nil, fate: .none)
-        below.severity = .minor
-        for known in [false, true] {
-            let wrong = await refusal(desk, review(1, findings: [below], known: known))
-            XCTAssertEqual(wrong, .badReview("findings[0].severity", "goes with defect only"))
-        }
-        var rated = bare
-        rated.severity = .important
-        rated.fromFix = true
-        _ = try await desk.apply(review(1, findings: [rated], known: true))
-        XCTAssertEqual(notes().last?.components(separatedBy: "\n").last, "- defect - fix important from-fix: Счёт врёт")
-        XCTAssertEqual(results().map(\.findings), [[rated]])
-        // A correction of a round that had severities asks them still: it
-        // stands in for the round whole, and would wipe the one written
-        // (codex review of task 322, finding 8).
-        let wiped = await refusal(desk, review(1, findings: [bare], corrected: true, known: true))
-        XCTAssertEqual(wiped, missing)
-        XCTAssertEqual(results().map(\.findings), [[rated]])
-    }
-
-    // A clean round corrected with a defect asks its severity: the
-    // exemption is for a round written before the field, with a defect
-    // without one (codex review of task 322, round 2, finding 7).
-    func testACleanRoundCorrectedWithADefectAsksItsSeverity() async throws {
-        let desk = try await working("build")
-        _ = try await desk.apply(step("review"))
-        _ = try await desk.apply(review(1, findings: [], known: true))
-        let bare = TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: nil, fate: .fix)
-        let missing = await refusal(desk, review(1, findings: [bare], corrected: true, known: true))
-        XCTAssertEqual(
-            missing, .badReview("findings[0].severity", "is missing: critical, important or minor, as the judge rated it"))
-    }
-
-    // A round written before the field is corrected without severities.
-    func testARoundWrittenBeforeSeveritiesIsCorrectedWithout() async throws {
-        let desk = try await working("build")
-        _ = try await desk.apply(step("review"))
-        let bare = TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: nil, fate: .fix)
-        _ = try await desk.apply(review(1, findings: [bare]))
-        var moved = bare
-        moved.fate = .task
-        _ = try await desk.apply(review(1, findings: [moved], corrected: true, known: true))
-        XCTAssertEqual(results().map(\.findings), [[moved]])
-    }
-
-    // Without the mark, a defect is written without a severity: the session
-    // started before the field, or the helper did not name it.
-    func testADefectGoesWithoutItsSeverityWhenTheFieldIsNotKnown() async throws {
-        let desk = try await working("build")
-        _ = try await desk.apply(step("review"))
-        let bare = TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: nil, fate: .fix)
-        _ = try await desk.apply(review(1, findings: [bare]))
-        XCTAssertEqual(results().map(\.findings), [[bare]])
-    }
-
-    // Another number is refused with the one taken and the last handed;
-    // the same number again only with corrected, which stands in for it.
-    func testARoundIsHandedOnceAndCorrected() async throws {
-        let desk = try await working("build")
-        _ = try await desk.apply(step("review"))
-        let wrong = await refusal(desk, review(2))
-        XCTAssertEqual(wrong, .noRound(1, accepts: 1, last: 0, corrected: false))
-        XCTAssertEqual(wrong?.routeFailureCode, "tracker_no_round")
-        XCTAssertTrue(wrong?.routeFailureMessage.contains("post_review takes round 1") == true)
-        _ = try await desk.apply(review(1))
-        let again = await refusal(desk, review(1))
-        XCTAssertEqual(again, .noRound(1, accepts: 2, last: 1, corrected: false))
-        XCTAssertTrue(again?.routeFailureMessage.contains("round 1 with corrected: true") == true)
-        let before = read()
-        let off = await refusal(desk, review(2, corrected: true))
-        XCTAssertEqual(off, .noRound(1, accepts: nil, last: 1, corrected: true))
-        XCTAssertEqual(read(), before)
-        let finding = TrackerFinding(title: "Пропущено", verdict: .defect, rule: nil, fate: .offer)
-        _ = try await desk.apply(review(1, findings: [finding], corrected: true))
-        XCTAssertEqual(value("reviewed"), "review 1")
-        XCTAssertTrue(notes().last?.hasPrefix("findings corrected of round 1 at stage review by a") == true)
-        XCTAssertEqual(results().count, 1)
-        XCTAssertEqual(results().last?.findings, [finding])
-    }
-
-    // A result is corrected after the task went on from review: the
-    // owner's later answer changes a verdict (review of task 269, finding
-    // 2). A new round there is still refused.
-    func testAResultIsCorrectedAfterTheTaskWentOn() async throws {
-        let desk = try await working("build")
-        _ = try await desk.apply(step("review"))
-        _ = try await desk.apply(review(1, findings: [TrackerFinding(title: "А", verdict: .defect, rule: nil, fate: .offer)]))
-        _ = try await desk.apply(step("trial"))
-        let finding = TrackerFinding(title: "А", verdict: .notDefect, rule: "Н3", fate: .none)
-        _ = try await desk.apply(review(1, findings: [finding], bar: ["Н3"], corrected: true))
-        XCTAssertEqual(value("stage"), "trial")
-        XCTAssertEqual(value("reviewed"), "review 1")
-        XCTAssertTrue(notes().last?.hasPrefix("findings corrected of round 1 at stage review by a") == true)
-        XCTAssertEqual(results().map(\.findings), [[finding]])
-        let wrong = await refusal(desk, review(2, corrected: true))
-        XCTAssertEqual(wrong, .noRound(1, accepts: nil, last: 1, corrected: true))
-        guard case .noRound? = await refusal(desk, review(2)) else { return XCTFail("a new round off review") }
-    }
-
-    // After the owner's Return, which counts the stage anew, the last
-    // result is still corrected (review of task 269, round 2, finding 1).
-    func testAResultIsCorrectedAfterTheOwnersReturn() async throws {
-        let desk = try await working("build")
-        _ = try await desk.apply(step("review"))
-        _ = try await desk.apply(review(1, findings: [TrackerFinding(title: "А", verdict: .defect, rule: nil, fate: .offer)]))
-        _ = try await desk.apply(step("trial"))
-        _ = try await desk.apply(.returnToStage(number: 1, stage: "build", text: nil, workflow: workflow))
-        _ = try await desk.apply(
-            .agentStatus(number: 1, by: a, status: .working, slug: nil, expecting: nil, workflow: workflow))
-        XCTAssertEqual(value("stage"), "build")
-        let finding = TrackerFinding(title: "А", verdict: .notDefect, rule: "Н3", fate: .none)
-        _ = try await desk.apply(review(1, findings: [finding], bar: ["Н3"], corrected: true))
-        XCTAssertTrue(notes().last?.hasPrefix("findings corrected of round 1 at stage review by a") == true)
-        XCTAssertEqual(results().map(\.findings), [[finding]])
-    }
-
-    // The owner took findings off the stage since: its last result is
-    // still corrected (review of task 269, round 3, finding 1); a new round
-    // there is no longer asked.
-    func testAResultIsCorrectedAfterTheWorkflowDroppedFindings() async throws {
-        let desk = try await working("build")
-        _ = try await desk.apply(step("review"))
-        _ = try await desk.apply(review(1, findings: [TrackerFinding(title: "А", verdict: .defect, rule: nil, fate: .offer)]))
-        _ = try await desk.apply(step("trial"))
-        let text = """
-            # Task
-
-            ## Build {id: build}
-            Build it.
-
-            ## Review {id: review, rounds: 2}
-            Review it.
-
-            ## Trial {id: trial, gate}
-            Try it.
-
-            ## Verify {id: verify}
-            Check it.
-
-            ## Acceptance {id: acceptance, gate}
-            Hand it over.
-            """
-        guard case let .success(parsed) = TrackerWorkflow.parse(text) else { return XCTFail("the workflow") }
-        let dropped = TrackerWorkflowChoice(workflow: parsed, origin: .project, files: [], standardIsNewer: false)
-        func post(_ round: Int, _ findings: [TrackerFinding], corrected: Bool) -> TrackerChange {
-            .agentReview(
-                number: 1, by: a,
-                review: TrackerReviewPost(
-                    round: round, reviewer: "codex", model: "gpt-6.2-sol", effort: "xhigh", author: "claude-opus-5-5",
-                    findings: findings, bar: ["Н3"], corrected: corrected),
-                workflow: dropped)
-        }
-        let finding = TrackerFinding(title: "А", verdict: .notDefect, rule: "Н3", fate: .none)
-        _ = try await desk.apply(post(1, [finding], corrected: true))
-        XCTAssertEqual(results().map(\.findings), [[finding]])
-        XCTAssertEqual(results().last?.stage, "review")
-        guard case .noRound? = await refusal(desk, post(2, [], corrected: false)) else {
-            return XCTFail("a new round where none is asked")
-        }
-    }
-
-    // No round open: the next round's result is the step onto the stage the
-    // session forgot, begun and closed at once (#169).
-    func testAForgottenStepIsBegunAndClosed() async throws {
-        let desk = try await working("review", ["rounds": "review 1", "reviewed": "review 1"])
-        _ = try await desk.apply(review(2))
-        XCTAssertEqual(value("rounds"), "review 2")
-        XCTAssertEqual(value("reviewed"), "review 2")
-        // The round, the marks of a result with no brief of the tracker's
-        // for its reviewer (task 388) and its judge (task 389), the result.
-        XCTAssertEqual(notes().suffix(4).first, "round 2 of stage review by a")
-        XCTAssertEqual(results().map(\.round), [2])
-        // Off the stage there is no forgotten step.
-        let off = try await working("trial", ["rounds": "review 1", "reviewed": "review 1"])
-        let refused = await refusal(off, review(2))
-        XCTAssertEqual(refused, .noRound(1, accepts: nil, last: 0, corrected: false))
-    }
-
-    // A forgotten step past the limit stops the task as set_stage would,
-    // nothing counted; after the owner's one more round it is handed again.
-    func testAForgottenStepPastTheLimitWaitsForTheOwner() async throws {
-        let desk = try await working("review", ["rounds": "review 2", "reviewed": "review 2"])
-        let refused = await refusal(desk, review(3))
-        XCTAssertEqual(refused, .stageLimit(1, "review", .rounds, counted: 2, allowed: 2))
-        XCTAssertEqual(value("status"), "review")
-        XCTAssertEqual(value("over"), "review rounds")
-        XCTAssertEqual(value("rounds"), "review 2")
-        XCTAssertEqual(value("reviewed"), "review 2")
-        XCTAssertEqual(notes().last, "ready for review by a: stage review reached its limit of 2 rounds")
-        XCTAssertTrue(results().isEmpty)
-        _ = try await desk.apply(
-            .stageLimit(number: 1, stage: "review", since: 1, action: .oneMore, workflow: workflow))
-        _ = try await desk.apply(review(3))
-        XCTAssertEqual(value("rounds"), "review 3")
-        XCTAssertEqual(value("reviewed"), "review 3")
-        XCTAssertEqual(results().map(\.round), [3])
-    }
-
-    // With a stop standing the owner's "continue" is read first: no word,
-    // nothing written; with it the stage has one round more, as after «One
-    // more round» (task 288), and the result is that round: the third of
-    // two and one more.
-    func testAForgottenStepAtAStopReadsTheOwnersWordFirst() async throws {
-        let desk = try await taskDesk([
-            "status": "review", "session": a.holder, "mode": "interactive", "workflow": "1",
-            "stage": "review", "entered": "build, review", "wait": "1", "over": "review rounds",
-            "rounds": "review 2", "reviewed": "review 2",
-        ])
-        _ = try await desk.apply(
-            .agentStatus(
-                number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: workflow,
-                reason: "предел"))
-        let before = read()
-        let held = await refusal(desk, review(3))
-        XCTAssertEqual(held?.routeFailureCode, "tracker_stage_limit")
-        XCTAssertEqual(read(), before)
-        _ = try await desk.apply(.comment(number: 1, text: "продолжай", images: []))
-        _ = try await desk.apply(review(3))
-        XCTAssertEqual(value("status"), "working")
-        XCTAssertNil(value("over"))
-        XCTAssertEqual(value("rounds"), "review 3")
-        XCTAssertEqual(value("reviewed"), "review 3")
-        XCTAssertEqual(value("extra"), "review 1 0")
-        XCTAssertEqual(results().map(\.round), [3])
-    }
-
-    // A task that waits for the owner hands the result of its open round,
-    // and keeps waiting.
-    func testATaskWaitingForTheOwnerHandsItsResult() async throws {
-        let desk = try await taskDesk([
-            "status": "review", "session": a.holder, "mode": "interactive", "workflow": "1",
-            "stage": "review", "entered": "build, review", "wait": "1", "over": "review stuck",
-            "rounds": "review 1", "reviewed": "review 0",
-        ])
-        _ = try await desk.apply(review(1))
-        XCTAssertEqual(value("status"), "review")
-        XCTAssertEqual(value("over"), "review stuck")
-        XCTAssertEqual(value("reviewed"), "review 1")
-    }
-
-    // A task on the stage when findings came: its round under way is open,
-    // and its result is taken.
-    func testATaskFromBeforeFindingsHandsItsRoundUnderWay() async throws {
-        let desk = try await working("review", ["rounds": "review 2"])
-        let wrong = await refusal(desk, review(1))
-        XCTAssertEqual(wrong, .noRound(1, accepts: 2, last: 1, corrected: false))
-        _ = try await desk.apply(review(2))
-        XCTAssertEqual(value("reviewed"), "review 2")
-    }
-
     // no_round only after a review: it undoes the open round, and with none
     // open says why in the feed.
     func testNoRoundOnlyAfterAReview() async throws {
         let desk = try await working("build")
         _ = try await desk.apply(step("review"))
         let first = await refusal(desk, noRound("мелочь"))
-        XCTAssertEqual(first, .reviewFirst(1))
+        XCTAssertEqual(first, .reviewFirst(1, "review"))
         XCTAssertEqual(first?.routeFailureCode, "tracker_review_first")
-        _ = try await desk.apply(review(1))
+        try await review(desk, 1)
         _ = try await desk.apply(step("build"))
         _ = try await desk.apply(step("review"))
         XCTAssertEqual(value("rounds"), "review 2")
@@ -650,9 +381,9 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
     func testTheWayThroughTheLimitAndOneMore() async throws {
         let desk = try await working("build")
         _ = try await desk.apply(step("review"))
-        _ = try await desk.apply(review(1))
+        try await review(desk, 1)
         _ = try await desk.apply(step("review"))
-        _ = try await desk.apply(review(2))
+        try await review(desk, 2)
         let stopped = await refusal(desk, step("review"))
         XCTAssertEqual(stopped, .stageLimit(1, "review", .rounds, counted: 2, allowed: 2))
         _ = try await desk.apply(
@@ -661,20 +392,10 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         XCTAssertEqual(value("rounds"), "review 3")
         let owed = await refusal(desk, step("trial"))
         XCTAssertEqual(owed, .reviewOwed(1, "review", round: 3))
-        _ = try await desk.apply(review(3))
+        try await review(desk, 3)
         _ = try await desk.apply(step("trial"))
         XCTAssertEqual(value("stage"), "trial")
         XCTAssertEqual(results().map(\.round), [1, 2, 3])
-    }
-
-    // Only the holder hands a result.
-    func testOnlyTheHolderHandsAResult() async throws {
-        let desk = try await taskDesk([
-            "status": "open", "workflow": "1", "stage": "review", "entered": "build, review",
-            "rounds": "review 1", "reviewed": "review 0",
-        ])
-        let free = await refusal(desk, review(1))
-        XCTAssertEqual(free, .notHeld(1))
     }
 
     // MARK: A fix no round has checked (task 332)
@@ -696,7 +417,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
             "stage": "review", "entered": "build, review",
             "rounds": "review \(round)", "reviewed": "review \(round - 1)",
         ])
-        _ = try await desk.apply(review(round, findings: findings))
+        try await review(desk, round, findings: findings)
         return desk
     }
 
@@ -731,7 +452,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
             for severity in [TrackerFindingSeverity.critical, .important] {
                 let desk = try await reviewed(1, [found(.minor), found(severity)], mode: mode)
                 let said = await held(desk, "trial")
-                for words in ["Round 1 of stage review", "set_stage {task: 1, stage: \"review\"}", "post_review"] {
+                for words in ["Round 1 of stage review", "set_stage {task: 1, stage: \"review\"}", "start_review"] {
                     XCTAssertTrue(said.contains(words), "\(words) in \(said)")
                 }
                 XCTAssertFalse(said.contains("ревью"), said)
@@ -740,7 +461,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
                 XCTAssertEqual(value("rounds"), "review 2")
                 let owed = await refusal(desk, step("trial"))
                 XCTAssertEqual(owed?.routeFailureCode, "tracker_review_owed")
-                _ = try await desk.apply(review(2, findings: [found(.minor)]))
+                try await review(desk, 2, findings: [found(.minor)])
                 _ = try await desk.apply(step("trial"))
                 XCTAssertEqual(value("stage"), "trial")
             }
@@ -804,21 +525,24 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
                         "stage review one more round by a on the owner's word (was 2 of 2 rounds): #1 продолжай"),
                     "\(notes())")
             }
-            _ = try await desk.apply(review(3))
+            try await review(desk, 3)
             _ = try await desk.apply(step("trial"))
             XCTAssertEqual(value("stage"), "trial")
         }
     }
 
-    // The round their «продолжай» gave, handed with no step onto review.
-    func testContinueAtACallTakesTheResultOfTheRoundItGives() async throws {
+    // The round their «продолжай» gave, asked of the app with no step onto
+    // review.
+    func testContinueAtACallBeginsTheRoundItGives() async throws {
         let desk = try await reviewed(2, [found(.critical)])
         _ = try await desk.apply(call())
         try await say(desk, "продолжай")
-        _ = try await desk.apply(review(3))
+        let flow = ReviewFlow(desk: desk, by: a, folder: project, workflow: workflow)
+        _ = try await desk.apply(flow.start())
         XCTAssertEqual(value("rounds"), "review 3")
-        XCTAssertEqual(value("reviewed"), "review 3")
+        XCTAssertEqual(value("reviewed"), "review 2")
         XCTAssertEqual(value("extra"), "review 1 0")
+        try await flow.reviewed([])
         _ = try await desk.apply(step("trial"))
         XCTAssertEqual(value("stage"), "trial")
     }
@@ -846,7 +570,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
                 "rounds": "review 2", "reviewed": "review 1",
             ])
             try await lay(desk, note: "stage review time limit 2 h reached")
-            _ = try await desk.apply(review(2, findings: [found(.important)]))
+            try await review(desk, 2, findings: [found(.important)])
             let said = await held(desk, "trial")
             XCTAssertTrue(said.contains("gives half an hour first"), said)
             if pressed {
@@ -882,7 +606,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
                 "stage": "review", "entered": "build, review", "wait": "1", "over": "review time",
                 "rounds": "review \(handed)", "reviewed": "review \(handed - 1)",
             ])
-            _ = try await desk.apply(review(handed, findings: [found(.important)]))
+            try await review(desk, handed, findings: [found(.important)])
             let ahead = await held(desk, "trial")
             XCTAssertTrue(ahead.contains("gives half an hour"), ahead)
             let round = await refusal(desk, step("review"))?.routeFailureMessage ?? ""
@@ -902,7 +626,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
                 "stage": "review", "entered": "build, review",
                 "rounds": "review 1", "reviewed": "review 0", "worked": "review 3600",
             ])
-            _ = try await desk.apply(review(1, findings: [found(severity)]))
+            try await review(desk, 1, findings: [found(severity)])
             let stopped = await refusal(
                 desk, .agentStage(number: 1, by: a, stage: "review", skip: nil, workflow: timed, expecting: nil))
             let said = stopped?.routeFailureMessage ?? ""
@@ -920,7 +644,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         let stop = await refusal(desk, step("review"))
         let again = await refusal(desk, step("review"))
         let forgotten = try await reviewed(2, [found(.important)])
-        let post = await refusal(forgotten, review(3))
+        let post = await refusal(forgotten, start())
         for refused in [stop, again, post] {
             XCTAssertEqual(refused?.routeFailureCode, "tracker_stage_limit")
             let said = refused?.routeFailureMessage ?? ""
@@ -986,7 +710,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
     func testTheWordBeforeTheResultDoesNotCount() async throws {
         let desk = try await working("review", ["rounds": "review 2", "reviewed": "review 1"])
         try await say(desk, "#1 review принимаю")
-        _ = try await desk.apply(review(2, findings: [found(.important)]))
+        try await review(desk, 2, findings: [found(.important)])
         await held(desk, "trial")
     }
 
@@ -997,7 +721,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         let accepted = try await working("review", ["rounds": "review 2", "reviewed": "review 1"])
         _ = try await accepted.apply(call("ещё ждём итог"))
         try await say(accepted, "#1 review принимаю")
-        _ = try await accepted.apply(review(2, findings: [found(.important)]))
+        try await review(accepted, 2, findings: [found(.important)])
         let refused = await refusal(accepted, step("trial"))
         XCTAssertEqual(refused?.routeFailureCode, "tracker_stage_limit")
         XCTAssertFalse(notes().contains { $0.hasPrefix("stage review accepted by ") }, "\(notes())")
@@ -1008,7 +732,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         let wentOn = try await working("review", ["rounds": "review 2", "reviewed": "review 1"])
         _ = try await wentOn.apply(call("ещё ждём итог"))
         try await say(wentOn, "#1 продолжай")
-        _ = try await wentOn.apply(review(2, findings: [found(.important)]))
+        try await review(wentOn, 2, findings: [found(.important)])
         _ = try await wentOn.apply(step("review"))
         XCTAssertNil(value("extra"))
         XCTAssertEqual(value("rounds"), "review 2")
@@ -1046,7 +770,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         await held(desk, "trial")
         _ = try await desk.apply(step("review"))
         XCTAssertEqual(value("rounds"), "review 1")
-        _ = try await desk.apply(review(1))
+        try await review(desk, 1)
         _ = try await desk.apply(step("trial"))
         XCTAssertEqual(value("stage"), "trial")
     }
@@ -1055,12 +779,12 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
     // holds nothing, and one that turned grave holds.
     func testACorrectionDecidesWhetherTheStageHolds() async throws {
         let desk = try await reviewed(2, [found(.important)])
-        _ = try await desk.apply(review(2, findings: [found(nil, .none, verdict: .notDefect)], corrected: true))
+        try await review(desk, 2, findings: [found(nil, .none, verdict: .notDefect)], corrected: true)
         _ = try await desk.apply(step("trial"))
         XCTAssertEqual(value("stage"), "trial")
 
         let raised = try await reviewed(2, [found(.minor)])
-        _ = try await raised.apply(review(2, findings: [found(.critical)], corrected: true))
+        try await review(raised, 2, findings: [found(.critical)], corrected: true)
         await held(raised, "trial")
     }
 
@@ -1070,14 +794,14 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
     func testACorrectionAfterReviewSendsTheTaskBack() async throws {
         let desk = try await reviewed(1, [found(.minor)])
         _ = try await desk.apply(step("trial"))
-        _ = try await desk.apply(review(1, findings: [found(.important)], corrected: true))
+        try await review(desk, 1, findings: [found(.important)], corrected: true)
         let handing = await refusal(
             desk, .agentStatus(number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: workflow))
         XCTAssertEqual(handing?.routeFailureCode, "tracker_fix_unreviewed")
         XCTAssertTrue(handing?.routeFailureMessage.contains("Go back to stage review") == true, "\(String(describing: handing))")
         _ = try await desk.apply(step("review"))
         XCTAssertEqual(value("rounds"), "review 2")
-        _ = try await desk.apply(review(2))
+        try await review(desk, 2)
         _ = try await desk.apply(step("trial"))
         XCTAssertEqual(value("stage"), "trial")
 
@@ -1126,7 +850,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
     // owner's word, lets the task on (the review's finding 3).
     func testAWayBackDoesNotLoseTheCorrection() async throws {
         let desk = try await passed(to: "acceptance", [found(.minor)])
-        _ = try await desk.apply(review(1, findings: [found(.important)], corrected: true))
+        try await review(desk, 1, findings: [found(.important)], corrected: true)
         let first = await refusal(desk, handOver())
         XCTAssertEqual(first?.routeFailureCode, "tracker_fix_unreviewed")
         _ = try await desk.apply(step("verify"))
@@ -1138,7 +862,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
             .agentStatus(number: 1, by: a, status: .working, slug: nil, expecting: nil, workflow: workflow))
         await held(desk, "verify")
         _ = try await desk.apply(step("review"))
-        _ = try await desk.apply(review(2))
+        try await review(desk, 2)
         for key in ["trial", "verify", "acceptance"] { _ = try await desk.apply(step(key)) }
         _ = try await desk.apply(handOver())
         XCTAssertEqual(value("status"), "review")
@@ -1151,7 +875,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         try await say(freed, "#1 review принимаю")
         for key in ["trial", "verify", "trial", "verify", "acceptance"] { _ = try await freed.apply(step(key)) }
         // Corrected, still grave: the owner is not asked of it again.
-        _ = try await freed.apply(review(2, findings: [found(.critical)], corrected: true))
+        try await review(freed, 2, findings: [found(.critical)], corrected: true)
         _ = try await freed.apply(handOver())
         XCTAssertEqual(value("status"), "review")
 
@@ -1176,7 +900,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         _ = try await desk.apply(
             .agentStatus(number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: gated))
         _ = try await desk.apply(.acceptStage(number: 1, stage: "review", since: 1, workflow: gated))
-        _ = try await desk.apply(review(2, findings: [found(.critical)], corrected: true))
+        try await review(desk, 2, findings: [found(.critical)], corrected: true)
         let refused = await refusal(desk, to("acceptance"))
         XCTAssertEqual(refused?.routeFailureCode, "tracker_fix_unreviewed")
         // The acceptance heard since lets it go, pressed or said.
@@ -1190,7 +914,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         _ = await refusal(stopped, to("review"))
         XCTAssertEqual(value("over"), "review rounds")
         try await say(stopped, "#1 review принимаю")
-        _ = try await stopped.apply(review(2, findings: [found(.critical)], corrected: true))
+        try await review(stopped, 2, findings: [found(.critical)], corrected: true)
         for _ in 1...2 {
             let held = await refusal(stopped, to("acceptance"))
             XCTAssertEqual(held?.routeFailureCode, "tracker_stage_limit")
@@ -1210,7 +934,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
             .agentStatus(number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: gated))
         _ = try await desk.apply(.acceptStage(number: 1, stage: "review", since: 1, workflow: gated))
         _ = try await desk.apply(to("acceptance"))
-        _ = try await desk.apply(review(2, findings: [found(.critical)], corrected: true))
+        try await review(desk, 2, findings: [found(.critical)], corrected: true)
         _ = try await desk.apply(to("build"))
         _ = try await desk.apply(
             .agentStatus(number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: gated))
@@ -1237,14 +961,6 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         func handOver() -> TrackerChange {
             .agentStatus(number: 1, by: a, status: .review, slug: nil, expecting: nil, workflow: gated)
         }
-        func post(_ severity: TrackerFindingSeverity, corrected: Bool = false) -> TrackerChange {
-            .agentReview(
-                number: 1, by: a,
-                review: TrackerReviewPost(
-                    round: 1, reviewer: "codex", model: "gpt-6.2-sol", findings: [found(severity)],
-                    corrected: corrected, fieldsKnown: true),
-                workflow: gated)
-        }
         for (pressed, late) in [(true, false), (false, false), (true, true), (false, true)] {
             let desk = try await taskDesk([
                 "status": "working", "session": a.holder, "mode": "interactive", "workflow": "1",
@@ -1253,7 +969,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
             _ = try await desk.apply(handOver())
             _ = try await desk.apply(.acceptStage(number: 1, stage: "build", since: doc().wait, workflow: gated))
             _ = try await desk.apply(to("review"))
-            _ = try await desk.apply(post(.minor))
+            try await review(desk, 1, findings: [found(.minor)])
             _ = try await desk.apply(to("build"))
             _ = try await desk.apply(handOver())
             let leave: () async throws -> Void = {
@@ -1265,7 +981,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
                 }
             }
             if !late { try await leave() }
-            _ = try await desk.apply(post(.important, corrected: true))
+            try await review(desk, 1, findings: [found(.important)], corrected: true)
             if late { try await leave() }
             let refused = await refusal(desk, to("acceptance", skip: "владелец велел"))
             XCTAssertEqual(refused?.routeFailureCode, late ? nil : "tracker_fix_unreviewed", "\(pressed) \(late)")
@@ -1279,7 +995,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         let desk = try await reviewed(1, [found(.minor)])
         _ = try await desk.apply(step("trial"))
         _ = try await desk.apply(handOver())
-        _ = try await desk.apply(review(1, findings: [found(.important)], corrected: true))
+        try await review(desk, 1, findings: [found(.important)], corrected: true)
         try await say(desk, "#1 trial принимаю")
         await held(desk, "verify")
         try await say(desk, "#1 review принимаю")
@@ -1301,7 +1017,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
             let accept = TrackerChange.acceptStage(
                 number: 1, stage: "acceptance", since: doc().wait, workflow: workflow)
             if pressed { _ = try await desk.apply(accept) } else { try await say(desk, "#1 задачу принимаю") }
-            _ = try await desk.apply(review(1, findings: [found(.important)], corrected: true))
+            try await review(desk, 1, findings: [found(.important)], corrected: true)
             let before = read()
             let refused = await refusal(desk, done())
             XCTAssertEqual(refused?.routeFailureCode, "tracker_fix_unreviewed")
@@ -1315,7 +1031,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         // «Accept» pressed after it closes as well.
         let desk = try await passed(to: "acceptance", [found(.minor)])
         _ = try await desk.apply(handOver())
-        _ = try await desk.apply(review(1, findings: [found(.important)], corrected: true))
+        try await review(desk, 1, findings: [found(.important)], corrected: true)
         _ = try await desk.apply(
             .acceptStage(number: 1, stage: "acceptance", since: doc().wait, workflow: workflow))
         let closed = try await desk.apply(done())
@@ -1326,7 +1042,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
     // is not asked of the fix again; their own status holds nothing either.
     func testTheOwnersCloseLetsTheFixGo() async throws {
         let desk = try await passed(to: "acceptance", [found(.minor)])
-        _ = try await desk.apply(review(1, findings: [found(.important)], corrected: true))
+        try await review(desk, 1, findings: [found(.important)], corrected: true)
         _ = try await desk.apply(.setStatus(number: 1, status: .review))
         XCTAssertEqual(value("status"), "review")
         _ = try await desk.apply(.setStatus(number: 1, status: .done))
@@ -1338,7 +1054,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
 
         // Closed with its epic, it was not asked about: taken back, it waits.
         let epics = try await passed(to: "acceptance", [found(.minor)])
-        _ = try await epics.apply(review(1, findings: [found(.important)], corrected: true))
+        try await review(epics, 1, findings: [found(.important)], corrected: true)
         try await lay(epics, note: "closed with epic 5")
         let refused = await refusal(epics, handOver())
         XCTAssertEqual(refused?.routeFailureCode, "tracker_fix_unreviewed")

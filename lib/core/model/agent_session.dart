@@ -166,6 +166,7 @@ class AgentSession {
     this.agentCompactingSince,
     this.lastCompaction,
     this.own,
+    this.reviewing = false,
     this.attention,
     this.model,
     this.modelSource,
@@ -345,6 +346,12 @@ class AgentSession {
   /// offered the button. See
   /// `docs/records/2026-10-19-own-sessions-design.md`.
   final bool? own;
+
+  /// Whether the app runs the review of a task this session holds (task
+  /// 390): it ended its turn on `start_review`, and what it waits for is the
+  /// review, not the owner. It is not waiting for them, and its state says
+  /// the review goes on. The helper marks it as it publishes the snapshot.
+  final bool reviewing;
 
   /// Whether the owner has seen this episode. Nothing while the agent is
   /// neither waiting nor holding a job that has asked for him. See
@@ -618,6 +625,7 @@ class AgentSession {
     agentCompactingSince: agentCompactingSince,
     lastCompaction: lastCompaction,
     own: own,
+    reviewing: reviewing,
     attention: attention,
     model: model,
     modelSource: modelSource,
@@ -669,8 +677,9 @@ class AgentSession {
 
   /// Whether the agent has stopped and the next move is the owner's.
   bool get isWaitingForOwner =>
-      state == AgentSessionState.waitingInput ||
-      state == AgentSessionState.waitingPermission;
+      !reviewing &&
+      (state == AgentSessionState.waitingInput ||
+          state == AgentSessionState.waitingPermission);
 
   factory AgentSession.fromJson(Map<String, Object?> json) => AgentSession(
     id: requiredString(json, 'id'),
@@ -732,6 +741,7 @@ class AgentSession {
         : requiredDateTime(json, 'agent_compacting_since'),
     lastCompaction: CompactionSpan.fromJson(json['last_compaction']),
     own: json['own'] is bool ? json['own']! as bool : null,
+    reviewing: json['reviewing'] == true,
     attention: _attention(json['attention']),
     model: optionalString(json, 'model'),
     modelSource: _modelSource(json['model_source']),
@@ -794,6 +804,7 @@ class AgentSession {
       other.agentCompactingSince == agentCompactingSince &&
       other.lastCompaction == lastCompaction &&
       other.own == own &&
+      other.reviewing == reviewing &&
       other.attention == attention &&
       other.model == model &&
       other.modelSource == modelSource &&
@@ -851,6 +862,7 @@ class AgentSession {
     agentCompactingSince,
     lastCompaction,
     own,
+    reviewing,
     attention,
     model,
     modelSource,

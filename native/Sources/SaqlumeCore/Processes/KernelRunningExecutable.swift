@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -9,7 +11,16 @@ import Foundation
 /// the path it was started from and the signature checked when it started.
 struct RunningExecutable: Equatable, Sendable {
     let path: String
-    let signature: ExecutableSignature
+    let provenance: ExecutableProvenance
+
+    init(path: String, provenance: ExecutableProvenance) {
+        self.path = path
+        self.provenance = provenance
+    }
+
+    init(path: String, signature: ExecutableSignature) {
+        self.init(path: path, provenance: .signed(signature))
+    }
 }
 
 /// Asked only of a process the provider found no path for. See
@@ -38,6 +49,9 @@ struct KernelRunningExecutableInspector: RunningExecutableInspecting {
     init() {}
 
     func executable(of identity: ProcessIdentity) -> RunningExecutable? {
+        #if os(Linux)
+        return Self.linuxExecutable(of: identity, proc: ProcFileSystem())
+        #else
         let pid = identity.pid
         guard let path = DarwinEphemeralArgumentReader.processArguments(pid: pid)
             .flatMap(Self.executablePath(in:)),
@@ -56,7 +70,28 @@ struct KernelRunningExecutableInspector: RunningExecutableInspecting {
             path: path,
             signature: ExecutableSignature(identifier: identifier, teamIdentifier: team)
         )
+        #endif
     }
+
+    #if os(Linux)
+    /// `/proc/<pid>/exe` still opens the deleted file: its owner and mode are
+    /// asked of it as of any other, and the path it was run from is the
+    /// link's target without the kernel's « (deleted)».
+    static func linuxExecutable(of identity: ProcessIdentity, proc: ProcFileSystem) -> RunningExecutable? {
+        let pid = identity.pid
+        guard let target = proc.link("\(pid)/exe").target else { return nil }
+        let marker = " (deleted)"
+        let path = target.hasSuffix(marker) ? String(target.dropLast(marker.count)) : target
+        var status = stat()
+        guard path.hasPrefix("/"),
+              stat(proc.path("\(pid)/exe"), &status) == 0,
+              LinuxFileTrust.trusts(status, owner: geteuid()),
+              let metadata = try? LinuxProcessSystem(proc: proc).processMetadata(pid: pid),
+              metadata.identity == identity
+        else { return nil }
+        return RunningExecutable(path: path, provenance: .trustedFile)
+    }
+    #endif
 
     /// The path `KERN_PROCARGS2` carries after `argc`: the one the process was
     /// started from, kept by the kernel whatever became of the file.

@@ -107,11 +107,11 @@ extension ThermalLevel {
     /// `serious` — and the same shape as [MemoryPressureLevel.severityRank], so
     /// the SQL and the in-memory builder fold both states the one way.
     ///
-    /// There is no rank 0 here: unlike pressure, a thermal state is always
-    /// known. A sample with nothing to say says `nominal`, and so does a rank
-    /// SQL could not compute.
+    /// Rank 0 is no reading (`unknown`, Linux without thermal zones): any
+    /// reading in the bucket outranks it, as with pressure.
     var severityRank: Int {
         switch self {
+        case .unknown: 0
         case .nominal: 1
         case .fair: 2
         case .serious: 3
@@ -127,10 +127,11 @@ extension ThermalLevel {
     /// numbers and not words.
     static func ofRank(_ rank: Int) -> ThermalLevel {
         switch rank {
+        case 1: .nominal
         case 2: .fair
         case 3: .serious
         case 4: .critical
-        default: .nominal
+        default: .unknown
         }
     }
 }

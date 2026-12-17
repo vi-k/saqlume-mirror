@@ -29,6 +29,21 @@ extension LiveHelperDaemon {
         )]
     }
 
+    /// The store was locked when the channel was to start: the helper's
+    /// service starts at login, before KWallet opens (task 109). Asked again
+    /// once a cycle while the channel is on and the store still says
+    /// locked; `startTelegram` refuses a second poller as it always has.
+    func retryTelegramWhileStoreLocked() async {
+        guard shared.telegramChannel().storeLocked, shared.settings().telegramEnabled,
+              telegramSession == nil, !isStartingTelegram
+        else { return }
+        do {
+            try await startTelegram()
+        } catch {
+            // Still locked, or a failure the next cycle meets again.
+        }
+    }
+
     func startTelegram() async throws {
         // Before the guard, deliberately. What the keychain holds is worth showing
         // whether or not the owner has the channel switched on — a token saved and

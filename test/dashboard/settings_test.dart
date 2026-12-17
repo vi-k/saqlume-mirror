@@ -1496,6 +1496,20 @@ void main() {
     expect(find.text('Bot token stored.'), findsOneWidget);
   });
 
+  /// Linux: a locked KWallet cannot say whether a token is there (task 109).
+  testWidgets('says when the secret store is locked', (tester) async {
+    await openSettings(
+      tester,
+      telegram: telegramChannelJson(storeLocked: true),
+    );
+    const said =
+        'The secret store is locked: open KWallet to see whether a bot token '
+        'is stored.';
+    await reveal(tester, find.text(said));
+    expect(find.text(said), findsOneWidget);
+    expect(find.text('No bot token stored.'), findsNothing);
+  });
+
   testWidgets('says when no chat is linked', (tester) async {
     await openSettings(tester);
     await reveal(tester, find.text('No chat linked.'));

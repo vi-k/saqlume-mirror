@@ -44,6 +44,7 @@ import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launching_row.dart';
 import '../tracker/tracker_model.dart';
+import '../tracker/tracker_review_bar.dart' show trackerReviewOutsWords;
 import '../tracker/tracker_routine_words.dart' show routineOutcomeWords;
 import 'conversation_reader.dart';
 import 'dashboard_section.dart';
@@ -1581,6 +1582,26 @@ final class AppController extends ChangeNotifier {
   Future<void> routineRun(String project, int number) =>
       _client.request<Map<String, Object?>>(
         type: 'routine_run',
+        payload: {'project': project, 'number': number},
+      );
+
+  /// Stops the review the app runs of [project]'s task [number], its
+  /// program too, as the owner's Stop (task 390). Refusals reach the
+  /// caller as [HelperProtocolException]: `tracker_stage_stale` for a
+  /// review that goes no more.
+  Future<void> reviewStop(String project, int number) =>
+      _client.request<Map<String, Object?>>(
+        type: 'review_stop',
+        payload: {'project': project, 'number': number},
+      );
+
+  /// Begins again the review of [project]'s task [number] that waits or was
+  /// stopped, as the owner's Try again (task 390). Refusals reach the
+  /// caller as [HelperProtocolException]: `tracker_stage_stale` for one
+  /// that waits or stands no more.
+  Future<void> reviewAgain(String project, int number) =>
+      _client.request<Map<String, Object?>>(
+        type: 'review_again',
         payload: {'project': project, 'number': number},
       );
 
@@ -5238,6 +5259,52 @@ final class AppController extends ChangeNotifier {
     }
   }
 
+  /// The reviews of [project]'s tasks nobody is left to run said out loud
+  /// (task 390), by `review:<tab>@<run>@<since>`: one banner while it does
+  /// not begin again by itself, taken back once it begins, ends or is
+  /// stopped. One that goes on by itself at a known time says nothing, nor
+  /// does one that goes: «Баннер владельцу — когда сам повтор не наступит»
+  /// (the design of task 390). A press opens the task's tab.
+  void announceStuckReviews(String project, Iterable<TrackerItem> items) {
+    if (!speaksToHost || _disposed) return;
+    final words = lookupAppLocalizations(resolvedLocale);
+    final told = _stuckReviews.putIfAbsent(project, () => {});
+    final stuck = <String>{};
+    for (final item in items) {
+      final run = item.reviewRun;
+      if (run == null || !run.stuck) continue;
+      final tab = trackerTabPath(project, item.number);
+      final id =
+          '$_reviewPrefix$tab@${run.id}@${run.since.millisecondsSinceEpoch}';
+      stuck.add(id);
+      if (!told.add(id)) continue;
+      unawaited(
+        _native
+            .postNotification(
+              id: id,
+              title: '#${item.number} ${item.title}',
+              body: words.trackerReviewNobodyBanner(
+                trackerReviewOutsWords(words, run),
+              ),
+              item: tab,
+            )
+            .catchError((Object _) {
+              // The next list tries again.
+              told.remove(id);
+            }),
+      );
+    }
+    for (final id in told.difference(stuck).toList()) {
+      told.remove(id);
+      unawaited(_native.withdrawNotification(id).catchError((Object _) {}));
+    }
+  }
+
+  /// The banners [announceStuckReviews] keeps up, by project.
+  final Map<String, Set<String>> _stuckReviews = {};
+
+  static const _reviewPrefix = 'review:';
+
   /// The periodic tasks said out loud (task 84): an end by
   /// `periodic:<tab>@<run>`, an overdue one by `periodic:<tab>@late <next>`,
   /// `<tab>` the task's tab ([trackerTabPath]). One banner each.
@@ -5767,6 +5834,10 @@ final class AppController extends ChangeNotifier {
         'agent_session_unknown' => words.failureAgentSessionUnknown,
         'agent_sections_full' => words.failureAgentSectionsFull,
         'settings_too_large' => words.failureSettingsTooLarge,
+        // Linux: KWallet locked or missing; the token's routes say so rather
+        // than the generic failure (task 109).
+        'secret_store_locked' => words.failureSecretStoreLocked,
+        'secret_store_unavailable' => words.failureSecretStoreUnavailable,
         _ => message,
       },
       // The socket went before the answer came. Said in the owner's language:

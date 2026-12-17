@@ -2181,6 +2181,30 @@ void main() {
     },
   );
 
+  /// Linux keeps the token in KWallet (task 109): a locked or missing store
+  /// is said in the owner's words, not as a request that failed.
+  test('a token the secret store cannot take says why', () async {
+    final controller = await connected();
+    helper.publish(snapshotJson(settings: settingsJson(language: 'ru')));
+    await pumpEventQueue();
+
+    for (final (code, said) in [
+      (
+        'secret_store_locked',
+        'Хранилище секретов заперто: открой KWallet, и saqlume им воспользуется.',
+      ),
+      (
+        'secret_store_unavailable',
+        'Токен Telegram негде хранить: нет Secret Service, или в KWallet ещё '
+            'нет кошелька.',
+      ),
+    ]) {
+      helper.refuse('set_telegram_token', code: code, message: 'LITERAL');
+      expect(await controller.setTelegramToken('123:abc'), isFalse);
+      expect(controller.operationError, said, reason: code);
+    }
+  });
+
   /// The helper answers with a code beside its sentence, and the code is what
   /// this side can say in the owner's language.
   test('a failure this build knows is said in the owner\'s language', () async {
@@ -3896,6 +3920,26 @@ void main() {
       );
     }
 
+    // Task 390: a session whose turn ended on the review the app runs waits
+    // for the review, not for the owner; once the review is over the wait is
+    // the owner's, and so is the banner.
+    waitingTest('a session waiting for the review the app runs is not called, '
+        'and is once the review is over', (time, _) {
+      Map<String, Object?> reviewing() => {...waiting(), 'reviewing': true};
+      helper.publish(snapshotJson(agents: [reviewing()]));
+      time.flushMicrotasks();
+      helper.publish(snapshotJson(agents: [reviewing()]));
+      time.elapse(const Duration(seconds: 30));
+      expect(_banners(host), isEmpty);
+
+      helper.publish(snapshotJson(agents: [waiting()]));
+      time.flushMicrotasks();
+      expect(_banners(host), hasLength(1));
+      helper.publish(snapshotJson(agents: [reviewing()]));
+      time.flushMicrotasks();
+      expect(_withdrawn(host), [_banners(host).single['id']]);
+    });
+
     // A turn an API error ended says what ended it, in the four words the
     // owner's next move tells apart; an unknown kind is the connection's.
     for (final (kind, body) in [
@@ -3942,6 +3986,67 @@ void main() {
       expect(banners.first['id'], banners.last['id']);
       expect(banners.first.containsKey('quiet'), isFalse);
       expect(banners.last['quiet'], isTrue);
+    });
+
+    // Task 390: a review nobody is left to run, which does not begin again
+    // by itself, is said once, and taken back once it begins again; one
+    // that goes or waits for a known time says nothing.
+    waitingTest('a review nobody is left to run is said once, and taken back '
+        'once it begins again', (time, controller) {
+      TrackerItem item(int number, Map<String, Object?> run) =>
+          TrackerItem.fromJson({
+            'number': number,
+            'folder': '$number-task',
+            'title': 'Task $number',
+            'status': 'working',
+            'review_run': {
+              'id': 'r$number',
+              'stage': 'review',
+              'brief': 2,
+              'since': '2026-12-17T15:40:00+05:00',
+              ...run,
+            },
+          });
+      final stuck = item(7, {
+        'phase': 'waiting',
+        'out': [
+          {
+            'agent': {'vendor': 'codex'},
+            'why': 'login',
+          },
+          {
+            'agent': {'vendor': 'claude'},
+            'why': 'crashed',
+          },
+        ],
+      });
+      final others = [
+        item(8, {'phase': 'reviewer'}),
+        item(9, {'phase': 'waiting', 'until': '2026-12-17T18:40:00+05:00'}),
+        item(10, {'phase': 'stopped'}),
+      ];
+      controller.announceStuckReviews('/p', [stuck, ...others]);
+      controller.announceStuckReviews('/p', [stuck, ...others]);
+      time.flushMicrotasks();
+      final banner = _banners(host).single;
+      final id = banner['id']! as String;
+      expect(id, startsWith('review:${trackerTabPath('/p', 7)}@r7@'));
+      expect(banner['title'], '#7 Task 7');
+      expect(
+        banner['body'],
+        'Nobody is left to run the review: Codex: not logged in, '
+        'Claude: crashed. Press Try again in the task.',
+      );
+      expect(banner['item'], trackerTabPath('/p', 7));
+      expect(_withdrawn(host), isEmpty);
+
+      controller.announceStuckReviews('/p', [
+        item(7, {'phase': 'reviewer'}),
+        ...others,
+      ]);
+      time.flushMicrotasks();
+      expect(_withdrawn(host), [id]);
+      expect(_banners(host), hasLength(1));
     });
 
     // The periodic tasks of the helper's summary (task 84): one banner a

@@ -203,6 +203,9 @@
   "lib/tracker/tracker_offers.dart": [
     "TextButton.onPressed: onPressed"
   ],
+  "lib/tracker/tracker_review_bar.dart": [
+    "TrackerBarButton.onTap: onTap"
+  ],
   "lib/tracker/tracker_routine_tab.dart": [
     "TrackerBarButton.onTap: onSettings",
     "TrackerBarButton.onTap: onSettings",

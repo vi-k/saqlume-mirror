@@ -121,7 +121,8 @@ class _QuestionAnswersState extends State<TrackerQuestionAnswers> {
   var _command = false;
 
   void _press(int option, String said) {
-    if (!_command) {
+    // A question only an option answers has no field to put words into.
+    if (!_command || widget.question?.byButton == true) {
       widget.onAnswer(option, said);
       return;
     }
@@ -165,19 +166,34 @@ class _QuestionAnswersState extends State<TrackerQuestionAnswers> {
                 ),
               ),
             ),
-          KeyedSubtree(
-            key: ValueKey('tracker-question-$number-own'),
-            child: TrackerAnswerField(
-              key: _field,
-              typed: widget.typed,
-              answering: widget.answering,
-              focusNode: widget.focusNode,
-              onSend: (said) => widget.onAnswer(null, said),
-              onUp: widget.onUp,
-              onEscape: widget.onEscape,
-              onTapOutside: widget.onTapOutside,
+          if (question?.byButton == true)
+            SizedBox(
+              height: grid.cell.height,
+              child: Text(
+                words.trackerBarQuestionByButton,
+                key: ValueKey('tracker-question-$number-by-button'),
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: DefaultTextStyle.of(context).style.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          else
+            KeyedSubtree(
+              key: ValueKey('tracker-question-$number-own'),
+              child: TrackerAnswerField(
+                key: _field,
+                typed: widget.typed,
+                answering: widget.answering,
+                focusNode: widget.focusNode,
+                onSend: (said) => widget.onAnswer(null, said),
+                onUp: widget.onUp,
+                onEscape: widget.onEscape,
+                onTapOutside: widget.onTapOutside,
+              ),
             ),
-          ),
         ],
       ),
     );

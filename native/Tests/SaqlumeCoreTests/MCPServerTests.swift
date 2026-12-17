@@ -1387,6 +1387,7 @@ final class MCPServerTests: XCTestCase {
             .string("outcome"), .string("severity"), .string("from_fix"),
             .string("review_brief"), .string("files"), .string("brief"),
             .string("judge_brief"),
+            .string("start_review"), .string("fates"), .string("finding"),
         ]))
     }
 
@@ -1455,6 +1456,101 @@ final class MCPServerTests: XCTestCase {
             XCTAssertEqual(helper.asked.last?.arguments["judge_brief"] != nil, known)
             XCTAssertEqual(helper.asked.last?.arguments["brief"], .number(3))
         }
+    }
+
+    /// The fourth group (task 390): a helper that runs the reviews lists
+    /// start_review and the post_review of fates, and neither review_brief
+    /// nor judge_brief nor the verdicts; a helper before it lists those and
+    /// gets no fates and no finding, which a model may still send.
+    func testTheReviewGroupIsShownAndSentOnlyWhenTheHelperNamesIt() async throws {
+        guard case var .object(fields) = briefingCaller(ownCaller), case let .array(named)? = fields["tracker_fields"]
+        else { return XCTFail("no fields named") }
+        fields["tracker_fields"] = .array(named + TrackerFields.judges.map(JSONValue.string))
+        let before = JSONValue.object(fields)
+        fields["tracker_fields"] = .array(
+            named + (TrackerFields.judges + TrackerFields.reviews).map(JSONValue.string))
+        for (caller, known) in [(before, false), (JSONValue.object(fields), true)] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", caller)
+            helper.answer("post_review", .object(["number": .number(1)]))
+            helper.answer("offer_task", .object(["number": .number(1)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let result = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+            let names = tools.compactMap { $0["name"] as? String }
+            XCTAssertEqual(names.contains("start_review"), known)
+            XCTAssertEqual(names.contains("review_brief"), !known)
+            XCTAssertEqual(names.contains("judge_brief"), !known)
+            XCTAssertEqual(names.filter { $0 == "post_review" }.count, 1)
+            func properties(_ name: String) throws -> [String: Any] {
+                let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name })
+                let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+                return try XCTUnwrap(schema["properties"] as? [String: Any])
+            }
+            let review = try properties("post_review")
+            XCTAssertEqual(review["fates"] != nil, known)
+            XCTAssertEqual(review["findings"] != nil, !known)
+            XCTAssertEqual(review["judge_brief"] != nil, !known)
+            XCTAssertNotNil(review["no_round"])
+            XCTAssertEqual(try properties("offer_task")["finding"] != nil, known)
+
+            let fates: JSONValue = .array([
+                .object(["finding": .number(1), "fate": .string("none"), "reason": .string("так")])
+            ])
+            _ = try await resultOf(server.handle(call(
+                3, "post_review", ["task": .number(1), "round": .number(1), "fates": fates])))
+            XCTAssertEqual(helper.asked.last?.arguments["fates"] != nil, known)
+            _ = try await resultOf(server.handle(call(
+                4, "offer_task",
+                ["task": .number(1), "title": .string("Т"), "text": .string("т"), "verdict": .string("в"),
+                 "recommend": .string("task"), "finding": .number(1)])))
+            XCTAssertEqual(helper.asked.last?.arguments["finding"] != nil, known)
+            XCTAssertEqual(helper.asked.last?.arguments["title"], .string("Т"))
+        }
+    }
+
+    /// A helper that learns to run the reviews changes the list at the next
+    /// poll.
+    func testTheListChangesWhenTheHelperLearnsToRunTheReviews() async throws {
+        guard case var .object(fields) = briefingCaller(ownCaller), case let .array(named)? = fields["tracker_fields"]
+        else { return XCTFail("no fields named") }
+        fields["tracker_fields"] = .array(named + TrackerFields.judges.map(JSONValue.string))
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", .object(fields))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        _ = await server.handle(notification("notifications/initialized"))
+        fields["tracker_fields"] = .array(
+            named + (TrackerFields.judges + TrackerFields.reviews).map(JSONValue.string))
+        helper.answer("describe_caller", .object(fields))
+
+        let changed = await server.poll()
+
+        XCTAssertEqual(try changed.map(object).map { $0["method"] as? String }, [
+            "notifications/tools/list_changed",
+        ])
+    }
+
+    /// So does one that learns the judge's brief: poll heard it once and
+    /// dropped it (task 390).
+    func testTheListChangesWhenTheHelperLearnsTheJudgesBrief() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", briefingCaller(ownCaller))
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        _ = await server.handle(notification("notifications/initialized"))
+        guard case var .object(fields) = briefingCaller(ownCaller), case let .array(named)? = fields["tracker_fields"]
+        else { return XCTFail("no fields named") }
+        fields["tracker_fields"] = .array(named + TrackerFields.judges.map(JSONValue.string))
+        helper.answer("describe_caller", .object(fields))
+
+        let changed = await server.poll()
+
+        XCTAssertEqual(try changed.map(object).map { $0["method"] as? String }, [
+            "notifications/tools/list_changed",
+        ])
     }
 
     /// A Codex thread moves the stages of its own task: the call names it.

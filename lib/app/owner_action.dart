@@ -254,6 +254,9 @@ enum OwnerAction {
   /// A button of a periodic task: `what`.
   routinePress,
 
+  /// A button of the review the app runs of a task (task 390): `what`.
+  reviewPress,
+
   /// The stages of the tracker's tasks in Settings: `what`.
   workflowPress,
 

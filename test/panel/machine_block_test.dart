@@ -195,6 +195,12 @@ void main() {
     expect(thermalStep(bucketAt(0, thermal: ThermalLevel.critical)), 3);
   });
 
+  /// Linux without thermal zones has no reading (task 109): a gap in the
+  /// lane, as an unread screen, and no fifth step on a Mac's lane.
+  test('heat without a reading is a gap, not a step', () {
+    expect(thermalStep(bucketAt(0, thermal: ThermalLevel.unknown)), isNull);
+  });
+
   /// The lid itself, and not saqlume holding it: a bucket where the hold stood
   /// with the lid up is a bucket whose lid was up.
   test('the lid lane follows the lid and not the hold', () {

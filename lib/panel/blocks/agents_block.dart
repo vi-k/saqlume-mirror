@@ -3628,7 +3628,11 @@ bool isCalling(AgentSession session, {required Set<String> muted}) =>
 /// Whether a session is at work as the mark column reads it: the cup, or the
 /// cup in a window while a job holds it. A state this build cannot name wears
 /// the cup too.
-bool isAtWork(AgentSession session) => switch (session.state) {
+bool isAtWork(AgentSession session) =>
+    session.reviewing || _stateAtWork(session.state);
+
+/// Whether [state] is at work as the mark column reads it.
+bool _stateAtWork(AgentSessionState state) => switch (state) {
   AgentSessionState.working ||
   AgentSessionState.runningSubagents ||
   AgentSessionState.backgroundJob ||

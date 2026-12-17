@@ -25,11 +25,14 @@ enum SaqlumeTools {
     /// its console shows, and its word that it may be ended.
     static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
 
-    /// The tracker's tools: one to read, twenty-three to write.
+    /// The tracker's tools: one to read, twenty-four to write; `review_brief`
+    /// and `judge_brief` only beside a helper from before task 390
+    /// (`beforeAppReviews`).
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
         "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
-        "post_review", "review_brief", "judge_brief", "finish_run", "run_routine", "propose_edit", "set_edit",
+        "start_review", "post_review", "review_brief", "judge_brief", "finish_run", "run_routine", "propose_edit",
+        "set_edit",
     ]
 
     /// Every tool a call may name; the helper decides who may use which.
@@ -367,10 +370,10 @@ enum SaqlumeTools {
             + "decision you need of them (not post_task), set_question to close "
             + "such a question, add_epic for a new epic, move_task to move a "
             + "task into an epic or out of one, set_type for a task's kind, set_request to correct "
-            + "the request of a task or an epic, put_file for a design, plan or report, review_brief for "
-            + "the brief of a reviewer and judge_brief for that of the judge of its report, which the tracker "
-            + "writes, post_review "
-            + "for the result of a round of review, and propose_edit and set_edit for an edit of a routine, "
+            + "the request of a task or an epic, put_file for a design, plan or report, start_review to have "
+            + "Saqlume review a stage (review_brief and judge_brief where it is not among your tools), "
+            + "post_review for what you do with a round's findings, and propose_edit and set_edit for an "
+            + "edit of a routine, "
             + "which its answer gives as base and edits.",
         properties: [
             "epic": .object([
@@ -422,8 +425,132 @@ enum SaqlumeTools {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
             setOfferTool, askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
-            postReviewTool, reviewBriefTool, judgeBriefTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
+            startReviewTool, postReviewTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
         ]
+    }
+
+    /// `start_review` (task 390): Saqlume reviews the stage of a task, its
+    /// reviewer and its judge run by the helper, and the session hears of
+    /// the result.
+    private static let startReviewTool = tool(
+        "start_review",
+        "Has Saqlume review the stage of the task you hold, or of a task of the epic you lead, on its design "
+            + "stage or its review stage (tracker_no_review_here): it gives the briefs, runs a reviewer and then "
+            + "a judge unseen, each in its own clone of the commit, and writes the round's result into the "
+            + "task with the judge's advice. Name folder, the absolute path of the working copy the work is "
+            + "committed in (tracker_brief_folder); work not committed is refused (tracker_uncommitted). On "
+            + "design name files, the task's files that make the design, put with put_file first "
+            + "(tracker_brief_files, tracker_no_gate_file); the second review of a design says in reason how "
+            + "the approach changed, the third and on quote the owner's words (tracker_design_round). A review "
+            + "that waits or that the owner stopped begins again only with quote (tracker_review_held); one "
+            + "going is refused (tracker_review_going). The answer says who reviews, or until when nobody "
+            + "can. Then end your turn: Saqlume tells you the result, or why the review waits, typed into "
+            + "your console or with your next call.",
+        properties: [
+            "task": taskNumber,
+            "folder": .object([
+                "type": .string("string"),
+                "description": .string("The absolute path of the working copy the work is committed in."),
+            ]),
+            "files": .object([
+                "type": .string("array"),
+                "items": .object(["type": .string("string")]),
+                "minItems": .number(1),
+                "maxItems": .number(Double(TrackerDesk.mostGateFiles)),
+                "description": .string(
+                    "On design, and only there: the names of the task's files that make the design."),
+            ]),
+            "reason": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(Double(TrackerReviewPost.longestReason)),
+                "description": .string("On the second review of a design: how the approach changed."),
+            ]),
+            "quote": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "description": .string(
+                    "The owner's words, as they typed them, asking for this review: for a review that waits "
+                        + "or was stopped, and for the third review of a design and on."),
+            ]),
+        ],
+        required: ["task", "folder"]
+    )
+
+    /// `post_review` (task 390): what the session does with findings of a
+    /// round Saqlume reviewed otherwise than its judge advised, or why a
+    /// round begun is none.
+    private static let postReviewTool = tool(
+        "post_review",
+        "Says what you do with findings of a round Saqlume reviewed on the task you hold otherwise than its "
+            + "judge advised: in fates, each such finding by its number in the round's result, its fate and "
+            + "why. The verdict, the point of the bar and the severity are the judge's, not yours; a finding "
+            + "you leave out keeps the judge's advice. A finding advised offer holds the stage till offer_task "
+            + "offers it with finding, or fates gives it another fate (tracker_findings_unoffered). A critical "
+            + "or important defect with fate fix asks a round after it: the task goes on only once a round is "
+            + "clean of such (tracker_fix_unreviewed), and no_round does not stand in for one. A round begun "
+            + "on which nothing was run says why in no_round, with task alone, and only once Saqlume judged a "
+            + "round of the stage (tracker_review_first). The answer says the rounds begun and handed.",
+        properties: [
+            "task": taskNumber,
+            "round": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string("The round's number, as its result names it; with fates."),
+            ]),
+            "fates": .object([
+                "type": .string("array"),
+                "minItems": .number(1),
+                "maxItems": .number(Double(TrackerReviewPost.mostFindings)),
+                "description": .string("The findings you decide otherwise than the judge advised."),
+                "items": .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "finding": .object([
+                            "type": .string("integer"),
+                            "minimum": .number(1),
+                            "description": .string("Its number in the round's result."),
+                        ]),
+                        "fate": .object([
+                            "type": .string("string"),
+                            "enum": .array([.string("fix"), .string("task"), .string("offer"), .string("none")]),
+                            "description": .string(
+                                "fix, fixed in this task; task, written into another task; offer, offered to "
+                                    + "the owner; none."),
+                        ]),
+                        "task": .object([
+                            "type": .string("integer"),
+                            "minimum": .number(1),
+                            "description": .string("With fate task, and only with it: the task that covers it."),
+                        ]),
+                        "reason": .object([
+                            "type": .string("string"),
+                            "minLength": .number(1),
+                            "maxLength": .number(Double(TrackerReviewPost.longestReason)),
+                            "description": .string("Why you decide otherwise, one line the owner reads."),
+                        ]),
+                    ]),
+                    "required": .array([.string("finding"), .string("fate"), .string("reason")]),
+                ]),
+            ]),
+            "no_round": .object([
+                "type": .string("string"),
+                "maxLength": .number(Double(TrackerReviewPost.longestReason)),
+                "description": .string("Why the round begun is none; with task alone."),
+            ]),
+        ],
+        required: ["task"]
+    )
+
+    /// [tools] as a helper from before task 390 takes them
+    /// (`TrackerFields.reviews`): no `start_review` and no `finding` of
+    /// `offer_task`; `post_review` hands the verdicts, beside `review_brief`
+    /// and `judge_brief`.
+    static func beforeAppReviews(_ tools: [JSONValue]) -> [JSONValue] {
+        without("start_review", fields: TrackerFields.reviewFields, in: tools).flatMap { tool -> [JSONValue] in
+            guard case let .object(listed) = tool, listed["name"] == .string("post_review") else { return [tool] }
+            return [postReviewBeforeTool, reviewBriefTool, judgeBriefTool]
+        }
     }
 
     /// `review_brief` (task 388): the tracker's brief for the reviewer of
@@ -884,7 +1011,8 @@ enum SaqlumeTools {
             + "counts each step onto it, onto the stage you stand on too, as a round; one past its "
             + "rounds is refused (tracker_stage_limit) and the task waits for the owner, every step "
             + "held until they answer. On a stage that asks the result of each round (review names "
-            + "the round), the round stays open till post_review hands its result: a step onto the "
+            + "the round), the round stays open till its result is in: Saqlume writes it after start_review "
+            + "(post_review hands it where start_review is not among your tools); a step onto the "
             + "stage meanwhile begins none, and forward is refused (tracker_review_owed). Forward is "
             + "refused too, in either mode, while the last round handed has a critical or important defect "
             + "with fate fix (tracker_fix_unreviewed): a round after the fix has to come out clean of such; "
@@ -950,8 +1078,9 @@ enum SaqlumeTools {
     }
 
     /// `post_review` (task 269): the result of a round of review, which the
-    /// tracker counts rounds by and the project page's analytics read.
-    private static let postReviewTool = tool(
+    /// tracker counts rounds by and the project page's analytics read; as a
+    /// helper from before task 390 takes it.
+    private static let postReviewBeforeTool = tool(
         "post_review",
         "Hands the result of a round of review of the task you hold, once the findings are judged and "
             + "before fixing: the round set_stage named (review), who reviewed and on which model, and "
@@ -1346,7 +1475,9 @@ enum SaqlumeTools {
             + "for a bug of a tool or library you use. The window shows the owner the verdict and marks "
             + "the button of recommend; they still press any of the three. Give exactly one of task, which you hold at "
             + "work or on review, and epic, which you lead; the answer names the offer and the offers "
-            + "still open.",
+            + "still open. A finding of a round Saqlume reviewed whose judge advised offer is offered with "
+            + "finding, its number in the round's result (tracker_no_finding): the judge's verdict stands for "
+            + "the judging, and the stage goes on once each such finding is offered.",
         properties: [
             "task": taskNumber,
             "epic": epicNumber,
@@ -1374,6 +1505,13 @@ enum SaqlumeTools {
                     "What the judge found, one line in the owner's language and plain words: whether it is a "
                         + "defect by the project's bar, and whether the code bears it out. The owner sees it "
                         + "first, over your text."),
+            ]),
+            "finding": .object([
+                "type": .string("integer"),
+                "minimum": .number(1),
+                "description": .string(
+                    "The number of the finding this offers in the last result of the stage Saqlume reviewed, "
+                        + "when it is one of them; with task."),
             ]),
             "recommend": .object([
                 "type": .string("string"),
@@ -1898,16 +2036,17 @@ enum SaqlumeTools {
         }
     }
 
-    /// The arguments of a call of [tool] without the second and the third
-    /// group's fields when the helper did not say it knows them: a model may
+    /// The arguments of a call of [tool] without the second, the third and
+    /// the fourth group's fields when the helper did not say it knows them: a model may
     /// still send what an older schema showed it, and the helper would
     /// refuse the call.
     static func briefArguments(
-        of tool: String, _ given: [String: JSONValue], known: Bool, judgesKnown: Bool
+        of tool: String, _ given: [String: JSONValue], known: Bool, judgesKnown: Bool, reviewsKnown: Bool
     ) -> [String: JSONValue] {
         var arguments = given
         let gone = (known ? [:] : TrackerFields.briefFields)
             .merging(judgesKnown ? [:] : TrackerFields.judgeFields) { mine, _ in mine }
+            .merging(reviewsKnown ? [:] : TrackerFields.reviewFields) { mine, _ in mine }
         for (field, tools) in gone where tools.contains(tool) { arguments[field] = nil }
         return arguments
     }
@@ -1954,7 +2093,7 @@ enum SaqlumeTools {
         case "capture_screen": .seconds(130)
         // git reads the copy and the project, and the package is written
         // twice (task 388).
-        case "review_brief", "judge_brief": .seconds(60)
+        case "start_review", "review_brief", "judge_brief": .seconds(60)
         default: .seconds(10)
         }
     }
@@ -2050,16 +2189,37 @@ enum SaqlumeTools {
         case "tracker_offer_decided":
             "Read the item again with describe_tracker: the owner's decision stands."
         case "tracker_review_owed":
-            "Hand the round's result with post_review, or say in no_round why the round is none; if "
-                + "post_review is not among your tools, ask the owner to restart this session."
+            "Have Saqlume review the stage with start_review and end your turn, or say with post_review in "
+                + "no_round why the round is none; where start_review is not among your tools, hand the "
+                + "round's result with post_review."
         case "tracker_fix_unreviewed":
-            "Have a round of review check the fixes: set_stage onto the review stage, then post_review. With "
+            "Have a round of review check the fixes: set_stage onto the review stage, then start_review. With "
                 + "no round left, post the table of the rounds and call the owner with set_task review with "
                 + "reason; do not look for another way past the stage."
         case "tracker_no_round":
             "Hand the round the refusal names, or the last one with corrected: true."
         case "tracker_review_first":
-            "Review the task first and hand the result with post_review."
+            "Have Saqlume review the stage first with start_review."
+        case "tracker_review_by_app":
+            "Saqlume reviews and judges now: call start_review with folder and end your turn; tell what you "
+                + "do otherwise than the judge with post_review fates."
+        case "tracker_review_going":
+            "End your turn: Saqlume tells you the result when the judge is done."
+        case "tracker_review_held":
+            "Ask the owner whether to begin the review again, and call start_review with quote, their words."
+        case "tracker_design_round":
+            "Say in reason how the approach changed; for a third review and on, ask the owner and quote "
+                + "their words in quote."
+        case "tracker_design_unreviewed":
+            "Have Saqlume review the design with start_review first, or call the owner with set_task review "
+                + "with reason."
+        case "tracker_findings_unoffered":
+            "Offer each finding the refusal names with offer_task and finding, or give it another fate with "
+                + "post_review fates."
+        case "tracker_bar_question":
+            "Leave the question to the owner: their press answers it and corrects the result."
+        case "tracker_no_finding":
+            "Name a finding of the stage's last result whose fate is offer, or leave finding out."
         case "tracker_bad_review":
             "Fix the field the refusal names and hand the result again."
         default: nil

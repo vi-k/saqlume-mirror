@@ -1526,6 +1526,7 @@ String? _stageNoted(
       '${judge.on}',
     );
   }
+  if (_reviewRunNoted(words, said) case final run?) return run;
   if (_resultWithoutJudgeBrief.firstMatch(said) case final m?) {
     return words.trackerNoteResultWithoutJudgeBrief(m[2]!, name(m[1]!));
   }
@@ -1534,6 +1535,81 @@ String? _stageNoted(
   }
   return null;
 }
+
+/// The notes of the review the app runs (task 390): who started, who is
+/// out and why, waiting, stopped, and asked again.
+String? _reviewRunNoted(AppLocalizations words, String said) {
+  if (_reviewGoes.firstMatch(said) case final m?) {
+    return words.trackerNoteReviewGoes(
+      m[1]!,
+      _reviewAgent(m[2]!),
+      m[3] == null ? 'no' : 'yes',
+      m[4]!,
+    );
+  }
+  if (_reviewOut.firstMatch(said) case final m?) {
+    final back = m[4] == null ? null : DateTime.tryParse(m[4]!);
+    final rest = [
+      if (back != null)
+        words.trackerNoteReviewUntil(formatDayAndTime(words, back)),
+      if (m[5] != null) ': ${m[5]}',
+    ].join();
+    return words.trackerNoteReviewOut(m[1]!, _reviewAgent(m[2]!), m[3]!, rest);
+  }
+  if (_reviewWaits.firstMatch(said) case final m?) {
+    final until = m[2] == null ? null : DateTime.tryParse(m[2]!);
+    return until == null
+        ? words.trackerNoteReviewWaitsForOwner(m[1]!)
+        : words.trackerNoteReviewWaitsUntil(
+            m[1]!,
+            formatDayAndTime(words, until),
+          );
+  }
+  if (said == 'review stopped by the owner') {
+    return words.trackerNoteReviewStopped;
+  }
+  if (said == 'review asked again by the owner') {
+    return words.trackerNoteReviewAskedByOwner;
+  }
+  if (_reviewAskedOnWord.firstMatch(said) case final m?) {
+    return words.trackerNoteReviewAskedOnWord(m[1]!, m[2]!);
+  }
+  if (_reviewAskedWhy.firstMatch(said) case final m?) {
+    return words.trackerNoteReviewAskedWhy(m[1]!, m[2]!);
+  }
+  return null;
+}
+
+/// An agent as a note writes it, `codex gpt-6.3 high` or `claude - high`,
+/// with its program's name.
+String _reviewAgent(String written) {
+  final words = written.split(' ');
+  final program = switch (words.first) {
+    'codex' => 'Codex',
+    'claude' => 'Claude Code',
+    final other => other,
+  };
+  return [program, ...words.skip(1).where((word) => word != '-')].join(' ');
+}
+
+const _agentWords = r'((?:codex|claude)(?: [^ ]+){0,2})';
+final _reviewGoes = RegExp(
+  '^(reviewer|judge) $_agentWords started (again )?on brief ([1-9][0-9]{0,8})\$',
+);
+final _reviewOut = RegExp(
+  '^(reviewer|judge) $_agentWords out: ([a-z_]+)(?: until ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+(?:Z|[+-][0-9]{2}:[0-9]{2})))?(?:: (.*))?\$',
+);
+final _reviewWaits = RegExp(
+  "^review waits for a (reviewer|judge) (?:until (.+)|till the owner's word)\$",
+);
+final _reviewAskedOnWord = RegExp(
+  "^review asked again by (.+?) on the owner's word: (.*)\$",
+  dotAll: true,
+);
+final _reviewAskedWhy = RegExp(
+  r'^review asked again by (.+?): (.*)$',
+  dotAll: true,
+);
 
 final _briefGiven = RegExp(
   '^brief ([1-9][0-9]*) of stage $_stageKey given to (.+)\$',

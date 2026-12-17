@@ -42,6 +42,9 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// A routine whose file is still `periodic.md` (task 393): the desk
     /// renames it once the tracker can be written. Not on the wire.
     var formerFile = false
+    /// The review the app runs of a task (`review_run`, task 390); nil
+    /// for none. On the wire too, left out while nil (`ReviewRun+Wire`).
+    var reviewRun: ReviewRun? = nil
     /// The number of the epic this task belongs to.
     let epic: Int?
     let title: String
@@ -148,7 +151,7 @@ struct TrackerItem: Equatable, Sendable, Codable {
         case stage, entered, skipped, accepted, heard, atGate, marked, waitSince, resumedWait
         case isRelease, release, next, foundIn, waits, woke, offers, stamp, limits
         case heldBy, heldBefore, closeOrder, sessionProcess, heardProcess, advice, adviceReason
-        case isRoutine, routine, routineOrigin
+        case isRoutine, routine, routineOrigin, reviewRun
     }
 
     var kind: TrackerItemKind {

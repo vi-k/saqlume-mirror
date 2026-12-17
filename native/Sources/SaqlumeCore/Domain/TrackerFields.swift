@@ -44,6 +44,16 @@ enum TrackerFields {
     /// The tools whose calls carry a field of the third group, by field.
     static let judgeFields: [String: Set<String>] = ["judge_brief": ["post_review"]]
 
+    /// The fourth group (task 390), the review the app runs: the tool
+    /// `start_review`, `fates` of `post_review` and `finding` of
+    /// `offer_task`. A server shows them only when the helper names them,
+    /// and then neither `review_brief` nor `judge_brief` nor the verdicts of
+    /// `post_review`, which such a helper writes itself.
+    static let reviews = ["start_review", "fates", "finding"]
+
+    /// The tools whose calls carry a field of the fourth group, by field.
+    static let reviewFields: [String: Set<String>] = ["fates": ["post_review"], "finding": ["offer_task"]]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

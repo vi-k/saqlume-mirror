@@ -1,7 +1,12 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
+#if os(Linux)
+import CSaqlumeLinux
 #endif
 import Dispatch
 import Foundation
@@ -270,7 +275,12 @@ struct DeviceGuard: Sendable {
         let argv = ([executable.path] + arguments).map { strdup($0) }
         defer { argv.forEach { free($0) } }
         var child: pid_t = 0
-        guard posix_spawn(&child, executable.path, &actions, &attributes, argv + [nil], environ) == 0
+        #if os(Linux)
+        let variables = saqlume_environ()
+        #else
+        let variables = environ
+        #endif
+        guard posix_spawn(&child, executable.path, &actions, &attributes, argv + [nil], variables) == 0
         else { return nil }
         return child
     }

@@ -148,10 +148,10 @@ the agent quotes), `add_epic` adds an epic, `move_task` moves a task into an
 epic or out of one, `set_type` sets a task's kind, `set_request` corrects the
 request of a task or an epic, with a note in its conversation of who changed
 it, why and which words went and came, `put_file` puts a design, plan or report
-into a task's folder, `review_brief` gives the brief for the reviewer of a
-design or of a round of review and `judge_brief` the one for the judge of the
-reviewer's report (**Limits of a stage**, below), `post_review` hands in the
-findings of a round of review, `take_release` and `set_release` lead a release
+into a task's folder, `start_review` has the app review a design or a round of
+review (**Limits of a stage**, below), `post_review` says why the session
+decides a finding otherwise than the judge advised, `take_release` and
+`set_release` lead a release
 (**Releases**, below), `finish_run` and `run_routine` end a run of a routine
 and ask for one, and `propose_edit` and `set_edit` propose an edit of a routine
 and decide it on your words (**Routines**, below). A task's tab reads like a
@@ -440,26 +440,40 @@ heading `rounds: 3` and `limit: 4h` (or `45m`, `1h30m`), as the standard Review
 is marked, `## Review {id: review, rounds: 3, limit: 4h, findings}`. A round is
 each entry into the stage and each start of it over again, as after fixing what
 a review found. On a stage marked `findings`, as the standard Review is, a
-round ends with its result: the session hands what the review found with
-`post_review`, each finding with the judge's verdict, the point of the bar and
-what was done with it, and the task's feed shows it as «Review, round 2
-(codex): 4 defects, 1 not a defect», the findings under it. The reviewer's task
-is not the session's to write: it takes the brief from the tracker with
-`review_brief`, and the reviewer gets one line that says where to read it. The
-brief holds the task's request, your words in the task and its epic, your
-answers, the documents you accepted at the gates and the range of commits to
-look at; a round after the first is on the delta from the last round's brief.
-It lies in the task's folder, `briefs/<N>/`, with a fingerprint the reviewer's
-report begins with, and the feed says who got it. The judge of the findings
-gets its task from the tracker too: the session puts the reviewer's report into
-the task as it came and takes the judge's brief with `judge_brief`, which holds
-that report, the reviewer's whole brief, the summary of the task and the
-numbers and titles of the tracker's tasks. The judge's report ends with a table
-of its verdicts, and the result names both briefs. A result handed without the
-tracker's brief, for the reviewer or for the judge, and a design handed over
-without one, the feed marks. A stage may add to the briefs under the headings
-`### Reviewer's brief {brief}` and `### Judge's brief {judge}`; the second is
-the place to name your bar, what counts as a defect in the project. Until the
+round ends with its result, and the app writes it, not the session. The session
+commits its work and calls `start_review`; the app runs a reviewer and then a
+judge unseen, each a fresh `codex` or `claude` in its own clone of the commit,
+with none of the history of the work. The reviewer's brief holds the task's
+request, your words in the task and its epic, your answers, the documents you
+accepted at the gates and the range of commits to look at; a round after the
+first is on the delta from the last round's brief. It lies in the task's
+folder, `briefs/<N>/`, with a fingerprint the reviewer's report begins with.
+The judge's brief holds that report, the reviewer's whole brief, the summary of
+the task and the numbers and titles of the tracker's tasks, and the judge's
+report ends with a table of its verdicts. Both reports go into the task, and
+the result into its feed as «Review, round 2 (codex): 4 defects, 1 not a
+defect», each finding under it with the judge's verdict, the point of the bar,
+its severity and the fate the judge advises. The session hears of the result
+and fixes what is to be fixed; where it decides a fate otherwise than the
+judge, it says why with `post_review`, and the finding shows both. While the
+review goes, the task's tab shows a bar under its stages: who reviews or judges
+and for how long, **Log** and **Stop**. Its row says that the review goes on,
+and the session does not stand as waiting for you. An agent that is not
+installed or not logged in, whose limit is spent, that crashed, gave no answer
+in 90 minutes or wrote a report that does not read, the next one of the list
+stands in for. With nobody left the review waits: it begins again by itself
+when a spent limit resets, and otherwise on your **Try again**, which a banner
+calls you to. Where the bar says nothing of a finding, the app asks you «Is it
+a defect when …?» itself, and the option you press corrects the result. A
+design is reviewed the same way before its gate. Who reviews and who judges a
+stage's `### Who reviews {agents}` section says, a line each, in order:
+`reviewer: codex, claude opus high`, each `<vendor> [model [effort]]`, `-` for
+the program's own model; a reviewer of the author's own vendor is tried last.
+`writes:` in your own file names the folders beside its clone an agent may
+write into, for the tests it runs. A stage may add to the briefs under the
+headings `### Reviewer's brief {brief}` and `### Judge's brief {judge}`; the
+second is the place to name your bar, what counts as a defect in the project.
+Until the
 result comes, the round stays open: the task does not leave the stage forward,
 and coming back to the stage goes on with the same round. Nor does it leave, in
 either mode, while the last result has a critical or important defect fixed in
@@ -510,9 +524,10 @@ heading `replace` to put your own text in its place, `drop` to remove the
 stage, or `after: key` or `before: key` to put a stage of your own beside
 another. Mark it `except: bug` to leave the stage out of bugs (or `feature`,
 `debt`), and write a `### Bug {type: bug}` heading under it for text that only
-bugs get, or a `### Reviewer's brief {brief}` or `### Judge's brief {judge}`
+bugs get, a `### Reviewer's brief {brief}` or `### Judge's brief {judge}`
 heading for lines the tracker adds to the reviewer's or the judge's brief at
-that stage. Mark a gate `accept:` with its name as the words that accept it say
+that stage, or a `### Who reviews {agents}` heading for who reviews and judges
+it. Mark a gate `accept:` with its name as the words that accept it say
 it: `## Ручная проверка {id: manual, gate, accept: ручную проверку}` gives
 «ручную проверку принимаю» (at a release's gate before Publish your words name
 the release: «#7 accept release»). The quiet line and the sessions name the

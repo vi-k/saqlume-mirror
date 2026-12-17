@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -18,18 +20,25 @@ enum LoadRunCommand {
     /// Starts `argv` in `environment`; its pid. `defaultSignals` are put
     /// back to their default in the command: the wrapper ignores them itself
     /// to see them through its event loop, and an ignored signal stays
-    /// ignored across `exec`.
+    /// ignored across `exec`. The command blocks no signal either: a mask
+    /// stays across `exec` too, and one the wrapper was started with (a
+    /// Dispatch thread's, which blocks nearly all) kept TERM from a command
+    /// it ran on Linux till the tree was killed (task 109).
     static func spawn(
         _ argv: [String], environment: [String: String], defaultSignals: [Int32]
     ) throws(SpawnFailure) -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))
+        posix_spawnattr_setflags(
+            &attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
         var defaults = sigset_t()
         sigemptyset(&defaults)
         for signal in defaultSignals { sigaddset(&defaults, signal) }
         posix_spawnattr_setsigdefault(&attributes, &defaults)
+        var unblocked = sigset_t()
+        sigemptyset(&unblocked)
+        posix_spawnattr_setsigmask(&attributes, &unblocked)
 
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)

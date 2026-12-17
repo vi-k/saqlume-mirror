@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 import XCTest
@@ -42,7 +44,6 @@ final class RunTreeStopTests: XCTestCase {
         return condition()
     }
 
-    #if os(macOS)
     func testAChildWithAGroupOfItsOwnGoesOutWithTheCommand() throws {
         let note = folder + "/child"
         let ended = expectation(description: "ended")
@@ -65,7 +66,44 @@ final class RunTreeStopTests: XCTestCase {
         wait(for: [ended], timeout: 5)
         XCTAssertTrue(waitFor(5) { !alive(child) }, "KILL after the grace reaches it")
     }
-    #endif
+
+    /// A shell waiting on its child must hear its own TERM before the
+    /// child's end: `wait` answers that end 0, and a stopped periodic run
+    /// said it ended well. Every check goes before the first signal; a check
+    /// made slow here, as reading `/proc` is under load on Linux, stood
+    /// between the child's TERM and the shell's (task 109). The kernel may
+    /// still run the shell between two signals sent back to back, about once
+    /// in three thousand stops on Linux: one stop of three has to do.
+    func testAShellWaitingOnItsChildHearsItsOwnTerm() throws {
+        let ends = try (0..<3).map { try endOfAShellStoppedSlowly($0) }
+        XCTAssertTrue(ends.contains(128 + SIGTERM), "the shell ended by its TERM, not by its wait: \(ends)")
+    }
+
+    /// The exit of a shell waiting on its child, its tree stopped with a
+    /// slow check of each process.
+    private func endOfAShellStoppedSlowly(_ attempt: Int) throws -> Int32? {
+        let note = folder + "/child-\(attempt)"
+        let null = open("/dev/null", O_WRONLY | O_CLOEXEC)
+        defer { close(null) }
+        let shell = try XCTUnwrap(SpawnedProcess.spawn(
+            "/bin/sh", ["-c", "sleep 60 & echo $! > '\(note)'; wait"], folder: folder,
+            environment: ["PATH": "/usr/bin:/bin"], output: null, errors: null))
+        strays.append(shell)
+        XCTAssertTrue(waitFor(5) { (try? String(contentsOfFile: note, encoding: .utf8))?.hasSuffix("\n") == true })
+        let child = try XCTUnwrap(pid_t(String(contentsOfFile: note, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        strays.append(child)
+        let root = try XCTUnwrap(ProcessIdentity.current(shell))
+
+        let slow = RunTreeStop.checked { identity in
+            usleep(100_000)
+            return ProcessIdentity.current(identity.pid) == identity
+        }
+        XCTAssertEqual(Set(slow.stop(root, grace: 30).map(\.pid)), [shell, child])
+        let end = SpawnedProcess.wait(shell)
+        XCTAssertTrue(waitFor(5) { !alive(child) })
+        return end
+    }
 
     // MARK: - The decision, over a table
 

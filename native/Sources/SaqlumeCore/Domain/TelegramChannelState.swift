@@ -14,17 +14,24 @@ struct TelegramChannelState: Codable, Equatable, Sendable {
     /// panel cannot see this for itself: a bind is answered in Telegram, and
     /// relinking an already linked chat changes nothing else it could watch.
     var bindPending: Bool
+    /// The secret store is locked, so whether a token is kept cannot be
+    /// read: KWallet on Linux before it is opened (task 109). Not «no
+    /// token»: the helper starts the channel once the store opens. macOS's
+    /// Keychain is never locked to the helper, and says false.
+    var storeLocked: Bool
 
-    init(hasToken: Bool = false, chatLinked: Bool = false, bindPending: Bool = false) {
+    init(hasToken: Bool = false, chatLinked: Bool = false, bindPending: Bool = false, storeLocked: Bool = false) {
         self.hasToken = hasToken
         self.chatLinked = chatLinked
         self.bindPending = bindPending
+        self.storeLocked = storeLocked
     }
 
     private enum CodingKeys: String, CodingKey {
         case hasToken
         case chatLinked
         case bindPending
+        case storeLocked
     }
 
     init(from decoder: any Decoder) throws {
@@ -32,5 +39,6 @@ struct TelegramChannelState: Codable, Equatable, Sendable {
         hasToken = try container.decodeIfPresent(Bool.self, forKey: .hasToken) ?? false
         chatLinked = try container.decodeIfPresent(Bool.self, forKey: .chatLinked) ?? false
         bindPending = try container.decodeIfPresent(Bool.self, forKey: .bindPending) ?? false
+        storeLocked = try container.decodeIfPresent(Bool.self, forKey: .storeLocked) ?? false
     }
 }

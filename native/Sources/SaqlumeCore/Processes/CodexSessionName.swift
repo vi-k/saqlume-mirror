@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -358,8 +360,16 @@ final class CodexSessionNameReader: AgentSessionMetadataReading, @unchecked Send
         }
         return paths
         #else
-        // Linux reads /proc/<pid>/fd: task 109.
-        return []
+        // The targets of `/proc/<pid>/fd`: files are paths, the rest
+        // (`socket:[N]`, `pipe:[N]`, `anon_inode:…`) is not.
+        let proc = ProcFileSystem()
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: proc.path("\(pid)/fd")) else {
+            return []
+        }
+        return names.sorted { (Int($0) ?? 0) < (Int($1) ?? 0) }.compactMap { name in
+            guard let target = proc.link("\(pid)/fd/\(name)").target, target.hasPrefix("/") else { return nil }
+            return target
+        }
         #endif
     }
 }

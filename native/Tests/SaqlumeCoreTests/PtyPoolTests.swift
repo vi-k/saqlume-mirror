@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 import XCTest
@@ -36,15 +38,13 @@ final class PtyPoolTests: XCTestCase {
         XCTAssertNil(PtyPoolGauge(listDevices: { throw Unlisted() }, readLimit: { 511 }).read())
     }
 
-    #if os(macOS)
     /// The real boundary, read-only: the limit is an `int` and the listing
     /// needs no privileges. A double could not say the wrong width.
     func testTheShippedGaugeReadsThisMachinesPool() throws {
-        let pool = try XCTUnwrap(PtyPoolGauge().read())
+        let pool = try XCTUnwrap(PtyPoolGauge.system().read())
         XCTAssertGreaterThan(pool.limit, 0)
         XCTAssertLessThanOrEqual(pool.used, pool.limit)
     }
-    #endif
 
     // MARK: - Census
 

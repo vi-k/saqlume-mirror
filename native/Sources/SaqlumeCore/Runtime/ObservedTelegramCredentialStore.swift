@@ -26,21 +26,38 @@ final class ObservedTelegramCredentialStore: TelegramCredentialStore, @unchecked
     /// the honest answer for a panel: a channel the helper cannot open is one the
     /// owner has to look at either way.
     func publishChannelState() async {
-        let hasToken = (try? wrapped.token()) ?? nil
+        var locked = false
+        let hasToken: String?
+        do {
+            hasToken = try wrapped.token()
+        } catch KeychainStoreError.locked {
+            hasToken = nil
+            locked = true
+        } catch {
+            hasToken = nil
+        }
         let binding = try? await wrapped.binding()
         shared.set(telegramChannel: TelegramChannelState(
             hasToken: hasToken != nil,
-            chatLinked: binding != nil
+            chatLinked: binding != nil,
+            storeLocked: locked
         ))
     }
 
     func setToken(_ token: String) throws {
         try wrapped.setToken(token)
-        shared.mutateTelegramChannel { $0.hasToken = true }
+        shared.mutateTelegramChannel {
+            $0.hasToken = true
+            $0.storeLocked = false
+        }
     }
 
     func token() throws -> String? {
         try wrapped.token()
+    }
+
+    func checkWritable() throws {
+        try wrapped.checkWritable()
     }
 
     func removeToken() throws {

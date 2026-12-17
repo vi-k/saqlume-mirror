@@ -63,6 +63,7 @@ enum TrackerWorkflowMarkdown {
                 // The additions to a reviewer's brief and a judge's, under
                 // keys no type has.
                 if !stage.brief.isEmpty { bytes["{brief}"] = Array(form(stage.brief).utf8) }
+                if !stage.agents.isEmpty { bytes["{agents}"] = Array(stage.agents.text.utf8) }
                 if !stage.judge.isEmpty { bytes["{judge}"] = Array(form(stage.judge).utf8) }
                 return bytes
             }
@@ -120,6 +121,11 @@ enum TrackerWorkflowMarkdown {
                     let names = part.types.map { typeName($0, language) }.joined(separator: ", ")
                     let keys = part.types.map(\.rawValue).joined(separator: " ")
                     sections.append(section("### \(names) {type: \(keys)}", written(part.text)))
+                }
+                // Who reviews and who judges (task 390).
+                if !stage.agents.isEmpty {
+                    sections.append(
+                        section("### \(agentsName(language)) {\(TrackerWorkflowReading.agentsTag)}", stage.agents.text))
                 }
                 // The additions to a reviewer's brief (task 388).
                 if !stage.brief.isEmpty {
@@ -202,6 +208,14 @@ enum TrackerWorkflowMarkdown {
         switch language {
         case .en: "Reviewer's brief"
         case .ru: "Задание ревьюеру"
+        }
+    }
+
+    /// The same of who reviews and who judges.
+    private static func agentsName(_ language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en: "Who reviews"
+        case .ru: "Кто ревьюит"
         }
     }
 

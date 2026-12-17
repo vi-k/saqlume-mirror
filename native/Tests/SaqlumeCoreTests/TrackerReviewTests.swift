@@ -168,49 +168,112 @@ final class TrackerReviewTests: XCTestCase {
         XCTAssertEqual(TrackerFormat.reviewResults(in: doc).last?.findings, [])
     }
 
-    // MARK: Fields
-
-    private func post(
-        round: Int? = 1, model: String? = "gpt-6.2-sol", findings: [TrackerFinding]? = [],
-        bar: [String]? = nil
-    ) -> TrackerReviewPost {
-        TrackerReviewPost(round: round, reviewer: "codex", model: model, findings: findings, bar: bar)
-    }
-
-    private func refusal(_ review: TrackerReviewPost, lastBar: [String] = []) -> TrackerRefusal? {
-        do {
-            _ = try TrackerDesk.checked(review, lastBar: lastBar)
-            return nil
-        } catch {
-            return error as? TrackerRefusal
+    private func feed(_ notes: [String]) -> TrackerDocument {
+        notes.reduce(into: TrackerFormat.parse("---\nstatus: working\nbriefs: 1=review:aaa, 3=review:bbb\n---\nbody\n")) {
+            $0.entries.append(TrackerEntry(at: "2026-12-12 10:00:00 +05:00", author: "note", text: $1))
         }
     }
 
-    func testTheFieldsAreChecked() {
-        let rule = [TrackerFinding(title: "x", verdict: .defect, rule: "Д1", fate: .fix)]
-        XCTAssertNil(refusal(post(findings: rule, bar: ["Д1"])))
-        // The rule is checked against the last bar handed when none is given.
-        XCTAssertNil(refusal(post(findings: rule), lastBar: ["Д1"]))
-        XCTAssertEqual(refusal(post(findings: rule)), .badReview("bar", "is missing: a finding names a rule"))
-        XCTAssertEqual(
-            refusal(post(findings: rule, bar: ["Д2"])), .badReview("findings[0].rule", "Д1 is not a point of the bar"))
-        XCTAssertEqual(refusal(post(round: nil)), .badReview("round", "is a number from 1"))
-        XCTAssertEqual(
-            refusal(post(model: nil)), .badReview("model", "is missing: the reviewer's model, or unknown"))
-        XCTAssertEqual(refusal(post(model: "gpt 6")), .badReview("model", "has a space in it"))
-        XCTAssertEqual(refusal(post(findings: nil)), .badReview("findings", "is missing: [] for a clean round"))
-        let long = [TrackerFinding(title: String(repeating: "я", count: 201), verdict: .defect, fate: .fix)]
-        XCTAssertEqual(
-            refusal(post(findings: long)), .badReview("findings[0].title", "is longer than 200 characters"))
-        let many = Array(repeating: TrackerFinding(title: "x", verdict: .defect, fate: .fix), count: 101)
-        XCTAssertEqual(refusal(post(findings: many)), .badReview("findings", "has more than 100"))
-        XCTAssertEqual(
-            refusal(TrackerReviewPost(round: 1, noRound: "мелочь")),
-            .badReview("no_round", "goes alone, with task only"))
-        XCTAssertEqual(refusal(TrackerReviewPost(noRound: "  ")), .badReview("no_round", "is empty"))
-        XCTAssertNil(refusal(TrackerReviewPost(noRound: "мелочь закрыта тестом")))
-        XCTAssertEqual(
-            refusal(post(findings: rule, bar: ["Д1"]))?.routeFailureCode, nil)
-        XCTAssertEqual(refusal(post(round: 0))?.routeFailureCode, "tracker_bad_review")
+    // MARK: What the app's result says more (task 390)
+
+    func testWhatStandsUnderAFindingIsWrittenAndReadBack() {
+        var judged = result
+        judged.findings = [
+            TrackerFinding(
+                title: "Теряется черновик", verdict: .defect, rule: "Д1", fate: .task, severity: .minor, number: 4,
+                task: 12, reason: "покрыта: #12", judge: .fix, why: "там уже чинят"),
+            TrackerFinding(
+                title: "Мигает", verdict: .notDefect, fate: .none, reason: "планка молчит",
+                ask: TrackerFindingAsk(text: "когда сеть: пропала", severity: .important, question: 7)),
+            TrackerFinding(
+                title: "Пусто", verdict: .defect, fate: .fix, severity: .minor,
+                ask: TrackerFindingAsk(text: "когда пусто", severity: .minor), byOwner: true),
+        ]
+        let text = TrackerFormat.reviewNote(judged)
+        XCTAssertTrue(
+            text.hasSuffix(
+                """
+                - defect Д1 task minor: Теряется черновик
+                  number: 4
+                  task: 12
+                  reason: покрыта: #12
+                  judge: fix
+                  why: там уже чинят
+                - not_defect - none: Мигает
+                  reason: планка молчит
+                  ask important 7: когда сеть: пропала
+                - defect - fix minor: Пусто
+                  ask minor: когда пусто
+                  by: owner
+
+                """), text)
+        XCTAssertEqual(TrackerFormat.reviewResult(in: note(text)), judged)
+        XCTAssertEqual(judged.number(at: 0), 4)
+        XCTAssertEqual(judged.number(at: 1), 2)
+        XCTAssertEqual(judged.place(of: 4), 0)
+        XCTAssertNil(judged.place(of: 1))
+    }
+
+    /// The owner's answer on the bar may come after the next round: the
+    /// correction it makes stands in for the round it names, and the delta
+    /// and the unchecked fix go on by the last one.
+    func testACorrectionStandsInForTheRoundItNames() throws {
+        func round(_ round: Int, brief: Int?, _ severity: TrackerFindingSeverity?, corrected: Bool = false) -> String {
+            var result = self.result
+            result.round = round
+            result.brief = brief
+            result.corrected = corrected
+            result.findings = severity.map { [TrackerFinding(title: "x", verdict: .defect, fate: .fix, severity: $0)] } ?? []
+            return TrackerFormat.reviewNote(result)
+        }
+        let cycle = try XCTUnwrap(
+            TrackerWorkflow.parse(
+                "# Task\n## Build {id: build}\nB.\n## Review {id: review, rounds: 3, findings}\nR.\n## A {id: a, gate}\nA.\n"
+            ).get().cycles[.task])
+
+        var doc = feed([round(1, brief: 1, .minor), round(2, brief: 3, nil), round(1, brief: 1, .important, corrected: true)])
+        XCTAssertEqual(TrackerFormat.reviewResults(in: doc).map(\.brief), [1, 3])
+        XCTAssertEqual(TrackerFormat.reviewResults(in: doc)[0].findings[0].severity, .important)
+        XCTAssertNil(TrackerFormat.uncheckedFix(in: doc, at: "review"))
+        XCTAssertEqual(TrackerDesk.previousCommit(doc, stage: "review", cycle: cycle), "bbb")
+
+        // Of the last round it counts as before.
+        doc = feed([round(1, brief: 1, .minor), round(1, brief: 1, .important, corrected: true)])
+        XCTAssertEqual(TrackerFormat.uncheckedFix(in: doc, at: "review"), TrackerUncheckedFix(round: 1, since: 1))
+        XCTAssertEqual(TrackerDesk.previousCommit(doc, stage: "review", cycle: cycle), "aaa")
+
+        // An earlier round's takes the last one's unchecked fix nowhere.
+        doc = feed([round(1, brief: 1, .minor), round(2, brief: 3, .important), round(1, brief: 1, nil, corrected: true)])
+        XCTAssertEqual(TrackerFormat.uncheckedFix(in: doc, at: "review"), TrackerUncheckedFix(round: 2, since: 1))
+
+        // One written before that names no brief of theirs corrects the last.
+        doc = feed([round(1, brief: 1, .minor), round(2, brief: nil, .important), round(2, brief: nil, nil, corrected: true)])
+        XCTAssertEqual(TrackerFormat.reviewResults(in: doc).map(\.findings.count), [1, 0])
+        XCTAssertNil(TrackerFormat.uncheckedFix(in: doc, at: "review"))
+    }
+
+    /// After a return the rounds count anew: the brief tells two rounds 1
+    /// apart.
+    func testACorrectionIsToldByTheBriefNotTheRound() {
+        func round(brief: Int, findings: [TrackerFinding], corrected: Bool = false) -> String {
+            var result = self.result
+            result.round = 1
+            result.brief = brief
+            result.corrected = corrected
+            result.findings = findings
+            return TrackerFormat.reviewNote(result)
+        }
+        let found = [TrackerFinding(title: "x", verdict: .notDefect, fate: .none)]
+        let doc = feed([
+            "stage review by a", round(brief: 1, findings: found), "returned to stage review by owner",
+            round(brief: 3, findings: found), round(brief: 1, findings: [], corrected: true),
+        ])
+        XCTAssertEqual(TrackerFormat.reviewResults(in: doc).map(\.findings.count), [0, 1])
+        let journey = TrackerStageJourney.read(doc.entries, order: ["build", "review"], zone: TimeZone(secondsFromGMT: 0)!)
+        XCTAssertEqual(journey.visits.flatMap(\.rounds).compactMap(\.result).map(\.findings.count), [0, 1])
+        let facts = TrackerAnalytics.Facts(
+            TrackerAnalyticsItem(number: 1, entries: doc.entries), cycle: nil, zone: TimeZone(secondsFromGMT: 0)!)
+        XCTAssertEqual(facts.results.map(\.result.findings.count), [0, 1])
+        XCTAssertEqual(facts.results.map(\.series), [0, 1])
     }
 }

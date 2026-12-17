@@ -89,7 +89,9 @@ enum TrackerNote: Equatable, Sendable {
     /// the files of the item's folder the reviewer's summary takes once
     /// the owner accepts the gate.
     case gateFiles(stage: String, files: [String], by: String)
-    /// A round's result handed with no brief of the tracker named.
+    /// A round's result handed with no brief of the tracker named. Only the
+    /// app writes a result since task 390: this and the three marks like it
+    /// are in the feeds written before, which the window still says.
     case resultWithoutBrief(stage: String, by: String)
     /// A stage handed over, or passed in auto, with no brief of the tracker
     /// given since the session entered it.
@@ -104,6 +106,20 @@ enum TrackerNote: Equatable, Sendable {
     /// A stage handed over, or passed in auto, with no judge's brief given
     /// since the session entered it.
     case handedWithoutJudgeBrief(stage: String, by: String)
+
+    // The review the app runs (task 390).
+    /// The agent that reviews or judges is started on brief [brief]; [again]
+    /// when the Mac cut it off and it goes once more.
+    case reviewGoes(ReviewRun.Step, ReviewAgent, brief: Int, again: Bool = false)
+    /// The agent does not do this step, and why.
+    case reviewOut(ReviewRun.Step, ReviewOut, zone: TimeZone)
+    /// Nobody is left to start: [until] when the app tries again by itself,
+    /// nil for only by the owner's word.
+    case reviewWaits(ReviewRun.Step, until: Date?, zone: TimeZone)
+    case reviewStopped
+    /// Who had it go once more: [by] nil is the owner's press; a session on
+    /// the owner's words [said], or a second review of a design for [reason].
+    case reviewAsked(by: String?, reason: String? = nil, said: String? = nil)
 
     // Findings, questions and edits put to the owner.
     case offer(TrackerOffer)
@@ -162,6 +178,7 @@ enum TrackerNote: Equatable, Sendable {
         case round, noRound, review, timeReached, stoppedByOwner, goesOn, limitsAnew, goesOnOnWord, pastItsTime
         case briefGiven, gateFiles, resultWithoutBrief, handedWithoutBrief
         case judgeBriefGiven, resultWithoutJudgeBrief, handedWithoutJudgeBrief
+        case reviewGoes, reviewOut, reviewWaits, reviewStopped, reviewAsked
         case offer, offerDecided, offerDecidedOnWord, offerNotDecided, question, questionEnded, edit, editEnded
         case requestEdited, file, title, movedInto, movedOut, movedBetween, oldNameTaken
         case nextRelease, nextTakenOff, nextStarted, releaseGathered, releaseChosen, releaseLeft
@@ -224,6 +241,11 @@ enum TrackerNote: Equatable, Sendable {
         case .judgeBriefGiven: .judgeBriefGiven
         case .resultWithoutJudgeBrief: .resultWithoutJudgeBrief
         case .handedWithoutJudgeBrief: .handedWithoutJudgeBrief
+        case .reviewGoes: .reviewGoes
+        case .reviewOut: .reviewOut
+        case .reviewWaits: .reviewWaits
+        case .reviewStopped: .reviewStopped
+        case .reviewAsked: .reviewAsked
         case .offer: .offer
         case .offerDecided: .offerDecided
         case .offerDecidedOnWord: .offerDecidedOnWord
@@ -325,10 +347,24 @@ enum TrackerNote: Equatable, Sendable {
             "result of stage \(stage) without the tracker's judge brief by \(by)"
         case let .handedWithoutJudgeBrief(stage, by):
             "stage \(stage) handed without the tracker's judge brief by \(by)"
+        case let .reviewGoes(step, agent, brief, again):
+            "\(step.rawValue) \(agent.written) started \(again ? "again " : "")on brief \(brief)"
+        case let .reviewOut(step, out, zone):
+            "\(step.rawValue) \(out.agent.written) out: \(out.why.rawValue)"
+                + (out.until.map { " until \(RoutineFormat.stamp($0, zone: zone))" } ?? "")
+                + (out.said.map { said in
+                    ": " + String(said.split { $0.isWhitespace }.joined(separator: " ").prefix(ReviewOut.longestSaid))
+                } ?? "")
+        case let .reviewWaits(step, until, zone):
+            "\(Self.reviewWaitsPrefix)\(step.rawValue) "
+                + (until.map { "until \(RoutineFormat.stamp($0, zone: zone))" } ?? "till the owner's word")
+        case .reviewStopped: Self.reviewStoppedText
+        case let .reviewAsked(by, reason, said):
+            "review asked again by \(by ?? "the owner")" + (reason.map { ": \($0)" } ?? "") + Self.onWord(said)
         case let .offer(offer):
             TrackerFormat.offerNote(
                 number: offer.number, by: offer.by, title: offer.title, text: offer.text, project: offer.project,
-                advice: offer.advice, verdict: offer.verdict)
+                advice: offer.advice, verdict: offer.verdict, finding: offer.finding)
         case let .offerDecided(decision): TrackerFormat.offerDecisionNote(decision)
         case let .offerDecidedOnWord(offer, by, said):
             TrackerFormat.offerOnWordNote(offer: offer, by: by, quote: said)
@@ -362,6 +398,11 @@ enum TrackerNote: Equatable, Sendable {
         case let .workflowText(text): text
         }
     }
+
+    /// What a review's wait and its stop begin with: the owner's words since
+    /// let it go on.
+    static let reviewWaitsPrefix = "review waits for a "
+    static let reviewStoppedText = "review stopped by the owner"
 
     private static func onWord(_ said: String?) -> String { said.map { " on the owner's word: \($0)" } ?? "" }
 

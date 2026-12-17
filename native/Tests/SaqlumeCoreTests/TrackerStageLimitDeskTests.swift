@@ -335,6 +335,24 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         XCTAssertEqual(read(), before)
     }
 
+    // A review the app runs for the task keeps its holder at work, idle as
+    // its session is: the reviewer's time is the stage's (task 390).
+    func testAReviewTheAppRunsSpendsTheStagesTime() async throws {
+        let desk = try await taskDesk([
+            "status": "working", "session": a.holder, "mode": "interactive", "workflow": "1",
+            "stage": "review", "entered": "build, review", "rounds": "review 1", "worked": "review 3500",
+            "briefs": "1=review:",
+            "review_run": "abc reviewer stage=review brief=1 agent=codex since=2026-11-19T15:40:00+05:00",
+        ])
+        _ = try await desk.apply(tick([]))
+        clock.advance(60)
+        _ = try await desk.apply(tick([]))
+        XCTAssertNil(value("over"))
+        clock.advance(60)
+        _ = try await desk.apply(tick([]))
+        XCTAssertEqual(value("over"), "review time")
+    }
+
     // The counted time goes into the header every ten minutes; a gap longer
     // than a few ticks (the Mac asleep) counts nothing (the codex review of
     // task 72, round 2).

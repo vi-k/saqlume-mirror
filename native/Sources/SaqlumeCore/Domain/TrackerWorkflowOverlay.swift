@@ -42,6 +42,8 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         let brief: String
         /// The text of its `{judge}` section (task 389), as `brief`.
         let judge: String
+        /// Its `{agents}` section (task 390), as `brief`.
+        let agents: ReviewAgents
         /// `rounds` and `limit`, nil without the tag; only in the task cycle
         /// (task 72). Unlike `gate` and `optional`, a section changes them
         /// without `replace`: a limit is the stage's setting, not its shape.
@@ -61,7 +63,7 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         /// creates or changes anything.
         var isEmpty: Bool {
             text.isEmpty && !gate && !optional && !replace && !drop && after == nil
-                && before == nil && except == nil && typeTexts.isEmpty && brief.isEmpty && judge.isEmpty
+                && before == nil && except == nil && typeTexts.isEmpty && brief.isEmpty && judge.isEmpty && agents.isEmpty
                 && rounds == nil && limit == nil && !findings && accept == nil
         }
 
@@ -196,7 +198,8 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                     gateOnEntry: tags.gateOnEntry,
                     optional: tags.optional, replace: replace, drop: drop, after: after,
                     before: before, text: text, except: typed ? tags.except : nil,
-                    typeTexts: texts.types, brief: texts.brief, judge: texts.judge, rounds: typed ? tags.rounds : nil,
+                    typeTexts: texts.types, brief: texts.brief, judge: texts.judge, agents: texts.agents,
+                    rounds: typed ? tags.rounds : nil,
                     limit: typed ? tags.limit : nil, findings: typed && tags.findings,
                     accept: tags.accept))
             current = open
@@ -342,7 +345,7 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                 limits: section.limits,
                 acceptName: TrackerWorkflowReading.accept(
                     section.accept, gate: section.gate, line: section.line, warn: warn),
-                brief: section.brief, judge: section.judge)
+                brief: section.brief, judge: section.judge, agents: section.agents)
         }
 
         private func newStage(_ section: Section, warn: TrackerWorkflowReading.Warn) -> TrackerStage {
@@ -432,7 +435,10 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                             ?? old.acceptName,
                         // Additions to a brief go after the base's (tasks 388, 389).
                         brief: TrackerWorkflowOverlay.append(old.brief, section.brief),
-                        judge: TrackerWorkflowOverlay.append(old.judge, section.judge))
+                        judge: TrackerWorkflowOverlay.append(old.judge, section.judge),
+                        // A key the section names stands in for the base's
+                        // (task 390).
+                        agents: old.agents.under(section.agents))
                 }
             }
             for event in over.events where !event.isEmpty {
@@ -503,7 +509,7 @@ private extension TrackerStage {
         TrackerStage(
             id: id, name: name, gate: gate, optional: optional, gateOnEntry: gateOnEntry,
             text: text, line: line, except: except, typeTexts: typeTexts, limits: limits,
-            acceptName: acceptName, brief: brief, judge: judge)
+            acceptName: acceptName, brief: brief, judge: judge, agents: agents)
     }
 }
 

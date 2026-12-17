@@ -65,6 +65,13 @@ extension TrackerDesk {
         let item = try item(number)
         let (file, text, doc) = try readHeader(of: item)
         try requireOpenQuestion(offer, of: item, doc)
+        // One on the bar takes an option alone: the answer corrects the
+        // result of the review (task 390).
+        var correction: TrackerReviewResult?
+        if Self.isOnTheBar(offer, doc) {
+            guard case .option(let chosen) = answer else { throw TrackerRefusal.barQuestion(number, offer) }
+            correction = corrected(doc, question: offer, isDefect: chosen == 1)
+        }
         let end: TrackerQuestionEnd
         switch answer {
         case .option(let chosen):
@@ -74,7 +81,7 @@ extension TrackerDesk {
         case .words(let words):
             end = .words(words)
         }
-        try endQuestion(offer, of: item, file: file, text: text, doc: doc, end)
+        try endQuestion(offer, of: item, file: file, text: text, doc: doc, end, correction)
     }
 
     /// `set_question`: the session closes question [offer] with the owner's
@@ -91,6 +98,7 @@ extension TrackerDesk {
         let (file, text, doc) = try readHeader(of: item)
         try requireOffering(item, doc, by: by, expecting: expecting)
         try requireOpenQuestion(offer, of: item, doc)
+        if Self.isOnTheBar(offer, doc) { throw TrackerRefusal.barQuestion(number, offer) }
         switch end {
         case .withdraw(let reason):
             try endQuestion(offer, of: item, file: file, text: text, doc: doc, .withdrawn(by: by.name, reason: reason))
@@ -139,17 +147,17 @@ extension TrackerDesk {
     }
 
     private func endQuestion(
-        _ offer: Int, of item: TrackerItem, file: String, text: String, doc: TrackerDocument, _ end: TrackerQuestionEnd
+        _ offer: Int, of item: TrackerItem, file: String, text: String, doc: TrackerDocument, _ end: TrackerQuestionEnd,
+        _ correction: TrackerReviewResult? = nil
     ) throws {
         var changed = doc
         var states = doc.offers
         states[offer] = end.state
         changed.setOffers(states)
         let note = TrackerNote.questionEnded(TrackerQuestionOutcome(question: offer, end: end))
-        try commit(
-            TrackerFormat.appending(
-                entry(note: note), to: TrackerFormat.replacingHeader(in: text, with: changed)),
-            file: file, folder: item.folder)
+        var out = TrackerFormat.appending(entry(note: note), to: TrackerFormat.replacingHeader(in: text, with: changed))
+        if let correction { out = TrackerFormat.appending(entry(note: .review(correction)), to: out) }
+        try commit(out, file: file, folder: item.folder)
     }
 
     /// Refuses a way on from a question the owner has to answer: a stage

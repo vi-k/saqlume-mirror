@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 import XCTest
@@ -319,7 +321,6 @@ final class RunFreezerTests: XCTestCase {
 
     // MARK: - A real tree
 
-    #if os(macOS)
     func testARealTreeUnderSetMStopsAndGoesOn() async throws {
         let folder = NSTemporaryDirectory() + "freezer-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -342,7 +343,7 @@ final class RunFreezerTests: XCTestCase {
         let root = try XCTUnwrap(ProcessIdentity.current(shell.processIdentifier))
         XCTAssertGreaterThan(child, 0)
         func stopped(_ pid: pid_t) -> Bool {
-            (try? DarwinLibprocSystem().processMetadata(pid: pid))??.stopped == true
+            (try? SystemServices.libprocSystem().processMetadata(pid: pid))??.stopped == true
         }
         let freezer = RunFreezer.live(holdsPlace: { _ in false })
         _ = await settle(freezer, FreezeWorld(standing: [.init(want: .entry("a"), root: root)]))
@@ -352,5 +353,51 @@ final class RunFreezerTests: XCTestCase {
         XCTAssertFalse(stopped(child))
         XCTAssertFalse(stopped(shell.processIdentifier))
     }
-    #endif
+
+    /// A STOP stops its process only once the kernel runs it, which under
+    /// load is late. The child stopped while its shell still ran was a stop
+    /// the shell heard: `wait` under `set -m` answered 147, and the paused
+    /// run ended at it (task 109). The root's STOP is made late here. The
+    /// bash of macOS (3.2) does not end `wait` at a stop: there the case
+    /// passes either way, on Linux it fails without the wait for the root.
+    func testAShellStoppedLateHearsNothingOfItsChildsStop() async throws {
+        let folder = NSTemporaryDirectory() + "freezer-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let null = open("/dev/null", O_WRONLY | O_CLOEXEC)
+        defer { close(null) }
+        let shell = try XCTUnwrap(SpawnedProcess.spawn(
+            "/bin/sh", ["-c", "set -m; sleep 300 & echo $! > '\(folder)/child'; wait $!; echo $? > '\(folder)/code'"],
+            folder: folder, environment: ["PATH": "/usr/bin:/bin"], output: null, errors: null))
+        var child: pid_t = 0
+        defer {
+            if child > 0 { kill(child, SIGKILL) }
+            kill(shell, SIGKILL)
+            _ = SpawnedProcess.wait(shell)
+        }
+        for _ in 0..<100 where child == 0 {
+            child = (try? String(contentsOfFile: folder + "/child", encoding: .utf8))
+                .flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+            if child == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        XCTAssertGreaterThan(child, 0)
+        let root = try XCTUnwrap(ProcessIdentity.current(shell))
+
+        let live = RunHands.live
+        var hands = RunHands(
+            table: live.table,
+            signal: { identity, signal in
+                guard identity == root, signal == SIGSTOP else { return live.signal(identity, signal) }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { _ = live.signal(identity, signal) }
+                return .sent
+            },
+            later: live.later, lower: { _, _ in })
+        hands.stopped = live.stopped
+        let freezer = hands.freezer(holdsPlace: { _ in false })
+        _ = await settle(freezer, FreezeWorld(standing: [.init(want: .entry("a"), root: root)]))
+        _ = await settle(freezer, Self.nothing)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(
+            try? String(contentsOfFile: folder + "/code", encoding: .utf8), "the shell's wait heard its job stop")
+    }
 }

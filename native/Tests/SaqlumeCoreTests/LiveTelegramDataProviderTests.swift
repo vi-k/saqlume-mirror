@@ -109,6 +109,26 @@ final class LiveTelegramDataProviderTests: XCTestCase {
         XCTAssertTrue(lines.last?.hasSuffix("project19 [working]") == true)
     }
 
+    /// Linux tells Telegram of the owner's own sessions alone (task 109); the
+    /// Mac of every session it sees.
+    func testAForeignSessionIsToldOfOnTheMacAlone() async throws {
+        let provider = makeProvider(agents: [
+            session(id: "a", basename: "mine"),
+            session(id: "b", basename: "foreign", own: false),
+        ])
+
+        let listing = try await provider.agents()
+        let foreign = try await provider.processes(sessionID: "b")
+
+        #if os(Linux)
+        XCTAssertEqual(listing, "codex: mine [working]")
+        XCTAssertEqual(foreign, "Agent session not found.")
+        #else
+        XCTAssertEqual(listing, "codex: mine [working]\ncodex: foreign [working]")
+        XCTAssertEqual(foreign, "codex: foreign [working]")
+        #endif
+    }
+
     func testAskingAboutASessionThatIsGoneSaysSoInsteadOfAnsweringAboutAnother() async throws {
         let provider = makeProvider(agents: [session(id: "a")])
 
@@ -155,8 +175,10 @@ final class LiveTelegramDataProviderTests: XCTestCase {
         id: String,
         basename: String = "saqlume",
         state: String = "working",
-        name: String? = nil
+        name: String? = nil,
+        own: Bool = true
     ) -> AgentSession {
+        // The owner's by default: on Linux only those reach Telegram.
         AgentSession(
             id: id,
             vendor: .codex,
@@ -165,6 +187,6 @@ final class LiveTelegramDataProviderTests: XCTestCase {
             startedAt: Date(timeIntervalSince1970: 1_777_000_000),
             pid: 4_242,
             name: name
-        )
+        ).with(own: own)
     }
 }

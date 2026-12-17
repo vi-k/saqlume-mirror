@@ -1447,51 +1447,31 @@ final class TrackerRouteTests: XCTestCase {
                 text: "A test of another task fails on main too.",
                 advice: TrackerOfferAdvice(decision: .task, reason: "The model is another task's work."),
                 verdict: "A defect, the code bears it out: no branch gets a green check."),
-            // The results of rounds of review (task 269).
+            // Of a finding of the last round of review (task 390).
+            .offerTask(
+                .task(14), title: "The bar blinks", text: "Beyond the task.",
+                advice: TrackerOfferAdvice(decision: .task, reason: "Beyond it."), verdict: "A defect.", finding: 2),
+            // What a session does with findings otherwise than the judge
+            // advised, and why a round was none (tasks 390 and 269).
             .postReview(
                 task: 14,
                 review: TrackerReviewPost(
-                    round: 2, reviewer: "codex", model: "gpt-6.2-sol", effort: "xhigh", judge: "claude-opus-5-5",
-                    author: "claude-opus-5-5",
-                    findings: [
-                        TrackerFinding(title: "The count is wrong after Anew", verdict: .defect, rule: "Д1", fate: .fix),
-                        TrackerFinding(title: "The strip is grey", verdict: .notDefect, rule: "Н1", fate: .none),
-                        TrackerFinding(title: "The card closes by itself", verdict: .unconfirmed, rule: nil, fate: .none),
-                    ],
-                    bar: ["Н1", "Д1"])),
-            .postReview(
-                task: 14, review: TrackerReviewPost(round: 1, reviewer: "человек", model: "unknown", findings: [])),
-            .postReview(
-                task: 14,
-                review: TrackerReviewPost(
-                    round: 2, reviewer: "codex", model: "gpt-6.2-sol", findings: [], corrected: true)),
+                    round: 2,
+                    fates: [
+                        TrackerFateGiven(finding: 1, fate: .fix, reason: "One line."),
+                        TrackerFateGiven(finding: 3, fate: .task, task: 21, reason: "It is the same thing."),
+                    ])),
             .postReview(task: 14, review: TrackerReviewPost(noRound: "A one-line fix closed by a test.")),
-            // A defect's severity and whether a fix brought it in (task 322).
-            .postReview(
-                task: 14,
-                review: TrackerReviewPost(
-                    round: 2, reviewer: "codex", model: "gpt-6.2-sol",
-                    findings: [
-                        TrackerFinding(
-                            title: "The count is wrong after Anew", verdict: .defect, rule: "Д1", fate: .fix,
-                            severity: .important, fromFix: true),
-                    ],
-                    fieldsKnown: true)),
-            // The tracker's brief the round reviewed by (task 388).
-            .postReview(
-                task: 14,
-                review: TrackerReviewPost(round: 1, reviewer: "codex", model: "gpt-6.2-sol", findings: [], brief: 3)),
-            // And the one its judge worked by (task 389).
-            .postReview(
-                task: 14,
-                review: TrackerReviewPost(
-                    round: 1, reviewer: "codex", model: "gpt-6.2-sol", judge: "claude-opus-5-5", findings: [],
-                    brief: 3, judgeBrief: 4)),
-            // A reviewer's brief (task 388): of the design's files, and of the work.
-            .reviewBrief(task: 14, folder: "/Users/owner/dev/app/.claude/worktrees/login", files: ["design.md"]),
-            .reviewBrief(task: 14, folder: "/Users/owner/dev/app/.claude/worktrees/login", files: nil),
-            // A judge's brief (task 389).
-            .judgeBrief(task: 14, report: "review-1.md"),
+            // The verdicts a session started before handed, which it is told
+            // are the app's.
+            .postReview(task: 14, review: TrackerReviewPost(round: 1, hasVerdicts: true)),
+            // The app reviews the design, the work, and once more.
+            .startReview(task: 14, folder: "/Users/owner/dev/app/.claude/worktrees/login", files: ["design.md"]),
+            .startReview(task: 14, folder: "/Users/owner/dev/app/.claude/worktrees/login"),
+            .startReview(
+                task: 14, folder: "/Users/owner/dev/app/.claude/worktrees/login", files: ["design.md"],
+                reason: "A clone in place of a copy.", quote: "one more round"),
+            .judgeBrief(task: 14),
         ])
     }
 
@@ -1630,45 +1610,62 @@ final class TrackerRouteTests: XCTestCase {
         ]))
     }
 
-    /// post_review (task 269): a verdict or a fate the route does not know,
-    /// a finding with a field it does not know, or no task, is refused
-    /// before the desk; what the fields say, the desk checks.
-    func testAReviewReadsItsFindings() throws {
+    /// post_review (task 390): the findings a session decides otherwise are
+    /// read whole; a verdict of a session started before is not read, and
+    /// the desk says whose it is.
+    func testAReviewReadsItsFates() throws {
         func decoded(_ payload: [String: JSONValue]) throws -> HelperRouteRequest {
             try HelperRouteRequest.decode(kind: .postReview, payload: payload)
         }
-        func finding(_ verdict: String, _ fate: String, more: [String: JSONValue] = [:]) -> JSONValue {
-            .object(["title": .string("X"), "verdict": .string(verdict), "fate": .string(fate)].merging(more) { $1 })
+        func fate(_ word: String, more: [String: JSONValue] = [:]) -> JSONValue {
+            .object(["finding": .number(1), "fate": .string(word), "reason": .string("Why.")].merging(more) { $1 })
         }
         XCTAssertEqual(
-            try decoded(["task": .number(1), "round": .number(1), "findings": .array([finding("defect", "fix")])]),
+            try decoded(["task": .number(1), "round": .number(1), "fates": .array([fate("fix")])]),
             .postReview(
                 task: 1,
                 review: TrackerReviewPost(
-                    round: 1, findings: [TrackerFinding(title: "X", verdict: .defect, rule: nil, fate: .fix)])))
+                    round: 1, fates: [TrackerFateGiven(finding: 1, fate: .fix, reason: "Why.")])))
+        for old: [String: JSONValue] in [
+            ["findings": .array([])], ["reviewer": .string("codex")], ["corrected": .bool(true)],
+            ["judge_brief": .number(4)],
+        ] {
+            XCTAssertEqual(
+                try decoded(["task": .number(1)].merging(old) { $1 }),
+                .postReview(task: 1, review: TrackerReviewPost(hasVerdicts: true)))
+        }
         for bad: [String: JSONValue] in [
             ["round": .number(1)],
-            ["task": .number(1), "findings": .array([finding("bug", "fix")])],
-            ["task": .number(1), "findings": .array([finding("defect", "later")])],
-            ["task": .number(1), "findings": .array([finding("defect", "fix", more: ["why": .string("y")])])],
-            // A severity the route does not know, a from_fix not a flag (task 322).
-            ["task": .number(1), "findings": .array([finding("defect", "fix", more: ["severity": .string("p3")])])],
-            ["task": .number(1), "findings": .array([finding("defect", "fix", more: ["from_fix": .string("yes")])])],
+            ["task": .number(1), "fates": .array([fate("later")])],
+            ["task": .number(1), "fates": .array([fate("fix", more: ["verdict": .string("defect")])])],
+            ["task": .number(1), "fates": .array([fate("task", more: ["task": .string("21")])])],
+            ["task": .number(1), "fates": .array([.object(["finding": .number(1), "fate": .string("fix")])])],
+            ["task": .number(1), "fates": .string("none")],
             ["task": .number(1), "tracker_fields_known": .string("yes")],
-            // A brief not a number from 1 (task 388).
-            ["task": .number(1), "brief": .number(0)],
-            ["task": .number(1), "brief": .string("3")],
-            ["task": .number(1), "findings": .string("none")],
-            ["task": .number(1), "corrected": .string("yes")],
             ["task": .number(1), "what": .string("x")],
         ] {
             XCTAssertThrowsError(try decoded(bad), "\(bad)")
         }
     }
 
-    /// post_review through the helper (task 269): the round set_stage opened
-    /// is open in its answer, forward is refused till its result, the
-    /// result closes it, and the answer counts both.
+    /// The reports of the review the session asked of task 1 come, with
+    /// [findings] (task 390).
+    private static func reports(
+        _ findings: [TrackerFinding], _ project: String, _ running: RunningDaemon
+    ) async throws -> TrackerDesk {
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let workflow = await running.daemon.trackerWorkflow(project: project)
+        let flow = ReviewFlow(
+            desk: desk, by: TrackerAgent(holder: "", author: ""), folder: project, workflow: workflow)
+        try await flow.reviewed(findings.map(\.title))
+        if !findings.isEmpty { try await flow.judged(findings) }
+        return desk
+    }
+
+    /// A review through the helper (tasks 269 and 390): the round set_stage
+    /// opened is open in its answer, forward is refused till its result, the
+    /// session has the app review the work, and the result closes it.
     func testAReviewGoesThroughTheHelper() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -1697,19 +1694,71 @@ final class TrackerRouteTests: XCTestCase {
         let entered = await session("set_stage", ["task": .number(1), "stage": .string("review")])
         XCTAssertNil(entered.error)
         guard case let .string(word)? = entered.payload?["review"] else { return XCTFail("no review word") }
-        XCTAssertTrue(word.contains("post_review {task: 1, round: 1}"), word)
+        XCTAssertTrue(word.contains("start_review {task: 1, folder}"), word)
         let owed = await session("set_stage", ["task": .number(1), "stage": .string("done")])
         XCTAssertEqual(owed.error?.code, "tracker_review_owed")
         let first = await session("post_review", ["task": .number(1), "no_round": .string("мелочь")])
         XCTAssertEqual(first.error?.code, "tracker_review_first")
-        let bad = await session(
+        let old = await session(
             "post_review", ["task": .number(1), "round": .number(1), "reviewer": .string("codex"), "findings": .array([])])
-        XCTAssertEqual(bad.error?.code, "tracker_bad_review")
+        XCTAssertEqual(old.error?.code, "tracker_review_by_app")
+        let judge = await session("judge_brief", ["task": .number(1), "report": .string("review-1.md")])
+        XCTAssertEqual(judge.error?.code, "tracker_review_by_app")
+        // A session started before has review_brief alone among its tools.
+        let started = await session("review_brief", ["task": .number(1), "folder": .string(project)])
+        XCTAssertNil(started.error)
+        XCTAssertEqual(started.type, "tracker_review_started")
+        XCTAssertEqual(started.payload?["phase"], .string("reviewer"))
+        XCTAssertEqual(started.payload?["agent"], .string("codex"))
+        let twice = await session("start_review", ["task": .number(1), "folder": .string(project)])
+        XCTAssertEqual(twice.error?.code, "tracker_review_going")
+        // Its holder waits for the review (`AgentSession.reviewing`).
+        let waits = await running.daemon.trackerState.reviewHolders
+        XCTAssertEqual(waits.count, 1)
+        // It names the row as the row names itself; this one's turn is not
+        // over, so it is not marked.
+        let published = await running.daemon.shared.snapshot()
+        let row = try XCTUnwrap(published?.agents.first)
+        XCTAssertEqual(waits, ["claude " + (row.conversationId ?? "").lowercased()])
+        XCTAssertNil(row.reviewing)
+        // The owner stops it and begins it again; a session may do neither.
+        func press(_ type: String, as context: RequestContext = Self.windowCaller) async -> ResponseEnvelope {
+            await router.handle(
+                RequestEnvelope(
+                    requestID: "req-5", type: type, payload: ["project": .string(project), "number": .number(1)]),
+                context: context)
+        }
+        // The tab is told where the program writes, there yet or not.
+        let shown = await press("tracker_task")
+        guard case let .string(log)? = shown.payload?["review_log_path"] else {
+            return XCTFail("no review_log_path: \(shown)")
+        }
+        XCTAssertTrue(log.hasSuffix(".log"), log)
+        guard case let .object(item)? = shown.payload?["item"], case let .object(run)? = item["review_run"] else {
+            return XCTFail("no review_run: \(shown)")
+        }
+        XCTAssertEqual(run["phase"], JSONValue.string("reviewer"))
+        let foreign = await press("review_stop", as: Self.sessionCaller)
+        XCTAssertEqual(foreign.error?.code, "owner_only")
+        let stopped = await press("review_stop")
+        XCTAssertNil(stopped.error)
+        XCTAssertEqual(stopped.type, "tracker_review_stopped")
+        let held = await session("start_review", ["task": .number(1), "folder": .string(project)])
+        XCTAssertEqual(held.error?.code, "tracker_review_held")
+        let again = await press("review_again")
+        XCTAssertNil(again.error)
+        XCTAssertEqual(again.type, "tracker_review_again")
+        let going = await session("start_review", ["task": .number(1), "folder": .string(project)])
+        XCTAssertEqual(going.error?.code, "tracker_review_going")
+        _ = try await Self.reports(
+            [TrackerFinding(title: "Счёт врёт", verdict: .defect, fate: .fix, severity: .minor)], project, running)
         let handed = await session(
             "post_review",
             [
-                "task": .number(1), "round": .number(1), "reviewer": .string("codex"),
-                "model": .string("gpt-6.2-sol"), "findings": .array([]),
+                "task": .number(1), "round": .number(1),
+                "fates": .array([
+                    .object(["finding": .number(1), "fate": .string("none"), "reason": .string("исчезнет с #1")])
+                ]),
             ])
         XCTAssertNil(handed.error)
         XCTAssertEqual(handed.type, "tracker_reviewed")
@@ -1744,20 +1793,6 @@ final class TrackerRouteTests: XCTestCase {
             await router.handle(
                 RequestEnvelope(requestID: "req-3", type: type, payload: payload), context: Self.sessionCaller)
         }
-        func review(_ severity: String, corrected: Bool) async -> ResponseEnvelope {
-            await session(
-                "post_review",
-                [
-                    "task": .number(1), "round": .number(1), "reviewer": .string("codex"),
-                    "model": .string("gpt-6.2-sol"), "corrected": .bool(corrected), "tracker_fields_known": .bool(true),
-                    "findings": .array([
-                        .object([
-                            "title": .string("Счёт врёт"), "verdict": .string("defect"), "fate": .string("fix"),
-                            "severity": .string(severity),
-                        ])
-                    ]),
-                ])
-        }
         func word() async -> String {
             _ = await session("set_stage", ["task": .number(1), "stage": .string("build")])
             let entered = await session("set_stage", ["task": .number(1), "stage": .string("review")])
@@ -1767,12 +1802,17 @@ final class TrackerRouteTests: XCTestCase {
         _ = await session("take_task", ["task": .number(1)])
         _ = await session("set_stage", ["task": .number(1), "stage": .string("build")])
         _ = await session("set_stage", ["task": .number(1), "stage": .string("review")])
-        let handed = await review("minor", corrected: false)
-        XCTAssertNil(handed.error)
+        let started = await session("start_review", ["task": .number(1), "folder": .string(project)])
+        XCTAssertNil(started.error)
+        var silent = TrackerFinding(title: "Моргает", verdict: .notDefect, fate: .none)
+        silent.ask = TrackerFindingAsk(text: "когда моргает", severity: .important)
+        let desk = try await Self.reports(
+            [TrackerFinding(title: "Счёт врёт", verdict: .defect, fate: .fix, severity: .minor), silent], project,
+            running)
         let small = await word()
         XCTAssertTrue(small.contains("goes on to the next stage"), small)
-        let corrected = await review("important", corrected: true)
-        XCTAssertNil(corrected.error)
+        // The owner's answer on the bar makes the other one a grave defect.
+        _ = try await desk.apply(.answerQuestion(number: 1, offer: 1, answer: .option(1)))
         let grave = await word()
         XCTAssertFalse(grave.contains("goes on to the next stage"), grave)
         XCTAssertTrue(grave.contains("no round has checked"), grave)
@@ -1795,29 +1835,20 @@ final class TrackerRouteTests: XCTestCase {
         try Self.writeWorkflow(
             """
             # Task
-            ## Review {id: review, rounds: 2, findings}
+            ## Review {id: review, rounds: 3, findings}
             Review.
             ## Done {id: done, gate}
             Hand over.
             """, into: project)
         await running.daemon.runSamplingCycle()
         _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
-        for severity in ["important", "minor"] {
-            let review: [String: JSONValue] = ["task": .number(1), "stage": .string("review")]
-            if severity == "important" { _ = try await Self.ask(running, .setStage, review) }
-            _ = try await Self.ask(
-                running, .postReview,
-                [
-                    "task": .number(1), "round": .number(1), "reviewer": .string("codex"),
-                    "model": .string("gpt-6.2-sol"), "corrected": .bool(severity == "minor"),
-                    "tracker_fields_known": .bool(true),
-                    "findings": .array([
-                        .object([
-                            "title": .string("Счёт врёт"), "verdict": .string("defect"), "fate": .string("fix"),
-                            "severity": .string(severity),
-                        ])
-                    ]),
-                ])
+        let review: [String: JSONValue] = ["task": .number(1), "stage": .string("review")]
+        _ = try await Self.ask(running, .setStage, review)
+        for severity in [TrackerFindingSeverity.important, .minor] {
+            _ = try await Self.ask(running, .startReview, ["task": .number(1), "folder": .string(project)])
+            _ = try await Self.reports(
+                [TrackerFinding(title: "Счёт врёт", verdict: .defect, fate: .fix, severity: severity)], project,
+                running)
             _ = try await Self.ask(
                 running, .setTask,
                 ["task": .number(1), "status": .string("review"), "reason": .string("Wait for the machine?")])
@@ -1827,8 +1858,8 @@ final class TrackerRouteTests: XCTestCase {
             let goesOn = try await Self.ask(running, .setStage, review)
             let word = try XCTUnwrap(goesOn.payload["review"]?.text)
             XCTAssertFalse(word.contains("spent"), word)
-            XCTAssertTrue(word.contains("set_stage onto this stage again"), word)
-            XCTAssertEqual(word.contains("next stage"), severity == "minor", word)
+            XCTAssertTrue(word.contains(severity == .minor ? "no round was begun" : "start_review"), word)
+            XCTAssertEqual(word.contains("next stage"), severity == .minor, word)
         }
         await running.runtime.shutdown()
     }
@@ -1900,7 +1931,7 @@ final class TrackerRouteTests: XCTestCase {
             ]
             payload["verdict"] = given
             let request = try HelperRouteRequest.decode(kind: .offerTask, payload: payload)
-            guard case let .offerTask(_, _, _, _, advice, verdict, named) = request else {
+            guard case let .offerTask(_, _, _, _, advice, verdict, _, named) = request else {
                 XCTFail("\(request)")
                 return nil
             }
@@ -6186,8 +6217,15 @@ final class TrackerRouteTests: XCTestCase {
         let request = try RequestEnvelope(requestID: "snapshot-1", type: "get_snapshot", payload: [:])
         let answer = await router.handle(request)
         let payload = try XCTUnwrap(answer.payload)
-        XCTAssertEqual(payload["live_sessions"], .array(expected.map { .string($0) }))
-        XCTAssertEqual(try Snapshot(payload: payload).liveSessions, expected)
+        // The helper keeps every live holder; on Linux the window hears of
+        // the owner's own sessions alone (task 109), and neither here is.
+        #if os(Linux)
+        let shown: [String] = []
+        #else
+        let shown = expected
+        #endif
+        XCTAssertEqual(payload["live_sessions"], .array(shown.map { .string($0) }))
+        XCTAssertEqual(try Snapshot(payload: payload).liveSessions, shown)
         await running.runtime.shutdown()
     }
 
@@ -8898,7 +8936,7 @@ final class TrackerRouteTests: XCTestCase {
     /// The twelve routes a session writes through.
     private static let agentRoutes: [HelperRouteKind] = [
         .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile, .takeRelease, .setRelease, .setType,
-        .addEpic, .moveTask, .offerTask, .postReview, .reviewBrief, .judgeBrief,
+        .addEpic, .moveTask, .offerTask, .postReview, .startReview, .judgeBrief,
     ]
 
     private static func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) throws -> HelperRouteRequest {

@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 35
+    static let version = 36
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -76,41 +76,21 @@ design: in interactive mode enter the stage, propose to the owner to skip it
 with ask_owner, optional, the reason and the judge's verdict, and hand over;
 in auto skip the stage and give the reason.
 
-Before the gate, give the design for review. Commit the work and take the
-reviewer's brief from the tracker: review_brief with folder, the copy of
-the work, and files, the design's documents. Give a fresh reviewer, by the
-project's rules, the line the answer names, whole, and nothing beside it:
-the brief holds the requirements, the owner's words and the documents, and
-the reviewer reads the code itself. With no review_brief, give it the
-requirements, the design and the code it touches, and say so in the feed.
-It holds the design against the requirements and looks for what is dear to
-fix later: a mechanism the system already has; two owners of one state; a
-failure, a restart, old data, two sessions at once; decisions that cannot
-be undone later (a file format, a protocol, a shared API); a simpler way.
-It puts each finding in three lines, with no weighing words: what has to
-happen, step by step, and who does it; how often, and why so; what the user
-sees and loses and how they get out of it. Put its report into the task
-with put_file as it came and take the judge's brief from the tracker:
-judge_brief with report, the report's file. Give a fresh judge, neither you
-nor the reviewer, the line the answer names, whole, and nothing beside it:
-the brief holds the report, the reviewer's brief with the design, the
-summary of the task and the tracker's tasks. With no judge_brief, give it
-the findings, the requirements, the design, the code it touches and the
-project's bar, and say so in the feed. It decides by the three lines
-whether a finding is a defect and checks
-only defects against the design and the code; below the bar a finding gets
-a line, "not a defect", with the point of the bar; where the bar says
-nothing, ask the owner "Is it a defect when …?" with ask_owner, optional,
-with the judge's verdict, and until they answer follow the judge. Write their answer into the project's rules as a point of
-the bar. The owner's questions with their options another fresh judge
-judges, given the requirements, the design, the code it touches and the
-project's bar: for each question it advises an option and a line why. Fix
-the defects before the gate and put the judge's report into the task too;
-each report begins with its brief's fingerprint. A second round only when
-the fixes changed the approach; a third on the owner's word. Proposing to
-skip the stage, do no review. Handing the gate over, name the design's
-documents in files of set_task review; in auto, in files of set_stage
-stepping forward.
+Before the gate, have the design reviewed. Commit the work, put the
+design's documents into the task with put_file and call start_review with
+folder, the copy of the work, and files, the design's documents; then end
+your turn. Saqlume gives a fresh reviewer and then a fresh judge, neither
+of them you, the tracker's briefs, puts their reports into the task and
+writes the round's result with the judge's advice, as at Review; it tells
+you when the round is judged. The fates and the bar go as at Review. The
+owner's questions with their options another fresh judge judges, given the
+requirements, the design, the code it touches and the project's bar: for
+each question it advises an option and a line why. Fix the defects before
+the gate. A second round only when the fixes changed the approach, with
+reason, how; a third on the owner's word, with quote. Proposing to skip
+the stage, do no review. Handing the gate over, name the design's documents
+in files of set_task review; in auto, in files of set_stage stepping
+forward.
 
 At the gate put a sheet for the owner into the task with put_file, as a
 picture. It does not retell the design but shows what to choose and where a
@@ -236,52 +216,26 @@ Before you leave the trial, cover with tests what the owner looked at and
 what you changed here, and have the tests of what changed green.
 
 ## Review {id: review, rounds: 3, limit: 4h, findings}
-Commit the work and take the reviewer's brief from the tracker:
-review_brief with folder, the copy of the work. Give a fresh agent without
-the history of your work, by the project's rules, the line the answer
-names, whole, and nothing beside it: the brief holds the range of commits,
-the requirements, the owner's words and the documents of the gates. With
-no review_brief, give the diff, the requirements and the design, and say
-so in the feed. The reviewer holds the work against them and looks for
-bugs and for what is missing. It puts each finding in three lines, with no weighing words:
-what has to happen, step by step, and who does it; how often, and why so;
-what the user sees and loses and how they get out of it.
+Commit the work and have Saqlume review it: start_review with folder, the
+copy of the work; then end your turn. Saqlume gives a fresh reviewer and
+then a fresh judge, neither of them you, the tracker's briefs, puts their
+reports into the task and writes the round's result: each finding with the
+judge's verdict, the point of the bar, a defect's severity and the fate
+the judge advises. It tells you when the round is judged, or why the
+review waits. The section below names who reviews and who judges. The task
+goes on from this stage only after a round's result.
 
-A fresh agent judges the findings, neither you nor the reviewer. Put the
-reviewer's report into the task with put_file as it came and take the
-judge's brief from the tracker: judge_brief with report, the report's file.
-Give the judge the line the answer names, whole, and nothing beside it: the
-brief holds the report, the reviewer's brief, the summary of the task and
-the tracker's tasks, and the judge reads the code itself. With no
-judge_brief, say so in the feed and give it the findings, the code, the
-project's bar and the tracker's tasks: the open and the deferred by number
-and title (describe_tracker), and what the archive holds on the findings'
-words. A report with no findings goes to the judge too. A finding a task already covers the
-judge names by that task's number. For each finding it first
-decides by the three lines whether it is a defect, checks only defects
-against the code or with a test, and gives a verdict and a
-recommendation, and a defect its severity: critical, important or
-minor, its own, not the reviewer's marks. Its report ends with a table
-of all this. The fate is yours to decide. Put the judge's report into the task
-too; each report begins with its brief's fingerprint.
+The fates are yours. Where you decide otherwise than the judge advised, say
+so with post_review: the finding by its number in the result, its fate and
+why; the verdict, the point of the bar and the severity stay the judge's.
+A finding advised offer you offer with offer_task with finding, or give it
+another fate. A round begun on which nothing was run, such as a minor fix
+closed by a test, says why in no_round.
 
-Once the findings are judged, before fixing, hand the round's result with
-post_review: the round set_stage named, who reviewed and on which model,
-each finding with its verdict, the point of the bar and its fate, a
-defect with its severity (critical, important, minor) and from_fix
-when a fix of an earlier round brought it in, every point of the bar, the
-reviewer's brief's number in brief and the judge's in judge_brief; the
-verdicts and the severities are the judge's; a clean round is
-findings: []. The task goes on
-from this stage only after it. When a verdict or a fate changes later,
-hand the last round again with corrected: true. A round begun that is
-none, such as a minor fix closed by a test, says why in no_round.
-
-The project's rules set the bar. Where there is none or it says nothing,
-ask the owner about the kind of finding with ask_owner, optional: "Is it a
-defect when …?", with the three lines, the judge's verdict and recommendation, and
-do not wait: until they answer, follow the judge's recommendation. Write their answer into
-the project's rules as a point of the bar.
+The project's rules set the bar. Where there is none or it says nothing of
+a finding, Saqlume asks the owner "Is it a defect when …?" itself and
+follows the judge until they answer; their answer corrects the round's
+result. Write it into the project's rules as a point of the bar.
 
 The stage ends with the defects in the task's work fixed. A fix cheaper
 than talking about it you make at once, beyond the task too. Below the
@@ -299,9 +253,9 @@ a fix of a few lines: the tracker holds the task on this stage until a
 round comes out clean of such defects, and no_round does not stand in for
 it. A fix of a minor defect is closed by a test that fails on the old
 code, with no new round. A change of approach takes a new round too. It
-begins with set_stage onto this same stage. Rounds after the first go on
-the delta: only the fix and what it touched; the brief counts it from the
-last round's brief.
+begins with set_stage onto this same stage and start_review. Rounds after
+the first go on the delta: only the fix and what it touched; the brief
+counts it from the last round's brief.
 
 A critical defect on the last round the limit allows (data lost, files
 spoiled, a feature stuck) means the approach is wrong: call the owner
@@ -330,6 +284,10 @@ the judge's. Important findings on every round, some of them brought in by
 fixes, are a sign of the approach, not of loose ends: say so beside the
 table and offer the owner a change of approach as an option of yours.
 Write that the findings grow finer only if their severity falls.
+
+### Who reviews {agents}
+reviewer: codex, claude opus high
+judge: claude opus high, codex
 
 ## Verify {id: verify}
 Run the project's checks the way its rules say, in full and once, when the
@@ -497,38 +455,19 @@ put_file: оно для агентов. Итог этапа — проектно
 предложи владельцу пропустить его через ask_owner с optional, причиной
 и вердиктом судьи, и сдай; в авто пропусти этап и назови причину.
 
-До ворот отдай проектное решение на ревью. Закоммить работу и возьми
-задание ревьюеру у трекера: review_brief с folder — копией работы —
-и files — документами решения. Свежему ревьюеру по правилам проекта
-отдай строку из ответа целиком и ничего к ней не добавляй: в задании
-требования, слова владельца и документы, а код ревьюер читает сам. Нет
-review_brief — отдай требования, проектное решение и код, который оно
-затрагивает, и скажи об этом в ленте. Ревьюер сверяет решение
-с требованиями и ищет то, что дорого исправить потом: механизм, который в системе уже есть; два хозяина одного
-состояния; сбой, перезапуск, старые данные, две сессии сразу; решения,
-которые потом не отменить (формат файла, протокол, общий API); путь проще.
-Каждую находку он описывает тремя строками, без оценок: что по шагам должно
-случиться и кто это делает; как часто и почему так; что увидит и потеряет
-пользователь и как из этого выходит. Его отчёт положи в задачу через
-put_file как есть и возьми у трекера задание судье: judge_brief
-с report — файлом отчёта. Свежему судье — не себе и не ревьюеру — отдай
-строку из ответа целиком и ничего к ней не добавляй: в задании отчёт,
-задание ревьюеру с решением, выжимка о задаче и задачи трекера. Нет
-judge_brief — отдай находки, требования, проектное решение, код, который
-оно затрагивает, и планку проекта и скажи об этом в ленте. Судья по трём
-строкам решает, дефект ли находка, и только дефекты проверяет
-по проектному решению и коду; ниже планки — строка «не дефект» с пунктом
-планки; планка молчит — спроси владельца «Считать ли дефектом, когда …?»
-через ask_owner с optional и вердиктом судьи и до ответа поступай по совету судьи. Ответ запиши пунктом планки в правила
-проекта. Вопросы владельцу с вариантами судит другой свежий судья: дай ему
-требования, проектное решение, код, который оно затрагивает, и планку
-проекта. По каждому вопросу он советует вариант и строку почему. Дефекты
-исправь до ворот, отчёт судьи тоже положи в задачу; каждый отчёт
-начинается с отпечатка своего
-задания. Второй круг — только если правки сменили подход; третий — по слову
-владельца. Предлагая пропустить этап, ревью не делай. Сдавая ворота, назови
-документы решения в files у set_task review, а в авто — в files у шага
-вперёд set_stage.
+До ворот отдай проектное решение на ревью. Закоммить работу, положи
+документы решения в задачу через put_file и позови start_review с folder —
+копией работы — и files — документами решения, затем кончи ход. Saqlume
+даст задания трекера свежему ревьюеру, а за ним свежему судье — не тебе,
+положит их отчёты в задачу и запишет итог круга с советом судьи, как
+на «Ревью», и скажет тебе, когда круг рассужен. Судьбы находок и планка —
+как на «Ревью». Вопросы владельцу с вариантами судит другой свежий судья:
+дай ему требования, проектное решение, код, который оно затрагивает,
+и планку проекта. По каждому вопросу он советует вариант и строку почему.
+Дефекты исправь до ворот. Второй круг — только если правки сменили подход,
+с reason — чем; третий — по слову владельца, с quote. Предлагая пропустить
+этап, ревью не делай. Сдавая ворота, назови документы решения в files
+у set_task review, а в авто — в files у шага вперёд set_stage.
 
 Владельцу на воротах положи лист — картинку через put_file. Он
 не пересказывает проектное решение, а показывает, что выбрать и где может
@@ -650,48 +589,26 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 правил здесь, и тесты изменённого должны быть зелёными.
 
 ## Ревью {id: review, rounds: 3, limit: 4h, findings}
-Закоммить работу и возьми задание ревьюеру у трекера: review_brief
-с folder — копией работы. Свежему агенту без истории твоей работы
-по правилам проекта отдай строку из ответа целиком и ничего к ней
-не добавляй: в задании диапазон коммитов, требования, слова владельца
-и документы ворот. Нет review_brief — отдай дифф, требования и проектное
-решение и скажи об этом в ленте. Ревьюер сверяет работу с ними, ищет
-ошибки и упущенное. Каждую находку он описывает тремя
-строками, без оценок: что по шагам должно случиться и кто это делает; как
-часто и почему так; что увидит и потеряет пользователь и как из этого
-выходит.
+Закоммить работу и отдай её на ревью Saqlume: start_review с folder —
+копией работы, затем кончи ход. Saqlume даст задания трекера свежему
+ревьюеру, а за ним свежему судье — не тебе, положит их отчёты в задачу
+и запишет итог круга: каждую находку с вердиктом судьи, пунктом планки,
+тяжестью дефекта и судьбой, которую советует судья. Когда круг рассужен
+или почему ревью ждёт, Saqlume скажет тебе сам. Кто ревьюит и кто судит,
+называет подраздел ниже. Дальше этапа задача идёт только после итога
+круга.
 
-Находки судит свежий агент — не ты и не ревьюер. Отчёт ревьюера положи
-в задачу через put_file как есть и возьми у трекера задание судье:
-judge_brief с report — файлом отчёта. Отдай судье строку из ответа целиком
-и ничего к ней не добавляй: в задании отчёт, задание ревьюеру, выжимка
-о задаче и задачи трекера, а код судья читает сам. Нет judge_brief — скажи
-об этом в ленте и отдай находки, код, планку проекта и задачи трекера:
-открытые и отложенные с номером и заголовком (describe_tracker) и что
-нашлось в архиве по словам находок. Отчёт без находок тоже отдай судье.
-Находку, которую уже покрывает задача, судья называет номером этой задачи.
-По каждой находке он сначала по трём строкам решает,
-дефект ли это, только дефекты проверяет по коду или тестом и даёт вердикт
-и рекомендацию, а дефекту — тяжесть: critical (критичный), important
-(важный) или minor (мелкий), свою, а не метки ревьюера. Его отчёт кончается
-таблицей всего этого. Судьбу находки решаешь ты. Отчёт судьи тоже положи
-в задачу; каждый отчёт начинается с отпечатка своего задания.
+Судьбы находок решаешь ты. Где решаешь иначе, чем советует судья, скажи
+это через post_review: находку её номером в итоге, судьбу и почему;
+вердикт, пункт планки и тяжесть остаются судьи. Находку с советом offer
+предложи через offer_task с finding или дай ей другую судьбу. Начатый
+круг, в котором ничего не запускали, например правка мелкого дефекта
+закрыта тестом, — no_round с причиной.
 
-Когда находки рассужены, до правок, сдай итог круга через post_review:
-номер круга из ответа set_stage, кто ревьюил и на какой модели, каждую
-находку с вердиктом, пунктом планки и судьбой, дефект — с тяжестью
-(critical, important, minor) и с from_fix, если его внесла правка
-прошлого круга, все пункты планки, номер задания ревьюеру в brief
-и судье — в judge_brief; вердикты и тяжесть — судьи; чистый круг —
-findings: []. Дальше этапа задача идёт только после итога.
-Изменился потом вердикт или судьба находки — сдай последний круг заново
-с corrected: true. Начатый круг, которого не будет, например правка
-мелкого дефекта закрыта тестом, — no_round с причиной.
-
-Планку задают правила проекта. Если её нет или она молчит, спроси
-владельца о классе находок через ask_owner с optional: «Считать ли дефектом,
-когда …?», с тремя строками, вердиктом и рекомендацией судьи, и ответа не жди: до него
-поступай по рекомендации судьи. Ответ запиши пунктом планки в правила проекта.
+Планку задают правила проекта. Если её нет или она молчит о находке,
+Saqlume сам спросит владельца «Считать ли дефектом, когда …?» и до ответа
+поступает по совету судьи; ответ сам исправит итог круга. Запиши его
+пунктом планки в правила проекта.
 
 Итог этапа — дефекты в работе задачи исправлены. Правку дешевле разговора
 о ней делай сразу, даже вне задачи. Ниже планки не чинят и не предлагают,
@@ -707,9 +624,9 @@ post_task; в архиве или нет её — offer_task с вердикто
 в несколько строк: трекер держит задачу на этапе, пока круг не окажется
 чистым по таким дефектам, и no_round его не заменяет. Правку мелкого
 дефекта закрывает тест, падающий на старом коде, без нового круга. Новый
-круг нужен и после смены подхода. Начинает его set_stage на этот же этап.
-Круги после первого — по дельте: только правка и то, что она задела;
-задание считает её от задания прошлого круга.
+круг нужен и после смены подхода. Начинает его set_stage на этот же этап
+и start_review. Круги после первого — по дельте: только правка и то, что
+она задела; задание считает её от задания прошлого круга.
 
 Критичный дефект на последнем разрешённом круге (потеря данных, порча
 файлов, вставшая функция) значит, что подход неверен: зови владельца
@@ -735,6 +652,10 @@ set_task review с reason. Назови варианты — круг сверх
 правки, — признак подхода, а не недочистки: скажи это рядом с таблицей
 и предложи владельцу смену подхода своим вариантом. «Находки становятся
 тоньше» пиши, только если тяжесть падает.
+
+### Кто ревьюит {agents}
+reviewer: codex, claude opus high
+judge: claude opus high, codex
 
 ## Проверка {id: verify}
 Прогони проверки проекта так, как велят его правила, — целиком и один раз,

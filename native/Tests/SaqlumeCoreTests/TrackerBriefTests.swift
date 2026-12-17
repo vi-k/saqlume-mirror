@@ -19,7 +19,8 @@ final class TrackerBriefTests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("# Задание ревьюеру 4: задача #388 «Задание ревьюеру», ревью работы, круг 1\n"))
         XCTAssertTrue(text.contains("Задание {{id}}. Его выдал трекер Saqlume"))
         XCTAssertTrue(text.contains("Репозиторий `/work/copy`, ветка `work`"))
-        XCTAssertTrue(text.contains("на коммит `c0ffee`"))
+        XCTAssertTrue(text.contains("его готовый клон на коммите `c0ffee`"))
+        XCTAssertTrue(text.contains("Другого клона не делай"))
         XCTAssertTrue(text.contains("`git diff ba5e c0ffee`"))
         XCTAssertTrue(text.contains("Ревью полное"))
         XCTAssertTrue(text.contains("выжимку `about.md`"))
@@ -88,7 +89,18 @@ final class TrackerBriefTests: XCTestCase {
                 $0.base = nil
             }, additions: "", language: .en)
         XCTAssertTrue(text.contains("A project without a history of versions: look at the folder `/work/copy`"))
-        XCTAssertFalse(text.contains("Clone it"))
+        XCTAssertFalse(text.contains("a clone of it"))
+    }
+
+    /// The list the brief shows is the one the program reads (task 390).
+    func testTheListShownIsReadByTheProgram() throws {
+        for language in [AppLanguage.Resolved.ru, .en] {
+            let text = TrackerBrief.text(facts(), additions: "", language: language, id: "1234abcd5678")
+            let block = try XCTUnwrap(ReviewReports.lastBlock(text))
+            let report = (language == .ru ? "Задание" : "Brief") + " 1234abcd5678\n\n```json\n\(block)\n```"
+            XCTAssertEqual(try ReviewReports.reviewer(report, id: "1234abcd5678").get().map(\.finding), [1, 2])
+            XCTAssertTrue(text.contains(TrackerBrief.wholeReport(ru: language == .ru)))
+        }
     }
 
     func testTheLineSaysNothingButTheFile() {

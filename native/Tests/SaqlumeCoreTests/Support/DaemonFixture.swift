@@ -454,7 +454,8 @@ final class DaemonFixture: @unchecked Sendable {
             },
             retentionSleep: retentionSleep,
             slowCycleThreshold: slowCycleThreshold,
-            helperStallThreshold: helperStallThreshold
+            helperStallThreshold: helperStallThreshold,
+            reviewCommands: QuietReviewCommands(root: root.appendingPathComponent("review-runs").path)
         )
         return LiveHelperDaemon(
             baseDirectory: baseDirectory ?? root,
@@ -1081,15 +1082,27 @@ final class FixtureCredentialStore: TelegramCredentialStore, @unchecked Sendable
     private let events: FixtureEventLog
     private var storedToken: String?
     private var storedBinding: TelegramBinding?
+    private var refusal: KeychainStoreError?
 
     init(events: FixtureEventLog) { self.events = events }
 
     func seed(token: String) throws { lock.withLock { storedToken = token } }
+    /// Every read refuses so from now on, as a locked or missing store does;
+    /// `nil` opens it again.
+    func refuse(_ error: KeychainStoreError?) { lock.withLock { refusal = error } }
     func setToken(_ token: String) throws {
         lock.withLock { storedToken = token }
         events.append("credential:set:\(token)")
     }
-    func token() throws -> String? { lock.withLock { storedToken } }
+    func token() throws -> String? {
+        try lock.withLock {
+            if let refusal { throw refusal }
+            return storedToken
+        }
+    }
+    func checkWritable() throws {
+        try lock.withLock { if let refusal { throw refusal } }
+    }
     func removeToken() throws {
         lock.withLock { storedToken = nil }
         events.append("credential:remove-token")

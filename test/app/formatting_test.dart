@@ -8,6 +8,10 @@ import 'package:saqlume/core/model/host_sample.dart';
 import 'package:saqlume/core/model/incident.dart';
 import 'package:saqlume/core/model/stop.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/blocks/agents_block.dart'
+    show isAtWork, isCalling;
+
+import '../support/snapshot_fixtures.dart';
 
 AgentSession session(AgentSessionState state, {AgentStateSource? source}) =>
     AgentSession(
@@ -141,6 +145,10 @@ void main() {
     expect(memoryPressureLabel(en, MemoryPressureLevel.warning), 'warning');
     expect(memoryPressureLabel(ru, MemoryPressureLevel.warning), 'повышенное');
     expect(thermalLabel(ru, ThermalLevel.serious), 'серьёзное');
+    // No reading on Linux without thermal zones (task 109).
+    expect(thermalLabel(ru, ThermalLevel.unknown), 'нет данных');
+    expect(heatLabel(ru, ThermalLevel.unknown), 'нет данных');
+    expect(heatLabel(en, ThermalLevel.unknown), 'no data');
     // The capital belongs to the position, and a tile is the one position that
     // has it.
     expect(
@@ -430,6 +438,21 @@ void main() {
     expect(
       agentSessionStateLabel(ru, session(AgentSessionState.waitingInput)),
       'ждёт ввода',
+    );
+    // A turn ended on the review the app runs says the review, in the colour
+    // of work, and is no wait for the owner (task 390).
+    final reviewing = AgentSession.fromJson({
+      ...agentSessionJson(state: 'waitingInput', attention: 'unseen'),
+      'reviewing': true,
+    });
+    expect(agentSessionStateLabel(ru, reviewing), 'идёт ревью');
+    expect(agentSessionShownState(reviewing), AgentSessionState.working);
+    expect(reviewing.isWaitingForOwner, isFalse);
+    expect(isAtWork(reviewing), isTrue);
+    expect(isCalling(reviewing, muted: const {}), isFalse);
+    expect(
+      AgentSession.fromJson(agentSessionJson(state: 'waitingInput')).reviewing,
+      isFalse,
     );
     // A snapshot from a helper before task 130 has no field and reads as
     // none.

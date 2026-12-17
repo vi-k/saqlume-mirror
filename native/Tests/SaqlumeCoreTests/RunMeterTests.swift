@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import XCTest
 
@@ -133,21 +135,19 @@ final class RunMeterTests: XCTestCase {
         XCTAssertEqual(meter.cores(over: 1_000, at: Self.at(245)) ?? 0, 0.2, accuracy: 0.001)
     }
 
-    #if os(macOS)
     /// The shipped reader reads this very process, and nothing for an
     /// identity whose start time is not the one the pid has now.
     func testTheDarwinReaderReadsAProcessByItsIdentity() throws {
-        let found = try DarwinLibprocSystem().processMetadata(pid: getpid())
+        let found = try SystemServices.libprocSystem().processMetadata(pid: getpid())
         let me = try XCTUnwrap(found).identity
         var spin = 0.0
         for index in 0..<2_000_000 { spin += Double(index).squareRoot() }
         XCTAssertGreaterThan(spin, 0)
 
-        let times = DarwinRunTimeReader().times(of: me)
+        let times = SystemServices.runTimes().times(of: me)
 
         XCTAssertGreaterThan(try XCTUnwrap(times).own, 0)
-        XCTAssertNil(DarwinRunTimeReader().times(
+        XCTAssertNil(SystemServices.runTimes().times(
             of: ProcessIdentity(pid: me.pid, startTime: me.startTime + 1, uid: me.uid)))
     }
-    #endif
 }

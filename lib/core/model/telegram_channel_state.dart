@@ -9,6 +9,7 @@ class TelegramChannelState {
     this.hasToken = false,
     this.chatLinked = false,
     this.bindPending = false,
+    this.storeLocked = false,
   });
 
   final bool hasToken;
@@ -19,6 +20,11 @@ class TelegramChannelState {
   /// relinking an already linked chat changes nothing else it could watch.
   final bool bindPending;
 
+  /// The helper's secret store is locked (KWallet on Linux before it is
+  /// opened), so whether a token is kept cannot be read: not «no token».
+  /// A Mac helper never says so.
+  final bool storeLocked;
+
   /// An absent key reads as an unconfigured channel rather than as a refusal:
   /// the protocol adds fields without changing its version, and a panel meeting
   /// a helper from before this field should not fail to draw.
@@ -27,6 +33,7 @@ class TelegramChannelState {
         hasToken: _flag(json, 'has_token'),
         chatLinked: _flag(json, 'chat_linked'),
         bindPending: _flag(json, 'bind_pending'),
+        storeLocked: _flag(json, 'store_locked'),
       );
 
   static bool _flag(Map<String, Object?> json, String key) {
@@ -39,8 +46,10 @@ class TelegramChannelState {
       other is TelegramChannelState &&
       other.hasToken == hasToken &&
       other.chatLinked == chatLinked &&
-      other.bindPending == bindPending;
+      other.bindPending == bindPending &&
+      other.storeLocked == storeLocked;
 
   @override
-  int get hashCode => Object.hash(hasToken, chatLinked, bindPending);
+  int get hashCode =>
+      Object.hash(hasToken, chatLinked, bindPending, storeLocked);
 }

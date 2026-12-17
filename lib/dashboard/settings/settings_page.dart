@@ -1413,10 +1413,14 @@ class _TelegramCardState extends State<_TelegramCard> {
         const SizedBox(height: 8),
         // The token is write-only by design, so the panel can say that one
         // is stored and never what it is. Without this line, reopening the
-        // panel told the owner nothing at all.
+        // panel told the owner nothing at all. A locked KWallet (Linux, task
+        // 109) cannot say either way, and «none stored» would send the owner
+        // to save a token the wallet may well hold.
         Text(
           telegram.hasToken
               ? words.settingsBotTokenStored
+              : telegram.storeLocked
+              ? words.settingsBotTokenStoreLocked
               : words.settingsNoBotToken,
         ),
         const SizedBox(height: 12),

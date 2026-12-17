@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 import XCTest
@@ -47,7 +49,6 @@ final class LoadPauseLiveTests: XCTestCase {
 
     private var places: URL { root.appendingPathComponent("places") }
 
-    #if os(macOS)
     /// Two places, one taken outside; the night run is paused by hand, the
     /// next one goes through its place, and the night run goes on from the
     /// step it stood at, its child in a group of its own with it.
@@ -114,7 +115,6 @@ final class LoadPauseLiveTests: XCTestCase {
         }
         XCTAssertTrue(cleaned, "stopped at \(steps("cleaned"))")
     }
-    #endif
 
     // MARK: - Parts
 

@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -47,6 +49,15 @@ struct SystemProcessSample: Equatable, Sendable {
 /// to be honest about rather than one it may quietly ignore.
 protocol SystemProcessListing: Sendable {
     func list() throws -> String
+    /// The processes, read: what `list` printed, parsed, unless the system
+    /// has a better way (Linux reads `/proc` itself, task 109).
+    func samples() throws -> [SystemProcessSample]
+}
+
+extension SystemProcessListing {
+    func samples() throws -> [SystemProcessSample] {
+        SystemProcessReader.parse(try list())
+    }
 }
 
 enum SystemProcessError: Error, Equatable {

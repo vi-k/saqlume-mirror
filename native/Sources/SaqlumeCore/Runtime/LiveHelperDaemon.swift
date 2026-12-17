@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -309,6 +311,11 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// `helper_stalled` says the helper stood still. See `noteLoopTurn()`.
     let helperStallThreshold: TimeInterval
 
+    /// What the reviews' programs start by (task 390): nil, the periodic
+    /// commands' runner under a root of its own. Named here so a case runs
+    /// no reviewer of the machine's.
+    let reviewCommands: (any ReviewCommandPort)?
+
     /// How the devices block reaches the adb server, and how a server is raised
     /// when the owner presses for one. Named here rather than built where they
     /// are used so a case does not talk to whatever adb server the machine
@@ -336,7 +343,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         databaseRecovery: DatabaseRecovery = DatabaseRecovery(),
         hostSample: (@Sendable () throws -> HostSample)? = nil,
         processProvider: any ProcessProviding = LibprocProcessProvider(),
-        systemProcesses: any SystemProcessListing = DarwinSystemProcessListing(),
+        systemProcesses: any SystemProcessListing = SystemServices.systemProcessListing(),
         processInvocations: any EphemeralArgumentReading = DarwinEphemeralArgumentReader(),
         makeSessionTracker: @escaping @Sendable (URL) -> SessionTracker = { baseDirectory in
             // The reader is named here rather than defaulted inside the tracker:
@@ -347,11 +354,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
                 // hashing them again after every restart left the sessions
                 // asleep in the panel for minutes (2026-11-06).
                 recognizer: AgentRecognizer(
-                    signatureProvider: CachingExecutableSignatureProvider(
-                        remembered: FileSignatureVerdicts(
-                            url: LiveHelperDaemon.signaturesURL(in: baseDirectory)
-                        )
-                    )
+                    trust: SystemServices.executableTrust(
+                        rememberingIn: LiveHelperDaemon.signaturesURL(in: baseDirectory))
                 ),
                 metadataReader: AgentSessionMetadataReaders([
                     DarwinAgentSessionMetadataReader(),
@@ -407,7 +411,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         clamshellState: any ClamshellStateReading = SystemServices.clamshellState(),
         lidDisplayReading: @escaping @Sendable () -> LidDisplayState? = { LidDisplayMonitor().read() },
         nameService: any NameServiceReading = SystemServices.nameService(),
-        ptyPool: @escaping @Sendable () -> PtyPool? = { PtyPoolGauge().read() },
+        ptyPool: @escaping @Sendable () -> PtyPool? = { PtyPoolGauge.system().read() },
         openFiles: @escaping PtyHolderCensus.OpenFiles = CodexSessionNameReader.livePaths,
         clamshellFacts: any ClamshellFactsReading = SystemServices.clamshellFacts(),
         presenceFacts: (any PresenceFactsReading)? = nil,
@@ -461,7 +465,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         samplingSleep: @escaping Sleep = LiveHelperDaemonDependencies.defaultSleep,
         retentionSleep: @escaping Sleep = LiveHelperDaemonDependencies.defaultSleep,
         slowCycleThreshold: Duration = UnixSocketServer.defaultSlowRouteThreshold,
-        helperStallThreshold: TimeInterval = LiveHelperDaemon.longestTurnNotWorthTelling
+        helperStallThreshold: TimeInterval = LiveHelperDaemon.longestTurnNotWorthTelling,
+        reviewCommands: (any ReviewCommandPort)? = nil
     ) {
         self.databaseRecovery = databaseRecovery
         self.hostSample = hostSample ?? SystemServices.hostSample()
@@ -526,6 +531,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.retentionSleep = retentionSleep
         self.slowCycleThreshold = slowCycleThreshold
         self.helperStallThreshold = helperStallThreshold
+        self.reviewCommands = reviewCommands
     }
 
     static func defaultSleep(_ seconds: TimeInterval) async throws {
@@ -657,6 +663,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// A run for while the owner is away goes or waits, and power and heat
     /// allow it: the next sleep decision keeps the Mac from idle sleep.
     var lastAwayRunWants = false
+    /// A review's program went at the last look (task 390): the Mac stays
+    /// awake for it as for a run while the owner is away.
+    var lastReviewGoing = false
     /// Whether a process scan of this run has counted the agents. Until one
     /// has, the zero the helper decides by is nobody's count, and a release it
     /// asks for would let go of a hold the previous run left standing.
@@ -884,6 +893,10 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// Which tree each process came from, kept across cycles because a process is
     /// worth reporting exactly when the tree that would have answered is gone.
     var descendantMembership = DescendantMembership()
+    /// The owner's sessions a rule may still name on Linux: each kept while a
+    /// rule's input points at it, past the end of the session as the claims
+    /// above are (task 109). Empty on macOS, where every session is named.
+    var rulesNamedSessions: Set<String> = []
     /// What the database holds of `descendantMembership`, as of the last write
     /// that went through. `nil` until the claims on file have been read: a write
     /// before that would take every claim it has not heard of for one to delete.
@@ -1268,6 +1281,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         await restoreTrackerProjects(from: mode)
         await readRoutineTasks()
         await restoreRateLimits(from: mode)
+        await readReviewTasks()
         await startDeviceLeases(in: mode, journal: mode)
         await runRetentionCycle()
         recoveryTask = Task { [weak self] in await self?.persistenceRecoveryLoop() }
@@ -1437,7 +1451,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
                 battery: battery,
                 closedLidFor: lidClosedSince.map { now.timeIntervalSince($0) },
                 lidTimeLimit: limit,
-                awayRunWants: lastAwayRunWants
+                awayRunWants: lastAwayRunWants || lastReviewGoing
             ),
             previous: lastSleepIntent
         )

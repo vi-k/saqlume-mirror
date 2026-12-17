@@ -4,3 +4,6 @@
 #   platform Class.method — why it may skip there
 
 any TerminalNamesTests.testTheRealLookupNamesARealTerminal — needs a terminal on standard input, which a check started by a script or CI has not
+linux DBusClientTests.testTheSessionBusAnswersPingAndNamesItsOwner — needs a user session bus, which CI and a check outside a desktop session have not
+linux PowerDevilSleepTests.testTheRealPowerDevilTakesAndLetsGo — needs Plasma's PowerDevil on the session bus, which CI and a machine without Plasma have not
+linux SecretServiceTests.testTheRealSecretServiceKeepsAndForgets — needs an open Secret Service collection (KWallet with a wallet), which CI and a fresh session have not

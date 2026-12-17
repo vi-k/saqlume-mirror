@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -36,27 +38,42 @@ struct PtyPool: Equatable, Sendable {
 /// machine running it.
 struct PtyPoolGauge: Sendable {
     typealias ListDevices = @Sendable () throws -> [String]
+    typealias CountTaken = @Sendable () throws -> Int
     typealias ReadLimit = @Sendable () -> Int?
 
-    private let listDevices: ListDevices
+    private let countTaken: CountTaken
     private let readLimit: ReadLimit
 
+    /// macOS: the `ttysNNN` nodes of `/dev`.
     init(
         listDevices: @escaping ListDevices = {
             try FileManager.default.contentsOfDirectory(atPath: "/dev")
         },
         readLimit: @escaping ReadLimit = PtyPoolGauge.readKernelLimit
     ) {
-        self.listDevices = listDevices
+        self.init(countTaken: { try listDevices().count(where: Self.isPseudoTerminal) }, readLimit: readLimit)
+    }
+
+    init(countTaken: @escaping CountTaken, readLimit: @escaping ReadLimit) {
+        self.countTaken = countTaken
         self.readLimit = readLimit
+    }
+
+    /// The gauge of the system it runs on.
+    static func system() -> PtyPoolGauge {
+        #if os(macOS)
+        PtyPoolGauge()
+        #else
+        PtyPoolGauge(countTaken: readLinuxTaken, readLimit: readKernelLimit)
+        #endif
     }
 
     /// `nil` when either half could not be read — nothing to say, which is not
     /// an empty pool.
     func read() -> PtyPool? {
         guard let limit = readLimit(), limit > 0,
-              let names = try? listDevices() else { return nil }
-        return PtyPool(used: names.count(where: Self.isPseudoTerminal), limit: limit)
+              let used = try? countTaken() else { return nil }
+        return PtyPool(used: used, limit: limit)
     }
 
     /// `ttys` and digits, and nothing else. `/dev` also holds `ttysa` to
@@ -69,6 +86,7 @@ struct PtyPoolGauge: Sendable {
         return utf8.dropFirst(4).allSatisfy { $0 >= UInt8(ascii: "0") && $0 <= UInt8(ascii: "9") }
     }
 
+    /// macOS `kern.tty.ptmx_max`; Linux `/proc/sys/kernel/pty/max`.
     @Sendable static func readKernelLimit() -> Int? {
         #if os(macOS)
         var value: Int32 = 0
@@ -76,8 +94,20 @@ struct PtyPoolGauge: Sendable {
         guard sysctlbyname("kern.tty.ptmx_max", &value, &size, nil, 0) == 0 else { return nil }
         return Int(value)
         #else
-        // Linux: /proc/sys/kernel/pty/max and /dev/pts, task 109.
-        return nil
+        return readLinuxNumber("sys/kernel/pty/max")
         #endif
     }
+
+    #if os(Linux)
+    /// Linux counts the terminals handed out itself, for every user:
+    /// `/proc/sys/kernel/pty/nr`.
+    @Sendable static func readLinuxTaken() throws -> Int {
+        guard let taken = readLinuxNumber("sys/kernel/pty/nr") else { throw CocoaError(.fileReadUnknown) }
+        return taken
+    }
+
+    static func readLinuxNumber(_ relative: String, proc: ProcFileSystem = ProcFileSystem()) -> Int? {
+        proc.text(relative).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+    #endif
 }

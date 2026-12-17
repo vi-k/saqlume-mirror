@@ -189,6 +189,71 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         )
     }
 
+    /// A channel waiting for the wallet to open stays on when another
+    /// setting changes, and starts once the wallet opens (task 109).
+    func testAChannelWaitingForALockedStoreStaysOnThroughAnotherSetting() async throws {
+        let fixture = try DaemonFixture(settings: Self.settings)
+        defer { fixture.remove() }
+        fixture.credentials.refuse(.locked)
+        let runtime = try await fixture.start(token: "100000:token")
+        XCTAssertTrue(try savedTelegramEnabled(fixture))
+
+        _ = try await runtime.daemon.handle(
+            .updateSettings(Settings(sleepMode: .always, monitoringEnabled: false, telegramEnabled: true)),
+            context: .inProcess)
+
+        XCTAssertTrue(try savedTelegramEnabled(fixture))
+        fixture.credentials.refuse(nil)
+        await runtime.daemon.retryTelegramWhileStoreLocked()
+        XCTAssertEqual(
+            fixture.events.values().filter { $0.hasPrefix("factory:") }, ["factory:100000:token"])
+        await runtime.runtime.shutdown()
+    }
+
+    /// Switching the channel on while the wallet is locked says so, and
+    /// leaves it on for the wallet to open.
+    func testTurningTheChannelOnWithALockedStoreSaysSoAndStaysOn() async throws {
+        let fixture = try DaemonFixture(settings: Self.settings)
+        defer { fixture.remove() }
+        try JSONEncoder().encode(Settings(sleepMode: .off, monitoringEnabled: false, telegramEnabled: false))
+            .write(to: fixture.root.appendingPathComponent("settings.json"), options: [.atomic])
+        let runtime = try await fixture.start(token: "100000:token")
+        fixture.credentials.refuse(.locked)
+
+        do {
+            _ = try await runtime.daemon.handle(
+                .updateSettings(Settings(sleepMode: .off, monitoringEnabled: false, telegramEnabled: true)),
+                context: .inProcess)
+            XCTFail("a locked store is said")
+        } catch {
+            XCTAssertEqual(error as? KeychainStoreError, .locked)
+        }
+        XCTAssertTrue(try savedTelegramEnabled(fixture))
+        await runtime.runtime.shutdown()
+    }
+
+    private func savedTelegramEnabled(_ fixture: DaemonFixture) throws -> Bool {
+        let data = try Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
+        return try JSONDecoder().decode(Settings.self, from: data).telegramEnabled
+    }
+
+    /// No code is handed out for a chat the store could not keep.
+    func testBindingWithALockedStoreIsRefused() async throws {
+        let fixture = try DaemonFixture(settings: Self.settings)
+        defer { fixture.remove() }
+        let runtime = try await fixture.start(token: "100000:token")
+        for refusal in [KeychainStoreError.locked, .unavailable] {
+            fixture.credentials.refuse(refusal)
+            do {
+                _ = try await runtime.daemon.handle(.beginBinding, context: .inProcess)
+                XCTFail("no code with the store \(refusal)")
+            } catch {
+                XCTAssertEqual(error as? KeychainStoreError, refusal)
+            }
+        }
+        await runtime.runtime.shutdown()
+    }
+
     func testConcurrentTelegramEnablesCreateOnlyOneSession() async throws {
         let fixture = try DaemonFixture(settings: Self.settings)
         defer { fixture.remove() }

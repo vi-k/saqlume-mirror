@@ -291,6 +291,7 @@ enum TrackerScan {
             item.resumedWait = TrackerDesk.resumedWait(doc)
         }
         item.routineOrigin = other ? nil : doc.routineOrigin
+        item.reviewRun = other ? nil : doc.reviewRun
         item.heldBy = doc.heldBy
         item.heldBefore = doc.heldBefore
         item.closeOrder = doc.closeOrder

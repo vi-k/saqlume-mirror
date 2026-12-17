@@ -8,6 +8,11 @@ import Foundation
 enum SystemServices {
     static func libprocSystem() -> any LibprocSystemCalling { DarwinLibprocSystem() }
     static func signatureProvider() -> any ExecutableSignatureProviding { SecurityExecutableSignatureProvider() }
+    /// The signature, cached against the file, and kept in `file` between runs
+    /// when one is named.
+    static func executableTrust(rememberingIn file: URL? = nil) -> any ExecutableTrust {
+        SignatureTrust(provider: CachingExecutableSignatureProvider(remembered: file.map { FileSignatureVerdicts(url: $0) }))
+    }
     static func keychainClient() -> any KeychainAccessing { SystemKeychainClient() }
     static func thermalLevel() -> ThermalLevel { ThermalMonitor().currentState() }
     static func battery() -> BatteryReading? { IOPSBatteryProvider().read() }
@@ -17,6 +22,7 @@ enum SystemServices {
     static func nameService() -> any NameServiceReading { SCDynamicStoreNameService() }
     static func clamshellFacts() -> any ClamshellFactsReading { IORegistryClamshellFacts() }
     static func runTimes() -> any RunTimeReading { DarwinRunTimeReader() }
+    static func systemProcessListing() -> any SystemProcessListing { DarwinSystemProcessListing() }
     static func openFileIDs() -> any OpenFileIDReading { DarwinOpenFileIDs() }
     static func localConnections() -> any LocalConnectionReading { DarwinLocalConnections() }
     static func processStarts() -> any ProcessStartReading { SysctlProcessStarts() }

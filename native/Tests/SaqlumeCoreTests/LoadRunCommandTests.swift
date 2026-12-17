@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 import XCTest
@@ -9,7 +11,6 @@ import XCTest
 
 /// How `saqlume-run` wakes the tree it stood with (task 152).
 final class LoadRunCommandTests: XCTestCase {
-    #if os(macOS)
     /// The table of the whole machine failed once, as one process of it
     /// going away mid-read fails it under load: the stopped step is still
     /// woken, not left to stand for good.
@@ -41,7 +42,6 @@ final class LoadRunCommandTests: XCTestCase {
             eventually { try provider.snapshot().first { $0.identity == step.identity && !$0.stopped } },
             "the step stands for good")
     }
-    #endif
 
     private func eventually<T>(_ read: () throws -> T?) -> T? {
         let deadline = Date().addingTimeInterval(5)

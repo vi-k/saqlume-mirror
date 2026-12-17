@@ -158,7 +158,6 @@ final class HelperRuntimeTests: XCTestCase {
         XCTAssertEqual(snapshot.processes.map(\.process.identity.pid), [42, 50])
     }
 
-    #if os(macOS)
     /// The check of a question asks the kernel about each pid, as shipped: the
     /// test's own process runs, its pid with another start time is another
     /// process, and a pid nobody holds is not running at all.
@@ -167,7 +166,7 @@ final class HelperRuntimeTests: XCTestCase {
             provider: FixedProcessProvider(processes: []),
             sessions: LiveStopSessionRegistry()
         )
-        let me = try XCTUnwrap(DarwinLibprocSystem().processMetadata(pid: getpid())).identity
+        let me = try XCTUnwrap(SystemServices.libprocSystem().processMetadata(pid: getpid())).identity
         let reused = ProcessIdentity(pid: me.pid, startTime: me.startTime + 1, uid: me.uid)
         // A pid nobody holds, looked for: a fixed one is taken once the pids
         // go round, as 99998 was by a zombie during task 159's check.
@@ -181,7 +180,6 @@ final class HelperRuntimeTests: XCTestCase {
 
         XCTAssertEqual(try adapter.liveIdentities(among: [me, reused, nobody]), [me])
     }
-    #endif
 
     func testStopSnapshotStillFailsWhenAGroupLookupIsDeniedRatherThanGone() {
         let uid = getuid()

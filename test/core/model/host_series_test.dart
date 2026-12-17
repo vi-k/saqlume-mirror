@@ -35,6 +35,27 @@ void main() {
     );
   });
 
+  /// Linux without thermal zones sends no reading (task 109): the sample
+  /// and the history both keep it as such, and a fold takes any reading
+  /// over it.
+  test('a sample and a bucket without a thermal reading keep it so', () {
+    final sample = HostSample.fromJson({
+      ...hostSampleJson(),
+      'thermal_state': 'unknown',
+    });
+    expect(sample.thermalState, ThermalLevel.unknown);
+    expect(
+      HostSeriesBucket.ofSample(sample).thermalState,
+      ThermalLevel.unknown,
+    );
+    final bucket = HostSeriesBucket.fromJson({
+      ...hostSeriesBucketJson(),
+      'thermal_state': 'unknown',
+    });
+    expect(bucket.thermalState, ThermalLevel.unknown);
+    expect(ThermalLevel.unknown.index, lessThan(ThermalLevel.nominal.index));
+  });
+
   test('a bucket carries compressed memory when the helper sends it', () {
     final bucket = HostSeriesBucket.fromJson(
       hostSeriesBucketJson(

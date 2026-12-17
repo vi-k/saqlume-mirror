@@ -6,9 +6,11 @@ library;
 
 import '../core/model/load_pause.dart';
 import '../core/model/routine_task.dart';
+import 'tracker_review_run.dart';
 import 'tracker_stage_visits.dart';
 
 export '../core/model/routine_task.dart';
+export 'tracker_review_run.dart';
 export 'tracker_stage_visits.dart';
 
 /// The path a tab of the window's centre opens task [number] of [project]
@@ -438,6 +440,7 @@ final class TrackerItem {
     this.routine,
     this.archivedOnce = false,
     this.routineOrigin,
+    this.reviewRun,
     this.release,
     this.next = false,
     this.foundIn,
@@ -497,6 +500,8 @@ final class TrackerItem {
     isRoutine: json['is_routine'] as bool? ?? false,
     routine: TrackerRoutine.tryFromJson(json['routine']),
     routineOrigin: (json['routine_origin'] as num?)?.toInt(),
+    // None from a helper from before task 390.
+    reviewRun: TrackerReviewRun.tryFromJson(json['review_run']),
     release: (json['release'] as num?)?.toInt(),
     next: json['next'] as bool? ?? false,
     foundIn: (json['found_in'] as num?)?.toInt(),
@@ -623,6 +628,9 @@ final class TrackerItem {
   /// A periodic task's header; none for any other item, or one this build
   /// cannot read.
   final TrackerRoutine? routine;
+
+  /// The review the app runs of a task (task 390); none for none.
+  final TrackerReviewRun? reviewRun;
 
   /// A closed routine of one run read from the archive's row, which has no
   /// header (task 393).
@@ -1639,6 +1647,7 @@ final class TrackerTask {
     this.scriptPrint,
     this.base,
     this.edits = const [],
+    this.reviewLog,
   });
 
   factory TrackerTask.fromJson(Map<String, Object?> json) {
@@ -1718,6 +1727,10 @@ final class TrackerTask {
       script: json['script'] as String?,
       scriptPrint: json['script_print'] as String?,
       base: json['base'] as String?,
+      reviewLog: switch (json['review_log_path']) {
+        final String path when path.isNotEmpty => path,
+        _ => null,
+      },
       edits: List.unmodifiable([
         for (final edit in switch (json['edits']) {
           final List<Object?> edits => edits,
@@ -1731,6 +1744,11 @@ final class TrackerTask {
   /// A periodic task's print as the helper counts it (task 334): an edit
   /// written over another is stale. None for any other item.
   final String? base;
+
+  /// Where the log of the review the app runs of the task is (task 390),
+  /// for the tab to open it as a file: while a program goes, where it
+  /// writes; after, only a log still there.
+  final String? reviewLog;
 
   /// What the helper says of a periodic task's edits beyond their notes
   /// (task 334); none for any other item.

@@ -52,6 +52,21 @@ struct TrackerFinding: Equatable, Sendable {
     var fate: TrackerFindingFate
     var severity: TrackerFindingSeverity? = nil
     var fromFix = false
+    /// Its number in the reviewer's report when that is not its place in the
+    /// list (`TrackerReviewResult.number(at:)`).
+    var number: Int? = nil
+    /// The task that covers it, of the fate `task`.
+    var task: Int? = nil
+    /// Why the judge said so, in a result the app wrote (task 390).
+    var reason: String? = nil
+    /// What the judge advised to do with it, when the session decided
+    /// otherwise, and [why] it did.
+    var judge: TrackerFindingFate? = nil
+    var why: String? = nil
+    /// What the owner is asked of it: the bar is silent.
+    var ask: TrackerFindingAsk? = nil
+    /// The verdict is the owner's answer, not the judge's.
+    var byOwner = false
 
     /// Whether the fix of it needs a round of review after it (task 332): a
     /// critical or important defect fixed in the task. A minor one is closed
@@ -60,6 +75,15 @@ struct TrackerFinding: Equatable, Sendable {
     var needsARound: Bool {
         verdict == .defect && fate == .fix && (severity == .critical || severity == .important)
     }
+}
+
+/// A class of cases the project's bar is silent about (task 390): the owner
+/// is asked whether it is a defect, as question [question] of the task, and
+/// [severity] is what it would be then, as the judge rates it.
+struct TrackerFindingAsk: Equatable, Sendable {
+    var text: String
+    var severity: TrackerFindingSeverity
+    var question: Int? = nil
 }
 
 /// The last result of a stage whose critical or important defect is fixed
@@ -85,7 +109,8 @@ struct TrackerReviewModels: Equatable, Sendable {
 /// feed's note keeps it (task 269): the round of stage [stage] by session
 /// [by], who reviewed ([reviewer]: codex, claude), the models, the points
 /// of the project's bar at the time, and the findings. A corrected result
-/// stands in for the last one before it.
+/// stands in for the one it names by its brief, or for the last one before
+/// it (`TrackerFormat.corrects`).
 struct TrackerReviewResult: Equatable, Sendable {
     var round: Int
     var stage: String
@@ -101,6 +126,13 @@ struct TrackerReviewResult: Equatable, Sendable {
     /// The tracker's brief its judge worked by (task 389); nil when the
     /// session named none.
     var judgeBrief: Int? = nil
+
+    /// The number the finding at [place] of the list has in the reviewer's
+    /// report.
+    func number(at place: Int) -> Int { findings[place].number ?? place + 1 }
+
+    /// The place in the list of finding [number] of the report.
+    func place(of number: Int) -> Int? { findings.indices.first { self.number(at: $0) == number } }
 }
 
 /// A round of review begun that was none (`no_round`): why.
@@ -110,32 +142,19 @@ struct TrackerNoRound: Equatable, Sendable {
     var reason: String
 }
 
-/// What a session hands with `post_review`, checked by the desk
+/// What a session says with `post_review`, checked by the desk
 /// (`TrackerDesk.agentReview`).
 struct TrackerReviewPost: Equatable, Sendable {
-    var round: Int?
-    var reviewer: String?
-    var model: String?
-    var effort: String?
-    var judge: String?
-    var author: String?
-    var findings: [TrackerFinding]?
-    var bar: [String]?
-    var corrected = false
-    var noRound: String?
-    /// The number of the tracker's brief the round reviewed by (task 388).
-    var brief: Int? = nil
-    /// The number of the tracker's brief its judge worked by (task 389).
-    var judgeBrief: Int? = nil
-    /// The session's server of MCP showed it the fields of task 322
-    /// (`TrackerFields`): a defect then needs its severity.
-    var fieldsKnown = false
+    var round: Int? = nil
+    /// What it does with findings otherwise than the judge advised.
+    var fates: [TrackerFateGiven]? = nil
+    var noRound: String? = nil
+    /// A session started before task 390 handed the verdicts of a round,
+    /// which are the app's now: it is told so.
+    var hasVerdicts = false
 
     static let mostFindings = 100
     static let longestTitle = 200
-    static let longestReviewer = 40
-    static let longestModel = 60
-    static let longestEffort = 12
     static let longestRule = 20
     static let mostBar = 200
     static let longestReason = 300
@@ -159,6 +178,12 @@ extension TrackerFormat {
     /// brought it in (task 322) follow the fate; one written before has
     /// neither and still reads.
     ///
+    /// What an app's result says past that line (task 390) stands under it,
+    /// a line each with two spaces before, only when there is something to
+    /// say: `number: 4`, `task: 12`, `reason: …`, `judge: fix`, `why: …`,
+    /// `ask minor 7: …` (the severity, the owner's question) and `by: owner`.
+    /// A reader of before passes over them.
+    ///
     /// A corrected one begins `findings corrected of round`. A `: ` in the
     /// session's name becomes ` - `, as in an offer's: the name ends at the
     /// first one. No bar, no `bar:` line.
@@ -180,6 +205,18 @@ extension TrackerFormat {
             if let severity = finding.severity { note += " \(severity.word)" }
             if finding.fromFix { note += " from-fix" }
             note += ": " + reviewSingleLine(finding.title).trimmingCharacters(in: .whitespaces) + "\n"
+            func say(_ key: String, _ value: String) {
+                note += "  \(key): " + reviewSingleLine(value).trimmingCharacters(in: .whitespaces) + "\n"
+            }
+            if let number = finding.number { say("number", String(number)) }
+            if let task = finding.task { say("task", String(task)) }
+            if let reason = finding.reason { say("reason", reason) }
+            if let judge = finding.judge { say("judge", judge.rawValue) }
+            if let why = finding.why { say("why", why) }
+            if let ask = finding.ask {
+                say("ask \(ask.severity.word)" + (ask.question.map { " \($0)" } ?? ""), ask.text)
+            }
+            if finding.byOwner { say("by", "owner") }
         }
         return note
     }
@@ -223,6 +260,8 @@ extension TrackerFormat {
                 result.bar = line.dropFirst("bar: ".count).split(separator: " ").map(String.init)
             } else if let finding = finding(in: line) {
                 result.findings.append(finding)
+            } else if line.hasPrefix("  "), !result.findings.isEmpty {
+                read(line.dropFirst(2), into: &result.findings[result.findings.count - 1])
             }
         }
         return result
@@ -241,14 +280,30 @@ extension TrackerFormat {
         return TrackerNoRound(stage: String(text[stage]), by: String(text[by]), reason: String(text[reason]))
     }
 
+    /// The place among [results] of the one [correction] stands in for: the
+    /// last of its stage and round whose brief it names — a brief is of one
+    /// round of the task, a round's number comes again after a return — and
+    /// the last of all for one that names none of theirs, as before task
+    /// 390. Nil with no result before it.
+    static func corrects(_ correction: TrackerReviewResult, in results: [TrackerReviewResult]) -> Int? {
+        if let brief = correction.brief,
+            let place = results.lastIndex(where: {
+                $0.brief == brief && $0.stage == correction.stage && $0.round == correction.round
+            })
+        {
+            return place
+        }
+        return results.indices.last
+    }
+
     /// The results of [doc]'s feed in their order, a corrected one standing
-    /// in for the last result before it.
+    /// in for the one it names.
     static func reviewResults(in doc: TrackerDocument) -> [TrackerReviewResult] {
         var results: [TrackerReviewResult] = []
         for entry in doc.entries {
             guard let result = reviewResult(in: entry) else { continue }
-            if result.corrected, !results.isEmpty {
-                results[results.count - 1] = result
+            if result.corrected, let place = corrects(result, in: results) {
+                results[place] = result
             } else {
                 results.append(result)
             }
@@ -267,11 +322,23 @@ extension TrackerFormat {
     /// It is unchecked since the first result of that round from which each
     /// correction after it has such a defect: one the owner let go stays let
     /// go when corrected, and one that was minor when they spoke does not.
+    /// A correction of an earlier round says nothing here (task 390): the
+    /// owner's answer on the bar may come after the next round, and the last
+    /// round alone says what is unchecked.
     static func uncheckedFix(in doc: TrackerDocument, at stage: String) -> TrackerUncheckedFix? {
         var round: Int?
         var since: Int?
+        var results: [TrackerReviewResult] = []
         for (place, entry) in doc.entries.enumerated() {
-            guard let result = reviewResult(in: entry), result.stage == stage else { continue }
+            guard let result = reviewResult(in: entry) else { continue }
+            if result.corrected, let corrected = corrects(result, in: results) {
+                let isLast = results.lastIndex { $0.stage == stage } == corrected
+                results[corrected] = result
+                guard isLast else { continue }
+            } else {
+                results.append(result)
+            }
+            guard result.stage == stage else { continue }
             round = result.round
             if !result.findings.contains(where: \.needsARound) {
                 since = nil
@@ -322,6 +389,30 @@ extension TrackerFormat {
         return TrackerFinding(
             title: String(line[title]), verdict: verdict, rule: rule == "-" ? nil : rule, fate: fate,
             severity: severity, fromFix: match.range(at: 5).location != NSNotFound)
+    }
+
+    /// A line under a finding, its indent left out; one it does not know is
+    /// passed over.
+    private static func read(_ line: Substring, into finding: inout TrackerFinding) {
+        let sides = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        guard sides.count == 2 else { return }
+        let words = sides[0].split(separator: " ")
+        let value = sides[1].trimmingCharacters(in: .whitespaces)
+        guard let key = words.first, !value.isEmpty else { return }
+        func number(_ text: some StringProtocol) -> Int? { Int(text).flatMap { $0 > 0 ? $0 : nil } }
+        switch key {
+        case "number": finding.number = number(value)
+        case "task": finding.task = number(value)
+        case "reason": finding.reason = value
+        case "judge": finding.judge = TrackerFindingFate(rawValue: value)
+        case "why": finding.why = value
+        case "ask":
+            guard words.count > 1, let severity = TrackerFindingSeverity(reading: words[1]) else { return }
+            finding.ask = TrackerFindingAsk(
+                text: value, severity: severity, question: words.count > 2 ? number(words[2]) : nil)
+        case "by": finding.byOwner = value == "owner"
+        default: return
+        }
     }
 
     private static func reviewSingleLine(_ text: String) -> String {

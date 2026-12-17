@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 import XCTest
@@ -374,6 +376,10 @@ final class LiveHelperDaemonLifecycleTests: XCTestCase {
         let running = try await fixture.start()
 
         await running.daemon.runSamplingCycle()
+        // The owner's: on Linux a rule names only his sessions (task 109).
+        let drawn = await running.daemon.shared.snapshot()?.agents.first
+        _ = try await running.daemon.handle(
+            .setSessionOwn(.session(try XCTUnwrap(drawn).id), own: true), context: .inProcess)
         clock.advance(by: 301)
         await running.daemon.runSamplingCycle()
         await running.runtime.shutdown()
@@ -388,6 +394,50 @@ final class LiveHelperDaemonLifecycleTests: XCTestCase {
         await connection.close()
 
         XCTAssertEqual(messages, ["Agent tree of «project» has 21 identical descendants"])
+    }
+
+    /// A session the owner made foreign again is not named by the rules any
+    /// more, though it lives on (task 109). On macOS every session is named.
+    func testASessionMadeForeignAgainIsNotNamed() async throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let clock = FixtureClock(now)
+        let root = Self.codexProcess(pid: 42, at: now, secondsOld: 10, cwd: "/private/project")
+        let copies = (0..<22).map { index in
+            Self.burningChild(pid: Int32(100 + index), parentPID: 42, at: now, cores: 0.01)
+        }
+        let fixture = try DaemonFixture(
+            clock: clock,
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[root] + copies]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+
+        await running.daemon.runSamplingCycle()
+        let drawn = await running.daemon.shared.snapshot()?.agents.first
+        let row = try XCTUnwrap(drawn)
+        _ = try await running.daemon.handle(.setSessionOwn(.session(row.id), own: true), context: .inProcess)
+        clock.advance(by: 5)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(.setSessionOwn(.session(row.id), own: false), context: .inProcess)
+        clock.advance(by: 301)
+        await running.daemon.runSamplingCycle()
+        await running.runtime.shutdown()
+
+        let connection = try SQLiteConnection(at: fixture.databaseURL)
+        let messages = try await connection.rows(
+            "SELECT message FROM incidents WHERE rule_id = 'identical_descendants'"
+        ).compactMap { row -> String? in
+            guard case let .text(message)? = row["message"] else { return nil }
+            return message
+        }
+        await connection.close()
+
+        #if os(Linux)
+        XCTAssertEqual(messages, ["Agent tree has 21 identical descendants"])
+        #else
+        XCTAssertEqual(messages, ["Agent tree of «project» has 21 identical descendants"])
+        #endif
     }
 
     /// One process, one judge. On 2026-09-25 two test runs a silent session had
@@ -451,7 +501,13 @@ final class LiveHelperDaemonLifecycleTests: XCTestCase {
         XCTAssert(forgotten.first?.contains(" have been holding 200% of a core ") == true, "\(forgotten)")
         let loops = incidents.filter { $0.0 == "suspected_agent_loop" }.map(\.1)
         XCTAssertEqual(loops.count, 1, "\(loops)")
+        // On Linux a session the owner has not made his is judged and not
+        // named (task 109); none here is his.
+        #if os(Linux)
+        XCTAssert(loops.first?.hasPrefix("Agent is using 150% of a core") == true, "\(loops)")
+        #else
         XCTAssert(loops.first?.hasPrefix("Agent «spinning» is using 150% of a core") == true, "\(loops)")
+        #endif
     }
 
     /// A recognised Codex root at a given age. Recognition needs the vendor path and
@@ -477,6 +533,11 @@ final class LiveHelperDaemonLifecycleTests: XCTestCase {
         let runtime = running.runtime
 
         await daemon.runSamplingCycle()
+        // The owner's: on Linux a rule names only his sessions, and still
+        // does once one has ended (task 109).
+        let drawn = await daemon.shared.snapshot()?.agents.first
+        _ = try await daemon.handle(
+            .setSessionOwn(.session(try XCTUnwrap(drawn).id), own: true), context: .inProcess)
         // A session is not declared over on the strength of one scan that missed it,
         // so the agent's disappearance takes two cycles to become an ended session.
         clock.advance(by: 5)

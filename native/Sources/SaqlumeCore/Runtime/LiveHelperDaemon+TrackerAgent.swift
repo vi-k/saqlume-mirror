@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -205,18 +207,18 @@ extension LiveHelperDaemon {
             let stage = TrackerDesk.cycle(of: item, in: choice)?.stage(limits.stage), stage.limits.findings
         else { return nil }
         if limits.round > reviewed {
-            return "Round \(limits.round) of stage \(stage.id) is open: when it is reviewed and judged, hand its "
-                + "result with post_review {task: \(item.number), round: \(limits.round)}, before fixing; "
-                + "the task goes on only after it."
+            return "Round \(limits.round) of stage \(stage.id) is open: commit the work and call "
+                + "start_review {task: \(item.number), folder}, then end your turn: Saqlume reviews it and tells you "
+                + "the result; the task goes on only after it."
         }
         let waiting = TrackerFormat.uncheckedFix(in: doc, at: stage.id) != nil
         if TrackerDesk.hasARound(doc.stageCounts[stage.id], limits: stage.limits) {
             return "The work on stage \(stage.id) goes on, and no round was begun. "
                 + (waiting
                     ? "Cover the fixes of its critical or important defects with tests that fail on the old "
-                        + "code, then set_stage onto this stage again begins the round that checks them."
-                    : "A minor fix closed by a test goes on to the next stage; set_stage onto this stage again "
-                        + "begins a new round.")
+                        + "code, then start_review begins the round that checks them."
+                    : "A minor fix closed by a test goes on to the next stage; start_review begins "
+                        + "a new round.")
         }
         if waiting {
             return "No round of stage \(stage.id) begun: its \(limits.round) rounds are spent, and no round has "
@@ -225,13 +227,14 @@ extension LiveHelperDaemon {
                 + "naming a round past the limit or a change of approach."
         }
         return "No round of stage \(stage.id) begun: its \(limits.round) rounds are spent. A minor fix closed "
-            + "by a test goes on to the next stage; for a round more, set_stage onto this stage again, and "
+            + "by a test goes on to the next stage; for a round more, call start_review, and "
             + "the owner decides."
     }
 
-    /// `post_review` (task 269): the holder of a task, or its epic's lead,
-    /// hands the result of a round of review (`TrackerDesk.agentReview`).
-    /// The answer says the stage's rounds begun and handed.
+    /// `post_review`: the holder of a task, or its epic's lead, says what it
+    /// does with findings of a round otherwise than the judge advised, or why
+    /// a round was none (`TrackerDesk.agentReview`). The answer says the
+    /// stage's rounds begun and handed.
     func postReview(task number: Int, review: TrackerReviewPost, context: RequestContext) async throws
         -> HelperRouteResponse
     {
@@ -254,57 +257,52 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: "tracker_reviewed", payload: payload)
     }
 
-    /// `review_brief` (task 388): the tracker gives the holder of a task, or
-    /// its epic's lead, a brief for the reviewer of its stage
-    /// (`TrackerDesk.issueBrief`), in the user's language, and lays its
-    /// copy outside `.tracker`, where the reviewer reads it: the task's
-    /// folder holds its whole feed. The answer names the brief, the path of
-    /// its text, the line to send the reviewer and its fingerprint.
-    func reviewBrief(task number: Int, folder: String, files: [String]?, context: RequestContext) async throws
-        -> HelperRouteResponse
-    {
-        try await giveBrief(task: number, context: context) { agent, workflow, language, held in
-            .reviewBrief(
-                number: number, by: agent, folder: folder, files: files, workflow: workflow, language: language,
-                expecting: held)
-        }
-    }
-
-    /// `judge_brief` (task 389): the same for the judge of the reviewer's
-    /// report [report], a file of the task (`TrackerDesk.issueJudgeBrief`).
-    func judgeBrief(task number: Int, report: String, context: RequestContext) async throws -> HelperRouteResponse {
-        try await giveBrief(task: number, context: context) { agent, workflow, language, held in
-            .judgeBrief(
-                number: number, by: agent, report: report, workflow: workflow, language: language, expecting: held)
-        }
-    }
-
-    /// Gives the brief [change] asks for and lays its copy where its reader
-    /// reads it.
-    private func giveBrief(
-        task number: Int, context: RequestContext,
-        _ change: (TrackerAgent, TrackerWorkflowChoice, AppLanguage.Resolved, TrackerHeld?) -> TrackerChange
+    /// `start_review` (task 390): the app reviews the stage of the task the
+    /// caller holds, or leads (`TrackerDesk.startReview`): its reviewer and
+    /// its judge run unseen, and the session hears of the result. The answer
+    /// says who reviews, or until when nobody can.
+    func startReview(
+        task number: Int, folder: String, files: [String]?, reason: String?, quote: String?, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(.task(number), in: place.index)
         let held = try await heldElsewhere(number, by: agent, place: place)
         let workflow = trackerWorkflow(project: place.index.project)
-        let language = shared.settings().language.resolved(
-            preferring: dependencies.preferredLanguages.preferredLanguages)
-        let written = try await agentWrite(change(agent, workflow, language, held), number: number, place: place)
-        guard let brief = written.brief else { throw TrackerRefusal.writeFailed("no brief was given") }
-        let source = place.index.project + "/" + TrackerScan.folderName + "/" + brief.folder
-        let copy = Self.briefCopy(base: baseDirectory.path, project: place.index.project, task: number, brief: brief.number)
-        try Self.layBriefCopy(from: source, to: copy)
-        let path = copy + "/" + TrackerBriefPackage.brief
-        return HelperRouteResponse(type: "tracker_brief", payload: [
-            "number": .number(Double(number)),
-            "brief": .number(Double(brief.number)),
-            "id": .string(brief.id),
-            "path": .string(path),
-            "line": .string(TrackerBrief.line(path: path, language: language)),
-        ])
+        let agents = place.index.item(number).flatMap { TrackerDesk.cycle(of: $0, in: workflow)?.reviewAgents }
+            ?? .standard
+        let now = dependencies.clock()
+        var author: AgentVendor?
+        if case .session(let vendor, _)? = Self.trackerHolder(agent.holder) { author = vendor }
+        // Whose limits are spent now: claude signs in with the holder's login.
+        let login = reviewLogin(holder: agent.holder)
+        var back: [AgentVendor: Date] = [:]
+        for vendor in Set((agents.reviewers(author: author) + agents.judges).map(\.vendor)) {
+            back[vendor] = reviewBackAt(vendor, login: login)
+        }
+        let start = ReviewStart(
+            folder: folder, files: files, reason: reason, quote: quote, id: UUID().uuidString.lowercased(),
+            reviewer: ReviewBook.next(agents.reviewers(author: author), out: [], now: now) { back[$0] },
+            judge: ReviewBook.next(agents.judges, out: [], now: now) { back[$0] })
+        let written = try await agentWrite(
+            .startReview(
+                number: number, by: agent, start: start, workflow: workflow, language: briefLanguage, expecting: held),
+            number: number, place: place)
+        guard let run = written.doc.reviewRun else { throw TrackerRefusal.writeFailed("no review was begun") }
+        // Its program starts now, not at the revision's echo.
+        await noteReviewChange(project: place.index.project)
+        var payload: [String: JSONValue] = [
+            "number": .number(Double(number)), "stage": .string(run.stage), "brief": .number(Double(run.brief)),
+            "phase": .string(run.phase.rawValue), "step": .string(run.step.rawValue),
+        ]
+        if let agent = run.agent { payload["agent"] = .string(agent.written) }
+        if let until = run.until { payload["until"] = .string(RoutineFormat.stamp(until, zone: .current)) }
+        return HelperRouteResponse(type: "tracker_review_started", payload: payload)
+    }
+
+    /// The language the briefs are written in: the user's.
+    var briefLanguage: AppLanguage.Resolved {
+        shared.settings().language.resolved(preferring: dependencies.preferredLanguages.preferredLanguages)
     }
 
     /// Where the reviewer reads brief [brief] of task [task]: under the
@@ -684,7 +682,7 @@ extension LiveHelperDaemon {
     /// offer and every offer of the item still waiting for the owner.
     func offerTask(
         _ target: TrackerTarget, title: String, text: String, project: String?, advice: TrackerOfferAdvice?,
-        verdict: String?, unfit: [String] = [], context: RequestContext
+        verdict: String?, finding: Int? = nil, unfit: [String] = [], context: RequestContext
     ) async throws -> HelperRouteResponse {
         if let field = unfit.first { throw TrackerRefusal.offerLineUnfit(field) }
         guard let verdict, let advice else { throw TrackerRefusal.noVerdict }
@@ -708,7 +706,7 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .agentOffer(
                 number: number, by: agent, title: title, text: text, project: into, advice: advice,
-                verdict: verdict, expecting: held),
+                verdict: verdict, finding: finding, expecting: held),
             number: number, place: place
         )
         return HelperRouteResponse(type: "tracker_offered", payload: [

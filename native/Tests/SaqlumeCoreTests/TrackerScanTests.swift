@@ -97,6 +97,34 @@ final class TrackerScanTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(TrackerItem.self, from: data), item)
     }
 
+    /// The review the app runs goes on the wire with the item and comes
+    /// back the same; the protocol's encoder writes its keys as the window
+    /// reads them (task 390).
+    func testAReviewRunGoesOnTheWire() throws {
+        task("1-one", title: "One")
+        var item = try XCTUnwrap(scan().item(1))
+        let since = try XCTUnwrap(RoutineFormat.moment("2026-12-17T15:40:00+05:00"))
+        let codex = ReviewAgent(vendor: .codex, model: "gpt-6.3", effort: "high")
+        item.reviewRun = ReviewRun(
+            id: "abc", phase: .waiting, step: .judge, stage: "review", brief: 2, judgeBrief: 3, agent: nil,
+            reviewer: codex, since: since, until: since.addingTimeInterval(3600), again: true, told: false,
+            out: [ReviewOut(agent: codex, why: .limit, until: since.addingTimeInterval(3600), said: "spent")])
+        let data = try JSONEncoder().encode(item)
+        XCTAssertEqual(try JSONDecoder().decode(TrackerItem.self, from: data), item)
+        item.reviewRun = nil
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(item), as: UTF8.self).contains("review"))
+
+        item.reviewRun = ReviewRun(
+            id: "abc", phase: .reviewer, step: .reviewer, stage: "review", brief: 2, judgeBrief: 3, agent: codex,
+            since: since)
+        let wire = try ProtocolCodec.encodeDomain(item)
+        guard case let .object(run)? = wire["review_run"] else { return XCTFail("no review_run: \(wire)") }
+        XCTAssertEqual(run["judge_brief"], .number(3))
+        XCTAssertEqual(run["agent"], .object(["vendor": .string("codex"), "model": .string("gpt-6.3"), "effort": .string("high")]))
+        guard case let .string(said)? = run["since"] else { return XCTFail("no since: \(run)") }
+        XCTAssertEqual(RoutineFormat.moment(said), since)
+    }
+
     func testEpicWithTasksAndLooseTask() {
         write("3-epic/epic.md", "---\ntitle: Big\n---\n")
         task("3-epic/5-second", title: "Second", order: 2048)

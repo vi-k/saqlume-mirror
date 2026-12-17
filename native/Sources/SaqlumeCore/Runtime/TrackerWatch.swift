@@ -141,8 +141,8 @@ public final class TrackerWatch: @unchecked Sendable {
             FSEventStreamStart(made)
             stream = made
             #else
-            // Linux hears no events yet (inotify: task 109); the backstop
-            // above is what sees a change.
+            // Linux hears no events: the backstop above, every two seconds,
+            // is what sees a change (task 109 found it enough).
             #endif
         }
     }

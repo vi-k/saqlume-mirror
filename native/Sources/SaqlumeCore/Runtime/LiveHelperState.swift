@@ -127,7 +127,7 @@ final class LiveTelegramDataProvider: TelegramCommandDataProviding, @unchecked S
     }
 
     func status() async throws -> String {
-        guard let snapshot = shared.snapshot() else { return say(.starting) }
+        guard let snapshot = shared.snapshot()?.outward() else { return say(.starting) }
         return say(.summary(
             agents: snapshot.agents.count,
             incidents: snapshot.incidents.count
@@ -135,7 +135,7 @@ final class LiveTelegramDataProvider: TelegramCommandDataProviding, @unchecked S
     }
 
     func agents() async throws -> String {
-        guard let snapshot = shared.snapshot(), !snapshot.agents.isEmpty else {
+        guard let snapshot = shared.snapshot()?.outward(), !snapshot.agents.isEmpty else {
             return say(.noAgents)
         }
         // Left as it is on purpose: this is a table, not a sentence, and the state
@@ -146,7 +146,7 @@ final class LiveTelegramDataProvider: TelegramCommandDataProviding, @unchecked S
     }
 
     func history() async throws -> String {
-        guard let snapshot = shared.snapshot() else { return say(.historyUnavailable) }
+        guard let snapshot = shared.snapshot()?.outward() else { return say(.historyUnavailable) }
         // The timestamp stays ISO 8601. Localising dates belongs to the wave that
         // localises the panel; doing half of it here would leave two conventions.
         return say(.latestAggregate(
@@ -156,7 +156,7 @@ final class LiveTelegramDataProvider: TelegramCommandDataProviding, @unchecked S
     }
 
     func processes(sessionID: String) async throws -> String {
-        guard let agent = shared.snapshot()?.agents.first(where: { $0.id == sessionID }) else {
+        guard let agent = shared.snapshot()?.outward().agents.first(where: { $0.id == sessionID }) else {
             return say(.sessionNotFound)
         }
         return "\(agent.vendor.rawValue): \(agent.cwdBasename) [\(agent.state)]"

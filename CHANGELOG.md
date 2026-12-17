@@ -43,6 +43,24 @@ and this project uses
   table of its verdicts. A round's result names the judge's brief too; a
   result without one, and a design handed over without one, are marked. A workflow's stage may add to it under `### Judge's brief {judge}`,
   the place to name your bar. The standard workflow is version 35.
+- **The app runs the review.** A session no longer runs its reviewer and judge,
+  nor writes the round's result: it commits its work, calls `start_review` and
+  ends its turn. The app runs a reviewer and then a judge unseen, each a fresh
+  `codex` or `claude` in its own clone of the commit, puts both reports into
+  the task and writes the result with the judge's verdicts, severities and
+  advised fates; the session hears of it and says with `post_review` only where
+  it decides a fate otherwise. While the review goes, a bar under the task's
+  stages says who reviews or judges and for how long, with **Log** and
+  **Stop**; its row says the review goes on, and the session's row is no wait
+  for you and calls nobody. An agent that is not installed, not logged in, out
+  of its limit, crashed, silent for 90 minutes or wrote a report that does not
+  read, the next of the list stands in for; with nobody left the review waits
+  for a limit and begins again by itself, or a banner calls you to **Try
+  again**. Where the bar says nothing of a finding, the app asks you itself,
+  and your press corrects the result. A design is reviewed the same way. Who
+  reviews and judges a stage's `### Who reviews {agents}` section says; the
+  standard has `reviewer: codex, claude opus high` and
+  `judge: claude opus high, codex`. The standard workflow is version 36.
 - **Commands in suggestions.** A session can suggest a command for you to
   run, written `! command`: a click runs it in the agent's console as if you
   had typed it there. In Codex too: before, the window did not know its

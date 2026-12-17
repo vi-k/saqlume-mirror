@@ -138,6 +138,10 @@
   "@agentStateCompacting": {
     "description": "A session's state while its context is compacted, by the owner's /compact or by the agent itself, in place of «working» (task 318)."
   },
+  "agentStateReviewing": "review goes on",
+  "@agentStateReviewing": {
+    "description": "A session's state while the app runs the review of the task it holds, in place of «waiting for input»: it ended its turn on start_review (task 390)."
+  },
   "agentStateWorking": "working",
   "agentStateWaitingPermission": "waiting for permission",
   "agentStateWaitingInput": "waiting for input",
@@ -211,10 +215,18 @@
   "memoryPressureNormal": "normal",
   "memoryPressureWarning": "warning",
   "memoryPressureCritical": "critical",
+  "thermalUnknown": "no data",
+  "@thermalUnknown": {
+    "description": "The machine's thermal state when the system gives no reading (Linux without thermal zones), in the sentence 'Thermal state is {state}'."
+  },
   "thermalNominal": "nominal",
   "thermalFair": "fair",
   "thermalSerious": "serious",
   "thermalCritical": "critical",
+  "heatUnknown": "no data",
+  "@heatUnknown": {
+    "description": "The machine's heat when the system gives no reading (Linux without thermal zones), as an adjective for 'heat' in the status bar tip."
+  },
   "heatNominal": "nominal",
   "heatFair": "fair",
   "heatSerious": "serious",
@@ -1763,6 +1775,10 @@
   "settingsSaveToken": "Save token",
   "settingsBotTokenStored": "Bot token stored.",
   "settingsNoBotToken": "No bot token stored.",
+  "settingsBotTokenStoreLocked": "The secret store is locked: open KWallet to see whether a bot token is stored.",
+  "@settingsBotTokenStoreLocked": {
+    "description": "Linux: KWallet is locked, so whether a Telegram bot token is kept cannot be read. Once the owner opens the wallet, the helper starts Telegram by itself."
+  },
   "settingsLinkChat": "Link a chat",
   "settingsBindCommand": "Send /bind {code} to the bot before {time}.",
   "@settingsBindCommand": {
@@ -2876,6 +2892,54 @@
   "@trackerNoteRunAskedWhy": {"description": "The same, with the run's reason.", "placeholders": {"when": {"type": "String"}, "reason": {"type": "String"}}},
   "trackerRoutineRunNext": "next {next}: {reason}",
   "@trackerRoutineRunNext": {"description": "Said under a routine's run that moved the next run once.", "placeholders": {"next": {"type": "String"}, "reason": {"type": "String"}}},
+  "trackerReviewRunReviewer": "Review",
+  "@trackerReviewRunReviewer": {"description": "The review bar's first word while the reviewer's program goes (task 390)."},
+  "trackerReviewRunJudge": "Judge",
+  "@trackerReviewRunJudge": {"description": "The review bar's first word while the judge's program goes."},
+  "trackerReviewRunFound": "the reviewer's findings: {count}",
+  "@trackerReviewRunFound": {"description": "On the review bar while the judge goes: how many findings the reviewer's report lists.", "placeholders": {"count": {"type": "int"}}},
+  "trackerReviewRunWaitsLimit": "The review waits for a limit till {time}",
+  "@trackerReviewRunWaitsLimit": {"description": "The review bar's first words while nobody is left whose limit lasts: it begins again by itself at the time.", "placeholders": {"time": {"type": "String"}}},
+  "trackerReviewRunNobody": "Nobody is left to run the review",
+  "@trackerReviewRunNobody": {"description": "The review bar's first words while nobody is left to start and it begins again only at the owner's press."},
+  "trackerReviewRunStopped": "You stopped the review",
+  "@trackerReviewRunStopped": {"description": "The review bar's first words after the owner stopped it."},
+  "trackerReviewRunAt": "at {time}",
+  "@trackerReviewRunAt": {"description": "On the review bar: when the owner stopped it.", "placeholders": {"time": {"type": "String"}}},
+  "trackerReviewRunAgent": "{vendor} {model}",
+  "@trackerReviewRunAgent": {"description": "On the review bar: who goes, the vendor and the model with its effort.", "placeholders": {"vendor": {"type": "String"}, "model": {"type": "String"}}},
+  "trackerReviewRunOut": "{vendor}: {why, select, not_installed{not installed} limit{limit spent} login{not logged in} silent{no answer in 90 minutes} crashed{crashed} bad_report{report unreadable} other{out}}",
+  "@trackerReviewRunOut": {"description": "On the review bar: an agent out of this step, and why.", "placeholders": {"vendor": {"type": "String"}, "why": {"type": "String"}}},
+  "trackerReviewRunLog": "Log",
+  "@trackerReviewRunLog": {"description": "The review bar's button opening the log of its programs."},
+  "trackerReviewRunLogTip": "What the review's programs wrote",
+  "@trackerReviewRunLogTip": {"description": "The tip of the review bar's Log."},
+  "trackerReviewRunStop": "Stop",
+  "@trackerReviewRunStop": {"description": "The review bar's button stopping the review's program."},
+  "trackerReviewRunStopTip": "Stop the review's program: the session does not begin it again by itself",
+  "@trackerReviewRunStopTip": {"description": "The tip of the review bar's Stop."},
+  "trackerReviewRunAgainNow": "Try now",
+  "@trackerReviewRunAgainNow": {"description": "The review bar's button beginning a waiting review at once, not at its time."},
+  "trackerReviewRunAgain": "Try again",
+  "@trackerReviewRunAgain": {"description": "The review bar's button beginning again a review nobody was left to run."},
+  "trackerReviewRunStartAgain": "Start again",
+  "@trackerReviewRunStartAgain": {"description": "The review bar's button beginning again a review the owner stopped."},
+  "trackerReviewRowGoes": "review goes on · {vendor}",
+  "@trackerReviewRowGoes": {"description": "The line under a task's stages in a row while the app's review of it goes.", "placeholders": {"vendor": {"type": "String"}}},
+  "trackerReviewRowGoing": "review goes on",
+  "@trackerReviewRowGoing": {
+    "description": "A row's line of the review the app runs of its task, when it goes with no agent named."
+  },
+  "trackerReviewRowWaits": "review waits for a limit till {time}",
+  "@trackerReviewRowWaits": {"description": "The line under a task's stages while its review waits for a limit.", "placeholders": {"time": {"type": "String"}}},
+  "trackerReviewRowNobody": "nobody is left to run the review",
+  "@trackerReviewRowNobody": {"description": "The line under a task's stages while nobody is left to run its review: it calls the owner."},
+  "trackerReviewRowStopped": "review stopped",
+  "@trackerReviewRowStopped": {"description": "The line under a task's stages after the owner stopped its review."},
+  "trackerReviewNobodyBanner": "Nobody is left to run the review: {reasons}. Press Try again in the task.",
+  "@trackerReviewNobodyBanner": {"description": "The body of the banner telling the owner nobody is left to run a task's review and it does not begin again by itself.", "placeholders": {"reasons": {"type": "String"}}},
+  "trackerBarQuestionByButton": "Answer with a button: it corrects the review's result itself.",
+  "@trackerBarQuestionByButton": {"description": "Under a question the app asks of a class of cases the bar of findings is silent about, in place of the field for the owner's words."},
   "trackerRoutineRefused": "{code, select, cannot_pause{The run can't be paused, or it is over.} routine_rule_too_often{Runs are at least 5 minutes apart.} routine_rule_unreadable{The rule does not read: write every 30m, at 09:00 daily, at 10:00 mon,wed, at 10:00 monthly 15 or once 2026-12-20 09:00.} routine_rule_unknown_day{The rule names a day it does not know: mon, tue, wed, thu, fri, sat, sun.} routine_rule_bad_month_day{The day of the month is one number from 1 to 31.} routine_rule_no_zone{A rule by a time of day needs a time zone.} routine_rule_unknown_zone{The time zone is not known.} routine_limit_out_of_range{The limit is from 1 minute to 24 hours.} routine_no_command{Write the command.} routine_no_agent{Choose the agent.} routine_bad_value{A field holds a line break.} routine_shift_out_of_range{The next run is moved at most 90 days ahead, and not into the past.} tracker_routine_running{A run is going on already.} tracker_routine_not_open{The routine is paused, stopped or closed.} tracker_routine_closed{The routine is closed.} tracker_routine_edit_stale{The routine changed after this edit: it can only be rejected.} tracker_routine_edit_needs_allow{The command or the script changed after they were shown: open the edit again.} tracker_routine_not_running{That run is over already.} routine_bad_status{A routine has no such status: it is paused, resumed or closed.} routine_script_needs_command{A script is run by a command: choose a run with a command.} routine_script_too_long{The script is too long: the limit is 64 KB.} routine_rule_past{That moment has passed: choose a later time.} routine_once_is_rule{A one-time routine runs at its rule: give it a new time.} routine_once_needs_time{This one-time routine has run: give it a new time.} routine_not_once{Only a one-time routine takes a new time.} other{The routine does not take that.}}",
   "@trackerRoutineRefused": {"description": "Said in a routine's tab when the helper refused a change: what it did not take.", "placeholders": {"code": {"type": "String"}}},
   "trackerReleasesOffNote": "Releases are off in this workflow",
@@ -4638,6 +4702,14 @@
   "failureSettingsTooLarge": "The settings would no longer fit in their file.",
   "@failureSettingsTooLarge": {
     "description": "When a change would make saqlume's settings file larger than the helper reads back at start. The change is not made, and nothing the owner chose before it is lost."
+  },
+  "failureSecretStoreLocked": "The secret store is locked: open KWallet, and saqlume will use it.",
+  "@failureSecretStoreLocked": {
+    "description": "Linux: the Telegram token could not be saved, read or removed because KWallet is locked. saqlume opens no password dialog of its own; once the owner opens the wallet, the helper starts Telegram by itself."
+  },
+  "failureSecretStoreUnavailable": "There is no secret store to keep the Telegram token in: no Secret Service, or KWallet has no wallet yet.",
+  "@failureSecretStoreUnavailable": {
+    "description": "Linux: the session has no Secret Service, or KWallet has not made its first wallet, so the Telegram token cannot be kept."
   },
   "consoleClosed": "The conversation is closed",
   "@consoleClosed": {
@@ -9311,6 +9383,104 @@
     "placeholders": {
       "name": {"type": "String"},
       "stage": {"type": "String"}
+    }
+  },
+  "trackerNoteReviewGoes": "the {step, select, judge{judge} other{reviewer}} {agent} {again, select, yes{started again} other{started}} on brief {brief}",
+  "@trackerNoteReviewGoes": {
+    "description": "A service entry of a tracker feed (note <reviewer|judge> <agent> started [again ]on brief <n>): the app started the reviewer or the judge ({step}) named {agent}, a program and its model, on the tracker's brief numbered {brief}; {again} is yes when it starts once more after the Mac cut it off (task 390).",
+    "placeholders": {
+      "step": {
+        "type": "String"
+      },
+      "agent": {
+        "type": "String"
+      },
+      "again": {
+        "type": "String"
+      },
+      "brief": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReviewOut": "the {step, select, judge{judge} other{reviewer}} {agent} is out: {why, select, not_installed{not installed} limit{its limit is spent} login{not logged in} silent{no answer in its time} bad_report{its report does not read} other{it fell}}{rest}",
+  "@trackerNoteReviewOut": {
+    "description": "A service entry of a tracker feed (note <reviewer|judge> <agent> out: <why>[ until <time>][: <what it said>]): the reviewer or the judge ({step}) named {agent} does not do the review, for the reason {why}; {rest} is empty or the time it is back and what the program said, as trackerNoteReviewUntil and «: <words>» (task 390).",
+    "placeholders": {
+      "step": {
+        "type": "String"
+      },
+      "agent": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      },
+      "rest": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReviewUntil": " until {time}",
+  "@trackerNoteReviewUntil": {
+    "description": "The time an agent of a review is back, after trackerNoteReviewOut: {time} a day and a time (task 390).",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReviewWaitsUntil": "the review waits for a {step, select, judge{judge} other{reviewer}}: it starts by itself at {time}",
+  "@trackerNoteReviewWaitsUntil": {
+    "description": "A service entry of a tracker feed (note review waits for a <step> until <time>): nobody can review or judge now ({step}); the app starts it again at {time}, a day and a time (task 390).",
+    "placeholders": {
+      "step": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReviewWaitsForOwner": "the review waits for a {step, select, judge{judge} other{reviewer}}: it starts again on the owner's word",
+  "@trackerNoteReviewWaitsForOwner": {
+    "description": "A service entry of a tracker feed (note review waits for a <step> till the owner's word): nobody can review or judge ({step}), and nothing tells when it changes: the owner has it start again (task 390).",
+    "placeholders": {
+      "step": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReviewStopped": "the owner stopped the review",
+  "@trackerNoteReviewStopped": {
+    "description": "A service entry of a tracker feed (note review stopped by the owner): the owner stopped the review the app ran (task 390)."
+  },
+  "trackerNoteReviewAskedByOwner": "the owner had the review go again",
+  "@trackerNoteReviewAskedByOwner": {
+    "description": "A service entry of a tracker feed (note review asked again by the owner): the owner had a review that waited or was stopped start again (task 390)."
+  },
+  "trackerNoteReviewAskedWhy": "session {name} asked for the review again: {reason}",
+  "@trackerNoteReviewAskedWhy": {
+    "description": "A service entry of a tracker feed (note review asked again by <session>: <reason>): the session named {name} asked for a second review of the design, saying how the approach changed, {reason}, in its words (task 390).",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "trackerNoteReviewAskedOnWord": "session {name} had the review go again on the owner's word: {said}",
+  "@trackerNoteReviewAskedOnWord": {
+    "description": "A service entry of a tracker feed (note review asked again by <session> on the owner's word: <words>): the session named {name} had the review go on with the owner's words {said} (task 390).",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "said": {
+        "type": "String"
+      }
     }
   },
   "trackerNoteNoRound": "session {name}: there was no round of stage “{stage}”: {reason}",

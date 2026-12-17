@@ -460,11 +460,13 @@ final class TrackerOffersTests: XCTestCase {
     /// in Design the judge's advice is the question's recommend (task 267);
     /// handing a stage over, the session's own advice on the acceptance,
     /// `recommend` and `recommend_reason`, in both languages (task 267);
-    /// every question carries the judge's recommend (task 266).
+    /// every question carries the judge's recommend (task 266). Since
+    /// version 36 Saqlume asks the question of a kind of finding and follows
+    /// the judge itself (task 390), so Review no longer says so to a session.
     func testTheStandardWorkflowAsksForTheRecommendation() {
         XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 22)
-        XCTAssertEqual(TrackerWorkflowStandard.text(.en).components(separatedBy: "recommend").count - 1, 9)
-        XCTAssertEqual(TrackerWorkflowStandard.text(.ru).components(separatedBy: "рекомендаци").count - 1, 5)
+        XCTAssertEqual(TrackerWorkflowStandard.text(.en).components(separatedBy: "recommend").count - 1, 6)
+        XCTAssertEqual(TrackerWorkflowStandard.text(.ru).components(separatedBy: "рекомендаци").count - 1, 2)
         for language in [AppLanguage.Resolved.en, .ru] {
             let text = TrackerWorkflowStandard.text(language)
             XCTAssertTrue(text.contains("recommend accept"), "\(language)")

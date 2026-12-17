@@ -1774,6 +1774,89 @@ void main() {
       expect(pty.written.join(), '\x16', reason: 'HEIC');
     }, variant: _macOS);
 
+    /// Codex's review of task 401, finding 2: an Enter pressed at once after
+    /// Command-V sent the words while the picture was still being written,
+    /// and its path went into the next message.
+    testWidgets('holds the keys pressed while the picture is written, and '
+        'sends them after its path', (tester) async {
+      final written = Completer<Object?>();
+      final folders = <String>[];
+      clipboard(
+        tester,
+        null,
+        picture: (folder) {
+          folders.add(folder);
+          return written.future;
+        },
+      );
+      final rig = _Rig();
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(claudePrompt);
+      await tester.pump();
+      pty.written.clear();
+
+      await commandV(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'macos');
+      await tester.pump();
+      expect(pty.written, isEmpty, reason: 'the Enter waits for the path');
+      pty.say('\x1b[6n');
+      await tester.pump();
+      expect(
+        pty.written.join(),
+        matches(RegExp(r'^\x1b\[\d+;\d+R$')),
+        reason: "the terminal's own answer waits for nothing",
+      );
+      pty.written.clear();
+
+      written.complete('${folders.single}/paste-1.png');
+      await tester.pump();
+      await tester.pump();
+      expect(
+        pty.written.join(),
+        '\x1b[200~${pastedPaths(['${folders.single}/paste-1.png'])}'
+        '\x1b[201~\r',
+      );
+    }, variant: _macOS);
+
+    testWidgets('lets the held keys go when the picture takes too long, and '
+        'pastes it when it comes', (tester) async {
+      final written = Completer<Object?>();
+      final folders = <String>[];
+      clipboard(
+        tester,
+        null,
+        picture: (folder) {
+          folders.add(folder);
+          return written.future;
+        },
+      );
+      final rig = _Rig();
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(claudePrompt);
+      await tester.pump();
+      pty.written.clear();
+
+      await commandV(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'macos');
+      await tester.pump(ConsoleSession.pasteHoldLimit);
+      expect(pty.written.join(), '\r');
+
+      pty
+        ..say(claudePrompt)
+        ..written.clear();
+      await tester.pump();
+      written.complete('${folders.single}/paste-1.png');
+      await tester.pump();
+      await tester.pump();
+      expect(
+        pty.written.join(),
+        '\x1b[200~${pastedPaths(['${folders.single}/paste-1.png'])}'
+        '\x1b[201~',
+      );
+    }, variant: _macOS);
+
     testWidgets('puts no path into a question that came in place of the '
         'prompt', (tester) async {
       final written = Completer<Object?>();

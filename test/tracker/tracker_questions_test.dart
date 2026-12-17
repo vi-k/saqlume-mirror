@@ -691,6 +691,42 @@ void main() {
       expect(book.answerDraft(tab, 2), '');
     });
 
+    // Task 390: a question the app asks of a class of cases the bar of
+    // findings is silent about takes an option alone; a press with Command
+    // answers too, for there is no field to put its words into.
+    testWidgets('a question the app asks has no field: a press answers, with '
+        'Command too', (tester) async {
+      await pumpTab(
+        tester,
+        notes: const [
+          'question 2 by Saqlume: Is it a defect when the list is empty?\n'
+              'option: A defect, minor\n'
+              'option: Not a defect\n'
+              'recommend: 2: An empty list shows nothing to fix.\n'
+              'verdict: The bar is silent, and it is the owner\'s to say.\n'
+              '\n'
+              'The bar of findings says nothing of it.',
+        ],
+      );
+      expect(_key('tracker-question-2-own'), findsNothing);
+      expect(
+        tester.widget<Text>(_key('tracker-question-2-by-button')).data,
+        en.trackerBarQuestionByButton,
+      );
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tap(_key('tracker-question-2-2'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await settle(tester);
+      expect(changes().single, {
+        'kind': 'answer_question',
+        'number': 13,
+        'offer': 2,
+        'option': 2,
+        'delivered': false,
+      });
+    });
+
     testWidgets('an empty field sends nothing', (tester) async {
       await pumpTab(tester);
       await tester.tap(field());

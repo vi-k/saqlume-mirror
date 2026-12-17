@@ -117,6 +117,23 @@ final class TrackerNoteTests: XCTestCase {
             Sample(.judgeBriefGiven(4, on: 3, by: who)),
             Sample(.resultWithoutJudgeBrief(stage: "review", by: who)),
             Sample(.handedWithoutJudgeBrief(stage: "review", by: who)),
+            Sample(.reviewGoes(.reviewer, ReviewAgent(vendor: .codex, model: "модель", effort: "вовсю"), brief: 3)),
+            Sample(.reviewGoes(.judge, ReviewAgent(vendor: .claude), brief: 4, again: true)),
+            Sample(
+                .reviewOut(
+                    .reviewer,
+                    ReviewOut(
+                        agent: ReviewAgent(vendor: .codex), why: .limit,
+                        until: RoutineFormat.moment("2026-12-17T16:40:00+05:00"), said: "лимит: исчерпан"),
+                    zone: TimeZone(identifier: "Asia/Yekaterinburg")!)),
+            Sample(.reviewOut(.judge, ReviewOut(agent: ReviewAgent(vendor: .claude), why: .notInstalled), zone: .gmt)),
+            Sample(
+                .reviewWaits(
+                    .reviewer, until: RoutineFormat.moment("2026-12-17T16:40:00+05:00"),
+                    zone: TimeZone(identifier: "Asia/Yekaterinburg")!)),
+            Sample(.reviewWaits(.judge, until: nil, zone: .gmt)), Sample(.reviewStopped),
+            Sample(.reviewAsked(by: nil)), Sample(.reviewAsked(by: who, reason: "клон: вместо копии")),
+            Sample(.reviewAsked(by: who, said: word)),
             Sample(.title("1.2", by: who), on: "release"), Sample(.title("1.2", by: nil), on: "release"),
             Sample(.movedInto(epic: 5, by: who)), Sample(.movedOut(of: 5, by: who)),
             Sample(.movedBetween(epic: 5, into: 6, by: who)),

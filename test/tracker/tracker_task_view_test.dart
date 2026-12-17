@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/app/formatting.dart' show formatClockTime;
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/claude_theme.dart' show claudeTheme;
 import 'package:saqlume/console/console_caret.dart';
@@ -193,6 +194,10 @@ Map<String, Object?> _snapshot(int revision) => snapshotJson()
   ];
 
 Finder _key(String key) => find.byKey(ValueKey(key));
+
+/// The colour that calls the owner, as the tab's theme has it.
+Color _errorColour(WidgetTester tester) =>
+    Theme.of(tester.element(_key('tracker-review-bar'))).colorScheme.error;
 
 /// The plate of a stage VoiceOver reads [tip] over, as a stage under its
 /// card says it (task 322) in place of a tooltip.
@@ -7205,6 +7210,75 @@ void main() {
       }
     });
 
+    // Task 390: a session's plate of its task says the review the app runs
+    // of it in a word under its title, in each view, as the task's row does.
+    testWidgets('a held task says the review the app runs of it', (
+      tester,
+    ) async {
+      final row = {
+        ...staged(status: 'working'),
+        'review_run': {
+          'id': 'r1',
+          'phase': 'waiting',
+          'stage': 'build',
+          'brief': 2,
+          'since': '2026-12-17T15:40:00+05:00',
+        },
+      };
+      final tab = await pumpTab(
+        tester,
+        list: _list(items: [row], workflow: workflow),
+        answer: {...task(), 'item': row},
+      );
+      final words = lookupAppLocalizations(const Locale('en'));
+      final held = trackerTabHeld(
+        words,
+        tab.book,
+        trackerTabPath(_project, 13),
+      )!;
+      final HeldTask plate = (
+        kind: held.kind,
+        type: held.type,
+        number: held.number,
+        title: held.title,
+        label: held.label,
+        state: held.state,
+        pill: held.pill,
+        lineState: held.lineState,
+        calling: held.calling,
+        plainWork: held.plainWork,
+        block: held.block,
+        open: () {},
+        turnType: null,
+        routine: false,
+        once: false,
+        stages: held.stages,
+        progress: held.progress,
+        epic: null,
+        within: held.within,
+      );
+      for (final view in [HeldView.full, HeldView.compact]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: localizationDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Material(
+              child: HeldHeader(tasks: [plate], view: view),
+            ),
+          ),
+        );
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        final line = tester.widget<Text>(_key('held-13-review'));
+        expect(line.data, words.trackerReviewRowNobody, reason: '$view');
+        expect(
+          line.style?.color,
+          Theme.of(tester.element(_key('held-13-review'))).colorScheme.error,
+          reason: '$view',
+        );
+      }
+    });
+
     // Skipped, gone back to, and skipped again for another reason, while
     // the summary stays: the new reason is read (codex review of task 115,
     // finding 8).
@@ -9278,6 +9352,207 @@ void main() {
       await tester.tap(_key('tracker-heading-epic-name'));
       await tester.pumpAndSettle();
       expect(opened, [7]);
+    });
+  });
+
+  group('the review the app runs (task 390)', () {
+    Map<String, Object?> reviewing(Map<String, Object?> run) => {
+      ..._item(status: 'working'),
+      'stage': 'review',
+      'review_run': {
+        'id': 'r1',
+        'stage': 'review',
+        'brief': 2,
+        'since': '2026-12-17T15:40:00+05:00',
+        ...run,
+      },
+    };
+
+    Future<List<String>> pumpReview(
+      WidgetTester tester,
+      Map<String, Object?> run, {
+      String? log,
+    }) async {
+      final item = reviewing(run);
+      helper.reply('review_stop', const {});
+      helper.reply('review_again', const {});
+      final (:opened, book: _) = await pumpTab(
+        tester,
+        answer: {...task(), 'item': item, 'review_log_path': ?log},
+        list: _list(items: [item]),
+      );
+      return opened;
+    }
+
+    List<Map<String, Object?>> sent(String type) => [
+      for (final request in helper.requests)
+        if (request.type == type) request.payload,
+    ];
+
+    String barText(WidgetTester tester) => tester
+        .widgetList<Text>(
+          find.descendant(
+            of: _key('tracker-review-bar'),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((text) => text.data)
+        .join(' | ');
+
+    testWidgets('going, it says who and how long; Log opens its log and '
+        'Stop goes to the helper', (tester) async {
+      await withClock(
+        Clock.fixed(DateTime.parse('2026-12-17T15:52:00+05:00')),
+        () async {
+          final log = '${scratch.path}/r1.log';
+          final opened = await pumpReview(tester, {
+            'phase': 'reviewer',
+            'step': 'reviewer',
+            'agent': {
+              'vendor': 'codex',
+              'model': 'gpt-6.3-astra',
+              'effort': 'high',
+            },
+          }, log: log);
+          expect(
+            barText(tester),
+            'Review | Codex gpt-6.3-astra high | 12 min | Log | Stop',
+          );
+          await tester.tap(_key('tracker-review-log'));
+          await tester.pumpAndSettle();
+          expect(opened, [log]);
+          await tester.tap(_key('tracker-review-stop'));
+          await tester.pumpAndSettle();
+          expect(sent('review_stop'), [
+            {'project': _project, 'number': 13},
+          ]);
+          expect(_key('tracker-review-again'), findsNothing);
+        },
+      );
+    });
+
+    testWidgets("the judge's step says how many findings it has, and no log "
+        'is offered without one', (tester) async {
+      await withClock(
+        Clock.fixed(DateTime.parse('2026-12-17T15:43:00+05:00')),
+        () async {
+          await pumpReview(tester, {
+            'phase': 'judge',
+            'step': 'judge',
+            'agent': {'vendor': 'claude', 'model': 'opus', 'effort': 'high'},
+            'found': 5,
+          });
+          expect(
+            barText(tester),
+            "Judge | Claude opus high | 3 min | the reviewer's findings: 5 "
+            '| Stop',
+          );
+          expect(_key('tracker-review-log'), findsNothing);
+        },
+      );
+    });
+
+    testWidgets('waiting for a limit, it says till when and who is out; '
+        'Try now begins it again', (tester) async {
+      final until = DateTime.parse('2026-12-17T18:40:00+05:00');
+      await pumpReview(tester, {
+        'phase': 'waiting',
+        'step': 'reviewer',
+        'until': '2026-12-17T18:40:00+05:00',
+        'out': [
+          {
+            'agent': {'vendor': 'codex'},
+            'why': 'limit',
+            'until': '2026-12-17T18:40:00+05:00',
+          },
+          {
+            'agent': {'vendor': 'claude', 'model': 'opus'},
+            'why': 'limit',
+          },
+        ],
+      });
+      final at = formatClockTime(_en, until);
+      expect(
+        barText(tester),
+        'The review waits for a limit till $at | Codex: limit spent '
+        '| Claude: limit spent | Try now',
+      );
+      final head = tester.widget<Text>(
+        find.descendant(
+          of: _key('tracker-review-head'),
+          matching: find.byType(Text),
+        ),
+      );
+      expect(head.style?.color, isNot(_errorColour(tester)));
+      await tester.tap(_key('tracker-review-again'));
+      await tester.pumpAndSettle();
+      expect(sent('review_again'), [
+        {'project': _project, 'number': 13},
+      ]);
+    });
+
+    testWidgets('with nobody left it calls the owner, and Try again begins '
+        'it again', (tester) async {
+      await pumpReview(tester, {
+        'phase': 'waiting',
+        'step': 'judge',
+        'out': [
+          {
+            'agent': {'vendor': 'codex'},
+            'why': 'login',
+          },
+          {
+            'agent': {'vendor': 'claude'},
+            'why': 'bad_report',
+          },
+          {
+            'agent': {'vendor': 'claude', 'model': 'sonnet'},
+            'why': 'bad_report',
+          },
+        ],
+      }, log: '${scratch.path}/r1.log');
+      expect(
+        barText(tester),
+        'Nobody is left to run the review | Codex: not logged in '
+        '| Claude: report unreadable | Log | Try again',
+      );
+      final head = tester.widget<Text>(
+        find.descendant(
+          of: _key('tracker-review-head'),
+          matching: find.byType(Text),
+        ),
+      );
+      expect(head.style?.color, _errorColour(tester));
+      await tester.tap(_key('tracker-review-again'));
+      await tester.pumpAndSettle();
+      expect(sent('review_again'), hasLength(1));
+    });
+
+    testWidgets('stopped, it says when, and Start again begins it again; a '
+        'refusal is said in the tab', (tester) async {
+      final since = DateTime.parse('2026-12-17T15:40:00+05:00');
+      await pumpReview(tester, {'phase': 'stopped', 'step': 'reviewer'});
+      expect(
+        barText(tester),
+        'You stopped the review | at ${formatClockTime(_en, since)} '
+        '| Start again',
+      );
+      helper.refuse(
+        'review_again',
+        code: 'tracker_stage_stale',
+        message: 'It stands no more.',
+      );
+      await tester.tap(_key('tracker-review-again'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(_en.trackerRefused('tracker_stage_stale')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('once its result is written there is no bar', (tester) async {
+      await pumpReview(tester, {'phase': 'judged', 'step': 'judge'});
+      expect(_key('tracker-review-bar'), findsNothing);
     });
   });
 

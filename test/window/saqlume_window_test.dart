@@ -2971,6 +2971,7 @@ void main() {
     expect(loadColour(sides, 75, bands), quiet);
     expect(loadColour(sides, 92, bands), MetricChart.hotColour);
     expect(heatColour(sides, ThermalLevel.nominal), quiet);
+    expect(heatColour(sides, ThermalLevel.unknown), quiet);
     expect(heatColour(sides, ThermalLevel.serious), MetricChart.warmColour);
     expect(heatColour(sides, ThermalLevel.critical), MetricChart.hotColour);
   });

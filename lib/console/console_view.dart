@@ -242,6 +242,19 @@ final class _ConsoleViewState extends State<ConsoleView> {
   /// where there is no copy: the agent reads the clipboard itself on that
   /// key.
   Future<void> _paste(ConsoleSession console) async {
+    // The keys pressed meanwhile go after it ([ConsoleSession.holdForPaste]).
+    final release = console.holdForPaste();
+    void Function()? paste;
+    try {
+      paste = await _pasteOf(console);
+    } finally {
+      release(paste);
+    }
+  }
+
+  /// What Command-V puts into [console], once the clipboard is read: null
+  /// for nothing.
+  Future<void Function()?> _pasteOf(ConsoleSession console) async {
     final files = await const NativeControl().clipboardFiles();
     String? text;
     if (files != null && files.isNotEmpty) {
@@ -250,15 +263,15 @@ final class _ConsoleViewState extends State<ConsoleView> {
       try {
         text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
       } on PlatformException {
-        return;
+        return null;
       }
     }
-    if (!mounted || !identical(console, widget.console)) return;
+    if (!mounted || !identical(console, widget.console)) return null;
     if (text == null || text.isEmpty) {
       final copy = await _pictureCopy(console);
       if (!mounted || !identical(console, widget.console)) {
         if (copy != null) deletePicture(copy);
-        return;
+        return null;
       }
       // A question came in the prompt's place meanwhile: a path would be
       // typed into it.
@@ -270,17 +283,19 @@ final class _ConsoleViewState extends State<ConsoleView> {
     }
     if (text == null || text.isEmpty) {
       // As the key itself would go: under kitty's protocol too.
-      console.terminal
+      return () => console.terminal
         ..keyInput(TerminalKey.keyV, ctrl: true)
         ..keyInput(
           TerminalKey.keyV,
           ctrl: true,
           type: TerminalKeyEventType.release,
         );
-      return;
     }
-    console.terminal.paste(text);
-    console.controller.clearSelection();
+    final pasted = text;
+    return () {
+      console.terminal.paste(pasted);
+      console.controller.clearSelection();
+    };
   }
 
   /// The clipboard's picture written to a file of the window's own, as

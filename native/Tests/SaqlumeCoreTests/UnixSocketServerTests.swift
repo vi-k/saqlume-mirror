@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 import XCTest
@@ -341,7 +343,6 @@ final class UnixSocketServerTests: XCTestCase {
         )
     }
 
-    #if os(macOS)
     /// The two cases around this one fake the reader; this is the one that
     /// ships. The client here is this very process, so the kernel must name it.
     func testTheSystemReaderNamesTheProcessOnTheOtherEnd() async throws {
@@ -365,11 +366,10 @@ final class UnixSocketServerTests: XCTestCase {
         _ = try readLine(from: client)
         let seen = await route.contexts()
         let own = try XCTUnwrap(
-            try DarwinLibprocSystem().processMetadata(pid: getpid())?.identity
+            try SystemServices.libprocSystem().processMetadata(pid: getpid())?.identity
         )
         XCTAssertEqual(seen.map(\.callerIdentity), [own])
     }
-    #endif
 
     /// Reading the pid is an extra, not a gate: a peer the kernel cannot name
     /// is still the helper's own user, and its request is still answered.

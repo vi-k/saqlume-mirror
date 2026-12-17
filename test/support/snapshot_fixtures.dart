@@ -252,10 +252,12 @@ Map<String, Object?> telegramChannelJson({
   bool hasToken = false,
   bool chatLinked = false,
   bool bindPending = false,
+  bool storeLocked = false,
 }) => {
   'has_token': hasToken,
   'chat_linked': chatLinked,
   'bind_pending': bindPending,
+  'store_locked': storeLocked,
 };
 
 Map<String, Object?> snapshotJson({

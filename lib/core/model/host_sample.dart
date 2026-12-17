@@ -3,7 +3,11 @@ import 'lid_display_state.dart';
 
 enum MemoryPressureLevel { unknown, normal, warning, critical }
 
-enum ThermalLevel { nominal, fair, serious, critical }
+/// How hot the machine runs. [unknown] is no reading: a Linux machine
+/// without thermal zones that name their trip points (task 109); macOS always
+/// has one. First, so a fold by index takes any reading over it, as
+/// [MemoryPressureLevel.unknown].
+enum ThermalLevel { unknown, nominal, fair, serious, critical }
 
 class HostSample {
   factory HostSample({
@@ -141,6 +145,8 @@ MemoryPressureLevel _memoryPressure(Map<String, Object?> json) {
 
 ThermalLevel _thermalState(Map<String, Object?> json) {
   switch (requiredString(json, 'thermal_state')) {
+    case 'unknown':
+      return ThermalLevel.unknown;
     case 'nominal':
       return ThermalLevel.nominal;
     case 'fair':

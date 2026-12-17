@@ -338,6 +338,7 @@ final class TrackerQuestionsTests: XCTestCase {
     func testAQuestionHoldsTheAcceptanceButNotTheHandover() async throws {
         let desk = try await desk()
         let file = try await taskOn("design", desk)
+        try await ReviewFlow.layDesignReviewed(path(file), zone: zone, desk: desk)
         try await ask(desk)
         _ = try await status(desk, .review)
         let pressed = await refusal { try await self.accept(desk, "design", file) }
@@ -356,6 +357,7 @@ final class TrackerQuestionsTests: XCTestCase {
     func testAnAnswerInWordsAfterTheAcceptanceTakesItBack() async throws {
         let desk = try await desk()
         let file = try await taskOn("design", desk)
+        try await ReviewFlow.layDesignReviewed(path(file), zone: zone, desk: desk)
         try await ask(desk)
         _ = try await status(desk, .review)
         try await say(desk, "accept design")
@@ -449,6 +451,7 @@ final class TrackerQuestionsTests: XCTestCase {
     func testOnlyTheNextOptionalStageIsLetPass() async throws {
         let desk = try await desk()
         let file = try await taskOn("design", desk)
+        try await ReviewFlow.layDesignReviewed(path(file), zone: zone, desk: desk)
         _ = try await status(desk, .review)
         for skip in ["build", "trial", "design", "nothing"] {
             let refused = await refusal { try await self.accept(desk, "design", file, skip: skip) }
@@ -504,6 +507,7 @@ final class TrackerQuestionsTests: XCTestCase {
         // So does a withdrawal onto the same stage, and the owner's return
         // to it.
         _ = try await stage(desk, "design")
+        try await ReviewFlow.layDesignReviewed(path(file), zone: zone, desk: desk)
         _ = try await status(desk, .review, advice: advice)
         _ = try await stage(desk, "design")
         XCTAssertNil(doc(file).advice)

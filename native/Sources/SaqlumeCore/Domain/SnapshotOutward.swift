@@ -1,0 +1,200 @@
+import Foundation
+
+/// What of a snapshot leaves the helper: to the window, to Telegram.
+///
+/// On Linux only the owner's own sessions do (task 109, the owner's word of
+/// 2026-12-04: other sessions are not carried over). The helper keeps the
+/// whole snapshot for itself — sleep, the load desk and the caller's place
+/// need every session — and everything it shows goes through `outward()`.
+/// On macOS it is the snapshot as it is.
+///
+/// Every field of the snapshot is named in `outwardFields` with what
+/// `ownSessionsOnly()` does to it, and `SnapshotOutwardTests` fails on a
+/// field the list does not name: a new field that points at a session is a
+/// line here and in that case.
+extension Snapshot {
+    func outward() -> Snapshot {
+        #if os(Linux)
+        ownSessionsOnly()
+        #else
+        self
+        #endif
+    }
+
+    /// The snapshot's encoded fields and what becomes of each.
+    static let outwardFields: [String: String] = [
+        "capturedAt": "kept",
+        "host": "kept: the machine's own figures",
+        "agents": "own rows only; `own` already counts a row started by an own one",
+        "incidents": "kept: the rules judge every session, and name only the ones `rulesMayName` lets them",
+        "settings": "kept",
+        "telegram": "kept",
+        "sleep": "kept",
+        "topConsumers": "a foreign session's program keeps its load and loses the session's id and name",
+        "systemProcessesVisible": "kept",
+        "pinned": "kept",
+        "ownerTerminal": "kept",
+        "hookConfigurationStamp": "kept",
+        "unloadedSessions": "own rows only",
+        "viewers": "none: no viewer tab is marked the owner's on Linux yet (task 111)",
+        "deviceLeases": "a foreign holder or waiter keeps its kind and vendor, not its name, folder or row",
+        "deviceLeaseJournal": "the same for each entry's holder",
+        "trackers": "kept: projects and revisions",
+        "trackerWorkflowMark": "kept",
+        "liveSessions": "own holders only",
+        "sleepingSessions": "kept: own rows only already",
+        "trackerOwed": "kept: own rows only already",
+        "routineTasks": "a foreign session a run went to is not named",
+        "rateLimits": "kept: the logins' limits",
+        "codexRateLimits": "kept",
+        "loadDesk": "a foreign session's run keeps its place and command, not the session's id or name",
+        "presence": "kept: the owner's own presence",
+    ]
+
+    /// The sessions a rule's sentence may name: on Linux the rows the last
+    /// cycle marked the owner's, a child of an own one included; on macOS
+    /// every one (`nil`). A rule's sentence goes into the incident, the
+    /// history and Telegram as it is, so a foreign session is unnamed before
+    /// the rules speak, not after: it still counts, as its load does in
+    /// `topConsumers`. A session no cycle has marked yet is unnamed too.
+    static func rulesMayName(_ rows: [AgentSession]) -> Set<String>? {
+        #if os(Linux)
+        Set(rows.filter { $0.own == true }.map(\.id))
+        #else
+        nil
+        #endif
+    }
+
+    /// Every reference to a session that is not the owner's, taken out.
+    func ownSessionsOnly() -> Snapshot {
+        let own = OwnSessionIdentities(agents: agents, unloaded: unloadedSessions)
+        var shown = Snapshot(
+            capturedAt: capturedAt, host: host,
+            agents: agents.filter { $0.own == true },
+            incidents: incidents, settings: settings, telegram: telegram, sleep: sleep,
+            topConsumers: topConsumers.map { consumer in
+                guard let session = consumer.sessionID, !own.contains(session) else { return consumer }
+                var anonymous = consumer
+                anonymous.sessionID = nil
+                anonymous.sessionName = nil
+                return anonymous
+            },
+            systemProcessesVisible: systemProcessesVisible, pinned: pinned,
+            ownerTerminal: ownerTerminal, hookConfigurationStamp: hookConfigurationStamp,
+            unloadedSessions: unloadedSessions.filter { $0.own == true },
+            viewers: [],
+            deviceLeases: deviceLeases.map { lease in
+                var shown = lease
+                shown.holder = own.shown(lease.holder)
+                shown.waiting = lease.waiting.map { waiter in
+                    var shownWaiter = waiter
+                    shownWaiter.holder = own.shown(waiter.holder)
+                    return shownWaiter
+                }
+                return shown
+            },
+            deviceLeaseJournal: deviceLeaseJournal.map { entry in
+                var shown = entry
+                shown.holder = own.shown(entry.holder)
+                return shown
+            },
+            trackers: trackers, trackerWorkflowMark: trackerWorkflowMark, rateLimits: rateLimits)
+        shown = shown.naming(
+            live: liveSessions.map { $0.filter(own.contains) } ?? [],
+            sleeping: sleepingSessions ?? [],
+            owed: trackerOwed ?? [],
+            routine: (routineTasks ?? []).map { task in
+                guard let session = task.session, !own.contains(session) else { return task }
+                var shownTask = task
+                shownTask.session = nil
+                return shownTask
+            })
+        return shown
+            .showing(codexRateLimits: codexRateLimits)
+            .showing(loadDesk: loadDesk.map(own.shown))
+            .showing(presence: presence)
+    }
+}
+
+/// The names an own session goes by — its row, its job, its thread, its
+/// conversation — as the snapshot's other fields point at it: alone, or as a
+/// holder `"<vendor> <id>"`.
+struct OwnSessionIdentities: Sendable {
+    private let ids: Set<String>
+
+    init(agents: [AgentSession], unloaded: [UnloadedSession]) {
+        var ids: Set<String> = []
+        // A live Claude row is `process-claude-…` and holds as its
+        // conversation: without it every own Claude left the live holders.
+        for row in agents where row.own == true {
+            for id in [row.id, row.jobId, row.threadId, row.previousThreadId, row.conversationId]
+                .compactMap({ $0 })
+            {
+                ids.insert(id.lowercased())
+            }
+        }
+        for row in unloaded where row.own == true {
+            for id in [row.id, row.jobId, row.threadId, row.conversationId].compactMap({ $0 }) {
+                ids.insert(id.lowercased())
+            }
+        }
+        self.ids = ids
+    }
+
+    func contains(_ reference: String) -> Bool {
+        let lowered = reference.lowercased()
+        if ids.contains(lowered) { return true }
+        guard let space = lowered.firstIndex(of: " ") else { return false }
+        return ids.contains(String(lowered[lowered.index(after: space)...]))
+    }
+
+    /// The owner as it is; a session by its row: an own row's holder as it
+    /// is, any other session's without its name, folder or row. A session
+    /// with no row at all cannot be told the owner's, and is not named.
+    func shown(_ holder: LeaseHolderView) -> LeaseHolderView {
+        guard holder.kind != LeaseHolderView.owner.kind else { return holder }
+        if let row = holder.rowId, contains(row) { return holder }
+        return anonymous(holder)
+    }
+
+    private func anonymous(_ holder: LeaseHolderView) -> LeaseHolderView {
+        var shown = holder
+        shown.name = nil
+        shown.cwd = nil
+        shown.rowId = nil
+        return shown
+    }
+
+    func shown(_ desk: LoadDeskState) -> LoadDeskState {
+        var shown = desk
+        shown.holders = desk.holders.map { holder in
+            guard let session = holder.session, !contains(session) else { return holder }
+            var anonymous = holder
+            anonymous.session = nil
+            anonymous.sessionName = nil
+            return anonymous
+        }
+        shown.waiting = desk.waiting.map { waiter in
+            guard let session = waiter.session, !contains(session) else { return waiter }
+            var anonymous = waiter
+            anonymous.session = nil
+            anonymous.sessionName = nil
+            return anonymous
+        }
+        shown.standing = desk.standing.map { standing in
+            guard let session = standing.session, !contains(session) else { return standing }
+            var anonymous = standing
+            anonymous.session = nil
+            anonymous.sessionName = nil
+            return anonymous
+        }
+        shown.sessionRuns = desk.sessionRuns.map { run in
+            guard let session = run.session, !contains(session) else { return run }
+            var anonymous = run
+            anonymous.session = nil
+            anonymous.sessionName = nil
+            return anonymous
+        }
+        return shown
+    }
+}

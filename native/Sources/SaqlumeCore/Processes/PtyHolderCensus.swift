@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -95,8 +97,13 @@ struct PtyHolderCensus: Sendable {
         }
     }
 
-    /// The same names the gauge counts, under `/dev/`.
+    /// The same names the gauge counts, under `/dev/`: macOS's
+    /// `/dev/ttysNNN`, Linux's `/dev/pts/N`.
     static func isPseudoTerminalPath(_ path: String) -> Bool {
+        if path.hasPrefix("/dev/pts/") {
+            let number = path.utf8.dropFirst("/dev/pts/".utf8.count)
+            return !number.isEmpty && number.allSatisfy { $0 >= UInt8(ascii: "0") && $0 <= UInt8(ascii: "9") }
+        }
         guard path.hasPrefix("/dev/") else { return false }
         return PtyPoolGauge.isPseudoTerminal(String(path.dropFirst("/dev/".count)))
     }

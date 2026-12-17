@@ -149,6 +149,32 @@ final class RoutineCommandRunnerTests: XCTestCase {
         XCTAssertEqual(killed.why, "signal 9")
     }
 
+    /// A review's runner (task 390): its commands are told their run under
+    /// a family of their own, with no periodic task's, get the variables
+    /// of their order, and the result says the exit.
+    func testARunnerOfItsOwnFamilyGivesTheOrdersVariablesAndTheExit() throws {
+        runner = RoutineCommandRunner(
+            root: folder + "/review-runs", path: path, shell: "/bin/sh", keeper: { RoutineKeeperTests.keeper },
+            families: ["SAQLUME_REVIEW_"])
+        var order = RoutineCommandOrder(
+            project: project, number: 84, id: "84-1",
+            command: "echo \"$SAQLUME_REVIEW_TASK ${SAQLUME_ROUTINE_TASK-none} ${SAQLUME_PERIODIC_TASK-none} $LOGIN\"; exit 4")
+        order.environment = ["LOGIN": "/вход"]
+        let done = expectation(description: "ended")
+        let box = OSAllocatedUnfairLock<RoutineCommandResult?>(initialState: nil)
+        let start = try XCTUnwrap(runner.start(order) { result in
+            box.withLock { $0 = result }
+            done.fulfill()
+        })
+        wait(for: [done], timeout: 10)
+        let result = try XCTUnwrap(box.withLock { $0 })
+        XCTAssertEqual(result.code, 4)
+        XCTAssertEqual(result.report, "84 none none /вход")
+        XCTAssertTrue(start.log.hasPrefix(folder + "/review-runs/"), start.log)
+        let (_, ok) = try run("true", id: "84-2")
+        XCTAssertEqual(ok.code, 0)
+    }
+
     func testACommandNotFoundAsksForThePathAgain() throws {
         _ = try run("true")
         XCTAssertEqual(asked.withLock { $0 }, 1)
@@ -167,7 +193,9 @@ final class RoutineCommandRunnerTests: XCTestCase {
         XCTAssertNil(broken.state, "memory that is no JSON is not taken back")
     }
 
-    #if os(macOS)
+    /// The shell waits on its child by pid: should it hear the child's end
+    /// before its own TERM, that answers 143 too, where a bare `wait` says 0
+    /// (RunTreeStopTests keeps the order of the two).
     func testStoppingTheTreeEndsACommandAndWhatItStarted() throws {
         let done = expectation(description: "ended")
         let box = OSAllocatedUnfairLock<RoutineCommandResult?>(initialState: nil)
@@ -175,7 +203,7 @@ final class RoutineCommandRunnerTests: XCTestCase {
         let start = try XCTUnwrap(runner.start(
             RoutineCommandOrder(
                 project: project, number: 84, id: "84-1",
-                command: "sleep 60 & echo $! > \(marker); wait")
+                command: "sleep 60 & echo $! > \(marker); wait $!")
         ) { result in
             box.withLock { $0 = result }
             done.fulfill()
@@ -199,7 +227,6 @@ final class RoutineCommandRunnerTests: XCTestCase {
         }
         XCTAssertTrue(gone, "the command's child outlived the stop")
     }
-    #endif
 
     func testMacOSRefusingSomethingIsSeenInTheOutput() throws {
         let (_, result) = try run("echo 'ls: Documents: Operation not permitted' >&2; exit 1")

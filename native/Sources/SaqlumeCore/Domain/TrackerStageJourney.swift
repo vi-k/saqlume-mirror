@@ -480,10 +480,15 @@ struct TrackerStageJourney: Equatable, Sendable {
         /// result stands in for the last round of its number on the stage.
         mutating func round(_ round: TrackerVisitRound, stage: String) {
             if let result = round.result, result.corrected {
-                for place in journey.visits.indices.reversed() where journey.visits[place].stage == stage {
-                    if let held = journey.visits[place].rounds.lastIndex(where: { $0.result?.round == result.round }) {
-                        journey.visits[place].rounds[held] = round
-                        return
+                // By the brief first, in every stay: a round's number comes
+                // again after a return (task 390).
+                let named: (TrackerReviewResult) -> Bool = { result.brief != nil && $0.brief == result.brief }
+                for told in [named, { $0.round == result.round }] {
+                    for place in journey.visits.indices.reversed() where journey.visits[place].stage == stage {
+                        if let held = journey.visits[place].rounds.lastIndex(where: { $0.result.map(told) ?? false }) {
+                            journey.visits[place].rounds[held] = round
+                            return
+                        }
                     }
                 }
             }

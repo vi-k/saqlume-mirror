@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 #if os(Linux)
 import CSaqlumeLinux
@@ -19,9 +21,7 @@ struct PeerToken: Equatable, Sendable {
 
 struct PeerCredentials: Sendable {
     private let resolveUID: @Sendable (Int32) throws -> uid_t
-    private let resolvePeer: @Sendable (Int32) throws -> PeerToken
-    private let resolveIdentity: @Sendable (Int32) throws -> ProcessIdentity
-    private let resolveVersion: @Sendable (Int32) throws -> Int32
+    private let resolvePeerIdentity: @Sendable (Int32) throws -> ProcessIdentity
 
     /// `peer`, `identity` and `version` default to readers that fail: a test
     /// that only cares who may talk to the helper does not have to invent a
@@ -41,9 +41,24 @@ struct PeerCredentials: Sendable {
         }
     ) {
         self.resolveUID = resolveUID
-        self.resolvePeer = resolvePeer
-        self.resolveIdentity = resolveIdentity
-        self.resolveVersion = resolveVersion
+        self.resolvePeerIdentity = { socketDescriptor in
+            let peer = try resolvePeer(socketDescriptor)
+            let identity = try resolveIdentity(peer.pid)
+            guard try resolveVersion(peer.pid) == peer.version else {
+                throw POSIXError(.ESRCH)
+            }
+            return identity
+        }
+    }
+
+    /// One reader for the whole name, where the system pins the process some
+    /// other way than a pid's version: Linux holds a pidfd while it reads.
+    init(
+        uid resolveUID: @escaping @Sendable (Int32) throws -> uid_t,
+        peerIdentity: @escaping @Sendable (Int32) throws -> ProcessIdentity
+    ) {
+        self.resolveUID = resolveUID
+        self.resolvePeerIdentity = peerIdentity
     }
 
     func uid(for socketDescriptor: Int32) throws -> uid_t {
@@ -60,13 +75,13 @@ struct PeerCredentials: Sendable {
     /// the start time may be a stranger's, and the peer names nobody. A process
     /// that ran `exec` after connecting names nobody too: its version changed
     /// with the `exec`.
+    ///
+    /// On Linux the process is held by a pidfd instead (`LinuxPeerIdentity`),
+    /// and `exec` changes neither pid nor start time: a process that ran it
+    /// after connecting is still the caller. Trust there is the same uid, and
+    /// processes of one uid are open to each other anyway.
     func identity(for socketDescriptor: Int32) throws -> ProcessIdentity {
-        let peer = try resolvePeer(socketDescriptor)
-        let identity = try resolveIdentity(peer.pid)
-        guard try resolveVersion(peer.pid) == peer.version else {
-            throw POSIXError(.ESRCH)
-        }
-        return identity
+        try resolvePeerIdentity(socketDescriptor)
     }
 
     #if os(macOS)
@@ -119,9 +134,8 @@ struct PeerCredentials: Sendable {
         }
     )
     #else
-    /// Linux reads the caller's user from the socket (`SO_PEERCRED`); who the
-    /// process is stays unread until task 109, so every caller is
-    /// `RequestContext.unknown` rather than one taken for checked.
+    /// Linux reads the caller's user from the socket (`SO_PEERCRED`), and who
+    /// the process is through a pidfd held while its start is read.
     static let system = PeerCredentials(
         uid: { socketDescriptor in
             var uid: uid_t = 0
@@ -129,10 +143,83 @@ struct PeerCredentials: Sendable {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
             return uid
-        }
+        },
+        peerIdentity: { try LinuxPeerIdentity.system.identity(for: $0) }
     )
     #endif
 }
+
+#if os(Linux)
+/// The process on the other end of a socket, on Linux (task 109).
+///
+/// `SO_PEERPIDFD` (Linux 6.5) hands a pidfd of the very process that
+/// connected. Its start is read by pid while the pidfd is held, and the
+/// pidfd, still alive after the read, says the pid was not handed on in
+/// between: the start is that process's. An older kernel gives only the
+/// pid; a pidfd opened on it then pins whoever holds it now, and a holder
+/// that started after this reading began cannot be the one that connected.
+struct LinuxPeerIdentity: Sendable {
+    /// The pid from `SO_PEERCRED`.
+    var peerPID: @Sendable (Int32) throws -> Int32
+    /// `SO_PEERPIDFD`, or `ENOPROTOOPT` where the kernel has none.
+    var peerPidfd: @Sendable (Int32) throws -> Int32
+    var openPidfd: @Sendable (Int32) throws -> Int32
+    var alive: @Sendable (Int32) -> Bool
+    var close: @Sendable (Int32) -> Void
+    var identity: @Sendable (Int32) throws -> ProcessIdentity?
+    /// Microseconds since 1970, as `ProcessIdentity.startTime` counts them:
+    /// from the same boot anchor, or a step of the clock makes every fresh
+    /// caller seem to start after the reading began.
+    var now: @Sendable () -> UInt64
+
+    static let system = reading(anchor: .shared)
+
+    /// The system's own calls, with the starts and now both counted from
+    /// `anchor`.
+    static func reading(anchor: BootAnchor) -> LinuxPeerIdentity { LinuxPeerIdentity(
+        peerPID: { socketDescriptor in
+            var pid: Int32 = 0
+            guard saqlume_peer_credentials(socketDescriptor, nil, &pid) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            return pid
+        },
+        peerPidfd: { socketDescriptor in
+            let pidfd = saqlume_peer_pidfd(socketDescriptor)
+            guard pidfd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            return pidfd
+        },
+        openPidfd: { pid in
+            let pidfd = saqlume_pidfd_open(pid)
+            guard pidfd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            return pidfd
+        },
+        alive: { saqlume_pidfd_alive($0) == 1 },
+        close: { _ = Libc.close($0) },
+        identity: { try LinuxProcessSystem(anchor: anchor).processMetadata(pid: $0)?.identity },
+        now: { anchor.now() ?? UInt64(max(Date().timeIntervalSince1970, 0) * 1_000_000) }
+    ) }
+
+    func identity(for socketDescriptor: Int32) throws -> ProcessIdentity {
+        // Taken before anything is read: the fallback's bound.
+        let began = now()
+        let pid = try peerPID(socketDescriptor)
+        guard pid > 0 else { throw POSIXError(.ESRCH) }
+        let pidfd: Int32
+        var pinnedAtConnect = true
+        do {
+            pidfd = try peerPidfd(socketDescriptor)
+        } catch let error as POSIXError where error.code == .ENOPROTOOPT || error.code == .EINVAL {
+            pidfd = try openPidfd(pid)
+            pinnedAtConnect = false
+        }
+        defer { close(pidfd) }
+        guard let found = try identity(pid), alive(pidfd) else { throw POSIXError(.ESRCH) }
+        if !pinnedAtConnect, found.startTime > began { throw POSIXError(.ESRCH) }
+        return found
+    }
+}
+#endif
 
 #if os(macOS)
 private extension PeerToken {

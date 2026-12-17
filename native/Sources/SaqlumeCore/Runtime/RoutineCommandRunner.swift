@@ -3,8 +3,10 @@ import CryptoKit
 #endif
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -35,6 +37,10 @@ final class RoutineCommandRunner: Sendable {
     /// The prefixes of the variables a command is told its run by: its
     /// family, and its family before task 393.
     static let variableFamilies = ["SAQLUME_ROUTINE_", "SAQLUME_PERIODIC_"]
+    /// The families this runner's commands are told their run by: a
+    /// review's (task 390) has its own, and no script takes it for a
+    /// periodic task's.
+    private let families: [String]
     /// The logs a task keeps; the oldest go after each run.
     static let keptLogs = 30
     /// Where `saqlume-run` is, whose hidden `--keep` the keeper is.
@@ -47,8 +53,10 @@ final class RoutineCommandRunner: Sendable {
     init(
         root: String, path: TerminalPath, shell: String = TerminalPath.ownersShell(),
         stopper: RunTreeStop = .live, keeper: @escaping @Sendable () -> String? = { nil },
-        boot: @escaping @Sendable () -> String? = { RoutineRunOrder.currentBoot() }
+        boot: @escaping @Sendable () -> String? = { RoutineRunOrder.currentBoot() },
+        families: [String] = RoutineCommandRunner.variableFamilies
     ) {
+        self.families = families
         self.root = root
         formerRoot = (root as NSString).lastPathComponent == Self.rootName
             ? (root as NSString).deletingLastPathComponent + "/" + Self.formerRootName : nil
@@ -121,8 +129,9 @@ final class RoutineCommandRunner: Sendable {
         var said = ["TASK": String(order.number), "RUN": order.id, "STATE": work.state, "RESULT": work.result]
         if let folder = order.folder { said["FOLDER"] = folder }
         for (name, value) in said {
-            for family in Self.variableFamilies { environment[family + name] = value }
+            for family in families { environment[family + name] = value }
         }
+        for (name, value) in order.environment { environment[name] = value }
         // A run for while the owner is away asks the load desk for the idle
         // class, and so do the scripts it starts that ask for none; any
         // other run asks for what it says (task 152).
@@ -197,6 +206,7 @@ final class RoutineCommandRunner: Sendable {
             code: end.code, lastLine: end.lastLine, resultFile: work.result, stateFile: work.state,
             denied: end.denied, log: order.id, now: end.at)
         result.at = end.at
+        result.code = end.code
         return result
     }
 
@@ -387,6 +397,9 @@ struct RoutineCommandOrder: Equatable, Sendable {
     var idle = false
     /// The wrapper the helper published, `SAQLUME_RUN_BIN`.
     var runBinary: String? = nil
+    /// Variables of its own, over the helper's: a review's login (task
+    /// 390).
+    var environment: [String: String] = [:]
 }
 
 /// A command that started.
@@ -413,6 +426,8 @@ struct RoutineCommandResult: Equatable, Sendable {
     var log: String
     /// When it ended; nil for now.
     var at: Date? = nil
+    /// Its exit as a shell says it; nil for a run lost (task 390).
+    var code: Int32? = nil
 }
 
 /// A run of the helper before as the next one finds it.

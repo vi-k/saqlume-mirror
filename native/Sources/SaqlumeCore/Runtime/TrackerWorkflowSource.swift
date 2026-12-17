@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -180,7 +182,8 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         if let project {
             let path = project.appendingPathComponent(".tracker")
                 .appendingPathComponent("workflow.md").path
-            projectPlace = place(.project, path: path, base: userApplies ?? standard, read: readProject(path))
+            let base = userApplies ?? standard
+            projectPlace = place(.project, path: path, base: base, read: readProject(path))
         }
 
         var files: [TrackerWorkflowFile] = []
@@ -270,6 +273,10 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         _ origin: TrackerWorkflowOrigin, path: String, base: TrackerWorkflow,
         read: (result: Document, extends: Bool)?
     ) -> Placed {
+        // Where a reviewer may write is the owner's to say (task 390).
+        func own(_ workflow: TrackerWorkflow) -> TrackerWorkflow {
+            origin == .project ? workflow.withWrites(of: base) : workflow
+        }
         guard let read else {
             return Placed(
                 file: TrackerWorkflowFile(
@@ -284,7 +291,8 @@ final class TrackerWorkflowSource: @unchecked Sendable {
                     origin: origin, path: path, exists: true, version: nil, problem: issue,
                     warnings: [], extends: read.extends),
                 workflow: nil, outdated: false)
-        case .success(.full(let workflow)):
+        case .success(.full(let full)):
+            let workflow = own(full)
             return Placed(
                 file: TrackerWorkflowFile(
                     origin: origin, path: path, exists: true, version: workflow.version,
@@ -299,7 +307,8 @@ final class TrackerWorkflowSource: @unchecked Sendable {
                         origin: origin, path: path, exists: true, version: nil, problem: issue,
                         warnings: overlay.warnings, extends: true),
                     workflow: nil, outdated: false)
-            case .success(let workflow):
+            case .success(let composed):
+                let workflow = own(composed)
                 return Placed(
                     file: TrackerWorkflowFile(
                         origin: origin, path: path, exists: true, version: nil, problem: nil,

@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -76,6 +78,9 @@ struct RunHands: Sendable {
     let later: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
     /// Lowers the process's priority or gives the usual one back.
     let lower: @Sendable (ProcessIdentity, Bool) -> Void
+    /// Whether the process stands now; one that is gone stands as well as
+    /// any. A case's hands, signalling a table of its own, stand at once.
+    var stopped: @Sendable (ProcessIdentity) -> Bool = { _ in true }
 
     static let live = RunHands(
         table: RunTreeStop.live.table,
@@ -91,13 +96,21 @@ struct RunHands: Sendable {
             _ = setpriority(PRIO_DARWIN_PROCESS, id_t(identity.pid), lowered ? PRIO_DARWIN_BG : 0)
             #else
             // Linux has no background band a process can leave again without
-            // privilege (a raised nice is not lowered back): task 109.
+            // privilege (a raised nice is not lowered back, and `setpriority`
+            // by pid reaches one thread): nothing is lowered there, and the
+            // freezer does the unloading (task 109).
             _ = lowered
             #endif
+        },
+        stopped: { identity in
+            guard let metadata = (try? SystemServices.libprocSystem().processMetadata(pid: identity.pid)) ?? nil,
+                  metadata.identity == identity
+            else { return true }
+            return metadata.stopped
         })
 
     func freezer(holdsPlace: @escaping @Sendable (ProcessIdentity) -> Bool) -> RunFreezer {
-        RunFreezer(table: table, signal: signal, holdsPlace: holdsPlace)
+        RunFreezer(table: table, signal: signal, stopped: stopped, holdsPlace: holdsPlace)
     }
 
     var priority: RunTreePriority { RunTreePriority(table: table, lower: lower) }
@@ -128,8 +141,14 @@ actor RunFreezer {
     /// The most looks at the table one settling takes to see no new child.
     private static let passes = 8
 
+    /// How long a stopped parent is waited for to stand before its children
+    /// are stopped all the same.
+    static let standPatience: TimeInterval = 0.5
+
     private let table: @Sendable () -> [ProcessSnapshot]?
     private let signal: @Sendable (ProcessIdentity, Int32) -> Sent
+    /// Whether the process stands now.
+    private let stopped: @Sendable (ProcessIdentity) -> Bool
     /// Whether the process itself has a place's file open: the perl holder
     /// of the file queue keeps its place for as long as it lives, frozen or
     /// not.
@@ -142,10 +161,12 @@ actor RunFreezer {
     init(
         table: @escaping @Sendable () -> [ProcessSnapshot]?,
         signal: @escaping @Sendable (ProcessIdentity, Int32) -> Sent,
+        stopped: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
         holdsPlace: @escaping @Sendable (ProcessIdentity) -> Bool
     ) {
         self.table = table
         self.signal = signal
+        self.stopped = stopped
         self.holdsPlace = holdsPlace
     }
 
@@ -225,6 +246,9 @@ actor RunFreezer {
                             break
                         }
                         if sent == .gone { continue }
+                        if processes.contains(where: { $0.parentPID == process.pid }) {
+                            waitTillItStands(process)
+                        }
                     }
                     frozen.insert(process)
                 }
@@ -252,6 +276,17 @@ actor RunFreezer {
                 .reduce(0) { $0 + (bytes[$1] ?? 0) }
         }
         return outcome
+    }
+
+    /// Waits, [standPatience] at most, till [process] stands. A signal
+    /// stops its process only once the kernel runs it: a child stopped
+    /// while its parent still ran is a stop the parent hears, and a shell
+    /// under `set -m` answers `wait` with 147 at it. Each parent stands
+    /// before its children are told; under load on Linux it had not
+    /// (task 109).
+    private func waitTillItStands(_ process: ProcessIdentity) {
+        let until = Date().addingTimeInterval(Self.standPatience)
+        while !stopped(process), Date() < until { usleep(1_000) }
     }
 
     private static func trees(_ roots: [ProcessIdentity], in processes: [ProcessSnapshot]) -> Set<ProcessIdentity> {

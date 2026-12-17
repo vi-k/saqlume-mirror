@@ -158,9 +158,18 @@ final class TrackerStagesTests: XCTestCase {
         try? text.write(toFile: path, atomically: false, encoding: .utf8)
     }
 
-    /// A task or epic file with [keys] in its header, in order.
+    /// A task or epic file with [keys] in its header, in order. A task on
+    /// design has its design reviewed (task 390): the gates are the cases'
+    /// point, not the review.
     private func item(_ keys: KeyValuePairs<String, String>, feed: String = "") -> String {
-        "---\n" + keys.map { "\($0.key): \($0.value)\n" }.joined() + "---\nBody.\n" + feed
+        let reviewed = keys.contains { $0 == ("stage", "design") }
+            ? "\n## 2026-12-01 10:00:00 +05:00 · note\n"
+                + TrackerFormat.reviewNote(
+                    TrackerReviewResult(
+                        round: 1, stage: "design", by: TrackerDesk.app, reviewer: "codex",
+                        models: TrackerReviewModels(reviewer: "gpt-6.3"), bar: [], findings: [])) + "\n"
+            : ""
+        return "---\n" + keys.map { "\($0.key): \($0.value)\n" }.joined() + "---\nBody.\n" + reviewed + feed
     }
 
     /// A file of an archived item, as the commit its row names holds it.
@@ -1314,6 +1323,7 @@ final class TrackerStagesTests: XCTestCase {
         _ = try await desk.apply(
             .returnToStage(number: 1, stage: "design", text: nil, workflow: workflow))
         _ = try await desk.apply(status(1, .working))
+        try await ReviewFlow.layDesignReviewed(tracker + "/1-zadacha/task.md", zone: zone, desk: desk)
         index = try await desk.apply(status(1, .review))
         let second = try XCTUnwrap(index.item(1)?.waitSince)
         XCTAssertNotEqual(first, second)

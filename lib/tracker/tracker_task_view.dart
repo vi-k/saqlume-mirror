@@ -84,6 +84,7 @@ import 'tracker_pill.dart'
         trackerReleaseName,
         trackerReleaseTitled;
 import 'tracker_release_parts.dart';
+import 'tracker_review_bar.dart' show TrackerReviewBar;
 import 'tracker_routine_tab.dart';
 import 'tracker_routine_words.dart' show routineRunNote;
 import 'tracker_row_parts.dart'
@@ -3902,6 +3903,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   child: _stagePills(task, cycle, paint, ground),
                 ),
               ],
+              if (item.reviewRun case final run?
+                  when TrackerReviewBar.shows(run)) ...[
+                const SizedBox(height: 5),
+                Padding(
+                  padding: const EdgeInsets.only(left: 16),
+                  child: _reviewBar(task, run, look),
+                ),
+              ],
               if (waits) ...[
                 const SizedBox(height: 5),
                 Padding(
@@ -4300,6 +4309,35 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// The owner's Run now of periodic task [number]: a refusal is said in
   /// the tab as a change's is.
+  /// The bar of the review the app runs of [task] (task 390): its log
+  /// opens as a file, its Stop and Try again go to the helper, a refusal
+  /// said in the tab. An archived task's only shows.
+  Widget _reviewBar(
+    TrackerTask task,
+    TrackerReviewRun run,
+    TrackerBarLook look,
+  ) {
+    final number = task.item.number;
+    final open = widget.onOpenFile;
+    final log = task.reviewLog;
+    final presses = !task.archived;
+    return TrackerReviewBar(
+      run: run,
+      look: look,
+      onLog: log != null && open != null ? () => open(log) : null,
+      onStop: presses
+          ? () => unawaited(
+              _pressed(() => widget.book.stopReview(widget.project, number)),
+            )
+          : null,
+      onAgain: presses
+          ? () => unawaited(
+              _pressed(() => widget.book.reviewAgain(widget.project, number)),
+            )
+          : null,
+    );
+  }
+
   Future<void> _runRoutineNow(int number) =>
       _pressed(() => widget.book.runRoutine(widget.project, number));
 

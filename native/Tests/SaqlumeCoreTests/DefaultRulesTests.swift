@@ -108,6 +108,14 @@ final class DefaultRulesTests: XCTestCase {
                 qualifying: { date in try self.input(at: date, thermalState: .serious) }
             ),
             ThresholdCase(
+                // Linux without thermal zones (task 109): no reading is no strain.
+                name: "thermal pressure without a reading",
+                rule: DefaultRules.thermalPressure,
+                duration: 0,
+                nonQualifying: { date in try self.input(at: date, thermalState: .unknown) },
+                qualifying: { date in try self.input(at: date, thermalState: .serious) }
+            ),
+            ThresholdCase(
                 name: "new process burst",
                 rule: DefaultRules.processBurst,
                 duration: 300,

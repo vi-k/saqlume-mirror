@@ -1,14 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/block_colour.dart' show blockPaint;
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart'
-    show headingBand, loudIn, quietIn, tintedGround, tintedOutline;
+    show headingBand, loudIn, quietIn, smaller, tintedGround, tintedOutline;
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/whole_commands.dart' show wholeCommands;
 import '../tracker/tracker_model.dart' show TrackerStatus;
+import '../tracker/tracker_review_bar.dart' show trackerReviewRowLine;
 import '../tracker/tracker_row_parts.dart'
     show TrackerTypeSign, trackerGlyph, trackerQuiet;
 import '../tracker/tracker_stage_pills.dart';
@@ -417,6 +419,12 @@ class HeldTaskPlate extends StatelessWidget {
         ],
       ),
     );
+    // The review the app runs of it, in a word under its title, as its row
+    // says it (task 390).
+    final review = switch (AppLocalizations.of(context)) {
+      final words? => trackerReviewRowLine(words, stages?.item.reviewRun),
+      null => null,
+    };
     return Container(
       key: ValueKey('held-$n-plate'),
       padding: HeldHeader.platePadding(view),
@@ -432,6 +440,25 @@ class HeldTaskPlate extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           first,
+          if (review != null)
+            Padding(
+              padding: EdgeInsets.only(
+                left: HeldHeader.signCell.width + HeldHeader.signGap,
+                top: 2,
+              ),
+              child: Text(
+                review.text,
+                key: ValueKey('held-$n-review'),
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: smaller(theme, theme.textTheme.bodySmall)?.copyWith(
+                  color: review.calling
+                      ? theme.colorScheme.error
+                      : trackerQuiet(theme, colour),
+                ),
+              ),
+            ),
           if (view == HeldView.full && stages != null) ...[
             const SizedBox(height: HeldHeader.gap),
             SelectionContainer.disabled(

@@ -5287,6 +5287,59 @@ void main() {
       expect(find.text('0/3'), findsNothing);
     });
 
+    // Task 390: the review the app runs says itself in a word under the
+    // stages; nobody left to run it calls the owner, a written result says
+    // nothing.
+    testWidgets('a task says the review the app runs of it under its '
+        'stages', (tester) async {
+      rowsView = TrackerRowsView.working;
+      Map<String, Object?> reviewing(int number, Map<String, Object?> run) => {
+        ..._item(
+          number,
+          status: 'working',
+          stage: 'review',
+          entered: const ['design', 'build', 'review'],
+        ),
+        'review_run': {
+          'id': 'r$number',
+          'stage': 'review',
+          'brief': 2,
+          'since': '2026-12-17T15:40:00+05:00',
+          ...run,
+        },
+      };
+      await pumpRows(tester, [
+        reviewing(4, {
+          'phase': 'reviewer',
+          'agent': {'vendor': 'codex'},
+        }),
+        reviewing(5, {
+          'phase': 'waiting',
+          'out': [
+            {
+              'agent': {'vendor': 'codex'},
+              'why': 'login',
+            },
+          ],
+        }),
+        reviewing(6, {'phase': 'stopped'}),
+        reviewing(7, {'phase': 'judged'}),
+      ], workflow: _workflow);
+
+      final words = lookupAppLocalizations(const Locale('en'));
+      Text line(int number) =>
+          tester.widget<Text>(_key('tracker-review-row-$number'));
+      expect(line(4).data, words.trackerReviewRowGoes('Codex'));
+      expect(line(5).data, words.trackerReviewRowNobody);
+      expect(line(6).data, words.trackerReviewRowStopped);
+      expect(_key('tracker-review-row-7'), findsNothing);
+      final error = Theme.of(tester.element(_key('tracker-review-row-5')))
+          .colorScheme
+          .error;
+      expect(line(5).style?.color, error);
+      expect(line(4).style?.color, isNot(error));
+    });
+
     testWidgets('a task says its stage under its title, and its card accepts '
         'the stage the row says, with the wait the row says', (tester) async {
       // Tasks under way stand in In progress (task 125).

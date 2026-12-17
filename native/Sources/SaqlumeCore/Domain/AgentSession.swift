@@ -321,6 +321,12 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// `OwnSessionRule` and `docs/records/2026-10-19-own-sessions-design.md`.
     let own: Bool?
 
+    /// Whether the app runs the review of a task this session holds (task
+    /// 390): its turn ended on `start_review`, and what it waits for is the
+    /// review, not the owner. Only on the wire, and only when true: set where
+    /// the snapshot is published (`Snapshot.marking(reviewing:)`).
+    private(set) var reviewing: Bool? = nil
+
     init(
         id: String,
         vendor: AgentVendor,
@@ -425,6 +431,27 @@ struct AgentSession: Codable, Equatable, Sendable {
         self.threadId = threadId
         self.previousThreadId = previousThreadId
         self.own = own
+    }
+
+    /// The same session marked as waiting for the review of a task it holds,
+    /// when [holders], the sessions with one, name it: written as a tracker
+    /// writes its holder, in lower case. Only a turn that simply ended is
+    /// such a wait: a permission, a question on the screen and a turn cut
+    /// short still call the owner.
+    func marked(reviewing holders: Set<String>) -> AgentSession {
+        let ids = switch vendor {
+        case .claude: [conversationId]
+        case .codex: [threadId, conversationId, previousThreadId]
+        case .agy: [String?]()
+        }
+        let held = ids.contains { id in
+            id.map { holders.contains("\(vendor.rawValue) \($0.lowercased())") } ?? false
+        }
+        var marked = self
+        marked.reviewing =
+            held && state == AgentSessionState.waitingInput.rawValue && askingSince == nil && picker == nil
+                && permissionAsk == nil && turnFailure == nil ? true : nil
+        return marked
     }
 
     /// The same session with its episode's attention changed and nothing else.

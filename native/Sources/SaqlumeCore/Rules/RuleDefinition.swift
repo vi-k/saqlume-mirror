@@ -57,6 +57,16 @@ struct AgentRuleInput: Equatable, Sendable {
         self.hookProgress = hookProgress
         self.sessionName = sessionName
     }
+
+    /// The same agent without its name, unless `named` holds it
+    /// (`Snapshot.rulesMayName`).
+    func named(by named: Set<String>?) -> AgentRuleInput {
+        guard let named, !named.contains(targetIdentity) else { return self }
+        return AgentRuleInput(
+            targetIdentity: targetIdentity, cpuCores: cpuCores,
+            identicalDescendantCount: identicalDescendantCount, observedAt: observedAt,
+            hookProgress: hookProgress, sessionName: nil)
+    }
 }
 
 /// Whether the session a process came from is still running.
@@ -115,6 +125,16 @@ struct DescendantRuleInput: Equatable, Sendable {
         self.sessionPresence = sessionPresence
         self.hookProgress = hookProgress
         self.observedAt = observedAt
+    }
+
+    /// The same process with its session's name and its folder left out,
+    /// unless `named` holds its session (`Snapshot.rulesMayName`).
+    func named(by named: Set<String>?) -> DescendantRuleInput {
+        guard let named, !named.contains(sessionID) else { return self }
+        return DescendantRuleInput(
+            targetIdentity: targetIdentity, programName: programName, directoryName: nil,
+            cpuCores: cpuCores, sessionID: sessionID, sessionName: nil,
+            sessionPresence: sessionPresence, hookProgress: hookProgress, observedAt: observedAt)
     }
 }
 

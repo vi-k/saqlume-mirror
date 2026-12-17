@@ -75,6 +75,9 @@ public actor MCPServer {
     private var briefsKnown = false
     /// And the third, of task 389 (`TrackerFields.judges`).
     private var judgesKnown = false
+    /// And the fourth, of task 390 (`TrackerFields.reviews`): the app runs
+    /// the reviews.
+    private var reviewsKnown = false
     private var initialized = false
 
     /// The question `initialize` asked, until it is answered: a `tools/list`
@@ -133,6 +136,8 @@ public actor MCPServer {
         (own, forThreads, foreign) = (heard.own, heard.forThreads, heard.foreign)
         fieldsKnown = heard.fieldsKnown
         briefsKnown = heard.briefsKnown
+        judgesKnown = heard.judgesKnown
+        reviewsKnown = heard.reviewsKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -161,7 +166,8 @@ public actor MCPServer {
         } else {
             tools = foreign || unheard || settling ? SaqlumeTools.leaseList : []
         }
-        let shown = fieldsKnown ? tools : SaqlumeTools.withoutTrackerFields(tools)
+        let reviewed = reviewsKnown ? tools : SaqlumeTools.beforeAppReviews(tools)
+        let shown = fieldsKnown ? reviewed : SaqlumeTools.withoutTrackerFields(reviewed)
         let briefed = briefsKnown ? shown : SaqlumeTools.withoutBriefFields(shown)
         return judgesKnown ? briefed : SaqlumeTools.withoutJudgeFields(briefed)
     }
@@ -192,7 +198,7 @@ public actor MCPServer {
             var arguments = SaqlumeTools.briefArguments(
                 of: name,
                 SaqlumeTools.trackerArguments(of: name, SaqlumeTools.arguments(of: name, given), known: fieldsKnown),
-                known: briefsKnown, judgesKnown: judgesKnown)
+                known: briefsKnown, judgesKnown: judgesKnown, reviewsKnown: reviewsKnown)
             if forThreads, case let .object(meta)? = params["_meta"],
                case let .string(thread)? = meta["threadId"] {
                 arguments["thread"] = .string(thread)
@@ -247,6 +253,7 @@ public actor MCPServer {
         fieldsKnown = heard?.fieldsKnown ?? false
         briefsKnown = heard?.briefsKnown ?? false
         judgesKnown = heard?.judgesKnown ?? false
+        reviewsKnown = heard?.reviewsKnown ?? false
     }
 
     /// Whether the helper says the caller is in an own session, whether it
@@ -255,7 +262,7 @@ public actor MCPServer {
     /// nothing in time.
     private func callerStanding() async -> (
         own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool, briefsKnown: Bool,
-        judgesKnown: Bool
+        judgesKnown: Bool, reviewsKnown: Bool
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -270,7 +277,8 @@ public actor MCPServer {
             caller["standing"] == .string("foreign"),
             named.isSuperset(of: TrackerFields.known),
             named.isSuperset(of: TrackerFields.briefs),
-            named.isSuperset(of: TrackerFields.judges)
+            named.isSuperset(of: TrackerFields.judges),
+            named.isSuperset(of: TrackerFields.reviews)
         )
     }
 

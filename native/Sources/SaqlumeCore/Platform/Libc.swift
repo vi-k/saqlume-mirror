@@ -1,7 +1,13 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
+#if os(Linux)
+import CSaqlumeLinux
+import SystemLibC
 #endif
 
 /// The C library's calls by a name that is the same on every system.
@@ -14,8 +20,10 @@ import Glibc
 public enum Libc {
     #if canImport(Darwin)
     public typealias SignalHandler = sig_t
-    #else
+    #elseif canImport(Glibc)
     public typealias SignalHandler = __sighandler_t
+    #else
+    public typealias SignalHandler = @convention(c) (Int32) -> Void
     #endif
 
     @discardableResult @inline(__always) public static func close(_ descriptor: Int32) -> Int32 {
@@ -129,7 +137,7 @@ public enum Libc {
         #if canImport(Darwin)
         sys_write(descriptor, buffer, count)
         #else
-        Glibc.send(descriptor, buffer, count, Int32(Glibc.MSG_NOSIGNAL))
+        SystemLibC.send(descriptor, buffer, count, Int32(SystemLibC.MSG_NOSIGNAL))
         #endif
     }
 
@@ -155,7 +163,7 @@ public enum Libc {
         #if canImport(Darwin)
         Darwin.errno
         #else
-        Glibc.errno
+        SystemLibC.errno
         #endif
     }
 }
@@ -186,26 +194,35 @@ private let sys_kill = Darwin.kill
 private let sys_signal = Darwin.signal
 private func sys_exit(_ status: Int32) -> Never { Darwin.exit(status) }
 #else
-private let sys_close = Glibc.close
-private let sys_read = Glibc.read
-private let sys_write = Glibc.write
-private func sys_open(_ path: UnsafePointer<CChar>, _ flags: Int32) -> Int32 { Glibc.open(path, flags) }
-private func sys_open(_ path: UnsafePointer<CChar>, _ flags: Int32, _ mode: mode_t) -> Int32 { Glibc.open(path, flags, mode) }
-private let sys_rename = Glibc.rename
-private let sys_unlink = Glibc.unlink
-private let sys_socket = Glibc.socket
-private let sys_connect = Glibc.connect
-private let sys_bind = Glibc.bind
-private let sys_listen = Glibc.listen
-private let sys_accept = Glibc.accept
-private let sys_recv = Glibc.recv
-private let sys_shutdown = Glibc.shutdown
-private let sys_poll = Glibc.poll
-private let sys_pipe = Glibc.pipe
-private let sys_dup = Glibc.dup
-private let sys_dup2 = Glibc.dup2
-private let sys_waitpid = Glibc.waitpid
-private let sys_kill = Glibc.kill
-private let sys_signal = Glibc.signal
-private func sys_exit(_ status: Int32) -> Never { Glibc.exit(status) }
+private let sys_close = SystemLibC.close
+private let sys_read = SystemLibC.read
+private let sys_write = SystemLibC.write
+private func sys_open(_ path: UnsafePointer<CChar>, _ flags: Int32) -> Int32 { SystemLibC.open(path, flags) }
+private func sys_open(_ path: UnsafePointer<CChar>, _ flags: Int32, _ mode: mode_t) -> Int32 { SystemLibC.open(path, flags, mode) }
+private let sys_rename = SystemLibC.rename
+private let sys_unlink = SystemLibC.unlink
+private let sys_socket = SystemLibC.socket
+private let sys_connect = SystemLibC.connect
+private let sys_bind = SystemLibC.bind
+private let sys_listen = SystemLibC.listen
+// Born close-on-exec on Linux: a child spawned between `accept` and a later
+// `fcntl` would take the descriptor with it, and macOS's
+// `POSIX_SPAWN_CLOEXEC_DEFAULT` has no Linux counterpart (task 109).
+private func sys_accept(
+    _ descriptor: Int32, _ address: UnsafeMutablePointer<sockaddr>?, _ length: UnsafeMutablePointer<socklen_t>?
+) -> Int32 {
+    saqlume_accept_cloexec(descriptor, UnsafeMutableRawPointer(address), length.map { UnsafeMutableRawPointer($0) })
+}
+private let sys_recv = SystemLibC.recv
+private let sys_shutdown = SystemLibC.shutdown
+private let sys_poll = SystemLibC.poll
+private func sys_pipe(_ descriptors: UnsafeMutablePointer<Int32>?) -> Int32 {
+    saqlume_pipe_cloexec(descriptors)
+}
+private let sys_dup = SystemLibC.dup
+private let sys_dup2 = SystemLibC.dup2
+private let sys_waitpid = SystemLibC.waitpid
+private let sys_kill = SystemLibC.kill
+private let sys_signal = SystemLibC.signal
+private func sys_exit(_ status: Int32) -> Never { SystemLibC.exit(status) }
 #endif

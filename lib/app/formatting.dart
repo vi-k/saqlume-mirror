@@ -481,7 +481,9 @@ String turnEndBanner(AppLocalizations words, String kind) {
 /// The state whose colour a session's state wears: work while its context
 /// is compacted, whatever the agent's files made of the row (task 318).
 AgentSessionState agentSessionShownState(AgentSession session) =>
-    session.compactingSince != null || session.agentCompactingSince != null
+    session.compactingSince != null ||
+        session.agentCompactingSince != null ||
+        session.reviewing
     ? AgentSessionState.working
     : session.state;
 
@@ -502,11 +504,14 @@ DateTime? agentSessionShownSince(AgentSession session) =>
 /// A compaction, the owner's or the agent's own, is said in its place, in
 /// the colour of work ([agentSessionShownState]):
 /// «сделай вместо статуса "работает"» (the owner on task 318,
-/// 2026-12-14).
+/// 2026-12-14). So is the review the app runs of its task (task 390).
 String agentSessionStateLabel(AppLocalizations words, AgentSession session) {
   if (session.compactingSince != null || session.agentCompactingSince != null) {
     return words.agentStateCompacting;
   }
+  // A turn ended on the review the app runs says the review, in the colour
+  // of work, and not a wait for the owner (task 390).
+  if (session.reviewing) return words.agentStateReviewing;
   final state = agentStateLabel(words, session.state, name: session.stateName);
   final failure = session.turnFailure;
   return failure == null || !session.isWaitingForOwner
@@ -557,6 +562,7 @@ String memoryPressureLabel(AppLocalizations words, MemoryPressureLevel level) =>
 
 String thermalLabel(AppLocalizations words, ThermalLevel level) =>
     switch (level) {
+      ThermalLevel.unknown => words.thermalUnknown,
       ThermalLevel.nominal => words.thermalNominal,
       ThermalLevel.fair => words.thermalFair,
       ThermalLevel.serious => words.thermalSerious,
@@ -566,6 +572,7 @@ String thermalLabel(AppLocalizations words, ThermalLevel level) =>
 /// The thermal level as an adjective for "heat", where a language gives
 /// the word a gender of its own.
 String heatLabel(AppLocalizations words, ThermalLevel level) => switch (level) {
+  ThermalLevel.unknown => words.heatUnknown,
   ThermalLevel.nominal => words.heatNominal,
   ThermalLevel.fair => words.heatFair,
   ThermalLevel.serious => words.heatSerious,

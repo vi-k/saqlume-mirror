@@ -1,7 +1,9 @@
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 #if canImport(Security)
@@ -90,6 +92,32 @@ protocol ExecutablePathResolving: Sendable {
 
 protocol ExecutableSignatureProviding: Sendable {
     func signature(forExecutableAt path: String) throws -> ExecutableSignature?
+}
+
+/// Why a file on a vendor's path may be taken for the vendor's (task 109).
+enum ExecutableProvenance: Equatable, Sendable {
+    /// macOS: what the code signature names; the profile checks the team.
+    case signed(ExecutableSignature)
+    /// Linux, which signs nothing: a regular file only its owner, the
+    /// helper's user or root, can write. Whoever else could put a file on
+    /// that path could as well change the agent installed there.
+    case trustedFile
+}
+
+/// What the recognizer asks of a file before it takes it for an agent's:
+/// the signature on macOS, the file's owner and mode on Linux.
+protocol ExecutableTrust: Sendable {
+    /// Nothing for a file not to be trusted.
+    func provenance(ofExecutableAt path: String) throws -> ExecutableProvenance?
+}
+
+/// The signature, as the recognizer has always asked it.
+struct SignatureTrust: ExecutableTrust {
+    let provider: any ExecutableSignatureProviding
+
+    func provenance(ofExecutableAt path: String) throws -> ExecutableProvenance? {
+        try provider.signature(forExecutableAt: path).map(ExecutableProvenance.signed)
+    }
 }
 
 /// Validating a signature hashes the whole Mach-O — three hundred megabytes for
@@ -443,21 +471,36 @@ protocol EphemeralArgumentReading: Sendable {
 
 struct AgentRecognizer: Sendable {
     private let pathResolver: any ExecutablePathResolving
-    private let signatureProvider: any ExecutableSignatureProviding
+    private let trust: any ExecutableTrust
     private let argumentClassifier: any EphemeralArgumentClassifying
     private let runningExecutables: any RunningExecutableInspecting
     private let notAgents = NotAgentMemory()
 
     init(
         pathResolver: any ExecutablePathResolving = FileSystemExecutablePathResolver(),
-        signatureProvider: any ExecutableSignatureProviding = CachingExecutableSignatureProvider(),
+        trust: any ExecutableTrust = SystemServices.executableTrust(),
         argumentClassifier: any EphemeralArgumentClassifying = SubcommandArgumentClassifier(),
         runningExecutables: any RunningExecutableInspecting = KernelRunningExecutableInspector()
     ) {
         self.pathResolver = pathResolver
-        self.signatureProvider = signatureProvider
+        self.trust = trust
         self.argumentClassifier = argumentClassifier
         self.runningExecutables = runningExecutables
+    }
+
+    /// Signatures named outright, on either system: the cases that say what a
+    /// signature decides.
+    init(
+        pathResolver: any ExecutablePathResolving = FileSystemExecutablePathResolver(),
+        signatureProvider: any ExecutableSignatureProviding,
+        argumentClassifier: any EphemeralArgumentClassifying = SubcommandArgumentClassifier(),
+        runningExecutables: any RunningExecutableInspecting = KernelRunningExecutableInspector()
+    ) {
+        self.init(
+            pathResolver: pathResolver,
+            trust: SignatureTrust(provider: signatureProvider),
+            argumentClassifier: argumentClassifier,
+            runningExecutables: runningExecutables)
     }
 
     func recognize(_ process: ProcessSnapshot) -> AgentVendor? {
@@ -481,8 +524,8 @@ struct AgentRecognizer: Sendable {
         }
 
         do {
-            guard let signature = try signatureProvider.signature(forExecutableAt: resolvedPath),
-                  profile.accepts(signature: signature) else {
+            guard let provenance = try trust.provenance(ofExecutableAt: resolvedPath),
+                  profile.accepts(provenance) else {
                 return .notRecognized
             }
         } catch {
@@ -517,7 +560,7 @@ struct AgentRecognizer: Sendable {
         }
         let path = pathResolver.resolveExecutablePath(running.path) ?? running.path
         guard let profile = AgentExecutableProfile.matching(path: path),
-              profile.accepts(signature: running.signature) else {
+              profile.accepts(running.provenance) else {
             return .notRecognized
         }
         return classified(process, path: path, profile: profile)
@@ -781,7 +824,8 @@ struct SubcommandArgumentClassifier: EphemeralArgumentClassifying {
         }
         let arguments = try reader.arguments(of: identity)
         guard profile.accepts(invocation: arguments.invocation) else {
-            return EphemeralArgumentVerdict(vendor: nil, invocation: .tool)
+            return EphemeralArgumentVerdict(
+                vendor: nil, invocation: profile.keepsSessionsUnderAnotherName ? .tool : .service)
         }
         if let first = arguments.first, profile.viewerSubcommands.contains(first) {
             return EphemeralArgumentVerdict(vendor: nil, invocation: .viewer(first))
@@ -827,10 +871,33 @@ struct DarwinEphemeralArgumentReader: EphemeralArgumentReading {
         guard sysctl(&name, 3, &buffer, &size, nil, 0) == 0 else { return nil }
         return Array(buffer.prefix(size))
         #else
-        // Linux reads /proc/<pid>/cmdline and environ: task 109.
-        return nil
+        return linuxProcessArguments(proc: ProcFileSystem(), pid: pid)
         #endif
     }
+
+    #if os(Linux)
+    /// `cmdline` and `environ` of `/proc/<pid>` laid out as macOS's
+    /// `KERN_PROCARGS2`, so the one reader below reads both: `argc`, the
+    /// program (here `argv[0]`), then the arguments and the environment, each
+    /// ended by a zero. Nil when `cmdline` cannot be read; a process of
+    /// another user keeps its `environ` closed, and comes without one.
+    static func linuxProcessArguments(proc: ProcFileSystem, pid: Int32) -> [UInt8]? {
+        guard let command = ProcFileSystem.contents(atPath: proc.path("\(pid)/cmdline")),
+              !command.isEmpty
+        else { return nil }
+        let environment = ProcFileSystem.contents(atPath: proc.path("\(pid)/environ")) ?? Data()
+        var arguments = command.split(separator: 0, omittingEmptySubsequences: false)
+        if arguments.last?.isEmpty == true { arguments.removeLast() }
+        var count = Int32(arguments.count).littleEndian
+        var buffer = withUnsafeBytes(of: &count) { [UInt8]($0) }
+        buffer += Array(arguments.first ?? Data()) + [0]
+        buffer += Array(command)
+        if command.last != 0 { buffer.append(0) }
+        buffer += Array(environment)
+        if environment.last != 0 { buffer.append(0) }
+        return buffer
+    }
+    #endif
 
     /// `KERN_PROCARGS2` lays out `argc`, the executable path, padding, and then the
     /// arguments themselves, each terminated by a zero byte. The environment the
@@ -1068,6 +1135,15 @@ private struct AgentExecutableProfile {
     /// the path in front of it is the installation's business.
     let invocationNames: Set<String>
 
+    /// Whether a run started as something else may still be a session, for its
+    /// own file to say (`AgentInvocation.tool`). Claude Code's background
+    /// sessions are; codex runs none that way, and its file under another name
+    /// is its tool and no more. On Linux codex starts every command through
+    /// itself as `codex-linux-sandbox`: asked, its reader of open files said
+    /// «threads kept elsewhere», and each command was a row of its own, whose
+    /// `saqlume-run` came out `not_own` (live check of task 109, 2026-12-17).
+    var keepsSessionsUnderAnotherName = true
+
     /// Whether a run of a service subcommand is the vendor's shared server. See
     /// `AgentInvocation.sharedServer`.
     var isSharedServer: @Sendable (EphemeralArguments) -> Bool = { _ in false }
@@ -1089,6 +1165,15 @@ private struct AgentExecutableProfile {
         signature.teamIdentifier == teamIdentifier && identifiers.contains(signature.identifier)
     }
 
+    /// The signature where there is one; a trusted file on the vendor's path
+    /// on Linux, where the path is all that names the vendor.
+    func accepts(_ provenance: ExecutableProvenance) -> Bool {
+        switch provenance {
+        case let .signed(signature): accepts(signature: signature)
+        case .trustedFile: true
+        }
+    }
+
     /// One profile per vendor, so a new case is a new entry here rather than another
     /// `if` in a chain where a forgotten branch silently classifies it as claude or
     /// as unrecognised.
@@ -1105,6 +1190,7 @@ private struct AgentExecutableProfile {
             // `attach`: a conversation opens with `resume`, which holds it.
             viewerSubcommands: ["agents"],
             invocationNames: ["codex"],
+            keepsSessionsUnderAnotherName: false,
             // `app-server --listen unix:// --managed-daemon` and the
             // `app-server daemon pid-update-loop` that keeps it current, as
             // codex 0.157.1 starts them (`app-server-daemon/src/backend/pid.rs`).

@@ -606,7 +606,9 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertEqual(names("1-kartinki"), files)
     }
 
-    /// Words that cannot be written leave no picture of theirs behind.
+    /// Words that cannot be written leave no picture of theirs behind. macOS
+    /// holds the task's file by its immutable flag; Linux has no such flag a
+    /// user may set, and a folder in the file's place refuses the rename.
     func testWordsNotWrittenLeaveNoPicture() async throws {
         let desk = try await agentDesk()
         write("1-zadacha/task.md", held("zadacha", status: "working", session: agent.holder))
@@ -614,12 +616,25 @@ final class TrackerDeskTests: XCTestCase {
         try Data([1]).write(to: URL(fileURLWithPath: png))
         let path = tracker + "/1-zadacha/task.md"
         let before = read("1-zadacha/task.md")
+        #if os(macOS)
         XCTAssertEqual(chflags(path, UInt32(UF_IMMUTABLE)), 0)
         defer { chflags(path, 0) }
+        #else
+        let aside = project + "/task.md.aside"
+        await desk.setHooks(
+            TrackerDesk.Hooks(beforeCommit: { _, _ in
+                XCTAssertEqual(rename(path, aside), 0)
+                XCTAssertEqual(mkdir(path, 0o755), 0)
+            }))
+        #endif
         let refused = await refusal {
             try await desk.apply(
                 .ownerSaid(number: 1, holder: self.agent.holder, text: "глянь [Image #1]", pictures: [png]))
         }
+        #if !os(macOS)
+        XCTAssertEqual(rmdir(path), 0)
+        XCTAssertEqual(rename(aside, path), 0)
+        #endif
         guard case .writeFailed = refused else { return XCTFail("\(String(describing: refused))") }
         XCTAssertEqual(names("1-zadacha"), ["task.md"])
         XCTAssertEqual(read("1-zadacha/task.md"), before)
