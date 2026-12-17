@@ -219,7 +219,8 @@ class _CentrePagesState extends State<CentrePages> {
   /// 2026-11-11: «сейчас не сохраняется позиция файла, после того, как
   /// я ухожу и возвращаюсь», then «да, помни через рестарт». Written to the
   /// layout ([FileTabs.places]) once the scrolling stops, [_placeWait]
-  /// after, so a restart opens there too.
+  /// after, so a restart opens there too. An html file's source is kept
+  /// here alone: the layout has its page's scroll.
   final _places = <String, int>{};
 
   /// How each picture was zoomed and moved, by its path, while the window
@@ -498,6 +499,9 @@ class _CentrePagesState extends State<CentrePages> {
       _jump = null;
     }
     _places[path] = place;
+    // An html file's place in the layout is its page's scroll
+    // ([_pagePlaced]): its source's lives with the window.
+    if (consoleLinkIsTabPage(path)) return;
     _unwritten[(key, path)] = (place: place, anchor: null);
     _placeTimer?.cancel();
     _placeTimer = Timer(_placeWait, _writePlaces);
@@ -1590,7 +1594,9 @@ class _CentrePagesState extends State<CentrePages> {
               ? MdLook.source
               : MdLook.text,
           base: base,
-          place: _places[shown] ?? tabs!.places[shown],
+          place:
+              _places[shown] ??
+              (consoleLinkIsTabPage(shown) ? null : tabs!.places[shown]),
           jump: switch (_jump) {
             (key: final at, path: final file, :final line, :final number)
                 when at == files && file == shown =>

@@ -148,6 +148,7 @@ class HtmlPages {
     this._watcher,
     this._exists = pathExists,
     this.settle = const Duration(milliseconds: 200),
+    this.rewatch = const Duration(seconds: 1),
     this._dispatch,
   });
 
@@ -179,10 +180,16 @@ class HtmlPages {
   /// save, and a build writing several files, load a page once.
   final Duration settle;
 
+  /// How soon a folder that went is looked for again.
+  final Duration rewatch;
+
   Set<String>? _told;
 
   /// The watches of the folders of the open pages, by folder.
   final _watches = <String, StreamSubscription<FolderEvent>>{};
+
+  /// The next look for each folder of the open pages that is gone.
+  final _gone = <String, Timer>{};
 
   /// What waits in each folder for the files to be quiet: the pages written,
   /// by path, and whether a resource was.
@@ -271,6 +278,10 @@ class HtmlPages {
       unawaited(watch.cancel());
     }
     _watches.clear();
+    for (final look in _gone.values) {
+      look.cancel();
+    }
+    _gone.clear();
     for (final due in _due.values) {
       due.timer.cancel();
     }
@@ -299,15 +310,45 @@ class HtmlPages {
       unawaited(_watches.remove(folder)!.cancel());
       _due.remove(folder)?.timer.cancel();
     }
-    final watcher = _watcher ?? FolderWatcher.shared;
-    for (final folder in folders) {
-      _watches[folder] ??= watcher
-          .watch(folder)
-          .listen(
-            (event) => _heard(folder, event),
-            onError: (Object _, StackTrace _) {},
-          );
+    for (final folder in [..._gone.keys]) {
+      if (!folders.contains(folder)) _gone.remove(folder)!.cancel();
     }
+    for (final folder in folders) {
+      if (!_gone.containsKey(folder)) _follow(folder);
+    }
+  }
+
+  FolderWatcher get _folders => _watcher ?? FolderWatcher.shared;
+
+  /// Watches [folder], unless it is watched already. The watch ends once the
+  /// folder is gone, as a build that clears it first has it.
+  void _follow(String folder) {
+    _watches[folder] ??= _folders
+        .watch(folder)
+        .listen(
+          (event) => _heard(folder, event),
+          onError: (Object _, StackTrace _) {},
+          onDone: () {
+            _watches.remove(folder);
+            _lookLater(folder);
+          },
+        );
+  }
+
+  /// Looks for [folder], gone, again in [rewatch].
+  void _lookLater(String folder) {
+    _gone[folder]?.cancel();
+    _gone[folder] = Timer(rewatch, () => unawaited(_lookAgain(folder)));
+  }
+
+  /// Watches [folder] again once it is back, and loads its pages anew: what
+  /// was written meanwhile is not told.
+  Future<void> _lookAgain(String folder) async {
+    _gone.remove(folder);
+    if (!_exists(folder)) return _lookLater(folder);
+    _follow(folder);
+    await _folders.ready(folder);
+    if (_watches.containsKey(folder)) _wait(folder, resource: true);
   }
 
   /// A change in [folder]: a page of it, or a resource beside its pages.
@@ -324,6 +365,16 @@ class HtmlPages {
       }
     }
     if (pages.isEmpty && !resource) return;
+    _wait(folder, pages: pages, resource: resource);
+  }
+
+  /// Loads [pages] of [folder] anew, or all of its pages for a [resource],
+  /// once its files are quiet for [settle].
+  void _wait(
+    String folder, {
+    Set<String> pages = const {},
+    bool resource = false,
+  }) {
     final was = _due.remove(folder);
     was?.timer.cancel();
     _due[folder] = (

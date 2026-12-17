@@ -883,8 +883,9 @@ final class ConsoleLinks {
   /// form, a script — opened as a Command-click opens it (task 394, the
   /// owner's requirements of 2026-12-16): a file in a tab of the window when
   /// one shows it, a folder in the Finder, a page no tab takes in the
-  /// browser, any other file in the code editor or by the system; a site,
-  /// mail, any other address by the system, a site in the browser.
+  /// browser, any other file in the code editor or by the system, the beep
+  /// for a file that is gone; a site, mail, any other address by the system,
+  /// a site in the browser.
   Future<void> openFromPage(Uri address) async {
     if (!address.isScheme('file')) {
       _note('page link: address');
@@ -898,10 +899,13 @@ final class ConsoleLinks {
       await _openOrSay(Uri.directory(path), 'folder');
       return;
     }
-    if (consoleLinkInTab(path) && (tab?.call(path) ?? false)) return;
-    if (consoleLinkIsPage(path) && _exists(path) && await _browse(path)) {
+    // As a Command-click on a path that is nowhere: no tab of nothing.
+    if (!_exists(path)) {
+      _beep();
       return;
     }
+    if (consoleLinkInTab(path) && (tab?.call(path) ?? false)) return;
+    if (consoleLinkIsPage(path) && await _browse(path)) return;
     await editFile(path);
   }
 

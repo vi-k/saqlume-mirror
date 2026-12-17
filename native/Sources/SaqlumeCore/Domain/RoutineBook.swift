@@ -19,7 +19,8 @@ enum RoutineBook {
     static let awakeForASession: TimeInterval = 60
     /// How long after the Mac woke an error of a session's turn is taken for
     /// the sleep's: a request cut by it is repeated for minutes before it
-    /// fails, and the error names no sleep.
+    /// fails, and the error names no sleep. Counted to the error, not to now:
+    /// the sleep's error stays the sleep's till the session is told to go on.
     static let sleepCutsTurns: TimeInterval = 300
 
     /// What a tick does with [task] in [world].
@@ -270,17 +271,25 @@ enum RoutineBook {
             // Its session is there and its first turn ended with an error:
             // it will not take the run (task 366), unless the Mac's sleep
             // cut the turn (task 399).
-            if let turn = world.session?.turnFailure, !world.cutBySleep(turn) { return fail(turn.why, end: true) }
+            if let turn = world.session?.turnFailure, !world.cutBySleep(turn, of: run) {
+                return fail(turn.why, end: true)
+            }
+            // A session at rest with its words still to hear gets one tick
+            // more: its turn may have ended just before the two minutes were
+            // out (review round 2). Words that do not go move its time no
+            // further: the run would stand for good, and those after it.
+            let toHear = world.session.map { !$0.busy && $0.started != nil } == true && world.nudgeIsDue
+            let patience = toHear ? launchPatience + RoutineDesk.step : launchPatience
+            let since = [run.phaseStarted, world.wokeAt, world.nudgedAt].compactMap { $0 }.max() ?? run.phaseStarted
+            if world.now.timeIntervalSince(since) > patience {
+                return fail(world.session == nil ? .sessionNotStarted : .runNotTaken, end: true)
+            }
             // Its turn over and the run not taken, it hears its first words
             // again: once, and once more after each sleep.
             if let session = world.session, let started = session.started, !session.busy, inPhase >= awakeForASession,
                 world.awakeForASession, world.nudgeIsDue
             {
                 return .nudge(RoutineNudge(run: run.id, session: started, kind: .take))
-            }
-            let since = [run.phaseStarted, world.wokeAt, world.nudgedAt].compactMap { $0 }.max() ?? run.phaseStarted
-            if world.now.timeIntervalSince(since) > launchPatience {
-                return fail(world.session == nil ? .sessionNotStarted : .runNotTaken, end: true)
             }
             return .none
         case .agent:
@@ -291,7 +300,7 @@ enum RoutineBook {
             if let turn = session.turnFailure {
                 // Cut by the Mac's sleep, the turn goes on once it stays
                 // awake (task 399).
-                guard world.cutBySleep(turn) else { return fail(turn.why, end: true) }
+                guard world.cutBySleep(turn, of: run) else { return fail(turn.why, end: true) }
                 if let started = session.started, world.awakeForASession {
                     return .nudge(RoutineNudge(run: run.id, session: started, kind: .goOn))
                 }
@@ -473,12 +482,13 @@ struct RoutineWorld: Equatable, Sendable {
         return max(0, until.timeIntervalSince(max(moment, wokeAt)))
     }
 
-    /// Whether [turn]'s error is the Mac's sleep cutting it: it came soon
-    /// after the Mac woke, and no one was told to go on since. An error
-    /// after that is one of its own.
-    func cutBySleep(_ turn: RoutineTurnFailure) -> Bool {
-        guard turn == .failed, let wokeAt else { return false }
-        return now.timeIntervalSince(wokeAt) <= RoutineBook.sleepCutsTurns && nudgeIsDue
+    /// Whether [turn]'s error is the Mac's sleep cutting it: the Mac slept
+    /// in this phase of [run], the error came soon after it woke, and no one
+    /// was told to go on since. An error after that is one of its own.
+    func cutBySleep(_ turn: RoutineTurnFailure, of run: RoutineRunState) -> Bool {
+        guard turn == .failed, let wokeAt, wokeAt > run.phaseStarted, nudgeIsDue else { return false }
+        // The tick sees the error up to a step after it came.
+        return (session?.failedAt ?? now).timeIntervalSince(wokeAt) <= RoutineBook.sleepCutsTurns + RoutineDesk.step
     }
 
     /// Whether the session has not been told to go on since the Mac woke.
@@ -498,6 +508,8 @@ struct RoutineSessionFacts: Equatable, Sendable {
     /// Its last turn ended with an error (Claude's `StopFailure`); Codex
     /// sends none.
     var turnFailure: RoutineTurnFailure? = nil
+    /// When the helper first saw that error; nil for now.
+    var failedAt: Date? = nil
     /// Who it is: for a session that has not taken its run the tracker
     /// names no holder yet.
     var started: RoutineStartedSession? = nil

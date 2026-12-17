@@ -554,6 +554,127 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertTrue(long.hasSuffix("…"))
     }
 
+    /// The pictures sent with the owner's words stand under them in the
+    /// file, as a comment's do; one that cannot be copied is passed over,
+    /// the words and the rest written all the same (task 401).
+    func testTheOwnersWordsBringTheirPictures() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Картинки")
+        let file = "1-kartinki/task.md"
+        let agent = TrackerAgent(holder: "claude A", author: "session a")
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
+        let png = project + "/shot.png"
+        let jpg = project + "/photo.jpg"
+        let gone = project + "/gone.png"
+        let text = project + "/plan.txt"
+        try Data([1, 2, 3]).write(to: URL(fileURLWithPath: png))
+        try Data([4, 5]).write(to: URL(fileURLWithPath: jpg))
+        try Data([6]).write(to: URL(fileURLWithPath: text))
+        func last() throws -> String { try XCTUnwrap(TrackerFormat.parse(read(file)).entries.last?.text) }
+
+        var index = try await desk.apply(
+            .ownerSaid(
+                number: 1, holder: "claude A", text: "как на [Image #2], а не [Image #1]\n", pictures: [png, jpg]))
+        XCTAssertEqual(try last(), "как на [Image #2], а не [Image #1]\n\n![](img-1.png)\n![](img-2.jpg)\n")
+        XCTAssertEqual(fm.contents(atPath: tracker + "/1-kartinki/img-1.png"), Data([1, 2, 3]))
+        XCTAssertEqual(fm.contents(atPath: tracker + "/1-kartinki/img-2.jpg"), Data([4, 5]))
+        XCTAssertTrue(fm.fileExists(atPath: png))
+        XCTAssertEqual(index.item(1)?.images, 2)
+        let doc = TrackerFormat.parse(read(file))
+        XCTAssertEqual(doc.read, doc.entries.count)
+
+        // One gone, one of another kind: the words and the good one stay.
+        index = try await desk.apply(
+            .ownerSaid(number: 1, holder: "claude A", text: "ещё [Image #3]", pictures: [gone, text, jpg]))
+        XCTAssertEqual(try last(), "ещё [Image #3]\n\n![](img-3.jpg)\n")
+        _ = try await desk.apply(
+            .ownerSaid(number: 1, holder: "claude A", text: "[Image #4]", pictures: [gone]))
+        XCTAssertEqual(try last(), "[Image #4]\n")
+
+        // Words cut at their end keep the picture.
+        _ = try await desk.apply(
+            .ownerSaid(
+                number: 1, holder: "claude A", text: String(repeating: "я", count: 25_000), pictures: [png]))
+        XCTAssertTrue(try last().hasSuffix("я…\n\n![](img-4.png)\n"))
+
+        // Another session's words bring nothing.
+        let before = read(file)
+        let files = names("1-kartinki")
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: "claude B", text: "чужое", pictures: [png]))
+        XCTAssertEqual(read(file), before)
+        XCTAssertEqual(names("1-kartinki"), files)
+    }
+
+    /// Words that cannot be written leave no picture of theirs behind.
+    func testWordsNotWrittenLeaveNoPicture() async throws {
+        let desk = try await agentDesk()
+        write("1-zadacha/task.md", held("zadacha", status: "working", session: agent.holder))
+        let png = project + "/shot.png"
+        try Data([1]).write(to: URL(fileURLWithPath: png))
+        let path = tracker + "/1-zadacha/task.md"
+        let before = read("1-zadacha/task.md")
+        XCTAssertEqual(chflags(path, UInt32(UF_IMMUTABLE)), 0)
+        defer { chflags(path, 0) }
+        let refused = await refusal {
+            try await desk.apply(
+                .ownerSaid(number: 1, holder: self.agent.holder, text: "глянь [Image #1]", pictures: [png]))
+        }
+        guard case .writeFailed = refused else { return XCTFail("\(String(describing: refused))") }
+        XCTAssertEqual(names("1-zadacha"), ["task.md"])
+        XCTAssertEqual(read("1-zadacha/task.md"), before)
+    }
+
+    /// The words that accept a task accept it with a picture beside them.
+    func testTheOwnersWordsAcceptWithAPicture() async throws {
+        let desk = try await agentDesk()
+        write("1-zadacha/task.md", held("zadacha", status: "working", session: agent.holder))
+        _ = try await desk.apply(.agentStatus(number: 1, by: agent, status: .review, slug: nil, expecting: nil))
+        let png = project + "/shot.png"
+        try Data([1]).write(to: URL(fileURLWithPath: png))
+        _ = try await desk.apply(
+            .ownerSaid(number: 1, holder: agent.holder, text: "[Image #1]\nЗадачу принимаю.", pictures: [png]))
+        XCTAssertTrue(fm.fileExists(atPath: tracker + "/1-zadacha/img-1.png"))
+        let index = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .done, slug: nil, expecting: nil))
+        XCTAssertNil(index.item(1))
+        XCTAssertEqual(TrackerFormat.parse(archived(index, 1, "task.md")).status, .done)
+    }
+
+    /// A picture's number is not given again once it is deleted: the window
+    /// keeps pictures by their path and would show the old one under the new
+    /// entry (task 401).
+    func testADeletedPicturesNumberIsNotGivenAgain() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Номера")
+        let file = "1-nomera/task.md"
+        let agent = TrackerAgent(holder: "claude A", author: "session a")
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: agent, status: .working, slug: nil, expecting: nil))
+        let png = project + "/shot.png"
+        try Data([1]).write(to: URL(fileURLWithPath: png))
+
+        _ = try await desk.apply(.comment(number: 1, text: "не та", images: [png]))
+        let doc = TrackerFormat.parse(read(file))
+        let wrong = try XCTUnwrap(doc.entries.last)
+        _ = try await desk.apply(
+            .editEntry(
+                number: 1, entry: doc.entries.count - 1, at: wrong.at, author: wrong.author, text: nil,
+                keep: [], images: []))
+        XCTAssertEqual(names("1-nomera"), ["task.md"])
+        _ = try await desk.apply(.ownerSaid(number: 1, holder: "claude A", text: "вот", pictures: [png]))
+        XCTAssertEqual(names("1-nomera"), ["img-2.png", "task.md"])
+
+        // One the owner put by hand, before this desk copied any, and
+        // deleted from the files.
+        try await addTask(desk, "Рукой")
+        let folder = "2-rukoy"
+        try Data([2]).write(to: URL(fileURLWithPath: tracker + "/\(folder)/img-7.png"))
+        _ = try await desk.apply(.deleteFile(number: 2, name: "img-7.png"))
+        _ = try await desk.apply(.comment(number: 2, text: "", images: [png]))
+        XCTAssertEqual(names(folder), ["img-8.png", "task.md"])
+    }
+
     /// «агент должен узнавать о том, что сообщение было отредактировано»
     /// (the owner's word of 2026-11-20 in TODO.md): an entry a session read
     /// and the owner then changed is named in the header's `edited`, until

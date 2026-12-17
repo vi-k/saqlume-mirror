@@ -402,13 +402,14 @@ void main() {
     late String folder;
     late List<Uri> opened;
     late List<String> browsed;
+    late int beeps;
 
     ConsoleLinks linksWith({required bool browserTakes}) => ConsoleLinks(
       opener: _Opener(opened),
       home: room.path,
       hostNames: const {},
       note: (_) {},
-      beep: () {},
+      beep: () => beeps += 1,
       browse: (path) async {
         browsed.add(path);
         return browserTakes;
@@ -423,6 +424,7 @@ void main() {
         File('$folder/wip/$name').createSync(recursive: true);
       }
       opened = [];
+      beeps = 0;
       browsed = [];
     });
 
@@ -547,6 +549,28 @@ void main() {
 
         expect(tabbed, ['$folder/wip/preview.html', '$folder/wip/notes.md']);
         expect(opened, isEmpty);
+      });
+
+      /// As a Command-click on a path that is nowhere: the beep, and no
+      /// tab of nothing (task 394, review).
+      test('a page\'s link to a file that is gone opens nothing', () async {
+        final tabbed = <String>[];
+        final links = linksWith(browserTakes: true)
+          ..tab = (path, {line}) {
+            tabbed.add(path);
+            return true;
+          };
+
+        for (final name in ['gone.html', 'gone.md', 'gone.dart']) {
+          final before = beeps;
+          await links.openFromPage(Uri.file('$folder/wip/$name'));
+          expect(beeps, before + 1, reason: name);
+        }
+
+        expect(tabbed, isEmpty);
+        expect(browsed, isEmpty);
+        expect(opened, isEmpty);
+        expect((links.editor! as _Editor).edited, isEmpty);
       });
 
       test('a page\'s link to a site or mail is the system\'s', () async {

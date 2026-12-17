@@ -3685,6 +3685,26 @@ void main() {
       expect(on.changes, isEmpty);
     });
 
+    // Task 394, review: the next page pressed in the Explorer opened at the
+    // slide the one before was left at.
+    test('a fleeting tab gone on to another file leaves the place behind', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const one = '/p/one.html';
+      const two = '/p/two.html';
+      final opened = WindowLayout.initial
+          .withFileOpened(job, a)
+          .withFilePlace(job, a, 9)
+          .withFileOpened(job, one)
+          .withFilePlace(job, one, 640, anchor: '#/3');
+      final on = opened
+          .withFileRenamed(job, one, two, same: false)
+          .fileTabs[job]!;
+      expect(on.files, [a, two]);
+      expect(on.places, {a: 9});
+      expect(on.anchors, isEmpty);
+    });
+
     test('a tab remembers where it was read across a restart', () {
       // The owner's word of 2026-11-11: «да, помни через рестарт».
       final opened = WindowLayout.initial

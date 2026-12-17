@@ -153,6 +153,10 @@ final class HookEventFieldTests: XCTestCase {
                 vendor: .claude, event: "Interrupt", sessionID: "session-1", cwdBasename: "saqlume",
                 timestamp: moment, stopReason: "permission_denied", interruptSource: "system"
             ),
+            HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: "session-1", cwdBasename: "saqlume",
+                timestamp: moment, prompt: "Look [Image #1]", pictures: ["/tmp/image-1.png"]
+            ),
         ]
         let carried = try events.reduce(into: Set<String>()) { keys, event in
             keys.formUnion(try ProtocolCodec.encodeDomain(event).keys)
@@ -171,14 +175,16 @@ final class HookEventFieldTests: XCTestCase {
         // the process of their session (task 179), which a helper from
         // before 2026-12-04 refuses with the words, and a compaction with
         // who began it (task 318), the session's model (task 329), and who
-        // cut a turn (task 189).
+        // cut a turn (task 189), and the pictures sent with the words (task
+        // 401).
         let payload = try HookEvent.withEveryField.payload()
 
         XCTAssertEqual(
             payload[HookEvent.ignorableKey],
             .array([
                 .string("asked_tool"), .string("asked_what"), .string("compaction"), .string("failure"),
-                .string("failure_text"), .string("interrupt_source"), .string("model"), .string("process"),
+                .string("failure_text"), .string("interrupt_source"), .string("model"), .string("pictures"),
+                .string("process"),
             ])
         )
         XCTAssertEqual(Set(payload.keys), HookEvent.wireFields.union([HookEvent.ignorableKey]))
@@ -231,7 +237,8 @@ extension HookEvent {
         askedWhat: "git status",
         compaction: "manual",
         model: "claude-haiku-5-5",
-        interruptSource: "system"
+        interruptSource: "system",
+        pictures: ["/tmp/image-1.png"]
         )
         event.process = HookEvent.Process(ProcessIdentity(pid: 4242, startTime: 7, uid: getuid()))
         return event

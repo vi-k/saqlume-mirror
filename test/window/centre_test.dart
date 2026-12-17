@@ -1440,6 +1440,63 @@ void main() {
       },
     );
 
+    // Task 394, review: a page's place is its scroll in points, its
+    // source's an offset in the text. The source wrote over the page's, and
+    // opened at it.
+    testWidgets(
+      "a page's source keeps its place apart from the page's",
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      (tester) async {
+        for (final channel in [
+          SystemChannels.platform_views,
+          const MethodChannel(HtmlPages.channelName),
+        ]) {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            (call) async => null,
+          );
+          addTearDown(
+            () => tester.binding.defaultBinaryMessenger
+                .setMockMethodCallHandler(channel, null),
+          );
+        }
+        const row = 'job:975e0f1b';
+        final page = '${room.path}/deck.html';
+        File(page).writeAsStringSync('<p>line</p>\n' * 300);
+        final (_, consoles) = await console(tester);
+        expect(consoles.links.preview!(page, keep: true), isTrue);
+        await tester.pumpAndSettle();
+        window.setFilePlace(row, page, 640, anchor: '#/3');
+        await tester.pumpAndSettle();
+
+        Future<MarkdownView> source() async {
+          await tester.tap(find.byKey(const ValueKey('file-look-source')));
+          await tester.pumpAndSettle();
+          await settleTodoIo(
+            tester,
+            () => find.byType(MarkdownView).evaluate().isNotEmpty,
+          );
+          await tester.pumpAndSettle();
+          return tester.widget<MarkdownView>(find.byType(MarkdownView));
+        }
+
+        final view = await source();
+        expect(view.place, isNull, reason: 'the scroll is no text offset');
+
+        view.onPlace!(1200);
+        await tester.pump(const Duration(seconds: 1));
+        expect(window.layout.fileTabs[row]!.places, {page: 640});
+        expect(window.layout.fileTabs[row]!.anchors, {page: '#/3'});
+
+        // Back on the page and to the source again: each where it was.
+        await tester.tap(find.byKey(const ValueKey('file-look-text')));
+        await tester.pumpAndSettle();
+        final shown = tester.widget<HtmlPageView>(find.byType(HtmlPageView));
+        expect((shown.place, shown.anchor), (640, '#/3'));
+        expect((await source()).place, 1200);
+      },
+    );
+
     // The Open Files block reads the tabs, shows and closes them through
     // the links, as the tabs themselves do.
     testWidgets('the open files told to the Open Files block, a press and a '

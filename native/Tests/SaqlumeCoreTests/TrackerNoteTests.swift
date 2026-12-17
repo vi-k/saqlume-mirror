@@ -228,7 +228,7 @@ final class TrackerNoteTests: XCTestCase {
             [
                 #"TrackerDesk.swift: TrackerFormat.appending(entry(author: "owner", text: body), to: source),"#,
                 #"TrackerDesk.swift: var written = TrackerFormat.appending(entry(author: by.author, text: text), to: source)"#,
-                #"TrackerDesk.swift: TrackerFormat.appending(entry(author: "owner", text: words), to: source),"#,
+                #"TrackerDesk.swift: entry(author: "owner", text: Self.said(words, pictures: copied)), to: source),"#,
                 #"TrackerDesk.swift: if !said.isEmpty { out = TrackerFormat.appending(entry(author: "owner", text: said), to: out) }"#,
                 #"TrackerDesk.swift: func entry(note: TrackerNote) -> TrackerEntry { entry(author: note.author, text: note.text) }"#,
                 "TrackerDesk.swift: func entry(author: String, text: String) -> TrackerEntry {",

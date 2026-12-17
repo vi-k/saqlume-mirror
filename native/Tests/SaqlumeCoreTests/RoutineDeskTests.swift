@@ -924,6 +924,70 @@ final class RoutineDeskTests: XCTestCase {
             window.said.first?.text, "Saqlume: " + RoutineDesk.prompt(run: "1-1", number: 1))
         XCTAssertTrue(LiveHelperDaemon.isWindowsLine(window.said.first?.text ?? ""))
         XCTAssertTrue(runs().isEmpty)
+        // They go on not going: the run ends in its time.
+        await cycle(desk, 120, facts(busy: false))
+        await desk.settleNudges()
+        XCTAssertEqual(runs().map(\.why), ["run not taken"])
+    }
+
+    /// A first turn over in its second minute: the tick comes a little later
+    /// than each minute, the one after the turn past the two, and the session
+    /// hears its first words again before its run is given up.
+    func testASessionDoneInItsSecondMinuteHearsItsFirstWordsAgain() async throws {
+        let desk = try await makeTask(handedRun(startedAgo: 1))
+        let holder = "claude abc"
+        func facts(busy: Bool) -> RoutineTickFacts {
+            var facts = RoutineTickFacts(windowOpen: true) { _ in (true, busy, nil) }
+            facts.started = { [holder] _ in RoutineStartedSession(holder: holder, process: nil, turnFailure: nil) }
+            return facts
+        }
+        await desk.tick(facts(busy: true))
+        clock.pass(61)
+        await desk.tick(facts(busy: true))
+        clock.pass(61)
+        await desk.tick(facts(busy: false))
+        await desk.settleNudges()
+        XCTAssertEqual(window.said.count, 1)
+        XCTAssertTrue(runs().isEmpty)
+        clock.pass(61)
+        await desk.tick(facts(busy: false))
+        XCTAssertTrue(runs().isEmpty, "two minutes from the words it heard")
+        clock.pass(61)
+        await desk.tick(facts(busy: false))
+        XCTAssertEqual(runs().map(\.why), ["run not taken"])
+        XCTAssertEqual(window.said.count, 1)
+    }
+
+    /// The window is closed, or the owner's words stand in the prompt, for
+    /// longer than an error is taken for the sleep's: the one the sleep made
+    /// stays its own, and the run waits for the words to go.
+    func testATurnCutBySleepWaitsForItsWordsToGo() async throws {
+        let begun = start.addingTimeInterval(-60)
+        let desk = try await makeTask([
+            "status: open", "rule: every 1h", "runner: agent", "agent: claude",
+            "next: \(stamp(start.addingTimeInterval(36000)))", "runs: 1",
+            "run: 1-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
+            "session: claude abc",
+        ])
+        let going = RoutineTickFacts(windowOpen: true) { _ in (true, true, nil) }
+        let cut = RoutineTickFacts(windowOpen: true) { _ in (true, false, "server_error") }
+        await cycle(desk, 60, going)
+        clock.sleep(900)
+        window.says = false
+        for _ in 1...15 {
+            await cycle(desk, 60, cut)
+            await desk.settleNudges()
+        }
+        XCTAssertTrue(runs().isEmpty)
+        let tried = window.said.count
+        window.says = true
+        await cycle(desk, 60, cut)
+        await desk.settleNudges()
+        XCTAssertEqual(window.said.count, tried + 1)
+        await cycle(desk, 60, going)
+        XCTAssertTrue(runs().isEmpty)
+        await cycle(desk, 60, cut)
+        XCTAssertEqual(runs().map(\.why), ["turn failed"], "a new error, with no sleep")
     }
 
     /// A run its session took, its turn cut by the Mac's sleep: told to go

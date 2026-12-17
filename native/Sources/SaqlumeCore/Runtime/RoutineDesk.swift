@@ -66,6 +66,9 @@ actor RoutineDesk {
     /// When each run's session was last told to go on (task 399), on the
     /// monotonic clock; a new helper counts anew.
     private var nudged: [RunKey: TimeInterval] = [:]
+    /// When each run's session was first seen with the error of its last
+    /// turn, on the monotonic clock: an error itself says no time.
+    private var failedAt: [RunKey: TimeInterval] = [:]
     /// The words on their way to a run's session: a console may have to come
     /// up for them, and the cycle does not wait for it.
     private var nudging: [RunKey: Task<Void, Never>] = [:]
@@ -434,6 +437,13 @@ actor RoutineDesk {
                     alive: true, busySeconds: 0, busy: facts.session(started.holder).busy,
                     turnFailure: started.turnFailure.flatMap(Self.turnFailure), started: started)
             }
+            if world.session?.turnFailure == nil {
+                failedAt[key] = nil
+            } else {
+                let seen = failedAt[key] ?? monotonic()
+                failedAt[key] = seen
+                world.session?.failedAt = wall(seen)
+            }
         }
         return world
     }
@@ -488,7 +498,10 @@ actor RoutineDesk {
             guard let entry = pointer[project]?[number], let doc = header(project, entry),
                 doc.routineRun?.id == nudge.run, doc.routineRun?.phase == phase
             else { return }
-            if await window.say(order) { nudged[key] = monotonic() }
+            if await window.say(order) {
+                nudged[key] = monotonic()
+                failedAt[key] = nil
+            }
         }
     }
 
@@ -699,6 +712,7 @@ actor RoutineDesk {
         else { throw TrackerRefusal.routineNotRunning(number) }
         busy[RunKey(project: project, run: run)] = nil
         nudged[RunKey(project: project, run: run)] = nil
+        failedAt[RunKey(project: project, run: run)] = nil
         let desk = try await trackers(project)
         _ = try await desk.apply(.routine(
             number: number, change: .finish(run: run, finish, state: state, note: Self.note(finish, denied: false))))
@@ -747,6 +761,7 @@ actor RoutineDesk {
         }
         busy[key] = nil
         nudged[key] = nil
+        failedAt[key] = nil
         guard task.run != nil else {
             await failAtOnce(failure.begin, why: failure.why, project: project, number: number, doc: doc)
             return

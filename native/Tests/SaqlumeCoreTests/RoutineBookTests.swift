@@ -234,9 +234,9 @@ final class RoutineBookTests: XCTestCase {
     private let session = RoutineStartedSession(holder: "claude abc", process: nil, turnFailure: nil)
 
     private func facts(
-        busy: Bool = false, _ turn: RoutineTurnFailure? = nil, seconds: Int = 0
+        busy: Bool = false, _ turn: RoutineTurnFailure? = nil
     ) -> RoutineSessionFacts {
-        RoutineSessionFacts(alive: true, busySeconds: seconds, busy: busy, turnFailure: turn, started: session)
+        RoutineSessionFacts(alive: true, busySeconds: 0, busy: busy, turnFailure: turn, started: session)
     }
 
     private func nudge(_ kind: RoutineNudge.Kind) -> RoutineStep {
@@ -328,8 +328,24 @@ final class RoutineBookTests: XCTestCase {
         XCTAssertEqual(tick(10.5, woke: 9.5, nudged: 1), nudge(.take))
         XCTAssertEqual(tick(11.5, woke: 9.5, nudged: 10.5), .none)
         XCTAssertEqual(failed(tick(12.6, woke: 9.5, nudged: 10.5))?.why, "run not taken")
-        // Never typed, its prompt taken: the patience ends it all the same.
+        // Words that never went — the window closed, the owner's words in the
+        // prompt — are tried for a minute past the patience, and no longer.
+        XCTAssertEqual(tick(3), nudge(.take))
+        XCTAssertEqual(failed(tick(3.1))?.why, "run not taken")
+        XCTAssertEqual(tick(12.5, woke: 9.5, nudged: 1), nudge(.take))
+        XCTAssertEqual(failed(tick(12.6, woke: 9.5, nudged: 1))?.why, "run not taken")
+        XCTAssertEqual(failed(tick(2.1, busy: true))?.why, "run not taken")
         XCTAssertEqual(failed(RoutineBook.tick(launching, world(2.1)))?.why, "session not started")
+    }
+
+    /// A session begun after the Mac woke: no sleep cut its turn, however
+    /// soon after the error came.
+    func testAnErrorOfATurnBegunAfterTheSleepIsItsOwn() {
+        for phase in [RoutinePhase.launching, .agent] {
+            let task = task(.agent, run: run(phase, phaseStarted: 1.5))
+            let step = RoutineBook.tick(task, world(2.5, woke: 0, session: facts(.failed)))
+            XCTAssertEqual(failed(step)?.why, "turn failed", phase.rawValue)
+        }
     }
 
     func testAFirstTurnTheSleepCutIsToldAgainAndAnErrorOfItsOwnIsNot() {
@@ -350,16 +366,19 @@ final class RoutineBookTests: XCTestCase {
     func testATurnOfARunTakenCutBySleepGoesOn() {
         let agent = task(.agent, run: run(.agent))
         func tick(
-            _ turn: RoutineTurnFailure?, _ minutes: Double, woke: Double?, nudged: Double? = nil, seconds: Int = 0
+            _ turn: RoutineTurnFailure?, _ minutes: Double, woke: Double?, nudged: Double? = nil,
+            seen: Double? = nil
         ) -> RoutineStep {
-            var world = world(minutes, woke: woke, session: facts(turn, seconds: seconds))
+            var world = world(minutes, woke: woke, session: facts(turn))
+            world.session?.failedAt = seen.map(at)
             world.nudgedAt = nudged.map(at)
             return RoutineBook.tick(agent, world)
         }
         XCTAssertEqual(tick(.failed, 20, woke: 19.5), .none)
         XCTAssertEqual(tick(.failed, 20.5, woke: 19.5), nudge(.goOn))
-        XCTAssertEqual(tick(.failed, 24.5, woke: 19.5), nudge(.goOn), "the words did not go till now")
-        XCTAssertEqual(failed(tick(.failed, 24.6, woke: 19.5))?.why, "turn failed", "an error of its own")
+        XCTAssertEqual(tick(.failed, 25.5, woke: 19.5), nudge(.goOn), "a request is repeated for minutes")
+        XCTAssertEqual(tick(.failed, 90, woke: 19.5, seen: 21), nudge(.goOn), "the words did not go till now")
+        XCTAssertEqual(failed(tick(.failed, 25.6, woke: 19.5))?.why, "turn failed", "an error of its own")
         XCTAssertEqual(failed(tick(.failed, 21.5, woke: 19.5, nudged: 20.5))?.why, "turn failed")
         XCTAssertEqual(tick(.failed, 31, woke: 30, nudged: 20.5), nudge(.goOn), "once for each sleep")
         XCTAssertEqual(tick(nil, 20.5, woke: 19.5), .none, "a turn over waits for the owner, as before")

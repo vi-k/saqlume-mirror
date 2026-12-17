@@ -99,6 +99,12 @@ struct HookEvent: Codable, Equatable, Sendable {
     /// whose `Interrupt` names nobody (task 189). The helper leaves it out
     /// of an interrupt it knows the owner's (`OwnersCuts`).
     var interruptSource: String?
+    /// The pictures the owner sent with [prompt] in Claude Code's console:
+    /// the absolute paths of the files it saved them in, in the order of
+    /// their `[Image #N]`, from `UserPromptSubmit`'s `attachments` (2.1.348
+    /// and later, `HookSanitizer.pictures`). Nil with none. The helper
+    /// copies them beside the words, into every feed these go to (task 401).
+    let pictures: [String]?
 
     /// The process of the session the owner typed into, as its bridge found
     /// it above itself (`NoticeReader.session`), on `UserPromptSubmit`: the
@@ -151,7 +157,8 @@ struct HookEvent: Codable, Equatable, Sendable {
         askedWhat: String? = nil,
         compaction: String? = nil,
         model: String? = nil,
-        interruptSource: String? = nil
+        interruptSource: String? = nil,
+        pictures: [String]? = nil
     ) {
         self.vendor = vendor
         self.event = event
@@ -175,6 +182,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         self.compaction = compaction
         self.model = model
         self.interruptSource = interruptSource
+        self.pictures = pictures?.isEmpty == true ? nil : pictures
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -200,6 +208,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         case compaction
         case model
         case interruptSource
+        case pictures
         case process
     }
 }
@@ -316,6 +325,10 @@ extension HookEvent.CodingKeys {
         // A helper before task 189 takes every interrupt for the owner's,
         // as it did.
         case .interruptSource:
+            .ignorable
+        // A helper before task 401 puts the words into the feeds without
+        // their pictures, as it did.
+        case .pictures:
             .ignorable
         }
     }

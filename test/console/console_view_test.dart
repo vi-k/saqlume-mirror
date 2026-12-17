@@ -35,10 +35,12 @@ import 'package:saqlume/console/drawer_menu.dart';
 import 'package:saqlume/console/field_choice.dart';
 import 'package:saqlume/console/history_list.dart';
 import 'package:saqlume/console/history_slot.dart';
+import 'package:saqlume/console/pasted_paths.dart';
 import 'package:saqlume/console/picker_card.dart';
 import 'package:saqlume/console/picker_drafts.dart';
 import 'package:saqlume/console/project_history.dart';
 import 'package:saqlume/console/prompt_drafts.dart' show PromptDraft;
+import 'package:saqlume/console/prompt_pictures.dart' show promptPasteFolder;
 import 'package:saqlume/console/sent_prompts.dart';
 import 'package:saqlume/console/session_words.dart'
     show ClosedTask, HeldTask, HeldTasks;
@@ -1625,6 +1627,7 @@ void main() {
       WidgetTester tester,
       String? text, {
       List<String> files = const [],
+      Future<Object?> Function(String folder)? picture,
     }) {
       final messenger = tester.binding.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(
@@ -1635,7 +1638,13 @@ void main() {
       );
       messenger.setMockMethodCallHandler(
         const MethodChannel(NativeControl.channelName),
-        (call) async => call.method == 'clipboardFiles' ? files : null,
+        (call) async => switch (call.method) {
+          'clipboardFiles' => files,
+          'clipboardImageToFile' => picture?.call(
+            (call.arguments as Map)['folder'] as String,
+          ),
+          _ => null,
+        },
       );
       addTearDown(() {
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
@@ -1693,6 +1702,111 @@ void main() {
       await tester.pump();
       await commandV(tester);
       expect(pty.written.join(), '\x1b[118;5u');
+    }, variant: _macOS);
+
+    /// «а что с размером?» (the owner, 2026-12-17, task 401): Claude Code
+    /// keeps no density of a picture it reads from the clipboard itself, and
+    /// a feed drew a Retina snapshot twice its size.
+    testWidgets('pastes the clipboard\'s picture as the path of the window\'s '
+        'own copy, beside History\'s', (tester) async {
+      final folders = <String>[];
+      clipboard(
+        tester,
+        null,
+        picture: (folder) async {
+          folders.add(folder);
+          return '$folder/paste-1.png';
+        },
+      );
+      final rig = _Rig();
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(claudePrompt);
+      await tester.pump();
+      pty.written.clear();
+
+      await commandV(tester);
+
+      final folder = promptPasteFolder(rig.conductor.promptDrafts);
+      expect(folders, [folder]);
+      expect(
+        pty.written.join(),
+        '\x1b[200~${pastedPaths(['$folder/paste-1.png'])}\x1b[201~',
+      );
+
+      pty.written.clear();
+      expect(editFromMenu('paste'), isTrue);
+      await tester.pump();
+      await tester.pump();
+      expect(
+        pty.written.join(),
+        '\x1b[200~${pastedPaths(['$folder/paste-1.png'])}\x1b[201~',
+        reason: 'Edit → Paste in the menu bar is the same paste',
+      );
+    }, variant: _macOS);
+
+    testWidgets('leaves the picture to the agent where the window gives no '
+        'copy Claude Code takes', (tester) async {
+      final rig = _Rig();
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(claudePrompt);
+      await tester.pump();
+
+      for (final code in [
+        ClipboardImageTooLarge.code,
+        ClipboardImageUnwritten.code,
+      ]) {
+        clipboard(
+          tester,
+          null,
+          picture: (_) async => throw PlatformException(code: code),
+        );
+        pty.written.clear();
+        await commandV(tester);
+        expect(pty.written.join(), '\x16', reason: code);
+      }
+
+      // Claude Code takes no HEIC by its path: the words of one would go.
+      clipboard(tester, null, picture: (folder) async => '$folder/a.heic');
+      pty.written.clear();
+      await commandV(tester);
+      expect(pty.written.join(), '\x16', reason: 'HEIC');
+    }, variant: _macOS);
+
+    testWidgets('puts no path into a question that came in place of the '
+        'prompt', (tester) async {
+      final written = Completer<Object?>();
+      final folders = <String>[];
+      clipboard(
+        tester,
+        null,
+        picture: (folder) {
+          folders.add(folder);
+          return written.future;
+        },
+      );
+      final rig = _Rig();
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(claudePrompt);
+      await tester.pump();
+      pty.written.clear();
+
+      await commandV(tester);
+      expect(folders, hasLength(1));
+      pty.say('\x1b[2J\x1b[HDo you want to proceed?');
+      await tester.pump();
+      written.complete('${folders.single}/paste-1.png');
+      await tester.pump();
+      await tester.pump();
+      expect(pty.written.join(), '\x16');
+
+      // Asked already: no copy is made at all.
+      pty.written.clear();
+      await commandV(tester);
+      expect(folders, hasLength(1));
+      expect(pty.written.join(), '\x16');
     }, variant: _macOS);
 
     /// «почему я не могу вставить картинку, скопированную из телеграма?»

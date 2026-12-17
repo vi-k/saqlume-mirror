@@ -2796,6 +2796,51 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The pictures sent with the owner's words go into every feed the
+    /// words go to, a copy in each, and those of a command into none (task
+    /// 401).
+    func testThePicturesOfAPromptGoWhereItsWordsGo() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("add_epic"), "title": .string("Auth")]),
+            context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        let index = await desk.index()
+        let epic = try XCTUnwrap(index.items.first { $0.isEpic }?.number)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["epic": .number(Double(epic))]), context: Self.sessionCaller)
+        _ = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        let shot = project + "/shot.png"
+        try Data([1, 2, 3]).write(to: URL(fileURLWithPath: shot))
+        func say(_ prompt: String) async throws {
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+                cwdBasename: "project", timestamp: Self.now, prompt: prompt, pictures: [shot]
+            )), context: .unknown)
+        }
+
+        try await say("/review [Image #1]")
+        try await say("глянь [Image #1]")
+
+        for number in [epic, 1] {
+            let view = try await desk.task(number)
+            XCTAssertEqual(view.entries.last?.text, "глянь [Image #1]\n\n![](img-1.png)\n", "#\(number)")
+            let found = await desk.index().item(number)?.folder
+            let folder = project + "/.tracker/" + (try XCTUnwrap(found))
+            XCTAssertEqual(
+                FileManager.default.contents(atPath: folder + "/img-1.png"), Data([1, 2, 3]), "#\(number)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: folder + "/img-2.png"), "#\(number)")
+        }
+        await running.runtime.shutdown()
+    }
+
     /// The owner's words naming a task of an epic that another session
     /// holds, typed into the lead's console or commented on the epic, stay
     /// in the epic's feed, where they count for the task, and the task's

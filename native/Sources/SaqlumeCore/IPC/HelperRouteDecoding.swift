@@ -2918,6 +2918,13 @@ extension HelperRouteRequest {
                   event.event != HookEvent.stopSentBack,
                   DarwinEphemeralArgumentReader.sanitizedModel(model) == model else { return false }
         }
+        // As the bridge takes them: beside the owner's words to Claude Code
+        // alone, whole paths, no more than it sends (task 401).
+        if let pictures = event.pictures {
+            guard event.event == "UserPromptSubmit", event.vendor == .claude, event.prompt != nil,
+                  (1...HookSanitizer.maximumPictures).contains(pictures.count),
+                  pictures.allSatisfy(HookSanitizer.isPicturePath) else { return false }
+        }
         if let answer = event.answer {
             guard event.event == "Stop",
                   SessionSummary.answerText(answer) == answer,

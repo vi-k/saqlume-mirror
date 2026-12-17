@@ -474,6 +474,77 @@ final class HookSanitizerTests: XCTestCase {
         XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .hookEvent, payload: unsafe))
     }
 
+    /// The pictures the owner sent with a message go from Claude Code's
+    /// `UserPromptSubmit` alone, as paths in the order it names them (task
+    /// 401): a document, a picture it could not save and a record out of
+    /// shape are passed over one by one, the words and the rest going on.
+    /// The helper's door takes what the bridge sends, and a helper built
+    /// before the field passes it over.
+    func testThePicturesOfAMessageGoWithItsWords() throws {
+        func sanitized(
+            _ attachments: Any?, vendor: AgentVendor = .claude, event: String = "UserPromptSubmit",
+            prompt: String = "глянь [Image #1]"
+        ) throws -> HookEvent {
+            var object: [String: Any] = [
+                "session_id": "s-1", "cwd": "/Users/example/work/saqlume", "hook_event_name": event,
+                "prompt": prompt,
+            ]
+            object["attachments"] = attachments
+            return try HookSanitizer.sanitize(
+                vendor: vendor, input: JSONSerialization.data(withJSONObject: object), receivedAt: Date())
+        }
+        func picture(_ path: Any) -> [String: Any] {
+            ["type": "image", "media_type": "image/png", "file_path": path]
+        }
+        let two = try sanitized([picture("/tmp/b.png"), picture("/tmp/снимок 1.jpg")])
+        XCTAssertEqual(two.pictures, ["/tmp/b.png", "/tmp/снимок 1.jpg"])
+        XCTAssertEqual(two.prompt, "глянь [Image #1]")
+        XCTAssertEqual(try sanitized([picture("/tmp/a.png"), picture("/tmp/a.png")]).pictures?.count, 2)
+
+        let long = "/" + String(repeating: "a", count: HookSanitizer.maximumPicturePathByteCount)
+        let odd: [Any] = [
+            ["type": "document", "file_path": "/tmp/plan.pdf"], ["type": "image", "media_type": "image/png"],
+            picture("shot.png"), picture("~/shot.png"), picture(""), picture("/tmp/a\nb.png"), picture(long),
+            picture(7), "image", NSNull(), ["file_path": "/tmp/untyped.png"],
+        ]
+        let left = try sanitized(odd + [picture("/tmp/good.png")])
+        XCTAssertEqual(left.pictures, ["/tmp/good.png"])
+        XCTAssertEqual(left.prompt, "глянь [Image #1]")
+        for none in [nil, odd, [], "image", NSNull(), ["type": "image"]] as [Any?] {
+            let bare = try sanitized(none)
+            XCTAssertNil(bare.pictures)
+            XCTAssertEqual(bare.prompt, "глянь [Image #1]")
+        }
+        let many = (1...HookSanitizer.maximumPictures + 1).map { picture("/tmp/\($0).png") }
+        XCTAssertEqual(try sanitized(many).pictures?.count, HookSanitizer.maximumPictures)
+        XCTAssertEqual(try sanitized(many).pictures?.last, "/tmp/\(HookSanitizer.maximumPictures).png")
+
+        let shot = [picture("/tmp/a.png")]
+        XCTAssertNil(try sanitized(shot, vendor: .codex).pictures)
+        XCTAssertNil(try sanitized(shot, event: "Stop").pictures)
+        // A turn the owner did not start carries no words, nor pictures.
+        XCTAssertNil(try sanitized(shot, prompt: "<task-notification>\ndone\n</task-notification>").pictures)
+
+        let wire = try two.payload()
+        XCTAssertEqual(wire["pictures"], .array([.string("/tmp/b.png"), .string("/tmp/снимок 1.jpg")]))
+        XCTAssertEqual(wire[HookEvent.ignorableKey], .array([.string("pictures")]))
+        guard case let .hookEvent(read) = try HelperRouteRequest.decode(kind: .hookEvent, payload: wire) else {
+            return XCTFail("the route of another kind")
+        }
+        XCTAssertEqual(read.pictures, two.pictures)
+        for (key, value) in [
+            ("event", .string("Stop")), ("vendor", .string("codex")), ("prompt", .null),
+            ("pictures", .array([])), ("pictures", .array([.string("shot.png")])),
+            ("pictures", .array([.string("/tmp/a.png"), .string("/tmp/a\nb.png")])),
+            ("pictures", .array((0...HookSanitizer.maximumPictures).map { .string("/tmp/\($0).png") })),
+        ] as [(String, JSONValue)] {
+            var refused = wire
+            refused[key] = value
+            XCTAssertThrowsError(
+                try HelperRouteRequest.decode(kind: .hookEvent, payload: refused), "\(key): \(value)")
+        }
+    }
+
     /// Who began a compaction, `/compact` (`manual`) or the agent itself
     /// (`auto`), goes from its two events alone, of claude and codex: the
     /// window holds a prompt through the owner's compaction, never through

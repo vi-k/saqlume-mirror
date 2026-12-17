@@ -1575,8 +1575,9 @@ final class WindowLayout {
   /// its own place, look and read place, and [from] closes, the tab at [to]
   /// shown if [from] was.
   ///
-  /// Not [same], [to] is another file a passing tab goes on to: the look
-  /// of [MdLook.changes] stays behind, as only a press in the Changes
+  /// Not [same], [to] is another file a passing tab goes on to: where
+  /// [from] was read stays behind, and so does the look of
+  /// [MdLook.changes], as only a press in the Changes
   /// block gives it (the owner on 2026-12-14: «Обычный: «Изменения» ставит
   /// только блок «Изменения»»).
   WindowLayout withFileRenamed(
@@ -1610,11 +1611,11 @@ final class WindowLayout {
         }),
         places: Map.unmodifiable({
           for (final MapEntry(key: path, :value) in tabs.places.entries)
-            path == from ? to : path: value,
+            if (path != from) path: value else if (same) to: value,
         }),
         anchors: Map.unmodifiable({
           for (final MapEntry(key: path, :value) in tabs.anchors.entries)
-            path == from ? to : path: value,
+            if (path != from) path: value else if (same) to: value,
         }),
       ),
     );

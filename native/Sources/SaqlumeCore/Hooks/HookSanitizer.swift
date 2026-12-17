@@ -114,6 +114,9 @@ enum HookSanitizer {
         case (.claude, "PostToolUse"): pickedAnswer(object)
         default: nil
         }
+        // The pictures beside the owner's words, never without them.
+        let pictures = vendor == .claude && event == "UserPromptSubmit" && prompt != nil
+            ? Self.pictures(object) : nil
         // The picker's questions with the answer to them, and only once it
         // is sent: sent with none, they come alone (`answeredNothing`).
         let question = vendor == .claude && event == "PostToolUse" && (prompt != nil || answeredNothing(object))
@@ -162,7 +165,8 @@ enum HookSanitizer {
             askedWhat: asked?.what,
             compaction: compaction,
             model: model,
-            interruptSource: interruptSource
+            interruptSource: interruptSource,
+            pictures: pictures
         )
     }
 
@@ -205,6 +209,37 @@ enum HookSanitizer {
         guard let word = object[key] as? String,
               isSafeToken(word, maximumByteCount: maximumInterruptWordByteCount) else { return nil }
         return word
+    }
+
+    /// The most pictures of one message taken, as many as a comment and the
+    /// field of the Conversation take.
+    static let maximumPictures = 64
+
+    /// The longest path of a picture taken.
+    static let maximumPicturePathByteCount = 1024
+
+    /// The files of the pictures sent with the owner's message, in the order
+    /// of their `[Image #N]`: Claude Code's `attachments` on
+    /// `UserPromptSubmit` (2.1.348 and later), records of `type`,
+    /// `media_type` and `file_path`. A document, a picture Claude Code could
+    /// not save, which has no path, and a record out of shape are passed
+    /// over one by one; nil when none is left (task 401).
+    static func pictures(_ object: [String: Any]) -> [String]? {
+        let paths = (object["attachments"] as? [Any] ?? []).lazy.compactMap { record -> String? in
+            guard let record = record as? [String: Any], record["type"] as? String == "image",
+                  let path = record["file_path"] as? String, isPicturePath(path) else { return nil }
+            return path
+        }
+        let taken = Array(paths.prefix(maximumPictures))
+        return taken.isEmpty ? nil : taken
+    }
+
+    /// Whether [path] may name a picture's file: absolute, not too long, no
+    /// control character in it. What the file is the tracker's desk looks at
+    /// as it copies it. The helper's door asks the same.
+    static func isPicturePath(_ path: String) -> Bool {
+        path.hasPrefix("/") && path.utf8.count <= maximumPicturePathByteCount
+            && !path.unicodeScalars.contains { $0.properties.generalCategory == .control }
     }
 
     /// The tools a session keeps its task list with, and what each says when

@@ -477,6 +477,53 @@ void _freshness() {
       ]);
     });
 
+    // Task 394, review: a build that clears its folder ended the watch, and
+    // the page stood old from then on, with no sign of it.
+    test('again once its folder is made anew', () async {
+      final site = Directory('${room.path}/site')..createSync();
+      final page = File('${site.path}/a.html')..writeAsStringSync('<p>1</p>');
+      await open([page.path]);
+
+      site.deleteSync(recursive: true);
+      // Long enough for the watch to end before the folder is back.
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(reloads, isEmpty);
+
+      site.createSync();
+      page.writeAsStringSync('<p>2</p>');
+      await settled(1);
+      expect(reloads, isNotEmpty, reason: 'the page built anew');
+
+      // And it is watched from then on.
+      final before = reloads.length;
+      page.writeAsStringSync('<p>3, longer</p>');
+      await settled(before + 1);
+      expect(reloads.length, greaterThan(before));
+      expect(reloads.last, ['row\n${page.path}']);
+    });
+
+    test('not once its tab is closed while its folder is gone', () async {
+      final site = Directory('${room.path}/site')..createSync();
+      final page = File('${site.path}/a.html')..writeAsStringSync('<p>1</p>');
+      final pages = await open([page.path]);
+
+      site.deleteSync(recursive: true);
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      pages.keep(const {});
+      final started = FolderWatcher.shared.started;
+      site.createSync();
+      page.writeAsStringSync('<p>2</p>');
+      // Past the next look for the folder.
+      await Future<void>.delayed(const Duration(milliseconds: 1300));
+
+      expect(reloads, isEmpty);
+      expect(
+        FolderWatcher.shared.started,
+        started,
+        reason: 'nobody looks for it any more',
+      );
+    });
+
     test(
       'not for a page whose file is gone: it shows what it read last',
       () async {

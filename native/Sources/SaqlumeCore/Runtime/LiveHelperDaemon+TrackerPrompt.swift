@@ -34,9 +34,13 @@ extension LiveHelperDaemon {
     /// [process] is the session's, when its bridge found it: what another
     /// running process holds under the same id — a conversation `/resume`d
     /// there — gets none of the words (`heldBy`, task 179).
+    ///
+    /// [pictures], the files of those sent with the words, go where the
+    /// words go, a copy into each item's folder (task 401); they choose no
+    /// feed.
     func putOwnersWordsIntoTheFeeds(
         _ prompt: String, vendor: AgentVendor, sessionID: String, process: ProcessIdentity? = nil,
-        at moment: Date? = nil
+        at moment: Date? = nil, pictures: [String] = []
     ) async {
         guard let words = Self.ownersWordsForTheFeed(prompt) else { return }
         // The session's own thread, not its root: a Codex subagent's thread
@@ -73,7 +77,7 @@ extension LiveHelperDaemon {
                     .ownerSaid(
                         number: number, holder: holder, text: words,
                         addressee: addressee.map { $0.desk === desk ? $0.number : 0 } ?? 0,
-                        process: process, workflow: trackerWorkflow(project: project)))
+                        process: process, workflow: trackerWorkflow(project: project), pictures: pictures))
                 await noteTrackerRevision(project: index.project, revision: revision)
                 guard let epic = index.item(number), epic.isEpic, mine(epic) else { continue }
                 for task in index.items where task.epic == number && task.closed == nil && named.contains(task.number) {

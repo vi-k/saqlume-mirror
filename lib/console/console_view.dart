@@ -11,6 +11,7 @@ import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart' show absoluteFolder;
 import '../markdown/md_grid_view.dart' show MdGridChosen;
+import '../shared/picture_intake.dart';
 import '../todo/todo_book.dart';
 import '../window/edit_menu.dart';
 import 'agent_frame.dart';
@@ -26,11 +27,13 @@ import 'console_metrics.dart';
 import 'console_palette.dart';
 import 'console_session.dart';
 import 'console_table_cells.dart';
+import 'conversation_prompt.dart' show conversationPromptDrafts;
 import 'field_choice.dart';
 import 'history_slot.dart';
 import 'pasted_paths.dart';
 import 'picker_card.dart' show PickerCard;
 import 'project_history.dart';
+import 'prompt_pictures.dart';
 import 'session_words.dart' show WordsLetGoOnDrag, WordsSelection;
 import 'task_files.dart';
 
@@ -234,12 +237,13 @@ final class _ConsoleViewState extends State<ConsoleView> {
   }
 
   /// Command-V: the clipboard's files as Terminal pastes them, their paths
-  /// ([pastedPaths]); else its text as xterm2 pastes it, and Control-V when
-  /// it holds none — a picture, which the agent reads from the clipboard
-  /// itself on that key.
+  /// ([pastedPaths]); else its text as xterm2 pastes it; else its picture,
+  /// as the path of the window's own copy ([_pictureCopy]); and Control-V
+  /// where there is no copy: the agent reads the clipboard itself on that
+  /// key.
   Future<void> _paste(ConsoleSession console) async {
     final files = await const NativeControl().clipboardFiles();
-    final String? text;
+    String? text;
     if (files != null && files.isNotEmpty) {
       text = pastedPaths(files);
     } else {
@@ -250,6 +254,20 @@ final class _ConsoleViewState extends State<ConsoleView> {
       }
     }
     if (!mounted || !identical(console, widget.console)) return;
+    if (text == null || text.isEmpty) {
+      final copy = await _pictureCopy(console);
+      if (!mounted || !identical(console, widget.console)) {
+        if (copy != null) deletePicture(copy);
+        return;
+      }
+      // A question came in the prompt's place meanwhile: a path would be
+      // typed into it.
+      if (copy != null && !console.promptStands) {
+        deletePicture(copy);
+      } else if (copy != null) {
+        text = pastedPaths([copy]);
+      }
+    }
     if (text == null || text.isEmpty) {
       // As the key itself would go: under kitty's protocol too.
       console.terminal
@@ -263,6 +281,25 @@ final class _ConsoleViewState extends State<ConsoleView> {
     }
     console.terminal.paste(text);
     console.controller.clearSelection();
+  }
+
+  /// The clipboard's picture written to a file of the window's own, as
+  /// History's prompt keeps its ([promptPasteFolder]): the file as it was
+  /// copied, with the density of the screen it was taken on, which Claude
+  /// Code drops from a picture it reads from the clipboard itself, and a
+  /// feed then draws a Retina snapshot twice its size (task 401). Null
+  /// where Claude Code's prompt does not stand, with no picture, one too
+  /// large or not written, or of a kind Claude Code takes no path of.
+  Future<String?> _pictureCopy(ConsoleSession console) async {
+    if (!console.promptStands) return null;
+    final drafts = widget.conductor.promptDrafts;
+    final folder = promptPasteFolder(drafts);
+    promptPicturesIn(folder).sweepOnce(conversationPromptDrafts, drafts);
+    final picture = await const NativeControl().clipboardImageToFile(folder);
+    if (picture is! ClipboardImageFile) return null;
+    if (pictureKinds.contains(pictureKindOf(picture.path))) return picture.path;
+    deletePicture(picture.path);
+    return null;
   }
 
   @override

@@ -277,10 +277,12 @@ enum TrackerChange: Equatable, Sendable {
     /// does. `process` is the session's the words were typed into.
     /// `workflow` tells, without `addressee`, whether an epic `holder` leads
     /// waits where the owner's words pass it (`onReview`, task 213); nil is
-    /// the standard in English.
+    /// the standard in English. `pictures` are the files of the pictures
+    /// sent with the words: one that cannot be copied is passed over, and
+    /// the words are written all the same (task 401).
     case ownerSaid(
         number: Int, holder: String, text: String, addressee: Int? = nil,
-        process: ProcessIdentity? = nil, workflow: TrackerWorkflowChoice? = nil)
+        process: ProcessIdentity? = nil, workflow: TrackerWorkflowChoice? = nil, pictures: [String] = [])
     /// `status` is working, review or open. `expecting` is the holder the
     /// caller saw: another one in the header now is `taken`. Review hands
     /// over a task working or on review that the session holds, or one of
@@ -634,7 +636,7 @@ extension TrackerChange {
         case let .forget(number, _): "Forget task \(number)"
         case .rekeyHolder, .rekeyHolders: "Hand #… to another session"
         case let .post(number, _, _, _): "Session post on #\(number)"
-        case let .ownerSaid(number, _, _, _, _, _): "Owner's words in #\(number)"
+        case let .ownerSaid(number, _, _, _, _, _, _): "Owner's words in #\(number)"
         case let .agentStatus(number, _, status, _, _, _, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
         case let .agentStage(number, _, stage, _, _, _, _, _, _): "#\(number) on stage \(stage) by a session"
         case let .reviewBrief(number, _, _, _, _, _, _): "A reviewer's brief for #\(number)"
@@ -1884,6 +1886,10 @@ actor TrackerDesk {
     /// outside goes back up to it (`keepNumberSeen`). Nil until a tracker
     /// is read, and again once it is gone.
     var numberSeen: Int?
+    /// The highest `img-<n>` a folder is known to have had, by folder
+    /// relative to the tracker: the number of a deleted picture is not given
+    /// to another (`nextImageNumber`, task 401).
+    private var imageSeen: [String: Int] = [:]
     /// Grows on every write and on every scan that changed the index.
     private(set) var revision = 0
     private var changeContinuation: AsyncStream<Void>.Continuation?
@@ -2729,10 +2735,10 @@ actor TrackerDesk {
         case let .post(number, by, text, foreign):
             try post(number: number, by: by, text: text, foreign: foreign)
             return true
-        case let .ownerSaid(number, holder, text, addressee, process, workflow):
+        case let .ownerSaid(number, holder, text, addressee, process, workflow, pictures):
             return try ownerSaid(
                 number: number, holder: holder, text: text, addressee: addressee, process: process,
-                workflow: workflow)
+                workflow: workflow, pictures: pictures)
         case let .agentStatus(number, by, status, slug, expecting, workflow, quote, waits, reason, advice, outcome, files):
             if status == .waiting {
                 try agentWait(number: number, by: by, waits: waits, expecting: expecting, quote: quote)
@@ -4147,6 +4153,7 @@ actor TrackerDesk {
                 let name = "img-\(next).\(image.ext)"
                 try copyImage(image.path, to: folder + "/" + name)
                 copied.append(name)
+                imageSeen[folder] = next
                 next += 1
             }
         } catch {
@@ -4335,6 +4342,7 @@ actor TrackerDesk {
         let rest = TrackerFormat.parse(text)
         let shown = Set(
             ([rest.body] + rest.entries.map(\.text)).flatMap(TrackerFormat.pictures(in:)))
+        keepImageSeen(in: folder)
         for name in names where !shown.contains(name) {
             unlink(absolute(folder + "/" + name))
         }
@@ -4463,6 +4471,7 @@ actor TrackerDesk {
                 // put by hand is in no commit yet. Git refusing it keeps the
                 // file.
                 try historyCommit("Changed outside saqlume")
+                keepImageSeen(in: item.folder)
                 // The file first: one that will not go keeps its notes.
                 guard unlink(path) == 0 || errno == ENOENT else {
                     throw TrackerRefusal.writeFailed("could not delete \(name)")
@@ -4742,7 +4751,7 @@ actor TrackerDesk {
     /// running process holds under [holder] gets none (`heldBy`, task 179).
     private func ownerSaid(
         number: Int, holder: String, text: String, addressee: Int?, process: ProcessIdentity? = nil,
-        workflow: TrackerWorkflowChoice?
+        workflow: TrackerWorkflowChoice?, pictures: [String]
     ) throws -> Bool {
         let caller = TrackerHeld(id: holder, process: process)
         let item = try item(number)
@@ -4762,28 +4771,62 @@ actor TrackerDesk {
                         current.items.first { $0.number == one }
                     },
                     text: words, workflow: workflow ?? Self.standardWorkflow, language: language()) ?? 0
+        func takes(_ doc: TrackerDocument) -> Bool { !doc.headerBroken && isHeld(doc.held, by: caller) }
         let wrote = try writing(into: item.folder) {
-            let source = try read(file)
-            let doc = TrackerFormat.parse(source)
-            guard !doc.headerBroken, isHeld(doc.held, by: caller) else { return false }
-            var written = Self.addressing(
-                TrackerFormat.appending(entry(author: "owner", text: words), to: source),
-                after: source, to: said)
-            // Read when no word of the owner's before it waits for the
-            // session: the count says nothing of anyone else's entries.
-            let unread = doc.entries[min(doc.read, doc.entries.count)...]
-            if !unread.contains(where: { $0.author == "owner" }) {
-                var after = TrackerFormat.parse(written)
-                after.set("read", String(after.entries.count))
-                written = TrackerFormat.replacingHeader(in: written, with: after)
+            guard takes(TrackerFormat.parse(try read(file))) else { return false }
+            let copied = copyPrompted(pictures, into: item.folder)
+            func takeBack() {
+                for name in copied { unlink(absolute(item.folder + "/" + name)) }
             }
-            try commit(written, file: file, folder: item.folder)
+            do {
+                // Read last, so an edit made while the pictures were copied
+                // is kept.
+                let source = try read(file)
+                let doc = TrackerFormat.parse(source)
+                guard takes(doc) else {
+                    takeBack()
+                    return false
+                }
+                var written = Self.addressing(
+                    TrackerFormat.appending(
+                        entry(author: "owner", text: Self.said(words, pictures: copied)), to: source),
+                    after: source, to: said)
+                // Read when no word of the owner's before it waits for the
+                // session: the count says nothing of anyone else's entries.
+                let unread = doc.entries[min(doc.read, doc.entries.count)...]
+                if !unread.contains(where: { $0.author == "owner" }) {
+                    var after = TrackerFormat.parse(written)
+                    after.set("read", String(after.entries.count))
+                    written = TrackerFormat.replacingHeader(in: written, with: after)
+                }
+                try commit(written, file: file, folder: item.folder)
+            } catch {
+                takeBack()
+                throw error
+            }
             return true
         }
         // The lead's words to a process the helper does not see live: the
         // owner's verdict closes the epic as in its feed.
         if wrote, item.isEpic { try closeOnTheOwnersVerdict(number, workflow: workflow) }
         return wrote
+    }
+
+    /// The pictures at [paths], sent with the owner's words, copied into
+    /// [folder] one by one, which it answers under their names there. One
+    /// that cannot be, gone or of another kind or with no room for it, is
+    /// passed over and said in the log without its path: the words are
+    /// written all the same (task 401).
+    private func copyPrompted(_ paths: [String], into folder: String) -> [String] {
+        paths.flatMap { path -> [String] in
+            do {
+                return try copyImages([checkImage(path)], into: folder)
+            } catch {
+                let code = (error as? TrackerRefusal)?.routeFailureCode ?? "unknown"
+                Self.log.error("a picture of the owner's words was not copied: \(code, privacy: .public)")
+                return []
+            }
+        }
     }
 
     /// [written], [source] with an entry of the owner's appended, naming in
@@ -8915,16 +8958,27 @@ actor TrackerDesk {
         return (real, Self.ownFileName((path as NSString).lastPathComponent))
     }
 
-    /// One past the highest `img-<n>` in the folder, so a number an old entry
-    /// links to is never given to another picture.
+    /// One past the highest `img-<n>` the folder has or is known to have had
+    /// (`imageSeen`), so a number an old entry links to is never given to
+    /// another picture, nor is a deleted one's: the window keeps a picture by
+    /// its path and would draw the deleted one for the new (task 401).
     private func nextImageNumber(in folder: String) -> Int {
+        max(highestImage(in: folder), imageSeen[folder] ?? 0) + 1
+    }
+
+    /// Remembers the folder's highest picture before one is deleted.
+    private func keepImageSeen(in folder: String) {
+        imageSeen[folder] = max(highestImage(in: folder), imageSeen[folder] ?? 0)
+    }
+
+    private func highestImage(in folder: String) -> Int {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: absolute(folder))) ?? []
         var highest = 0
         for name in names where name.lowercased().hasPrefix("img-") {
             let digits = name.dropFirst(4).prefix { $0.isASCII && $0.isNumber }
             if let number = Int(digits) { highest = max(highest, number) }
         }
-        return highest + 1
+        return highest
     }
 
     // MARK: Paths

@@ -304,7 +304,7 @@ extension LiveHelperDaemon {
                 if event.event == "UserPromptSubmit", event.subagentID == nil {
                     await putOwnersWordsIntoTheFeeds(
                         prompt, vendor: event.vendor, sessionID: event.sessionID, process: event.process?.identity,
-                        at: event.timestamp)
+                        at: event.timestamp, pictures: event.pictures ?? [])
                 }
             } else if event.prompt == nil, let question = event.question {
                 // The picker sent with no answer: its questions alone, for

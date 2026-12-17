@@ -10,6 +10,11 @@ and this project uses
 
 ### Added
 
+- **Pictures from Claude Code's console in the tracker.** A picture sent with
+  a message to a session goes into the feeds the words go to, the task's and
+  the epic's, as a comment's picture does. Only its mark, `[Image #1]`, stood
+  there before. It takes Claude Code 2.1.348 or later; a picture that cannot
+  be copied is left out, and the words stay.
 - **Routines, and a routine of one run.** Periodic tasks are called routines
   now: the **Routines** block, **New routine**, and the same words in the
   tools sessions use. A routine can also run once, on the date and at the time
@@ -920,6 +925,9 @@ and this project uses
 
 ### Fixed
 
+- **A new picture in a task no longer shows as a deleted one.** Delete the
+  last picture of a task and add another, and the feed could draw the old one
+  in its place until the window was restarted.
 - **A routine on a Mac that sleeps.** With its lid shut a Mac wakes for less
   than a minute at a time, and a routine's session started in such a moment was
   cut by the next sleep and its run failed as **its session did not start**,
