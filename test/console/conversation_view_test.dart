@@ -1301,7 +1301,10 @@ void main() {
     final words = [
       for (final (start, end) in numbered) page.text.substring(start, end),
     ];
-    expect(words, ['вижу ', ' и ', ', возьми #3', 'see #3']);
+    expect(words, [
+      'вижу [Image #3] и [Pasted text #3 +5 lines], возьми #3',
+      'see #3',
+    ]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   // «номер задачи в промпте в Беседе должен открывать задачу по Cmd-click

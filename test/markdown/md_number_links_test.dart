@@ -103,6 +103,24 @@ void main() {
     expect(links('[#12][]'), ['#12 → task:12']);
   });
 
+  // «[Image #6] - в ленте задачи вставляется ссылка на задачу #6» (the
+  // owner, 2026-12-17, task 401): the mark's number is the picture's.
+  test("the number of a picture's or a paste's mark is no task's", () {
+    expect(links('[Image #12]'), isEmpty);
+    expect(shown('[Image #12] see'), '[Image #12] see');
+    expect(
+      links('**[Image #12]** [Image #3] и [Pasted text #12 +5 lines]'),
+      isEmpty,
+    );
+    expect(links('[Image #12] - see #12, as on [Image #3]'), ['#12 → task:12']);
+    // Words of their own in brackets, and a mark never closed.
+    expect(links('[Images #12] [see Image #12] [Image #12'), [
+      '#12 → task:12',
+      '#12 → task:12',
+      '#12 → task:12',
+    ]);
+  });
+
   test('a line like a definition that is none is words (finding 2)', () {
     expect(links('[status]: см. #12'), ['#12 → task:12']);
   });

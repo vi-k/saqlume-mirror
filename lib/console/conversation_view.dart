@@ -761,8 +761,8 @@ class _ConversationViewState extends State<ConversationView> {
   /// Which `#N` of [page] its Markdown makes a link, while the tracker is
   /// read: a number the tracker knows, to its task's tab, in the agent's
   /// words, its tasks and its steps, and in the owner's prompts but for
-  /// a command and a picture's mark, `!echo '#12'`, `[Image #1]`
-  /// ([conversationPage]'s `numbered`, the owner's task 295). Its key is
+  /// a command, `!echo '#12'` ([conversationPage]'s `numbered`, the owner's
+  /// task 295). Its key is
   /// the tracker's, its numbers' and the page's: the same answer for the
   /// same key.
   MdNumberLinks? _numbersOf(String page) => switch (widget.trackerTasks) {
@@ -3480,19 +3480,9 @@ class ConversationToEnd extends StatelessWidget {
         // A task's number links in the owner's words too: «номер задачи
         // в промпте в Беседе должен открывать задачу по Cmd-click как
         // в ленте Беседы» (the owner's task 295). Not in a command, which
-        // is as typed, nor in a mark Claude Code puts for a picture or a
-        // paste, `[Image #1]` (codex's review of task 159, finding 1).
+        // is as typed (codex's review of task 159, finding 1).
         if (!command && numbered != null) {
-          var from = 0;
-          for (final mark in _pastedMark.allMatches(said.text)) {
-            if (mark.start > from) {
-              numbered.add((start + from, start + mark.start));
-            }
-            from = mark.end;
-          }
-          if (said.text.length > from) {
-            numbered.add((start + from, start + said.text.length));
-          }
+          numbered.add((start, start + said.text.length));
         }
         // On the summary's ground ([conversationPageInks]): «промптам
         // добавь фон как у сводки» (the owner, 2026-11-29), where the ways
@@ -4725,10 +4715,6 @@ String conversationLinesBroken(String text) {
   }
   return lines.join('\n');
 }
-
-/// A mark Claude Code puts in a prompt for a picture or a paste, its number
-/// its own: `[Image #1]`, `[Pasted text #2 +12 lines]`.
-final _pastedMark = RegExp(r'\[(?:Image|Pasted text) #\d+[^\]\n]*\]');
 
 /// A line that opens or closes a fence.
 final _fence = RegExp(r'^ {0,3}(```|~~~)', multiLine: true);

@@ -387,6 +387,10 @@ final _number = RegExp(
   unicode: true,
 );
 
+/// A mark Claude Code puts in a prompt for a picture or a paste, its number
+/// its own, no task's: `[Image #1]`, `[Pasted text #2 +12 lines]`.
+final _pastedMark = RegExp(r'\[(?:Image|Pasted text) #\d+[^\]\n]*\]');
+
 /// A code span Claude Code makes a link of: an `http` or `https` address
 /// whole, in the characters a URL is written in.
 final _codeAddress = RegExp(
@@ -572,10 +576,24 @@ final class _Inline {
 
   /// Whether the unit of the text at [source] stays as written, a task's
   /// number or not: escaped ([_escaped]), in raw HTML, a comment's
-  /// `<!--#12-->` or an attribute's `href="#12"` ([_inHtml]), or in an
-  /// address GFM takes none of ([_inAddress]).
+  /// `<!--#12-->` or an attribute's `href="#12"` ([_inHtml]), in an
+  /// address GFM takes none of ([_inAddress]), or in a mark of a picture or
+  /// a paste ([_inPastedMark]).
   bool _kept(int source) =>
-      _escaped(source) || _inHtml(source) || _inAddress(source);
+      _escaped(source) ||
+      _inHtml(source) ||
+      _inAddress(source) ||
+      _inPastedMark(source);
+
+  /// Whether [source] is in a mark of Claude Code's ([_pastedMark]).
+  bool _inPastedMark(int source) {
+    if (_pastedMarks.isEmpty) return false;
+    final at = _indexOf(source);
+    return at != null &&
+        _pastedMarks.any((mark) => mark.start <= at && at < mark.end);
+  }
+
+  late final _pastedMarks = _pastedMark.allMatches(text).toList();
 
   /// Whether [source] is in raw HTML read ([_html], in order, apart).
   bool _inHtml(int source) {

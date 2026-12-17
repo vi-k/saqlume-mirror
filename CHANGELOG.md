@@ -928,6 +928,8 @@ and this project uses
 - **A new picture in a task no longer shows as a deleted one.** Delete the
   last picture of a task and add another, and the feed could draw the old one
   in its place until the window was restarted.
+- **A picture's mark is no link to a task.** The number in `[Image #6]`, in
+  words that came from a session's console, opened task 6 of the tracker.
 - **A routine on a Mac that sleeps.** With its lid shut a Mac wakes for less
   than a minute at a time, and a routine's session started in such a moment was
   cut by the next sleep and its run failed as **its session did not start**,
