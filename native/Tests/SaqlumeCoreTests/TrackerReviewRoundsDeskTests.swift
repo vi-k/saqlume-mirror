@@ -143,7 +143,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         _ = try await desk.apply(step("review"))
         let before = read()
         let refused = await refusal(desk, step("verify"))
-        XCTAssertEqual(refused, .reviewOwed(1, "review", round: 1))
+        XCTAssertEqual(refused, .reviewOwed(1, "review", round: 1, letGo: "#1 review принимаю"))
         XCTAssertEqual(refused?.routeFailureCode, "tracker_review_owed")
         XCTAssertTrue(refused?.routeFailureMessage.contains("start_review {task: 1, folder}") == true)
         XCTAssertTrue(refused?.routeFailureMessage.contains("call review_brief with the same fields") == true)
@@ -391,7 +391,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         _ = try await desk.apply(step("review"))
         XCTAssertEqual(value("rounds"), "review 3")
         let owed = await refusal(desk, step("trial"))
-        XCTAssertEqual(owed, .reviewOwed(1, "review", round: 3))
+        XCTAssertEqual(owed, .reviewOwed(1, "review", round: 3, letGo: "#1 review принимаю"))
         try await review(desk, 3)
         _ = try await desk.apply(step("trial"))
         XCTAssertEqual(value("stage"), "trial")
@@ -766,13 +766,38 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         _ = try await desk.apply(.returnToStage(number: 1, stage: "review", text: nil, workflow: workflow))
         _ = try await desk.apply(
             .agentStatus(number: 1, by: a, status: .working, slug: nil, expecting: nil, workflow: workflow))
-        _ = try await desk.apply(noRound("без круга"))
-        await held(desk, "trial")
-        _ = try await desk.apply(step("review"))
+        // The result before the return is of the work before it (task 390,
+        // offer 9).
+        let first = await refusal(desk, noRound("без круга"))
+        XCTAssertEqual(first, .reviewFirst(1, "review"))
+        let owed = await refusal(desk, step("trial"))
+        XCTAssertEqual(owed?.routeFailureCode, "tracker_review_owed")
         XCTAssertEqual(value("rounds"), "review 1")
         try await review(desk, 1)
         _ = try await desk.apply(step("trial"))
         XCTAssertEqual(value("stage"), "trial")
+    }
+
+    // After the owner's Return, to the stage or one before it, no_round
+    // takes no result from before: the work redone is reviewed, a minor
+    // fix too; a round after the return lets it skip the next (task 390,
+    // offer 9).
+    func testNoRoundAfterTheOwnersReturnNeedsARoundSince() async throws {
+        for back in ["review", "build"] {
+            let desk = try await reviewed(1, [found(.minor)])
+            _ = try await desk.apply(.returnToStage(number: 1, stage: back, text: nil, workflow: workflow))
+            _ = try await desk.apply(
+                .agentStatus(number: 1, by: a, status: .working, slug: nil, expecting: nil, workflow: workflow))
+            if back == "build" { _ = try await desk.apply(step("review")) }
+            let first = await refusal(desk, noRound("переделка мелкая"))
+            XCTAssertEqual(first, .reviewFirst(1, "review"), back)
+            try await review(desk, 1)
+            _ = try await desk.apply(step("build"))
+            _ = try await desk.apply(step("review"))
+            _ = try await desk.apply(noRound("переделка мелкая"))
+            _ = try await desk.apply(step("trial"))
+            XCTAssertEqual(value("stage"), "trial", back)
+        }
     }
 
     // A corrected result stands in for the last: a defect that was none

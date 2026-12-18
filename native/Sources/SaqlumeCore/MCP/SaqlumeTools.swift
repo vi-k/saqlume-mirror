@@ -490,7 +490,7 @@ enum SaqlumeTools {
             + "or important defect with fate fix asks a round after it: the task goes on only once a round is "
             + "clean of such (tracker_fix_unreviewed), and no_round does not stand in for one. A round begun "
             + "on which nothing was run says why in no_round, with task alone, and only once Saqlume judged a "
-            + "round of the stage (tracker_review_first). The answer says the rounds begun and handed.",
+            + "round of the stage since the owner last returned the task (tracker_review_first). The answer says the rounds begun and handed.",
         properties: [
             "task": taskNumber,
             "round": .object([
@@ -2048,6 +2048,9 @@ enum SaqlumeTools {
             .merging(judgesKnown ? [:] : TrackerFields.judgeFields) { mine, _ in mine }
             .merging(reviewsKnown ? [:] : TrackerFields.reviewFields) { mine, _ in mine }
         for (field, tools) in gone where tools.contains(tool) { arguments[field] = nil }
+        // Told, an offer that names no finding is of none; untold, the
+        // session may have had no field to name it in.
+        if reviewsKnown, tool == "offer_task" { arguments[TrackerFields.markKey] = .bool(true) }
         return arguments
     }
 

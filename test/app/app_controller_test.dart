@@ -4034,8 +4034,8 @@ void main() {
       expect(banner['title'], '#7 Task 7');
       expect(
         banner['body'],
-        'Nobody is left to run the review: Codex: not logged in, '
-        'Claude: crashed. Press Try again in the task.',
+        'Nobody is left to run the review: codex: not logged in, '
+        'claude: crashed. Press Try again in the task.',
       );
       expect(banner['item'], trackerTabPath('/p', 7));
       expect(_withdrawn(host), isEmpty);

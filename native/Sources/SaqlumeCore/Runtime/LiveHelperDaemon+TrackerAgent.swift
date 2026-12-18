@@ -274,8 +274,9 @@ extension LiveHelperDaemon {
         let now = dependencies.clock()
         var author: AgentVendor?
         if case .session(let vendor, _)? = Self.trackerHolder(agent.holder) { author = vendor }
-        // Whose limits are spent now: claude signs in with the holder's login.
-        let login = reviewLogin(holder: agent.holder)
+        // Whose limits are spent now: claude signs in with the holder's
+        // login, or the project's.
+        let login = reviewLogin(project: place.index.project, holder: agent.holder)
         var back: [AgentVendor: Date] = [:]
         for vendor in Set((agents.reviewers(author: author) + agents.judges).map(\.vendor)) {
             back[vendor] = reviewBackAt(vendor, login: login)
@@ -682,7 +683,7 @@ extension LiveHelperDaemon {
     /// offer and every offer of the item still waiting for the owner.
     func offerTask(
         _ target: TrackerTarget, title: String, text: String, project: String?, advice: TrackerOfferAdvice?,
-        verdict: String?, finding: Int? = nil, unfit: [String] = [], context: RequestContext
+        verdict: String?, finding: Int? = nil, asked: Bool = false, unfit: [String] = [], context: RequestContext
     ) async throws -> HelperRouteResponse {
         if let field = unfit.first { throw TrackerRefusal.offerLineUnfit(field) }
         guard let verdict, let advice else { throw TrackerRefusal.noVerdict }
@@ -706,7 +707,7 @@ extension LiveHelperDaemon {
         let written = try await agentWrite(
             .agentOffer(
                 number: number, by: agent, title: title, text: text, project: into, advice: advice,
-                verdict: verdict, finding: finding, expecting: held),
+                verdict: verdict, finding: finding, asked: asked, expecting: held),
             number: number, place: place
         )
         return HelperRouteResponse(type: "tracker_offered", payload: [

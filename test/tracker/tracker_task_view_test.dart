@@ -9416,7 +9416,7 @@ void main() {
           }, log: log);
           expect(
             barText(tester),
-            'Review | Codex gpt-6.3-astra high | 12 min | Log | Stop',
+            'Review | codex gpt-6.3-astra high | 12 min | Log | Stop',
           );
           await tester.tap(_key('tracker-review-log'));
           await tester.pumpAndSettle();
@@ -9444,7 +9444,7 @@ void main() {
           });
           expect(
             barText(tester),
-            "Judge | Claude opus high | 3 min | the reviewer's findings: 5 "
+            "Judge | claude opus high | 3 min | the reviewer's findings: 5 "
             '| Stop',
           );
           expect(_key('tracker-review-log'), findsNothing);
@@ -9474,8 +9474,8 @@ void main() {
       final at = formatClockTime(_en, until);
       expect(
         barText(tester),
-        'The review waits for a limit till $at | Codex: limit spent '
-        '| Claude: limit spent | Try now',
+        'The review waits for a limit till $at | codex: limit spent '
+        '| claude: limit spent | Try now',
       );
       final head = tester.widget<Text>(
         find.descendant(
@@ -9513,8 +9513,8 @@ void main() {
       }, log: '${scratch.path}/r1.log');
       expect(
         barText(tester),
-        'Nobody is left to run the review | Codex: not logged in '
-        '| Claude: report unreadable | Log | Try again',
+        'Nobody is left to run the review | codex: not logged in '
+        '| claude: report unreadable | Log | Try again',
       );
       final head = tester.widget<Text>(
         find.descendant(

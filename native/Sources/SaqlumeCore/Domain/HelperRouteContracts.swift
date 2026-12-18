@@ -815,10 +815,11 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// another project's folder for it (task 167); `advice` the decision
     /// its judge recommends, with the reason (task 185), and `verdict` what
     /// the judge found (task 266). Either is nil when it was not given or
-    /// does not fit: the route refuses such an offer and says why.
+    /// does not fit: the route refuses such an offer and says why. `asked`,
+    /// whether the session could name the finding it is of (task 390).
     case offerTask(
         TrackerTarget, title: String, text: String, project: String? = nil, advice: TrackerOfferAdvice? = nil,
-        verdict: String? = nil, finding: Int? = nil, unfit: [String] = [])
+        verdict: String? = nil, finding: Int? = nil, asked: Bool = false, unfit: [String] = [])
     /// A session's question to the owner (task 267): its number and its
     /// author are the helper's to fill in. `optional` may go unanswered.
     /// Task 266: `show`, when given, asks the tracker's own question whether

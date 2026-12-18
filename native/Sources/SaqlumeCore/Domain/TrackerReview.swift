@@ -62,6 +62,8 @@ struct TrackerFinding: Equatable, Sendable {
     /// What the judge advised to do with it, when the session decided
     /// otherwise, and [why] it did.
     var judge: TrackerFindingFate? = nil
+    /// The task the judge advised, with [judge] `task`.
+    var judgeTask: Int? = nil
     var why: String? = nil
     /// What the owner is asked of it: the bar is silent.
     var ask: TrackerFindingAsk? = nil
@@ -180,7 +182,8 @@ extension TrackerFormat {
     ///
     /// What an app's result says past that line (task 390) stands under it,
     /// a line each with two spaces before, only when there is something to
-    /// say: `number: 4`, `task: 12`, `reason: …`, `judge: fix`, `why: …`,
+    /// say: `number: 4`, `task: 12`, `reason: …`, `judge: fix` or
+    /// `judge: task 12`, `why: …`,
     /// `ask minor 7: …` (the severity, the owner's question) and `by: owner`.
     /// A reader of before passes over them.
     ///
@@ -211,7 +214,9 @@ extension TrackerFormat {
             if let number = finding.number { say("number", String(number)) }
             if let task = finding.task { say("task", String(task)) }
             if let reason = finding.reason { say("reason", reason) }
-            if let judge = finding.judge { say("judge", judge.rawValue) }
+            if let judge = finding.judge {
+                say("judge", judge.rawValue + (finding.judgeTask.map { " \($0)" } ?? ""))
+            }
             if let why = finding.why { say("why", why) }
             if let ask = finding.ask {
                 say("ask \(ask.severity.word)" + (ask.question.map { " \($0)" } ?? ""), ask.text)
@@ -404,7 +409,10 @@ extension TrackerFormat {
         case "number": finding.number = number(value)
         case "task": finding.task = number(value)
         case "reason": finding.reason = value
-        case "judge": finding.judge = TrackerFindingFate(rawValue: value)
+        case "judge":
+            let said = value.split(separator: " ")
+            finding.judge = said.first.flatMap { TrackerFindingFate(rawValue: String($0)) }
+            finding.judgeTask = said.count > 1 ? number(said[1]) : nil
         case "why": finding.why = value
         case "ask":
             guard words.count > 1, let severity = TrackerFindingSeverity(reading: words[1]) else { return }

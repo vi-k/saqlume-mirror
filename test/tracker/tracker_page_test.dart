@@ -799,6 +799,42 @@ void main() {
       expect(trackerNoted(words, crooked, epic: false), crooked);
     });
 
+    // Task 390, finding 9 of round 1: the owner sees where the session did
+    // otherwise than the judge advised, and why.
+    test('a finding says the advice the session did not take', () {
+      const note =
+          'findings corrected of round 1 at stage review by a: codex\n'
+          '- defect Д1 fix important: Мигает\n'
+          '  number: 4\n'
+          '  reason: Видно всем.\n'
+          '  judge: offer\n'
+          '  why: правка: в две строки\n'
+          '- defect - task minor: Съехала\n'
+          '  task: 12\n'
+          '  reason: Есть задача.\n'
+          '- not_defect - none: Серый\n'
+          '  judge: fix\n'
+          '  why: исчез с #1\n'
+          '  by: owner\n'
+          '- defect - task minor: Тень\n'
+          '  task: 25\n'
+          '  judge: task 12\n'
+          '  why: там же\n'
+          '- defect - fix minor: Рамка\n';
+      expect(
+        trackerNoted(ru, note, epic: false).split('\n\n').last,
+        '- дефект, важный, Д1, чинится здесь: Мигает  \n'
+        '  судья советовал предложить тебе; сделано иначе: '
+        'правка: в две строки\n'
+        '- дефект, мелкий, в задачу #12: Съехала\n'
+        '- не дефект, по твоему ответу: Серый  \n'
+        '  судья советовал чинить здесь; сделано иначе: исчез с #1\n'
+        '- дефект, мелкий, в задачу #25: Тень  \n'
+        '  судья советовал оставить задаче #12; сделано иначе: там же\n'
+        '- дефект, мелкий, чинится здесь: Рамка',
+      );
+    });
+
     // Task 322: a finding with the severity its judge gave and the mark
     // of a fix that brought it in; the outcome a session wrote of a stage.
     test('a finding says its severity and a fix that brought it in', () {

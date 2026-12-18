@@ -1495,6 +1495,9 @@ final class MCPServerTests: XCTestCase {
             XCTAssertEqual(review["judge_brief"] != nil, !known)
             XCTAssertNotNil(review["no_round"])
             XCTAssertEqual(try properties("offer_task")["finding"] != nil, known)
+            // Whether an offer that names no finding could have named one.
+            _ = try await resultOf(server.handle(call(9, "offer_task", ["task": .number(1)])))
+            XCTAssertEqual(helper.asked.last?.arguments[TrackerFields.markKey], known ? .bool(true) : nil)
 
             let fates: JSONValue = .array([
                 .object(["finding": .number(1), "fate": .string("none"), "reason": .string("так")])

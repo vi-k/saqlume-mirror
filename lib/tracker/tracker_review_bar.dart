@@ -15,29 +15,32 @@ import 'tracker_review_run.dart';
 // `docs/records/2026-12-17-app-runs-review-design.md`; the bar as its mock
 // was accepted with the design.
 
+/// [agent]'s vendor in every word on a review: as the workflow's line of who
+/// reviews writes it, `reviewer: codex gpt-6.3-astra high`, not as the rest
+/// of the window names it (the owner's word 2026-12-17, question 5 of task
+/// 390).
+String _vendor(TrackerReviewAgent agent) => agent.vendor.name;
+
 /// [agent] as the bar names it: its vendor, model and effort.
 String trackerReviewAgentWords(
   AppLocalizations words,
   TrackerReviewAgent agent,
 ) {
   final model = [?agent.model, ?agent.effort].join(' ');
-  final vendor = vendorLabel(words, agent.vendor);
+  final vendor = _vendor(agent);
   return model.isEmpty ? vendor : words.trackerReviewRunAgent(vendor, model);
 }
 
 /// What [out] says: the vendor and why it is out of the step.
 String trackerReviewOutWords(AppLocalizations words, TrackerReviewOut out) =>
-    words.trackerReviewRunOut(
-      vendorLabel(words, out.agent.vendor),
-      switch (out.why) {
-        TrackerReviewOutWhy.notInstalled => 'not_installed',
-        TrackerReviewOutWhy.limit => 'limit',
-        TrackerReviewOutWhy.login => 'login',
-        TrackerReviewOutWhy.silent => 'silent',
-        TrackerReviewOutWhy.crashed => 'crashed',
-        TrackerReviewOutWhy.badReport => 'bad_report',
-      },
-    );
+    words.trackerReviewRunOut(_vendor(out.agent), switch (out.why) {
+      TrackerReviewOutWhy.notInstalled => 'not_installed',
+      TrackerReviewOutWhy.limit => 'limit',
+      TrackerReviewOutWhy.login => 'login',
+      TrackerReviewOutWhy.silent => 'silent',
+      TrackerReviewOutWhy.crashed => 'crashed',
+      TrackerReviewOutWhy.badReport => 'bad_report',
+    });
 
 /// The vendors out of the step, each once, as the banner says them.
 String trackerReviewOutsWords(AppLocalizations words, TrackerReviewRun run) =>
@@ -54,9 +57,7 @@ String trackerReviewOutsWords(AppLocalizations words, TrackerReviewRun run) =>
   return switch (run.phase) {
     TrackerReviewPhase.reviewer || TrackerReviewPhase.judge => (
       text: switch (run.agent) {
-        final agent? => words.trackerReviewRowGoes(
-          vendorLabel(words, agent.vendor),
-        ),
+        final agent? => words.trackerReviewRowGoes(_vendor(agent)),
         null => words.trackerReviewRowGoing,
       },
       calling: false,

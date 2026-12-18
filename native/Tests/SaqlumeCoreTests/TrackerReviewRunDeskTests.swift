@@ -118,10 +118,11 @@ final class TrackerReviewRunDeskTests: XCTestCase {
         .agentReview(number: 1, by: a, review: TrackerReviewPost(round: round, fates: fates), workflow: workflow)
     }
 
-    private func offer(_ finding: Int? = nil) -> TrackerChange {
+    private func offer(_ finding: Int? = nil, asked: Bool = false) -> TrackerChange {
         .agentOffer(
             number: 1, by: a, title: "Мигает", text: "Карточка мигает.", project: nil,
-            advice: TrackerOfferAdvice(decision: .task, reason: "вне рамок"), verdict: "Дефект.", finding: finding)
+            advice: TrackerOfferAdvice(decision: .task, reason: "вне рамок"), verdict: "Дефект.", finding: finding,
+            asked: asked)
     }
 
     private func say(_ flow: ReviewFlow, _ words: String) async throws {
@@ -139,6 +140,10 @@ final class TrackerReviewRunDeskTests: XCTestCase {
             XCTAssertEqual(read(), before, "a refusal writes nothing", file: file, line: line)
             return (error as? TrackerRefusal)?.routeFailureCode
         }
+    }
+
+    private func noRound() -> TrackerChange {
+        .agentReview(number: 1, by: a, review: TrackerReviewPost(noRound: "правка мелкая"), workflow: workflow)
     }
 
     private let found = TrackerFinding(title: "Счёт врёт", verdict: .defect, rule: "Д1", fate: .fix, severity: .minor)
@@ -396,6 +401,72 @@ final class TrackerReviewRunDeskTests: XCTestCase {
         }
     }
 
+    /// A round the owner stopped, or one that waits, is not skipped by the
+    /// session: it would begin the review again with no word of theirs
+    /// (codex review of task 390, round 1, finding 1).
+    func testARoundThatIsHeldIsNotSkipped() async throws {
+        for way in ["stopped", "waits"] {
+            let flow = try await review()
+            try await flow.round([found], bar: ["Д1"])
+            try await flow.change(.told)
+            _ = try await flow.desk.apply(flow.start())
+            if way == "stopped" {
+                try await flow.change(.stopped)
+            } else {
+                try await flow.change(
+                    .next(
+                        .wait(until: nil, out: [ReviewOut(agent: ReviewFlow.reviewer, why: .login)]), id: "other",
+                        again: false))
+            }
+            var code = await refused(flow.desk, noRound())
+            XCTAssertEqual(code, "tracker_review_held", way)
+            code = await refused(flow.desk, flow.start())
+            XCTAssertEqual(code, "tracker_review_held", way)
+        }
+    }
+
+    /// A wait has no program: it keeps the run of the last one, whose log
+    /// says why nobody is left (finding 14).
+    func testAWaitKeepsTheRunOfTheLastProgram() async throws {
+        let flow = try await review()
+        _ = try await flow.desk.apply(flow.start())
+        let last = try await flow.work().run.id
+        let out = [ReviewOut(agent: ReviewFlow.reviewer, why: .crashed, said: "упал")]
+        try await flow.change(.next(.wait(until: nil, out: out), id: "other", again: false))
+        XCTAssertEqual(doc().reviewRun?.phase, .waiting)
+        XCTAssertEqual(doc().reviewRun?.id, last)
+        try await flow.change(.anew(.run(ReviewFlow.reviewer, out: []), id: "third", byOwner: true))
+        XCTAssertEqual(doc().reviewRun?.id, "third")
+    }
+
+    /// With nobody to review it the owner lets the task go as it is, by
+    /// their acceptance of the stage said since the round began (finding 3).
+    func testTheOwnerLetsTheTaskGoWithNoReview() async throws {
+        for called in [true, false] {
+            let flow = try await working("build", entered: "design, build")
+            try await say(flow, "#1 review принимаю")
+            _ = try await flow.desk.apply(step("review"))
+            let before = await refused(flow.desk, step("verify"))
+            XCTAssertEqual(before, "tracker_review_owed", "said before the round")
+            _ = try await flow.desk.apply(
+                flow.start(reviewer: .wait(until: nil, out: [ReviewOut(agent: ReviewFlow.reviewer, why: .login)])))
+            if called {
+                _ = try await flow.desk.apply(hand(reason: "ревьюить некому"))
+                let silent = await refused(flow.desk, step("verify"))
+                XCTAssertEqual(silent, "tracker_stage_limit")
+            }
+            try await say(flow, "#1 review принимаю")
+            _ = try await flow.desk.apply(step("verify"))
+            XCTAssertEqual(doc().stage, "verify")
+            XCTAssertEqual(doc().status, .working)
+            XCTAssertNil(doc().over)
+            XCTAssertNil(doc().reviewRun)
+            XCTAssertEqual(
+                notes().filter { $0.hasPrefix("stage review accepted by ") },
+                ["stage review accepted by a on the owner's word: #1 review принимаю"], "\(notes())")
+        }
+    }
+
     // MARK: Left behind
 
     func testTheOwnersHandAndAnotherStageEndTheRun() async throws {
@@ -421,6 +492,51 @@ final class TrackerReviewRunDeskTests: XCTestCase {
             } catch {
                 XCTAssertNotNil(error as? TrackerRefusal, way)
             }
+        }
+    }
+
+    /// A step of the session's takes no stop of the owner's away: back on
+    /// the stage the review begins on the owner's words alone, and the step
+    /// past it ends it (round 2, finding 2).
+    func testTheOwnersStopOutlivesTheSessionsStepBack() async throws {
+        for way in ["back", "waits", "nobody", "design"] {
+            let flow = try await review()
+            _ = try await flow.desk.apply(flow.start())
+            if way == "nobody" {
+                // Nobody left to review: the wait is for the owner's word
+                // as well (round 3, finding 3).
+                try await flow.change(.next(.wait(until: nil, out: []), id: ReviewFlow.newID()))
+            } else {
+                try await flow.change(.stopped)
+            }
+            if way == "design" {
+                // A review of the design does not write over it (round 3,
+                // finding 2).
+                _ = try await flow.desk.apply(step("design"))
+                let code = await refused(flow.desk, flow.start(files: ["design.md"]))
+                XCTAssertEqual(code, "tracker_review_held", way)
+                XCTAssertEqual(doc().reviewRun?.phase, .stopped, way)
+                continue
+            } else if way != "waits" {
+                _ = try await flow.desk.apply(step("build"))
+                XCTAssertNil(doc().liveReviewRun, "nothing to show on another stage")
+                let shown = await flow.desk.index().item(1)?.reviewRun
+                XCTAssertNil(shown)
+                _ = try await flow.desk.apply(step("review"))
+            } else {
+                _ = try await flow.desk.apply(
+                    .agentStatus(
+                        number: 1, by: a, status: .waiting, slug: nil, expecting: nil, workflow: workflow, waits: [2]))
+                _ = try await flow.desk.apply(.setStatus(number: 2, status: .dropped, workflow: workflow))
+                _ = try await flow.desk.apply(
+                    .agentStatus(number: 1, by: a, status: .working, slug: nil, expecting: nil, workflow: workflow))
+            }
+            XCTAssertEqual(doc().liveReviewRun?.phase, way == "nobody" ? .waiting : .stopped, way)
+            let code = await refused(flow.desk, flow.start())
+            XCTAssertEqual(code, "tracker_review_held", way)
+            try await say(flow, "запускай ревью")
+            _ = try await flow.desk.apply(flow.start(quote: "запускай ревью"))
+            XCTAssertEqual(doc().reviewRun?.phase, .reviewer, way)
         }
     }
 
@@ -549,6 +665,30 @@ final class TrackerReviewRunDeskTests: XCTestCase {
         XCTAssertNil(result.findings[1].judge, "as the judge advised again")
     }
 
+    /// Another task than the judge named is another advice: the result keeps
+    /// both and the reason; the judge's own again is none (round 2,
+    /// finding 4).
+    func testAnotherTaskThanTheJudgesIsSaid() async throws {
+        let flow = try await review()
+        _ = try await flow.desk.apply(.addTask(epic: nil, title: "Третья", body: nil, after: nil))
+        _ = try await flow.desk.apply(.setStatus(number: 3, status: .deferred, workflow: workflow))
+        var covered = TrackerFinding(title: "Мигает", verdict: .defect, rule: "Д1", fate: .task, severity: .minor)
+        covered.task = 2
+        try await flow.round([covered], bar: ["Д1"])
+        for (fate, task, judge, advised) in [
+            (TrackerFindingFate.task, 3, TrackerFindingFate.task, 2), (.fix, nil, .task, 2), (.task, 3, .task, 2),
+            (.task, 2, nil, nil),
+        ] as [(TrackerFindingFate, Int?, TrackerFindingFate?, Int?)] {
+            _ = try await flow.desk.apply(
+                fates(1, [TrackerFateGiven(finding: 1, fate: fate, task: task, reason: "там же")]))
+            let finding = try XCTUnwrap(results().last?.findings[0])
+            XCTAssertEqual(finding.fate, fate)
+            XCTAssertEqual(finding.task, task)
+            XCTAssertEqual(finding.judge, judge, "\(fate) \(String(describing: task))")
+            XCTAssertEqual(finding.judgeTask, advised, "\(fate) \(String(describing: task))")
+        }
+    }
+
     /// What the judge advised to offer the owner is offered, or the session
     /// says why not, before the task goes on.
     func testAFindingToOfferHoldsTheWayOn() async throws {
@@ -584,6 +724,129 @@ final class TrackerReviewRunDeskTests: XCTestCase {
         try await flow.round([first], bar: ["Д1"])
         let code = await refused(flow.desk, step("verify"))
         XCTAssertEqual(code, "tracker_findings_unoffered", "the offer before is of something else")
+        _ = try await flow.desk.apply(offer())
+        _ = try await flow.desk.apply(step("verify"))
+        XCTAssertEqual(doc().stage, "verify")
+    }
+
+    /// An offer of a session that could name the finding and did not is of
+    /// something else, and the finding stays owed (round 2, finding 3).
+    func testAnOfferOfSomethingElseLeavesTheFindingOwed() async throws {
+        let flow = try await review()
+        let first = TrackerFinding(title: "Мигает", verdict: .defect, rule: "Д1", fate: .offer, severity: .minor)
+        try await flow.round([first], bar: ["Д1"])
+        _ = try await flow.desk.apply(offer(asked: true))
+        let code = await refused(flow.desk, step("verify"))
+        XCTAssertEqual(code, "tracker_findings_unoffered")
+        _ = try await flow.desk.apply(offer(1, asked: true))
+        _ = try await flow.desk.apply(step("verify"))
+        XCTAssertEqual(doc().stage, "verify")
+    }
+
+    /// The owner's answer on a round the task went past corrects that round
+    /// and leaves what the last one owes (round 2, finding 1).
+    func testALateAnswerOnAnEarlierRoundLeavesTheLastOwed() async throws {
+        let flow = try await review()
+        var silent = TrackerFinding(title: "Окно моргает", verdict: .notDefect, fate: .none, reason: "редко")
+        silent.ask = TrackerFindingAsk(text: "когда окно моргает при входе", severity: .minor)
+        try await flow.round([silent], bar: ["Д1"])
+        let question = try XCTUnwrap(results().last?.findings[0].ask?.question)
+        try await flow.change(.told)
+        _ = try await flow.desk.apply(step("verify"))
+        _ = try await flow.desk.apply(step("review"))
+        let offered = TrackerFinding(title: "Мигает", verdict: .defect, rule: "Д1", fate: .offer, severity: .minor)
+        try await flow.round([offered], bar: ["Д1"])
+        try await flow.change(.told)
+        _ = try await flow.desk.apply(.answerQuestion(number: 1, offer: question, answer: .option(2)))
+        do {
+            _ = try await flow.desk.apply(step("verify"))
+            XCTFail("the last round's finding is not offered")
+        } catch {
+            XCTAssertEqual(error as? TrackerRefusal, .findingsUnoffered(1, round: 2, [1]))
+        }
+    }
+
+    /// What a round left to offer stays owed in the rounds after it: the
+    /// refusal names the last round's first, and an offer that names a
+    /// finding is of the round that asks for it (finding 6).
+    func testAnOfferIsOfTheRoundThatAsksForIt() async throws {
+        let offered = TrackerFinding(title: "Мигает", verdict: .defect, rule: "Д1", fate: .offer, severity: .minor)
+        for lastOwes in [false, true] {
+            let flow = try await review()
+            try await flow.round([offered], bar: ["Д1"])
+            try await flow.change(.told)
+            try await flow.round([lastOwes ? offered : found], bar: ["Д1"])
+            var asked: [TrackerRefusal?] = []
+            for _ in 0..<(lastOwes ? 2 : 1) {
+                do {
+                    _ = try await flow.desk.apply(step("verify"))
+                    XCTFail("a finding is not offered")
+                } catch {
+                    asked.append(error as? TrackerRefusal)
+                }
+                _ = try await flow.desk.apply(offer(1))
+            }
+            XCTAssertEqual(
+                asked,
+                lastOwes
+                    ? [.findingsUnoffered(1, round: 2, [1]), .findingsUnoffered(1, round: 1, [1])]
+                    : [.findingsUnoffered(1, round: 1, [1])])
+            XCTAssertEqual(
+                doc().entries.compactMap { TrackerFormat.offer(in: $0)?.finding?.brief }, lastOwes ? [3, 1] : [1])
+            _ = try await flow.desk.apply(step("verify"))
+            XCTAssertEqual(doc().stage, "verify")
+        }
+    }
+
+    /// A step back and a new entry leave it owed; once the task went past
+    /// the stage it is not asked again (finding 7).
+    func testAFindingToOfferIsOwedPastANewEntry() async throws {
+        let offered = TrackerFinding(title: "Мигает", verdict: .defect, rule: "Д1", fate: .offer, severity: .minor)
+        let flow = try await review()
+        try await flow.round([offered], bar: ["Д1"])
+        try await flow.change(.told)
+        _ = try await flow.desk.apply(step("build"))
+        _ = try await flow.desk.apply(step("review"))
+        try await flow.round()
+        try await flow.change(.told)
+        var code = await refused(flow.desk, step("verify"))
+        XCTAssertEqual(code, "tracker_findings_unoffered")
+        _ = try await flow.desk.apply(offer(1))
+        _ = try await flow.desk.apply(step("verify"))
+
+        let past = try await review(more: [("extra", "review 3 0")])
+        try await past.round([offered], bar: ["Д1"])
+        try await past.change(.told)
+        // Past the stage with it owed, as before the rule.
+        var text = read()
+        text = TrackerFormat.appending(
+            TrackerEntry(at: TrackerFormat.entryTime(now, zone: zone), author: "note", text: "stage verify by a"),
+            to: text)
+        text = TrackerFormat.appending(
+            TrackerEntry(at: TrackerFormat.entryTime(now, zone: zone), author: "note", text: "stage review by a"),
+            to: text)
+        try text.write(toFile: tracker + "/1-zadacha/task.md", atomically: false, encoding: .utf8)
+        await past.desk.rescan()
+        code = await refused(past.desk, step("verify"))
+        XCTAssertNil(code)
+    }
+
+    /// Offers that name no finding count for results they came after: two
+    /// made after the first round pay for nothing of the second (finding 8).
+    func testAnOfferCountsForNoLaterRound() async throws {
+        let offered = TrackerFinding(title: "Мигает", verdict: .defect, rule: "Д1", fate: .offer, severity: .minor)
+        let flow = try await review()
+        try await flow.round([offered], bar: ["Д1"])
+        try await flow.change(.told)
+        _ = try await flow.desk.apply(offer())
+        _ = try await flow.desk.apply(offer())
+        try await flow.round([offered], bar: ["Д1"])
+        do {
+            _ = try await flow.desk.apply(step("verify"))
+            XCTFail("the second round's finding is not offered")
+        } catch {
+            XCTAssertEqual(error as? TrackerRefusal, .findingsUnoffered(1, round: 2, [1]))
+        }
         _ = try await flow.desk.apply(offer())
         _ = try await flow.desk.apply(step("verify"))
         XCTAssertEqual(doc().stage, "verify")
@@ -648,5 +911,21 @@ final class TrackerReviewRunDeskTests: XCTestCase {
         try await flow.reviewed([])
         XCTAssertEqual(file("review-1.md"), "чужое")
         XCTAssertNotNil(file("review-1-2.md"))
+    }
+
+    /// The reports Saqlume laid are not the session's to replace: a file of
+    /// its own under such a name goes beside, and is its own to put again
+    /// (finding 4).
+    func testASessionDoesNotReplaceAReport() async throws {
+        let flow = try await review()
+        _ = try await flow.desk.apply(flow.start())
+        try await flow.reviewed([])
+        let report = try XCTUnwrap(file("review-1.md"))
+        for (name, text) in [("review-1.md", "мой отчёт"), ("review-1-2.md", "ещё раз")] {
+            _ = try await flow.desk.apply(.putFile(number: 1, by: a, name: name, source: .text(text)))
+            XCTAssertEqual(file("review-1.md"), report)
+            XCTAssertEqual(file("review-1-2.md"), text)
+        }
+        XCTAssertEqual(doc().agentFiles, ["review-1.md", "review-1-2.md"])
     }
 }

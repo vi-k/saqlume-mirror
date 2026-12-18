@@ -102,6 +102,19 @@ final class ReviewDeskTests: XCTestCase {
         try await until { commands.started.count == 2 }
         XCTAssertTrue(commands.started[1].command.contains("exec claude -p"), commands.started[1].command)
         XCTAssertTrue(feed().contains("reviewer codex gpt-6.3 high out: bad_report: no_id"), feed())
+        // Its folder goes, and the log the bar opens says why.
+        let log = commands.folder(project: project, number: 1) + "/\(commands.started[0].id).log"
+        XCTAssertEqual(commands.noted.map(\.log), [log])
+        XCTAssertTrue(
+            commands.noted[0].line.hasPrefix("codex gpt-6.3 high is out: bad_report: no_id"), commands.noted[0].line)
+        // With nobody left the last log is the one the bar has: it says both.
+        commands.end(commands.started[1].id, code: 1, answer: #"{"is_error":true,"result":"API Error: 500"}"#)
+        try await until { commands.noted.count == 3 }
+        XCTAssertEqual(
+            Set(commands.noted.suffix(2).map(\.log)),
+            [commands.folder(project: project, number: 1) + "/\(commands.started[1].id).log"])
+        XCTAssertTrue(commands.noted[1].line.hasPrefix("codex gpt-6.3 high is out: bad_report"), commands.noted[1].line)
+        XCTAssertEqual(commands.noted[2].line, "claude opus high is out: crashed: API Error: 500")
     }
 
     func testAProgramThatDoesNotStartPutsTheNextToIt() async throws {
@@ -317,7 +330,7 @@ final class ReviewDeskTests: XCTestCase {
                     ReviewCandidates(reviewers: [Self.codex, Self.claude], judges: [Self.claude, Self.codex])
                 },
                 language: { .ru }, backAt: { vendor, _ in backAt[vendor].flatMap { $0 > clock.wall ? $0 : nil } },
-                login: { _ in .unnamed }, mcpServers: { ["saqlume"] }, briefCopy: { _, _, _, source in source },
+                login: { _, _ in .unnamed }, mcpServers: { ["saqlume"] }, briefCopy: { _, _, _, source in source },
                 runBinary: { nil }, tell: { _, telling in said.add(telling.text) }),
             clock: { clock.wall }, monotonic: { clock.monotonic },
             zone: { TimeZone(identifier: "Asia/Yekaterinburg")! })
@@ -404,6 +417,7 @@ private final class Commands: ReviewCommandPort, @unchecked Sendable {
     private var ends: [String: @Sendable (RoutineCommandResult) -> Void] = [:]
     private var stops: [ProcessIdentity] = []
     private var forgot: [String] = []
+    private var notes: [(line: String, log: String)] = []
     var keptOrders: [RoutineRunOrder] = []
     /// How many starts to refuse first.
     var refusing = 0
@@ -414,6 +428,7 @@ private final class Commands: ReviewCommandPort, @unchecked Sendable {
     var started: [RoutineCommandOrder] { lock.withLock { startedOrders } }
     var stopped: [ProcessIdentity] { lock.withLock { stops } }
     var forgotten: [String] { lock.withLock { forgot } }
+    var noted: [(line: String, log: String)] { lock.withLock { notes } }
 
     func folder(project: String, number: Int) -> String { root + "/project/\(number)" }
 
@@ -454,7 +469,7 @@ private final class Commands: ReviewCommandPort, @unchecked Sendable {
     }
 
     func running(_ identity: ProcessIdentity) -> Bool { true }
-    func note(_ line: String, log: String) {}
+    func note(_ line: String, log: String) { lock.withLock { notes.append((line, log)) } }
     func kept() -> [RoutineRunOrder] { keptOrders }
 
     func adopt(_ order: RoutineRunOrder, ended: @escaping @Sendable (RoutineCommandResult) -> Void) -> RoutineAdoption {

@@ -2047,6 +2047,8 @@
   "trackerNoteFindingFix": "чинится здесь",
   "trackerNoteFindingTask": "в задачу",
   "trackerNoteFindingOffer": "предложена тебе",
+  "trackerNoteFindingByOwner": "по твоему ответу",
+  "trackerNoteFindingOtherwise": "судья советовал {fate, select, fix{чинить здесь} task{оставить задаче{task}} offer{предложить тебе} other{не чинить}}; сделано иначе: {why}",
   "trackerStageCardPassed": "пройден",
   "trackerStageCardSkipped": "пропущен",
   "trackerStageCardMissed": "не пройден",

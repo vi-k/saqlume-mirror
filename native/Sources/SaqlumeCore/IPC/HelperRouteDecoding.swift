@@ -952,7 +952,9 @@ extension HelperRouteRequest {
             // title alone is no offer (task 167).
             try requireKeys(
                 payload, kind: kind, required: ["title", "text"],
-                optional: ["task", "epic", "project", "recommend", "reason", "verdict", "finding"])
+                optional: [
+                    "task", "epic", "project", "recommend", "reason", "verdict", "finding", TrackerFields.markKey,
+                ])
             let target = try trackerTarget(payload)
             if case .release = target { throw HelperRouteValidationError.invalidPayload }
             let text = try trackerText(payload["text"])
@@ -965,6 +967,7 @@ extension HelperRouteRequest {
                 target, title: try trackerTitle(payload["title"]), text: text,
                 project: try nullable(payload["project"], anotherProject), advice: advice,
                 verdict: verdict.line, finding: try nullable(payload["finding"], itemNumber),
+                asked: try nullable(payload[TrackerFields.markKey], flag) ?? false,
                 unfit: (verdict.fits ? [] : ["verdict"]) + (reasonFits ? [] : ["reason"]))
         case .askOwner:
             let asked = ["question", "text", "options", "recommend", "reason", "verdict", "optional"]

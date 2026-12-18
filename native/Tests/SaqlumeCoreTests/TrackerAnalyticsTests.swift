@@ -55,12 +55,13 @@ final class TrackerAnalyticsTests: XCTestCase {
 
         mutating func result(
             _ round: Int, _ findings: [TrackerFinding] = [], bar: [String] = [], model: String = "gpt-6.2-sol",
-            effort: String? = "xhigh", judge: String? = "claude-opus-5-5", corrected: Bool = false
+            effort: String? = "xhigh", judge: String? = "claude-opus-5-5", corrected: Bool = false,
+            stage: String = "review"
         ) {
             note(
                 TrackerFormat.reviewNote(
                     TrackerReviewResult(
-                        round: round, stage: "review", by: "a", reviewer: "codex",
+                        round: round, stage: stage, by: "a", reviewer: "codex",
                         models: TrackerReviewModels(reviewer: model, effort: effort, judge: judge, author: "claude-opus-5-5"),
                         bar: bar, findings: findings, corrected: corrected)))
         }
@@ -672,5 +673,37 @@ final class TrackerAnalyticsTests: XCTestCase {
         XCTAssertEqual(codex.findingItems, [1])
         XCTAssertEqual(codex.followedItems, [1])
         XCTAssertEqual(reviewers[1].findingItems, [])
+    }
+
+    /// The rounds of the design are not of the code: a task with two of each
+    /// took two, and the first of the code follows none of the design (codex
+    /// review of task 390, round 1, finding 15).
+    func testTheRoundsOfTheDesignAreApart() {
+        var feed = feed(daysAgo: 3)
+        feed.note("taken by a")
+        feed.note("stage design by a")
+        feed.result(1, [defect("A")], stage: "design")
+        feed.result(2, [defect("B")], stage: "design")
+        feed.note("stage plan by a")
+        feed.note("ready for review by a")
+        feed.note("stage plan accepted by owner")
+        feed.note("stage build by a")
+        feed.note("stage review by a")
+        feed.result(1, [defect("C")])
+        feed.note("round 2 of stage review by a")
+        feed.result(2)
+        feed.note("stage acceptance by a")
+        feed.note("ready for review by a")
+        feed.note("closed by the owner")
+        let task = TrackerAnalyticsItem(number: 1, title: "Задача 1", type: .feature, entries: feed.entries)
+        let analytics = count([task])
+        XCTAssertEqual(analytics.figures.byRounds[2]?.items, [1])
+        XCTAssertNil(analytics.figures.byRounds[3])
+        let codex = analytics.reviewers[0]
+        XCTAssertEqual(codex.rounds, 4)
+        XCTAssertEqual(codex.firstRounds, 2)
+        XCTAssertEqual(codex.firstDefects, 2)
+        XCTAssertEqual(codex.followed, 2)
+        XCTAssertEqual(codex.foundMore, 1)
     }
 }

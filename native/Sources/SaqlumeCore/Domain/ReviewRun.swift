@@ -87,6 +87,10 @@ struct ReviewRun: Equatable, Sendable {
     /// Whether a program goes.
     var goes: Bool { phase == .reviewer || phase == .judge }
 
+    /// Whether it goes on only by the owner's word or the limit's return:
+    /// it waits for nobody to review, or the owner stopped it.
+    var isHeld: Bool { phase == .waiting || phase == .stopped }
+
     /// Whether the session that holds the task waits for the review rather
     /// than for the owner: a program goes, or Saqlume is about to tell it
     /// what came of it.

@@ -1769,6 +1769,65 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// claude reviews with the login of the session whose work it is, and
+    /// for a Codex session, or none, with that of the project's own Claude
+    /// Code session (codex review of task 390, round 1, finding 10).
+    func testAReviewSignsInAsTheProjectDoes() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let one = ClaudeLogin(storage: "/private/home/.claude-auth-1")
+        let (fixture, running) = try await Self.start(
+            agentCwd: project, codexThread: Self.codexThread, logins: [4_141: one])
+        defer { fixture.remove() }
+        await running.daemon.runSamplingCycle()
+        for holder in ["claude \(Self.claudeSession)", "codex \(Self.codexThread)", "claude gone", nil] {
+            let login = await running.daemon.reviewLogin(project: project, holder: holder)
+            XCTAssertEqual(login, one, holder ?? "no holder")
+        }
+        let elsewhere = await running.daemon.reviewLogin(project: project + "-other", holder: nil)
+        XCTAssertEqual(elsewhere, .unnamed)
+        await running.runtime.shutdown()
+    }
+
+    /// The lead of the epic hears how the review of a task ended whose
+    /// holder is gone: it may have asked the review itself (codex review of
+    /// task 390, round 1, finding 16).
+    func testTheLeadHearsOfAReviewWhoseHolderIsGone() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        // At work: one at rest hears it typed by the window, which is not here.
+        try await Self.ownerAsked(running, "go on")
+        await running.daemon.runSamplingCycle()
+        _ = await Self.notice(running)
+        func tell(_ number: Int, _ holder: String?) async -> Bool {
+            await running.daemon.tellReview(
+                project: project,
+                ReviewTelling(
+                    number: number, run: "run", phase: .judged, holder: holder, process: nil,
+                    text: "Saqlume: the review is judged."))
+        }
+        for holder in ["claude gone", nil] {
+            let told = await tell(2, holder)
+            XCTAssertTrue(told)
+            let note = await Self.notice(running)
+            XCTAssertEqual(note, "Saqlume: the review is judged.", holder ?? "no holder")
+        }
+        // A task of no epic has no lead: nobody is there to hear it.
+        try await Self.prepared(project, running, [["kind": .string("add_task"), "title": .string("Alone")]])
+        let alone = await tell(3, "claude gone")
+        XCTAssertTrue(alone)
+        let note = await Self.notice(running)
+        XCTAssertNil(note)
+        await running.runtime.shutdown()
+    }
+
     /// The step back onto a stage whose rounds are spent says what comes
     /// next: the next stage after a minor fix, the owner while no round has
     /// checked the fix of a grave defect (task 332).
@@ -1882,6 +1941,10 @@ final class TrackerRouteTests: XCTestCase {
                 .task(1), title: "X", text: "Why.", advice: TrackerOfferAdvice(decision: .fix, reason: "Small, and here.")))
         XCTAssertEqual(
             try decoded(["recommend": .null, "reason": .null]), .offerTask(.task(1), title: "X", text: "Why."))
+        // Whether the session could name the finding it is of (task 390).
+        XCTAssertEqual(
+            try decoded([TrackerFields.markKey: .bool(true)]),
+            .offerTask(.task(1), title: "X", text: "Why.", asked: true))
         XCTAssertEqual(
             try decoded(["recommend": .string("task"), "reason": .string(String(repeating: "я", count: 300))]),
             .offerTask(
@@ -1931,7 +1994,7 @@ final class TrackerRouteTests: XCTestCase {
             ]
             payload["verdict"] = given
             let request = try HelperRouteRequest.decode(kind: .offerTask, payload: payload)
-            guard case let .offerTask(_, _, _, _, advice, verdict, _, named) = request else {
+            guard case let .offerTask(_, _, _, _, advice, verdict, _, _, named) = request else {
                 XCTFail("\(request)")
                 return nil
             }
@@ -8825,7 +8888,7 @@ final class TrackerRouteTests: XCTestCase {
     private static func start(
         agentCwd: String, name: String? = "tracker", codexThread: String? = nil, second: Bool = false,
         subagent: Bool = false, languages: [String] = ["en-US"], eventPatience: Duration = .zero,
-        timeZone: TimeZone? = nil
+        timeZone: TimeZone? = nil, logins: [Int32: ClaudeLogin] = [:]
     ) async throws -> (DaemonFixture, RunningDaemon) {
         let moved = process(
             pid: 4_141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300",
@@ -8863,7 +8926,17 @@ final class TrackerRouteTests: XCTestCase {
         }
         fixture.trackerEventPatience = eventPatience
         if let timeZone { fixture.timeZone = timeZone }
+        if !logins.isEmpty { fixture.argumentReader = Logins(logins: logins) }
         return (fixture, try await fixture.start())
+    }
+
+    /// What the processes of `start(agentCwd:)` sign in with.
+    private struct Logins: EphemeralArgumentReading {
+        let logins: [Int32: ClaudeLogin]
+
+        func arguments(of identity: ProcessIdentity) throws -> EphemeralArguments {
+            EphemeralArguments(login: logins[identity.pid] ?? .unnamed)
+        }
     }
 
     /// A worktree `w` of `project`, as git lays one out.

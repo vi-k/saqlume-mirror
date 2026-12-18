@@ -129,7 +129,7 @@ void main() {
         line({
           'agent': {'vendor': 'claude'},
         }),
-        'review goes on · Claude',
+        'review goes on · claude',
       );
       expect(line({}), 'review goes on');
     });
@@ -173,7 +173,7 @@ void main() {
       )!;
       expect(
         trackerReviewOutsWords(_en, run),
-        'Claude: crashed, Codex: not installed',
+        'claude: crashed, codex: not installed',
       );
     });
   });

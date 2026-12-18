@@ -67,6 +67,8 @@ struct ReviewWork: Equatable, Sendable {
 extension TrackerDesk {
     /// Whom the feed names where the app writes.
     static let app = "Saqlume"
+    /// The app as it puts a file of its own: no session, it holds nothing.
+    static let appAgent = TrackerAgent(holder: "", author: app)
 
     // MARK: Beginning
 
@@ -86,7 +88,9 @@ extension TrackerDesk {
         let before = try briefPlace(number: number, by: caller, workflow: workflow, expecting: expecting)
         let key = before.stage.id
         let isDesign = key == Self.designStage
-        let held = before.doc.reviewRun.flatMap { $0.stage == key && $0.phase != .judged ? $0 : nil }
+        // One of another stage held too: a review of the design would write
+        // over the owner's stop of the code's (round 3, finding 2).
+        let held = before.doc.reviewRun.flatMap { $0.stage == key && $0.phase != .judged || $0.isHeld ? $0 : nil }
         if let held, held.goes { throw TrackerRefusal.reviewGoing(number, held) }
 
         var notes: [TrackerNote] = []
@@ -125,7 +129,7 @@ extension TrackerDesk {
 
         var changed = place.doc
         var run: ReviewRun
-        if let held, held.step == .judge, isSameWork(held, commit: facts.commit, subject: subject, at: place) {
+        if let held, held.stage == key, held.step == .judge, isSameWork(held, commit: facts.commit, subject: subject, at: place) {
             run = held
             put(start.judge, anew: true, id: start.id, into: &run, notes: &notes)
         } else {
@@ -176,7 +180,9 @@ extension TrackerDesk {
     }
 
     /// Writes [next] into [run] with its notes; [anew] when the step begins
-    /// with nobody out.
+    /// with nobody out. A wait has no program of its own and keeps the id of
+    /// the last one, whose log says why nobody is left (codex review of task
+    /// 390, round 1, finding 14).
     private func put(
         _ next: ReviewStep, anew: Bool, again: Bool = false, id: String, into run: inout ReviewRun,
         notes: inout [TrackerNote]
@@ -187,7 +193,7 @@ extension TrackerDesk {
                 notes.append(.reviewOut(run.step, one, zone: writingZone))
             }
         }
-        run.id = id
+        if case .run = next { run.id = id }
         run.since = clock()
         run.told = false
         run.again = again
@@ -383,7 +389,7 @@ extension TrackerDesk {
             n += 1
         }
         try putFile(
-            number: item.number, by: TrackerAgent(holder: "", author: Self.app), name: file, source: .text(report))
+            number: item.number, by: Self.appAgent, name: file, source: .text(report))
     }
 
     // MARK: The result
@@ -496,6 +502,7 @@ extension TrackerDesk {
             corrected.findings[place].fate = isDefect ? .fix : .none
             corrected.findings[place].rule = nil
             corrected.findings[place].judge = nil
+            corrected.findings[place].judgeTask = nil
             corrected.findings[place].why = nil
             corrected.findings[place].byOwner = true
             return corrected
@@ -542,9 +549,13 @@ extension TrackerDesk {
             var finding = result.findings[index]
             // What the owner said of it is no advice of the judge's.
             let advice = finding.byOwner ? finding.judge : finding.judge ?? finding.fate
+            let advised = finding.byOwner || finding.judge != nil ? finding.judgeTask : finding.task
             finding.fate = given.fate
             finding.task = given.task
-            finding.judge = advice == given.fate ? nil : advice
+            // Another task is another advice too (round 2, finding 4).
+            let same = advice == given.fate && (advice != .task || advised == given.task)
+            finding.judge = same ? nil : advice
+            finding.judgeTask = same || advice != .task ? nil : advised
             finding.why = reason
             result.findings[index] = finding
         }
@@ -581,47 +592,73 @@ extension TrackerDesk {
     }
 
     /// The findings of [stage] whose fate is an offer to the owner, with no
-    /// offer made yet: their round and numbers, nil with none. An offer that
-    /// names no finding, of a session whose tools have no field for it,
-    /// counts for one of them when it came after the result.
-    static func findingsToOffer(_ doc: TrackerDocument, stage: String) -> (round: Int, findings: [Int])? {
-        let since = sinceEntry(doc, stage: stage)
+    /// offer made yet: their round and numbers, nil with none, those of the
+    /// last round first.
+    static func findingsToOffer(
+        _ doc: TrackerDocument, stage: String, cycle: TrackerCycle?
+    ) -> (round: Int, findings: [Int])? {
+        guard let first = unoffered(doc, stage: stage, cycle: cycle).first else { return nil }
+        return (first.round, first.findings.map(\.number))
+    }
+
+    /// The rounds of [stage] with findings to offer and no offer made, the
+    /// last round first: those since the task last went past the stage in
+    /// [cycle], for a step back and a new entry leave them owed (codex
+    /// review of task 390, round 1, finding 7); every one with no cycle.
+    ///
+    /// An offer counts for the finding it names alone: one that names none
+    /// is of another thing (round 2, finding 3), but for a session whose
+    /// tools have no field for it, whose offer takes one as it is made
+    /// (`firstOwed`).
+    private static func unoffered(
+        _ doc: TrackerDocument, stage: String, cycle: TrackerCycle?
+    ) -> [(round: Int, findings: [TrackerOfferFinding])] {
+        let passed = cycle.flatMap { cycle in
+            cycle.index(of: stage).map { lastPassed(doc, $0, cycle: cycle) }
+        } ?? -1
+        // The whole feed, then those since: a correction stands in for its own
+        // round, which may be of before (round 2, finding 1).
         var results: [(place: Int, result: TrackerReviewResult)] = []
-        for index in since.indices {
-            guard let result = TrackerFormat.reviewResult(in: since[index]), result.stage == stage else { continue }
+        for index in doc.entries.indices {
+            guard let result = TrackerFormat.reviewResult(in: doc.entries[index]), result.stage == stage else { continue }
             if result.corrected, let place = TrackerFormat.corrects(result, in: results.map(\.result)) {
                 results[place].result = result
             } else {
                 results.append((index, result))
             }
         }
-        // A result with no brief is a session's, from before task 390.
-        results = results.filter { entry in
-            entry.result.brief != nil && entry.result.findings.contains { $0.fate == .offer && $0.reason != nil }
-        }
-        guard let first = results.first?.place else { return nil }
-        let offers = doc.entries.indices.compactMap { index in
-            TrackerFormat.offer(in: doc.entries[index]).map { (place: index, finding: $0.finding) }
-        }
-        var loose = offers.filter { $0.finding == nil && $0.place > first }.count
-        var owed: (round: Int, findings: [Int])?
-        for (_, result) in results {
-            for place in result.findings.indices where result.findings[place].fate == .offer {
-                let finding = TrackerOfferFinding(brief: result.brief ?? 0, number: result.number(at: place))
-                if offers.contains(where: { $0.finding == finding }) { continue }
-                if loose > 0 {
-                    loose -= 1
-                } else if owed == nil || owed?.round == result.round {
-                    owed = (result.round, (owed?.findings ?? []) + [finding.number])
-                }
+        let offers = doc.entries.compactMap { TrackerFormat.offer(in: $0)?.finding }
+        var owed: [(round: Int, findings: [TrackerOfferFinding])] = []
+        for (place, result) in results.reversed() where place > passed {
+            // A result with no brief is a session's, from before task 390.
+            guard let brief = result.brief else { continue }
+            var findings: [TrackerOfferFinding] = []
+            for index in result.findings.indices
+            where result.findings[index].fate == .offer && result.findings[index].reason != nil {
+                let finding = TrackerOfferFinding(brief: brief, number: result.number(at: index))
+                if !offers.contains(finding) { findings.append(finding) }
             }
+            if !findings.isEmpty { owed.append((result.round, findings)) }
         }
         return owed
     }
 
-    /// Finding [number] of the task's last result on its stage, as an offer
-    /// names it.
+    /// The finding an offer is of that a session whose tools cannot name one
+    /// makes: the first owed on its stage, nil with none.
+    static func firstOwed(_ doc: TrackerDocument) -> TrackerOfferFinding? {
+        doc.stage.flatMap { unoffered(doc, stage: $0, cycle: nil).first?.findings.first }
+    }
+
+    /// Finding [number] as an offer names it: of the last round that has it
+    /// to offer still, as `findingsToOffer` asks for it, else of the task's
+    /// last result on its stage (codex review of task 390, round 1,
+    /// finding 6).
     static func offered(_ number: Int, _ doc: TrackerDocument, of task: Int) throws -> TrackerOfferFinding {
+        if let stage = doc.stage,
+            let owed = unoffered(doc, stage: stage, cycle: nil).lazy.flatMap(\.findings).first(where: { $0.number == number })
+        {
+            return owed
+        }
         let results = TrackerFormat.reviewResults(in: doc)
         guard let result = results.last(where: { $0.stage == doc.stage }) ?? results.last, let brief = result.brief,
             result.place(of: number) != nil
@@ -629,6 +666,30 @@ extension TrackerDesk {
         return TrackerOfferFinding(brief: brief, number: number)
     }
 
+    /// The place in [doc]'s feed of the note that began the last round of
+    /// [stage]: the step onto it, the round's own, or the owner's return;
+    /// -1 with none.
+    static func roundBegan(_ doc: TrackerDocument, stage: String) -> Int {
+        let entered = sinceEntry(doc, stage: stage).startIndex - 1
+        let round = doc.entries.lastIndex { entry in
+            entry.author == "note" && entry.text.hasPrefix("round ") && entry.text.contains(" of stage \(stage) by ")
+        }
+        return max(entered, round ?? -1)
+    }
+
+    /// The files of the task Saqlume put there itself, the reports of its
+    /// reviews, as [doc]'s feed says.
+    static func filesOfTheApp(_ doc: TrackerDocument) -> Set<String> {
+        Set(doc.entries.compactMap { entry in
+            guard entry.author == "note" else { return nil }
+            return between("file ", " by \(app)", in: entry.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        })
+    }
+
+    private static func between(_ head: String, _ tail: String, in text: String) -> String? {
+        guard text.hasPrefix(head), text.hasSuffix(tail), text.count > head.count + tail.count else { return nil }
+        return String(text.dropFirst(head.count).dropLast(tail.count))
+    }
 }
 
 extension TrackerDocument {
@@ -643,6 +704,14 @@ extension TrackerDocument {
     }
 
     mutating func dropReviewRun() { header.removeAll { $0.key == "review_run" } }
+
+    /// The same for a change a session makes: a review the owner stopped,
+    /// or one that waits for nobody to review, stays so, or it would begin
+    /// anew with no word of theirs once the task is back (codex review of
+    /// task 390, round 2, finding 2; round 3, finding 3).
+    mutating func leaveReviewRun() {
+        if reviewRun?.isHeld != true { dropReviewRun() }
+    }
 }
 
 /// A finding an offer is of (task 390): by the reviewer's brief, the one

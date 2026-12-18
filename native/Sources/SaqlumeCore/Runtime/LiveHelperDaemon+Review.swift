@@ -36,7 +36,9 @@ extension LiveHelperDaemon {
                 },
                 language: { [weak self] in await self?.briefLanguage ?? .en },
                 backAt: { [weak self] vendor, login in await self?.reviewBackAt(vendor, login: login) },
-                login: { [weak self] holder in await self?.reviewLogin(holder: holder) ?? .unnamed },
+                login: { [weak self] project, holder in
+                    await self?.reviewLogin(project: project, holder: holder) ?? .unnamed
+                },
                 mcpServers: {
                     let config = (try? String(contentsOfFile: codexHome + "/config.toml", encoding: .utf8)) ?? ""
                     return ReviewCommands.codexMCPServers(config: config)
@@ -147,36 +149,66 @@ extension LiveHelperDaemon {
         }
     }
 
-    /// The login of [holder]'s Claude Code session, its job's laid over its
-    /// process's; the shared one for a holder unknown or of another vendor.
-    func reviewLogin(holder: String?) -> ClaudeLogin {
-        guard case .session(.claude, let id)? = holder.flatMap(Self.trackerHolder) else { return .unnamed }
-        let rows = shared.snapshot()?.agents ?? []
-        guard let row = rows.first(where: {
-            $0.vendor == .claude && ($0.threadId ?? $0.conversationId)?.lowercased() == id.lowercased()
-        }), let session = sessionRegistry.sessionsAndShape().0.first(where: { $0.id == row.id })
-        else { return .unnamed }
-        return Self.login(of: session, runningJob: row.jobId, in: dependencies.claudeJobs)
+    /// The login claude reviews a task of [project] with: that of [holder]'s
+    /// Claude Code session, asleep too; of a holder of another vendor or
+    /// gone, that of the project's freshest Claude Code session; the shared
+    /// one with none.
+    func reviewLogin(project: String, holder: String?) -> ClaudeLogin {
+        let snapshot = shared.snapshot()
+        let rows = (snapshot?.agents ?? []).filter { $0.vendor == .claude }
+        let sessions = sessionRegistry.sessionsAndShape().0
+        func login(_ row: AgentSession) -> ClaudeLogin? {
+            sessions.first { $0.id == row.id }.map {
+                Self.login(of: $0, runningJob: row.jobId, in: dependencies.claudeJobs)
+            }
+        }
+        if let holder = holder.flatMap(Self.trackerHolder), case .session(.claude, let id) = holder {
+            let own = rows.first { ($0.threadId ?? $0.conversationId)?.lowercased() == id.lowercased() }
+            if let own = own.flatMap(login) { return own }
+            if let asleep = Self.sleepingRow(of: holder, among: snapshot?.unloadedSessions ?? []),
+                let saved = asleep.jobId.flatMap(dependencies.claudeJobs.job(id:))?.login
+            {
+                return saved
+            }
+        }
+        return Self.freshest(of: rows) { row in
+            row.cwd.map { ($0 as NSString).expandingTildeInPath }.flatMap(Self.trackerProject(of:)) == project
+        }.flatMap(login) ?? .unnamed
     }
 
-    /// Says [telling] to its holder: into the box of a session asleep or at
+    /// The one of [rows] heard of last among those [there]: at work or at
+    /// rest since the latest moment.
+    nonisolated static func freshest(of rows: [AgentSession], there: (AgentSession) -> Bool) -> AgentSession? {
+        func heard(_ row: AgentSession) -> Date { row.workingSince ?? row.waitingSince ?? row.startedAt }
+        return rows.filter(there).max { heard($0) < heard($1) }
+    }
+
+    /// Says [telling] to its holder, or, with the holder gone, to the live
+    /// lead of the task's epic, who may have asked the review
+    /// (`trackerRecipient`'s rule): into the box of a session asleep or at
     /// work, which hears it at its next call; typed into the console of a
     /// session at rest by the window. True once it went, or when nobody is
     /// there to hear it; false to try again at a later tick.
     func tellReview(project: String, _ telling: ReviewTelling) async -> Bool {
-        guard let value = telling.holder, let holder = Self.trackerHolder(value) else { return true }
         let facts = await routineTickFacts()
         // Before the first cycle a session is not known yet: gone it is not.
         guard facts.sessionsSeen else { return false }
+        var to = telling.holder.map { (value: $0, process: telling.process) }
+        if to.map({ facts.session($0.value).alive }) != true {
+            let index = await trackerState.desks[project]?.index()
+            let lead = index?.item(telling.number)?.epic.flatMap { index?.item($0) }
+            to = lead?.session.map { ($0, lead?.sessionProcess) }
+        }
+        guard let (value, process) = to, let holder = Self.trackerHolder(value) else { return true }
         let (alive, busy, _) = facts.session(value)
         guard alive else { return true }
         if busy || trackerAsleep(holder) {
-            return tellTracker(holder, telling.text, process: telling.process, about: telling.number)
+            return tellTracker(holder, telling.text, process: process, about: telling.number)
         }
         return await askWindowToSay(
             RoutineSay(
                 project: project, number: telling.number, run: telling.run, holder: value,
-                process: telling.process, text: telling.text))
+                process: process, text: telling.text))
     }
 
     /// Where Codex keeps its settings: `CODEX_HOME`, else `~/.codex`.

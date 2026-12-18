@@ -655,10 +655,10 @@ extension LiveHelperDaemon {
                 nextReason: nextReason, context: context)
         case let .runRoutine(task):
             return try await runRoutine(task, context: context)
-        case let .offerTask(target, title, text, project, advice, verdict, finding, unfit):
+        case let .offerTask(target, title, text, project, advice, verdict, finding, asked, unfit):
             return try await offerTask(
                 target, title: title, text: text, project: project, advice: advice, verdict: verdict,
-                finding: finding, unfit: unfit, context: context)
+                finding: finding, asked: asked, unfit: unfit, context: context)
         case let .askOwner(target, question, optional, show, unfit):
             return try await askOwner(
                 target, question: question, optional: optional, show: show, unfit: unfit, context: context)

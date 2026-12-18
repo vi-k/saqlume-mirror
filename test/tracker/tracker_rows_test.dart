@@ -5329,7 +5329,7 @@ void main() {
       final words = lookupAppLocalizations(const Locale('en'));
       Text line(int number) =>
           tester.widget<Text>(_key('tracker-review-row-$number'));
-      expect(line(4).data, words.trackerReviewRowGoes('Codex'));
+      expect(line(4).data, words.trackerReviewRowGoes('codex'));
       expect(line(5).data, words.trackerReviewRowNobody);
       expect(line(6).data, words.trackerReviewRowStopped);
       expect(_key('tracker-review-row-7'), findsNothing);

@@ -9633,6 +9633,25 @@
   "@trackerNoteFindingOffer": {
     "description": "What became of a finding of a round of review: it was offered to the owner."
   },
+  "trackerNoteFindingByOwner": "by your answer",
+  "@trackerNoteFindingByOwner": {
+    "description": "A mark of a finding of a round of review, after trackerNoteFindingFix and its kin: the owner's answer decided it, not the judge (task 390)."
+  },
+  "trackerNoteFindingOtherwise": "the judge advised {fate, select, fix{to fix it here} task{to leave it to a task{task}} offer{to offer it to you} other{to leave it}}; done otherwise: {why}",
+  "@trackerNoteFindingOtherwise": {
+    "description": "The line under a finding of a round of review the session decided otherwise than its judge advised (task 390): {fate} is the advice, {task} the number of the task advised with a space before it or nothing, {why} the session's reason in its words.",
+    "placeholders": {
+      "fate": {
+        "type": "String"
+      },
+      "task": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
   "trackerStageCardPassed": "passed",
   "@trackerStageCardPassed": {
     "description": "The card of a stage over its plate in a tab (task 322): the stage was passed."

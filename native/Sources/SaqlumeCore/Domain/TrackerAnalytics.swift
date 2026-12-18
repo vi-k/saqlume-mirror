@@ -365,14 +365,20 @@ struct TrackerAnalytics: Equatable, Sendable {
             let asking = Set(item.entries.compactMap { TrackerFormat.reviewResult(in: $0)?.stage })
             func isGate(_ key: String) -> Bool { item.gates?.contains(key) ?? (cycle?.stage(key)?.gate == true) }
             // The series: the owner's Return, and a step back from a gate
-            // after the first stage asking results, begin a new one.
-            let review = order?.firstIndex { asking.contains($0) }
+            // after the first stage asking results, begin a new one. The
+            // design's results (task 390) come before the work there is to
+            // review: they say nothing of its gates.
+            let work = asking.subtracting([TrackerDesk.designStage])
+            let review = order?.firstIndex { (work.isEmpty ? asking : work).contains($0) }
             let breakers: Set<String> = {
                 guard let order, let review else { return [] }
                 return Set(order.enumerated().filter { place, key in place > review && isGate(key) }.map(\.element))
             }()
             var series = 0
-            var inSeries = 0
+            // The rounds of each stage in the series: those of the design are
+            // not of the code (codex review of task 390, round 1, finding
+            // 15).
+            var inSeries: [String: Int] = [:]
             var stage: String?
             var latest: Date?
             // The stages a result was handed on so far: a stage asks results
@@ -393,8 +399,9 @@ struct TrackerAnalytics: Equatable, Sendable {
                         let held = results[place]
                         results[place] = Result(result: result, at: held.at, series: held.series, nth: held.nth)
                     } else {
-                        inSeries += 1
-                        results.append(Result(result: result, at: at, series: series, nth: inSeries))
+                        inSeries[result.stage, default: 0] += 1
+                        results.append(
+                            Result(result: result, at: at, series: series, nth: inSeries[result.stage] ?? 1))
                     }
                 } else if let offer = TrackerFormat.offer(in: entry) {
                     if !offers.contains(where: { $0.offer.number == offer.number }) {
@@ -410,15 +417,15 @@ struct TrackerAnalytics: Equatable, Sendable {
                 } else if text.hasPrefix("taken by ") {
                     if taken == nil { taken = at }
                 } else if let key = Self.between(text, "returned to stage ", " by owner") {
-                    if inSeries > 0 { series += 1; inSeries = 0 }
+                    if !inSeries.isEmpty { series += 1; inSeries = [:] }
                     stage = key
                 } else if text.hasPrefix("stage "), let key = Self.entered(text) {
                     if let was = stage, breakers.contains(was), let order,
                         let from = order.firstIndex(of: was), let to = order.firstIndex(of: key), to < from,
-                        inSeries > 0
+                        !inSeries.isEmpty
                     {
                         series += 1
-                        inSeries = 0
+                        inSeries = [:]
                     }
                     stage = key
                 } else if text.hasPrefix("ready for review by "), let head = text.range(of: ": stage "),
@@ -447,9 +454,14 @@ struct TrackerAnalytics: Equatable, Sendable {
             return TrackerStageRules.isKey(key) ? key : nil
         }
 
-        /// The longest series of results, in rounds.
-        var longestSeries: Int {
-            Dictionary(grouping: results, by: \.series).values.map(\.count).max() ?? 0
+        /// The longest series of results of one stage, in rounds.
+        var longestSeries: Int { results.map(\.nth).max() ?? 0 }
+
+        /// The round after the one at [place] of the results: of its stage,
+        /// in its series.
+        func next(after place: Int) -> Result? {
+            results[(place + 1)...].first { $0.result.stage == results[place].result.stage }
+                .flatMap { $0.series == results[place].series ? $0 : nil }
         }
     }
 
@@ -777,9 +789,9 @@ struct TrackerAnalytics: Equatable, Sendable {
                     add(&reviewer.firstItems)
                 }
                 if !result.result.findings.isEmpty { add(&reviewer.findingItems) }
-                if place + 1 < fact.results.count, fact.results[place + 1].series == result.series {
+                if let next = fact.next(after: place) {
                     reviewer.followed += 1
-                    if fact.results[place + 1].defects > 0 { reviewer.foundMore += 1 }
+                    if next.defects > 0 { reviewer.foundMore += 1 }
                     add(&reviewer.followedItems)
                 }
                 if !reviewer.items.contains(fact.number) { reviewer.items.append(fact.number) }

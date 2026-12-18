@@ -56,11 +56,16 @@ and this project uses
   of its limit, crashed, silent for 90 minutes or wrote a report that does not
   read, the next of the list stands in for; with nobody left the review waits
   for a limit and begins again by itself, or a banner calls you to **Try
-  again**. Where the bar says nothing of a finding, the app asks you itself,
-  and your press corrects the result. A design is reviewed the same way. Who
-  reviews and judges a stage's `### Who reviews {agents}` section says; the
-  standard has `reviewer: codex, claude opus high` and
-  `judge: claude opus high, codex`. The standard workflow is version 36.
+  again**, or you let the task go with no review by accepting the stage. Where
+  the bar says nothing of a finding, the app asks you itself, and your press
+  corrects the result. Where the session decided otherwise than the judge
+  advised, the advice and the reason stand under the finding. Work you
+  **Return** is reviewed again: a review from before the return does not let
+  the session skip a round. A design is reviewed the same way. Who reviews and
+  judges a stage's
+  `### Who reviews {agents}` section says; the standard has
+  `reviewer: codex, claude opus high` and `judge: claude opus high, codex`.
+  The standard workflow is version 36.
 - **Commands in suggestions.** A session can suggest a command for you to
   run, written `! command`: a click runs it in the agent's console as if you
   had typed it there. In Codex too: before, the window did not know its

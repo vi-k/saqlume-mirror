@@ -200,12 +200,15 @@ enum ReviewCommands {
 
     /// claude's sandbox: the network, the loopback, and writing into the
     /// named folders besides its own; no command outside it. Without git it
-    /// writes nothing of the project's.
+    /// writes nothing of the project's, and the brief it only reads either
+    /// way: `--add-dir` alone would let it write there.
     static func settings(_ order: ReviewCommandOrder, home: String) -> Data {
         var filesystem: [String: Any] = [:]
         switch order.source {
-        case .clone: filesystem["allowWrite"] = order.writes.map { expanded($0, home: home) }
-        case let .folder(folder): filesystem["denyWrite"] = [folder]
+        case .clone:
+            filesystem["allowWrite"] = order.writes.map { expanded($0, home: home) }
+            filesystem["denyWrite"] = [order.brief]
+        case let .folder(folder): filesystem["denyWrite"] = [order.brief, folder]
         }
         let settings: [String: Any] = [
             "sandbox": [

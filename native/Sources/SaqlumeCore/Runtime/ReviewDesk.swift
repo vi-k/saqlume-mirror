@@ -19,9 +19,9 @@ struct ReviewPort: Sendable {
     /// When [vendor]'s spent limit is back for the account its program signs
     /// in with; nil when it is not spent.
     var backAt: @Sendable (_ vendor: AgentVendor, _ login: ClaudeLogin) async -> Date?
-    /// The account claude signs in with for a task of [holder]: the
-    /// holder's own.
-    var login: @Sendable (_ holder: String?) async -> ClaudeLogin
+    /// The account claude signs in with for a task of [holder] in
+    /// [project]: the holder's own, or the project's.
+    var login: @Sendable (_ project: String, _ holder: String?) async -> ClaudeLogin
     /// codex's MCP servers, each to be turned off.
     var mcpServers: @Sendable () async -> [String]
     /// Lays the copy of brief [brief] of task [number] whose package lies at
@@ -186,7 +186,7 @@ actor ReviewDesk {
         var order = ReviewCommandOrder(
             agent: agent, folder: folder, source: source, brief: "", writes: candidates.writes)
         if agent.vendor == .codex { order.mcpServers = await port.mcpServers() }
-        if agent.vendor == .claude { order.login = await port.login(work.holder) }
+        if agent.vendor == .claude { order.login = await port.login(project, work.holder) }
         // Awaited above: another look may have started it meanwhile.
         guard going[key] == nil, unwritten[key] == nil else { return }
         let manager = FileManager.default
@@ -282,6 +282,7 @@ actor ReviewDesk {
         }
         switch await write(change, project: program.project, number: program.number, run: program.run.id) {
         case .written, .stale:
+            say(change, of: program)
             clean(program)
             await look(project: program.project, number: program.number)
         case .badReport(let fault):
@@ -290,6 +291,7 @@ actor ReviewDesk {
                 unwritten[key] = (program, result)
                 return
             }
+            say(change, of: program)
             clean(program)
             await look(project: program.project, number: program.number)
         case .failed:
@@ -305,7 +307,7 @@ actor ReviewDesk {
             return .next(.run(agent, out: program.run.out), id: newID(), again: true)
         }
         var until: Date?
-        if why == .limit { until = await port.backAt(agent.vendor, await port.login(program.holder)) }
+        if why == .limit { until = await port.backAt(agent.vendor, await port.login(program.project, program.holder)) }
         let out = program.run.out + [ReviewOut(agent: agent, why: why, until: until, said: said.isEmpty ? nil : said)]
         return .next(
             await next(program.project, program.number, program.run.step, out: out, holder: program.holder),
@@ -317,7 +319,7 @@ actor ReviewDesk {
         _ project: String, _ number: Int, _ step: ReviewRun.Step, out: [ReviewOut], holder: String?
     ) async -> ReviewStep {
         let list = await port.candidates(project, number).list(step)
-        let login = await port.login(holder)
+        let login = await port.login(project, holder)
         var back: [AgentVendor: Date] = [:]
         for vendor in Set(list.map(\.vendor)) { back[vendor] = await port.backAt(vendor, login) }
         return ReviewBook.next(list, out: out, now: clock()) { back[$0] }
@@ -355,6 +357,23 @@ actor ReviewDesk {
             return .stale
         } catch {
             return .failed
+        }
+    }
+
+    /// Why [program] is out by [change], in its log, which the bar's Log
+    /// opens: what it wrote goes with its folder (codex review of task 390,
+    /// round 2, finding 5). With nobody left that log is the last the bar
+    /// has, and it says it of each.
+    private func say(_ change: ReviewRunChange, of program: Going) {
+        guard case let .next(step, _, again) = change, !again else { return }
+        let gone: [ReviewOut]
+        switch step {
+        case let .run(_, out): gone = out.suffix(1)
+        case let .wait(_, out): gone = out
+        }
+        let path = log(project: program.project, number: program.number, id: program.run.id)
+        for out in gone {
+            commands.note("\(out.agent.written) is out: \(out.why.rawValue)\(out.said.map { ": " + $0 } ?? "")", log: path)
         }
     }
 

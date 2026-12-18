@@ -473,9 +473,9 @@ the program's own model; a reviewer of the author's own vendor is tried last.
 write into, for the tests it runs. A stage may add to the briefs under the
 headings `### Reviewer's brief {brief}` and `### Judge's brief {judge}`; the
 second is the place to name your bar, what counts as a defect in the project.
-Until the
-result comes, the round stays open: the task does not leave the stage forward,
-and coming back to the stage goes on with the same round. Nor does it leave, in
+Until the result comes, the round stays open: coming back to the stage goes on
+with the same round, and the task leaves the stage forward only on the words
+that accept it, such as "#12 accept review". Nor does it leave, in
 either mode, while the last result has a critical or important defect fixed in
 the task: a round after the fix has to come out clean of such defects, and only
 a minor one is closed by its test. With no round left the session calls you

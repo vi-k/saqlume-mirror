@@ -1700,7 +1700,9 @@ final _escapedBriefLink = RegExp(
 /// What a note of a round's result says (task 269), in [words]: a line
 /// with what the findings came to, the models under it, and the findings
 /// one a line, each with its verdict, the point of the bar that decided
-/// it and what became of it. A line it does not know is passed over, as
+/// it and what became of it. Where the session did otherwise than the judge
+/// advised, the advice and its reason stand under the finding (task 390,
+/// finding 9 of round 1). A line it does not know is passed over, as
 /// the helper reads it; a finding of a verdict it does not know is shown
 /// as written. None for any other note.
 String? _reviewNoted(AppLocalizations words, String said) {
@@ -1711,7 +1713,8 @@ String? _reviewNoted(AppLocalizations words, String said) {
   String? models;
   String? brief, judge;
   final findings = <String>[];
-  for (final line in lines.skip(1).map((line) => line.trimRight())) {
+  final rest = [for (final line in lines.skip(1)) line.trimRight()];
+  for (final (at, line) in rest.indexed) {
     if (line.startsWith('models: ')) {
       models = _reviewModels(words, line.substring('models: '.length));
       continue;
@@ -1753,8 +1756,11 @@ String? _reviewNoted(AppLocalizations words, String said) {
       findings.add(line);
       continue;
     }
+    final more = _findingMore(rest.skip(at + 1));
     final fate = switch (m[3]!) {
       'fix' => words.trackerNoteFindingFix,
+      'task' when more['task'] != null =>
+        '${words.trackerNoteFindingTask} #${more['task']}',
       'task' => words.trackerNoteFindingTask,
       'offer' => words.trackerNoteFindingOffer,
       _ => null,
@@ -1773,8 +1779,18 @@ String? _reviewNoted(AppLocalizations words, String said) {
       if (m[2] != '-') m[2]!,
       ?fate,
       if (m[5] != null) words.trackerNoteFindingFromFix,
+      if (more['by'] == 'owner') words.trackerNoteFindingByOwner,
     ].join(', ');
     findings.add('- $marks: ${m[6]!}');
+    if (more['judge'] case final advised?) {
+      // Of the same point of the list, on a line of its own.
+      // `fix`, or `task 12` with the task it named.
+      final [fate, ...named] = advised.split(' ');
+      final task = named.isEmpty ? '' : ' #${named.first}';
+      final why = more['why'] ?? '';
+      findings.last +=
+          '  \n  ${words.trackerNoteFindingOtherwise(fate, task, why)}';
+    }
   }
   final counts = [
     if (defects > 0) words.trackerNoteReviewDefects(defects),
@@ -1795,6 +1811,16 @@ String? _reviewNoted(AppLocalizations words, String said) {
     if (findings.isNotEmpty) findings.join('\n'),
   ].join('\n\n');
 }
+
+/// What the lines under a finding say of it (task 390), by their keys:
+/// `  task: 12`, `  judge: fix`, `  why: …` and `  by: owner`. [lines] are
+/// those after the finding's own; the first with no two spaces before it
+/// ends them.
+Map<String, String> _findingMore(Iterable<String> lines) => {
+  for (final line in lines.takeWhile((line) => line.startsWith('  ')))
+    if (line.indexOf(': ') case final colon when colon > 2)
+      line.substring(2, colon): line.substring(colon + 2),
+};
 
 /// The models of a round in [words]; none when no reviewer is named. The
 /// line says `reviewer <model> [<effort>], judge <model>, author <model>`.

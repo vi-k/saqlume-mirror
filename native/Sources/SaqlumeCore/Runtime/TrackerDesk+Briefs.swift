@@ -381,6 +381,25 @@ extension TrackerDesk {
         return doc.briefs.first { $0.number == brief }?.commit
     }
 
+    /// Whether the app handed a result of [stage] since the owner last
+    /// returned the task to it or to a stage before it, or opened it again:
+    /// what such a return asks for is a review of the work done since (task
+    /// 390, offer 9).
+    static func resultSinceReset(_ doc: TrackerDocument, stage: String, cycle: TrackerCycle) -> Bool {
+        let at = cycle.index(of: stage) ?? Int.max
+        let reset = doc.entries.lastIndex { entry in
+            guard entry.author == "note" else { return false }
+            let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (returnedTo(text).map { (cycle.index(of: $0) ?? Int.max) <= at } ?? false)
+                || text == "reopened by the owner"
+        }
+        return doc.entries[(reset.map { $0 + 1 } ?? 0)...].contains { entry in
+            // A correction after it may be of a round before.
+            guard let result = TrackerFormat.reviewResult(in: entry) else { return false }
+            return result.stage == stage && !result.corrected
+        }
+    }
+
     /// When the task first entered [stage], by its note `stage <key> by
     /// <name>`; nil when the feed has none.
     static func firstEntered(_ stage: String, in doc: TrackerDocument) -> Date? {

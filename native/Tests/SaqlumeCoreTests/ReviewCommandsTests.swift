@@ -68,6 +68,9 @@ final class ReviewCommandsTests: XCTestCase {
         XCTAssertEqual((sandbox["network"] as? [String: Any])?["allowedDomains"] as? [String], ["*"])
         XCTAssertEqual((sandbox["network"] as? [String: Any])?["allowLocalBinding"] as? Bool, true)
         XCTAssertEqual((sandbox["filesystem"] as? [String: Any])?["allowWrite"] as? [String], ["/Users/я/.pub-cache"])
+        // `--add-dir` opens the brief for writing too, and it lies in the
+        // project's tracker (tried alive 2026-12-17, the trial of task 390).
+        XCTAssertEqual((sandbox["filesystem"] as? [String: Any])?["denyWrite"] as? [String], [root + "/brief"])
 
         // Without git it writes nothing of the project's.
         let bare = order(.claude, source: .folder(root + "/project"), writes: ["~/.pub-cache"])
@@ -75,7 +78,7 @@ final class ReviewCommandsTests: XCTestCase {
             JSONSerialization.jsonObject(with: ReviewCommands.settings(bare, home: "/h")) as? [String: Any])
         XCTAssertEqual(
             ((denied["sandbox"] as? [String: Any])?["filesystem"] as? [String: Any])?["denyWrite"] as? [String],
-            [root + "/project"])
+            [root + "/brief", root + "/project"])
         XCTAssertNil(((denied["sandbox"] as? [String: Any])?["filesystem"] as? [String: Any])?["allowWrite"])
     }
 
