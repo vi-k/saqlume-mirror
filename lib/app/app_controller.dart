@@ -5114,14 +5114,18 @@ final class AppController extends ChangeNotifier {
               session.attention == SessionAttention.unseen,
         StatusAgents.waiting => session.isWaitingForOwner,
         // The states the panel draws the robot at work for; a job holding a
-        // session is work too, as the panel's robot in its window says.
-        StatusAgents.working => switch (session.state) {
-          AgentSessionState.working ||
-          AgentSessionState.runningSubagents ||
-          AgentSessionState.activeInferred ||
-          AgentSessionState.backgroundJob => true,
-          _ => false,
-        },
+        // session is work too, as the panel's robot in its window says. So
+        // is a turn ended on the review the app runs (task 390), whatever
+        // the agent's last word: its row wears the robot at work.
+        StatusAgents.working =>
+          session.reviewing ||
+              switch (session.state) {
+                AgentSessionState.working ||
+                AgentSessionState.runningSubagents ||
+                AgentSessionState.activeInferred ||
+                AgentSessionState.backgroundJob => true,
+                _ => false,
+              },
         StatusAgents.none => false,
       };
 

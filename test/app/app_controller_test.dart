@@ -3830,6 +3830,18 @@ void main() {
     await pumpEventQueue();
     expect(controller.statusAgents.name, 'none');
 
+    // A turn ended on the review the app runs (task 390) is work, as its
+    // row's robot says, whatever the agent's last word: the robot here
+    // slept, and a press on it opened nothing (the codex review of
+    // 2026-12-18).
+    publish([
+      session('g', 'waitingInput', attention: 'unseen')..['reviewing'] = true,
+    ]);
+    await pumpEventQueue();
+    expect(controller.snapshot!.agents.single.reviewing, isTrue);
+    expect(controller.statusAgents.name, 'working');
+    expect(controller.statusAgentsSession, 'g');
+
     // No helper, no robot at work: it would be a guess.
     publish([session('b', 'working')]);
     await pumpEventQueue();

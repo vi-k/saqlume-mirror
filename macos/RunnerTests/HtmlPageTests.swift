@@ -439,6 +439,19 @@ extension HtmlPageTests {
     XCTAssertEqual(page.scripts.last, "window.scrollTo(0, 512)")
   }
 
+  /// A page shows the tab's ground through it while it loads, and once its
+  /// content has come, the browser's canvas under it: a page that sets only
+  /// its letters' colour, dark, read as dark on the dark tab — the owner on
+  /// 2026-12-18, «цвет букв и фона сливается… в браузере нормально».
+  func testThePageDrawsTheBrowsersCanvasOnceItsContentCame() throws {
+    let pages = HtmlPages(make: { LoadRecorder($0) })
+    let page = pages.page(for: try arguments("/work/a.html", key: "a"))
+    XCTAssertEqual(page.value(forKey: "drawsBackground") as? Bool, false)
+
+    pages.webView(page, didCommit: nil)
+    XCTAssertEqual(page.value(forKey: "drawsBackground") as? Bool, true)
+  }
+
   /// A page at the top, with no place, scrolls nowhere.
   func testAPageWithNoPlaceScrollsNowhere() throws {
     let page = try XCTUnwrap(

@@ -184,7 +184,8 @@ class PageWebView: WKWebView {
     places.page = self
     autoresizingMask = [.width, .height]
     // The tab's ground under the page while it loads: no white flash on the
-    // dark theme. The page then draws its own colours.
+    // dark theme. Once its content has come, the browser's canvas
+    // ([committed]).
     setValue(false, forKey: "drawsBackground")
     underPageBackgroundColor = .clear
     load()
@@ -200,6 +201,15 @@ class PageWebView: WKWebView {
     due = place.flatMap { $0.place > 0 ? $0.place : nil }
     loadFileURL(
       HtmlPage.address(of: page.file, at: place?.anchor), allowingReadAccessTo: page.root)
+  }
+
+  /// The page's content has come: the page draws its canvas under it, as a
+  /// browser does, white unless the page's `color-scheme` says otherwise. A
+  /// page that sets its letters' colour and not its ground stood on the
+  /// tab's dark ground, its dark letters unread: the owner on 2026-12-18,
+  /// «цвет букв и фона сливается… в браузере нормально».
+  func committed() {
+    setValue(true, forKey: "drawsBackground")
   }
 
   /// The page has loaded: it scrolls to the place it was at, once.
@@ -465,6 +475,11 @@ final class HtmlPages: NSObject, WKNavigationDelegate, WKUIDelegate {
   ) -> WKWebView? {
     if let url = navigationAction.request.url, !HtmlPage.isBlank(url) { leave?(url) }
     return nil
+  }
+
+  /// The page's content has come: it draws its canvas.
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    (webView as? PageWebView)?.committed()
   }
 
   /// The page has loaded: it scrolls to where it was read.

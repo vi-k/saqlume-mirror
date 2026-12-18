@@ -2714,6 +2714,14 @@ AgentMark? sessionMark(
           // does not read it.
           steam: isMuted ? null : markSteam(theme.brightness),
         )
+      // A turn ended on the review the app runs (task 390): what the
+      // session waits for is the review, its state is said in the colour
+      // of work, and so its row wears the robot at work — whatever the
+      // agent's last word, which no branch below reads as work. The column
+      // went empty at such a row, the owner's word of 2026-12-18:
+      // «почему-то стали пропадать значки у некоторых сессий».
+      : session.reviewing
+      ? _workingMark(session, theme, isMuted: isMuted, still: still)
       // A wait after a turn an API error ended: the calling and the waiting
       // robot in red, their eyes crossed out — the owner's word of
       // 2026-12-06 on task 130, «для ряда нарисуй свой знак», and his pick
@@ -2876,19 +2884,7 @@ AgentMark? sessionMark(
       : session.state == AgentSessionState.working ||
             session.state == AgentSessionState.runningSubagents ||
             session.state == AgentSessionState.activeInferred
-      ? AgentMark(
-          AgentSign.cup,
-          key: Key('working-${session.id}'),
-          // At the weight of the small print. This is the sign most rows
-          // wear, and a column of bright marks is a column of none: the
-          // ones that call keep their own colour and stand out of it.
-          color: isMuted ? still : markMoving(theme.brightness),
-          // The lamp is yellow; on a quiet row the robot is one colour all
-          // through.
-          accent: isMuted ? null : markLamp(theme.brightness),
-          // Grey over the cup, as the owner asked; the robot ignores it.
-          steam: isMuted ? null : markSteam(theme.brightness),
-        )
+      ? _workingMark(session, theme, isMuted: isMuted, still: still)
       // Nothing at all, and now that is a claim of its own: a state word
       // from a helper newer than this build. The helper is registered out
       // of the bundle and outlives the app that put it there, so a word
@@ -2896,6 +2892,25 @@ AgentMark? sessionMark(
       // it is the only thing an empty mark column means.
       : null;
 }
+
+/// The robot at work on [session]'s row: see [sessionMark].
+AgentMark _workingMark(
+  AgentSession session,
+  ThemeData theme, {
+  required bool isMuted,
+  Color? still,
+}) => AgentMark(
+  AgentSign.cup,
+  key: Key('working-${session.id}'),
+  // At the weight of the small print. This is the sign most rows wear, and
+  // a column of bright marks is a column of none: the ones that call keep
+  // their own colour and stand out of it.
+  color: isMuted ? still : markMoving(theme.brightness),
+  // The lamp is yellow; on a quiet row the robot is one colour all through.
+  accent: isMuted ? null : markLamp(theme.brightness),
+  // Grey over the cup, as the owner asked; the robot ignores it.
+  steam: isMuted ? null : markSteam(theme.brightness),
+);
 
 /// A row of the block with everything about where it stands, worked out once.
 class _Placed {
