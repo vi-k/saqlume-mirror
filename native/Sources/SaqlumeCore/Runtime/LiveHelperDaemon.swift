@@ -584,6 +584,9 @@ struct RuntimeSocket {
 /// state, and the stage lifecycle those files are hung from.
 public actor LiveHelperDaemon: HelperRequestHandling {
     let baseDirectory: URL
+    /// Where the socket, the journal and the notices go
+    /// (`HelperPlaces`): under [baseDirectory] unless the caller says.
+    let places: HelperPlaces
     let bundle: Bundle
     let termination: RuntimeTerminationSignal
     let shared = LiveHelperSharedState()
@@ -995,9 +998,11 @@ public actor LiveHelperDaemon: HelperRequestHandling {
 
     public init(
         baseDirectory: URL,
+        places: HelperPlaces? = nil,
         bundle: Bundle = .main,
         termination: RuntimeTerminationSignal
     ) {
+        let places = places ?? HelperPlaces(base: baseDirectory)
         let dependencies = LiveHelperDaemonDependencies(
             makeSleepController: {
                 SystemServices.sleepController(
@@ -1009,10 +1014,11 @@ public actor LiveHelperDaemon: HelperRequestHandling {
             },
             presenceFacts: SystemServices.presenceFacts(clamshell: SystemServices.clamshellState()),
             codexTurns: CodexTurnStopper(),
-            installsHooksOnFirstLaunch: HelperInstallation.isTheAccountsOwn(baseDirectory: baseDirectory),
+            installsHooksOnFirstLaunch: Self.installsHooks(baseDirectory: baseDirectory, places: places),
             credentialStore: Self.installedCredentialStore(baseDirectory: baseDirectory)
         )
         self.baseDirectory = baseDirectory
+        self.places = places
         sessionSummaries = SessionSummaryBook(url: Self.summariesURL(in: baseDirectory))
         sessionConversations = Self.conversationBook(in: baseDirectory)
         self.bundle = bundle
@@ -1038,11 +1044,13 @@ public actor LiveHelperDaemon: HelperRequestHandling {
 
     init(
         baseDirectory: URL,
+        places: HelperPlaces? = nil,
         bundle: Bundle = .main,
         termination: RuntimeTerminationSignal,
         dependencies: LiveHelperDaemonDependencies
     ) {
         self.baseDirectory = baseDirectory
+        self.places = places ?? HelperPlaces(base: baseDirectory)
         sessionSummaries = SessionSummaryBook(url: Self.summariesURL(in: baseDirectory))
         sessionConversations = Self.conversationBook(in: baseDirectory)
         self.bundle = bundle
@@ -1071,11 +1079,28 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// Named from the directory the installation actually occupies, so a helper
     /// started on a temporary home — which is how both suites start it — cannot
     /// reach the owner's token. See `TelegramKeychainService` for what that fixed.
-    static func installedCredentialStore(baseDirectory: URL) -> KeychainStore {
+    /// Whether this helper puts the hooks in at its first start: the
+    /// account's own on macOS; on Linux only an installed copy (task 110), as
+    /// a helper started out of a build folder has no bridge published to
+    /// point them at, and its mark of the first start would keep the real
+    /// installation from ever doing it.
+    static func installsHooks(baseDirectory: URL, places: HelperPlaces) -> Bool {
+        #if os(Linux)
+        places.isInstalled
+        #else
+        HelperInstallation.isTheAccountsOwn(baseDirectory: baseDirectory)
+        #endif
+    }
+
+    static func installedCredentialStore(
+        baseDirectory: URL,
+        installed: HelperPlaces? = HelperInstallation.installedPlaces()
+    ) -> KeychainStore {
         KeychainStore(
             service: TelegramKeychainService.name(
                 baseDirectory: baseDirectory,
-                realHomeDirectory: TelegramKeychainService.realHomeDirectory()
+                realHomeDirectory: TelegramKeychainService.realHomeDirectory(),
+                installed: installed
             )
         )
     }
@@ -1181,7 +1206,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         }
         let isNewInstallation = InitialHookSetup.isNewInstallation(at: baseDirectory)
         let initializeHooks = dependencies.installsHooksOnFirstLaunch && isNewInstallation
-        let paths = try ApplicationPaths(baseDirectory: baseDirectory)
+        let paths = try ApplicationPaths(places: places)
         let logger = try DiagnosticsLogger(logsDirectory: paths.logsURL)
         do {
             try loadSettings(from: paths.baseDirectory.appendingPathComponent("settings.json"))
@@ -1203,24 +1228,32 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         })
         sessionLimitsBook = SessionLimitsBook.load(from: Self.sessionLimitsURL(in: paths.baseDirectory))
         codexRateLimitBook = CodexRateLimitBook.load(from: Self.codexLimitsURL(in: paths.baseDirectory))
+        let bridge = paths.binURL.appendingPathComponent("saqlume-hook")
+        #if os(Linux)
+        // One file and the links of its roles (task 110): the bridge is the
+        // installed program's link, and there is nothing to copy. A case
+        // that hands its own source keeps the copying arrangement it tests.
+        let source = dependencies.embeddedHookURL ?? bridge
+        #else
         let source = dependencies.embeddedHookURL
             ?? bundle.bundleURL.appendingPathComponent("Contents/Resources/bin/saqlume-hook")
+        #endif
+        let hookManager = source == bridge
+            ? StableHookManager(
+                bridgeURL: bridge, roleLinks: true,
+                editor: dependencies.hookEditor, prewarm: dependencies.hookPrewarm)
+            : StableHookManager(
+                sourceURL: source, destinationURL: bridge,
+                editor: dependencies.hookEditor, prewarm: dependencies.hookPrewarm)
         foundation = RuntimeFoundation(
             paths: paths,
             logger: logger,
-            hookManager: StableHookManager(
-                sourceURL: source,
-                destinationURL: paths.binURL.appendingPathComponent("saqlume-hook"),
-                editor: dependencies.hookEditor,
-                prewarm: dependencies.hookPrewarm
-            ),
+            hookManager: hookManager,
             releaseChecks: GitHubReleaseCheckService(
                 checker: GitHubReleaseChecker(),
                 settings: { [shared] in shared.settings() },
                 feedURL: { [bundle] in BundleReleaseFeed.url(in: bundle) },
-                currentVersion: { [bundle] in
-                    bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
-                },
+                currentVersion: { [bundle] in HelperVersion.of(bundle) ?? "0.0.0" },
                 // Never. A build with no feed says it has no feed, in release
                 // as in debug, by the owner's word of 2026-09-08: the first
                 // release is an archive handed to colleagues by hand, and there
@@ -1304,7 +1337,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
             // The same key the update check reads, from the same bundle: one
             // number for the helper and the application, because they ship
             // together.
-            version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            version: HelperVersion.of(bundle)
         )
         let server = dependencies.makeIPCServer(try requireFoundation().paths.socketURL, router)
         // Before the socket listens: its routes come through it alone.

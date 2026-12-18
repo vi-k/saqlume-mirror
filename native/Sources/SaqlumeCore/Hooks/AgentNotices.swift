@@ -12,24 +12,39 @@ import Foundation
 /// the owner's messages, and the bridge reads it there ([read]). Nothing
 /// written yet is English.
 enum AgentNotices {
-    /// The file of the language, in the helper's `run` folder.
-    static func languageURL(socketURL: URL) -> URL {
-        socketURL.deletingLastPathComponent().appendingPathComponent("agent-language", isDirectory: false)
+    /// The file of the language, in the folder of the boxes
+    /// (`HelperPlaces.boxes`).
+    static func languageURL(boxes: URL) -> URL {
+        boxes.appendingPathComponent("agent-language", isDirectory: false)
     }
 
-    static func read(socketURL: URL) -> AppLanguage.Resolved {
-        guard let data = try? Data(contentsOf: languageURL(socketURL: socketURL)),
+    /// The same, beside [socketURL]: where it is when everything lies under
+    /// one folder.
+    static func languageURL(socketURL: URL) -> URL {
+        languageURL(boxes: socketURL.deletingLastPathComponent())
+    }
+
+    static func read(boxes: URL) -> AppLanguage.Resolved {
+        guard let data = try? Data(contentsOf: languageURL(boxes: boxes)),
               let word = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
         else { return .en }
         return AppLanguage.Resolved(rawValue: word) ?? .en
     }
 
+    static func read(socketURL: URL) -> AppLanguage.Resolved {
+        read(boxes: socketURL.deletingLastPathComponent())
+    }
+
     /// Writes [language] when the file says another.
-    static func write(_ language: AppLanguage.Resolved, socketURL: URL) {
-        guard read(socketURL: socketURL) != language
-                || !FileManager.default.fileExists(atPath: languageURL(socketURL: socketURL).path)
+    static func write(_ language: AppLanguage.Resolved, boxes: URL) {
+        guard read(boxes: boxes) != language
+                || !FileManager.default.fileExists(atPath: languageURL(boxes: boxes).path)
         else { return }
-        try? Data(language.rawValue.utf8).write(to: languageURL(socketURL: socketURL), options: .atomic)
+        try? Data(language.rawValue.utf8).write(to: languageURL(boxes: boxes), options: .atomic)
+    }
+
+    static func write(_ language: AppLanguage.Resolved, socketURL: URL) {
+        write(language, boxes: socketURL.deletingLastPathComponent())
     }
 
     /// Beside the owner's message (`HookBridgeRunner.summaryReminder`).

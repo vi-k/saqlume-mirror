@@ -567,8 +567,8 @@ final class LoadRunClient {
         case .string("owner"): "stopped by the owner"
         case .string("yield"): "stopped to make room for a run that cannot wait"
         case .string("owner_back"): "stopped: the owner is back"
-        case .string("on_battery"): "stopped: the Mac is on battery"
-        case .string("hot"): "stopped: the Mac is too hot"
+        case .string("on_battery"): "stopped: \(HostWords.current.theMachine) is on battery"
+        case .string("hot"): "stopped: \(HostWords.current.theMachine) is too hot"
         // The first helpers sent no reason with the owner's stop.
         case nil: "stopped by the owner"
         default: "stopped by the helper"
@@ -581,8 +581,8 @@ final class LoadRunClient {
         case "owner": "paused by the owner"
         case "yield": "paused to make room for a run that cannot wait"
         case "owner_back": "paused: the owner is back"
-        case "on_battery": "paused: the Mac is on battery"
-        case "hot": "paused: the Mac is too hot"
+        case "on_battery": "paused: \(HostWords.current.theMachine) is on battery"
+        case "hot": "paused: \(HostWords.current.theMachine) is too hot"
         default: "paused by the helper"
         }
     }

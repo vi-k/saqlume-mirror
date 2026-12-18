@@ -1104,7 +1104,10 @@ final class FixtureCredentialStore: TelegramCredentialStore, @unchecked Sendable
         try lock.withLock { if let refusal { throw refusal } }
     }
     func removeToken() throws {
-        lock.withLock { storedToken = nil }
+        try lock.withLock {
+            if let refusal { throw refusal }
+            storedToken = nil
+        }
         events.append("credential:remove-token")
     }
     func setBinding(_ binding: TelegramBinding) async throws {
@@ -1112,7 +1115,10 @@ final class FixtureCredentialStore: TelegramCredentialStore, @unchecked Sendable
     }
     func binding() async throws -> TelegramBinding? { lock.withLock { storedBinding } }
     func removeBinding() async throws {
-        lock.withLock { storedBinding = nil }
+        try lock.withLock {
+            if let refusal { throw refusal }
+            storedBinding = nil
+        }
         events.append("credential:remove-binding")
     }
 }

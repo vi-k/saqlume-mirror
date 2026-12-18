@@ -324,11 +324,23 @@ Plasma они говорят с PowerDevil и KWallet, в CI и вне сеан�
 только, есть ли оно; кошелька в свежем сеансе нет, и тогда он тоже пропущен.
 
 Поставка на Linux — одна статическая программа под musl
-(`scripts/build-linux-static.sh [<папка>]`): тулчейн swift.org и Static
-Linux SDK, без Swift на машине пользователя. `saqlume-helper` выбирает роль
-по `argv[0]`, остальные три имени — ссылки на него.
+(`scripts/build-linux-static.sh [<папка>]`): тулчейн swift.org и Static Linux
+SDK, без Swift на машине пользователя. `saqlume-helper` выбирает роль
+по `argv[0]`, остальные имена — ссылки на него.
 `scripts/smoke-linux-static.sh <папка>` запускает каждую роль; CI делает
 то и другое в задаче `helper-linux-static`, дымовую проверку — на Alpine.
+Версию программе даёт `pubspec.yaml`: сборка без скрипта говорит `0.0.0`.
+
+Пересобранный helper на стенде ставят им самим, из папки сборки и из сеанса
+Plasma: `native/.build/linux-static/saqlume-helper install`. Он копирует себя
+в `~/.local/share/saqlume/bin` и перезапускает службу, если сборка новая;
+`status` говорит, как она стоит, журнал —
+`journalctl --user -u saqlume-helper`, вопросы — `scripts/saqlume-ask.py`
+(сокет он находит по `places.json`). Убирает
+`~/.local/share/saqlume/bin/saqlume-helper uninstall`, данные остаются.
+`install-lid-grant.sh` и `restart-helper.sh` — только Mac. Юнит читает сам
+systemd в случае `ServiceUnitTests` (`systemd-analyze --user verify`); где
+systemd нет, как в контейнере CI, случай пропущен (`allowed-skips.txt`).
 
 **Время шагов.** Под каждым шагом стоит строка `took …, processor …, N cores`,
 в конце итога — таблица: ожидание места, время по часам и процессор каждого

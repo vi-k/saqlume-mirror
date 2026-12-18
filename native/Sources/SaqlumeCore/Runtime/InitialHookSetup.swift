@@ -11,11 +11,21 @@ import Foundation
 /// registration also runs on upgrades and must not undo a removed hook.
 enum InitialHookSetup {
     static func isNewInstallation(at directory: URL) -> Bool {
+        #if os(Linux)
+        // The installation lays `bin` and `places.json` in the data before
+        // the helper's first start (task 110): only the mark tells.
+        var mark = stat()
+        return lstat(directory.appendingPathComponent(markerName).path, &mark) != 0 && errno == ENOENT
+        #else
         var status = stat()
         guard lstat(directory.path, &status) == 0 else { return errno == ENOENT }
         guard status.st_mode & S_IFMT == S_IFDIR else { return false }
         return (try? FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty) == true
+        #endif
     }
+
+    /// The mark of a first start that tried to put the hooks in.
+    static let markerName = "initial-hooks-attempted"
 
     /// The directory's contents distinguish old installations without this marker.
     /// Exclusive creation also gives simultaneous first launches a single winner.
@@ -24,7 +34,7 @@ enum InitialHookSetup {
         manager: StableHookManager,
         logger: DiagnosticsLogger
     ) -> Task<Void, Never>? {
-        let marker = directory.appendingPathComponent("initial-hooks-attempted")
+        let marker = directory.appendingPathComponent(markerName)
         let descriptor = Libc.open(marker.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else {
             if errno != EEXIST {

@@ -278,6 +278,39 @@ extension LiveHelperDaemon {
         }
     }
 
+    /// Telegram taken out of an installation being removed (task 110,
+    /// design §4): the bot stopped, the channel written off without reading
+    /// the token, so that an installation on the same data does not start
+    /// the old bot again, then the token and the binding removed. What may
+    /// be left in the secret store is said, not thrown: `locked` whenever
+    /// the store is locked, as nothing then tells that no token is in it;
+    /// `unavailable` when there is no store at all and the channel was on.
+    /// Nil when nothing is left.
+    func removeTelegramForUninstall() async throws -> String? {
+        let wasEnabled = shared.settings().telegramEnabled
+        try? await stopTelegramOwnership()
+        let disabled = Self.withTelegramEnabled(false, from: shared.settings())
+        try persist(settings: disabled)
+        shared.set(settings: disabled)
+        var left: String?
+        do {
+            try credentials.checkWritable()
+        } catch KeychainStoreError.locked {
+            left = "locked"
+        } catch KeychainStoreError.unavailable {
+            return wasEnabled ? "unavailable" : nil
+        }
+        do {
+            try credentials.removeToken()
+            try await credentials.removeBinding()
+        } catch KeychainStoreError.locked {
+            left = "locked"
+        } catch KeychainStoreError.unavailable {
+            return wasEnabled ? "unavailable" : left
+        }
+        return left
+    }
+
     func restoreTelegramOwnership(
         token: String?,
         persistence: PersistenceMode

@@ -59,6 +59,11 @@ char **saqlume_environ(void);
 /// `pipe2` with `O_CLOEXEC`.
 int saqlume_pipe_cloexec(int descriptors[2]);
 
+/// The version the build was given (`-DSAQLUME_VERSION="0.5.0"`, which
+/// `scripts/build-linux-static.sh` takes from `pubspec.yaml`), `0.0.0`
+/// without it: Linux has no bundle to read it from (task 110).
+const char *saqlume_version(void);
+
 #endif // __linux__
 
 #endif // C_SAQLUME_LINUX_H

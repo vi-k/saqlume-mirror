@@ -1528,30 +1528,30 @@ extension LiveHelperDaemon {
     /// The box the hook bridge's guard reads, beside the socket; nil before
     /// the helper has its folders.
     var leaseNoticeBox: LeaseNoticeBox? {
-        foundation.map { LeaseNoticeBox(socketURL: $0.paths.socketURL) }
+        foundation.map { LeaseNoticeBox(boxes: $0.paths.runURL) }
     }
 
     /// The box of the reminders of a session's line «Сейчас», beside the
     /// lease's; nil before the helper has its folders.
     var summaryNoticeBox: LeaseNoticeBox? {
-        foundation.map { LeaseNoticeBox(socketURL: $0.paths.socketURL, folder: LeaseNoticeBox.summaryFolder) }
+        foundation.map { LeaseNoticeBox(boxes: $0.paths.runURL, folder: LeaseNoticeBox.summaryFolder) }
     }
 
     /// The box of what the owner did in the tracker, for the session it
     /// concerns (`trackerNote`); nil before the helper has its folders.
     var trackerNoticeBox: LeaseNoticeBox? {
-        foundation.map { LeaseNoticeBox(socketURL: $0.paths.socketURL, folder: LeaseNoticeBox.trackerFolder) }
+        foundation.map { LeaseNoticeBox(boxes: $0.paths.runURL, folder: LeaseNoticeBox.trackerFolder) }
     }
 
     /// The box of the writing systems of the owner's last messages
     /// (`SummaryStopGuard`).
     var ownerScriptBox: LeaseNoticeBox? {
-        foundation.map { LeaseNoticeBox(socketURL: $0.paths.socketURL, folder: LeaseNoticeBox.ownerScriptFolder) }
+        foundation.map { LeaseNoticeBox(boxes: $0.paths.runURL, folder: LeaseNoticeBox.ownerScriptFolder) }
     }
 
     /// The box of the summaries due at the end of a turn (`SummaryStopGuard`).
     var summaryDueBox: LeaseNoticeBox? {
-        foundation.map { LeaseNoticeBox(socketURL: $0.paths.socketURL, folder: LeaseNoticeBox.summaryDueFolder) }
+        foundation.map { LeaseNoticeBox(boxes: $0.paths.runURL, folder: LeaseNoticeBox.summaryDueFolder) }
     }
 
     /// What a session is told of its line «Сейчас» standing still

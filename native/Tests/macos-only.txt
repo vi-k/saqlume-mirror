@@ -18,6 +18,8 @@ HostMetricsProviderTests.testMemoryPressureMonitorReadsTheRestingLevelWithoutWai
 HostMetricsProviderTests.testMemoryPressureMonitorStartsFromPressureThatWasAlreadyThere — Dispatch's memory pressure source is macOS's; Linux reads PSI (LinuxHostMetricsTests)
 HostMetricsProviderTests.testTheSystemBaselineIsAnAnswerRatherThanAnAbsence — Dispatch's memory pressure source is macOS's; Linux reads PSI (LinuxHostMetricsTests)
 HostMetricsProviderTests.testThermalMonitorMapsSystemState — ProcessInfo's thermal state is macOS's; Linux reads thermal zones (LinuxHostMetricsTests)
+HostWordsTests.testTheFallbackShellOnMacOSIsZsh — macOS falls back to zsh, its own login shell; Linux takes $SHELL or /bin/sh (testTheFallbackShellIsTheEnvironmentsThenSh)
+InitialHookInstallationTests.testExistingInstallationArtifactsDoNotEnableHooksOnUpgrade — installations older than the mark exist only on macOS; on Linux only the mark tells (RoleLinksTests.testANewInstallationIsOneWithoutTheMark)
 LoadRunClientTests.testTheBuiltWrapperInARealSandboxGoesAtOnce — runs the wrapper under sandbox-exec, Codex's sandbox on macOS; Linux has no such tool
 ParentPathTests.testTheTableIsWhatNSStringAnswers — compares with NSString, whose answer is macOS's; on Linux the table checks it
 PmsetDisplaySleepCommandTests.testRunsOnlyTheDisplaySleepRequestAndWaitsForItsCompletion — puts the display to sleep through pmset, which Linux lacks

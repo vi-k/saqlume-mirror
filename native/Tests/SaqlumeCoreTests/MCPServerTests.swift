@@ -130,7 +130,7 @@ final class MCPServerTests: XCTestCase {
         let thread = try XCTUnwrap(rule(in: SaqlumeTools.threadInstructions))
         XCTAssertEqual(own, thread)
         for phrase in [
-            "\"$SAQLUME_RUN_BIN\"", "~/Library/Application Support/Saqlume/bin/saqlume-run",
+            "\"$SAQLUME_RUN_BIN\"", HostWords.current.runPath,
             "describe_load", "stopped by the owner",
         ] {
             XCTAssertTrue(own.contains(phrase), phrase)

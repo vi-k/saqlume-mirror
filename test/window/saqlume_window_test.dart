@@ -19,7 +19,7 @@ import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/console_session.dart';
 import 'package:saqlume/console/console_view.dart';
 import 'package:saqlume/console/conversation_prompt.dart'
-    show conversationPromptDrafts;
+    show codexResumedOnTty, conversationPromptDrafts;
 import 'package:saqlume/console/drawer_colour.dart' show DrawerColour;
 import 'package:saqlume/console/drawer_line.dart' show drawerLineColours;
 import 'package:saqlume/console/held_sends.dart';
@@ -1627,6 +1627,54 @@ void main() {
       });
       await opened.consoles.conductor.releaseAll();
       await closeTodoBook(tester, book);
+    });
+
+    /// A prompt sent from an unloaded conversation's Conversation, held
+    /// still as the helper's row of the process that woke it comes, is held
+    /// for that row: shown waiting there, Esc there takes it back (task
+    /// 408).
+    testWidgets("a send held for an unloaded conversation's row goes on "
+        'held for the row of the process that woke it', (tester) async {
+      final unloaded = unloadedSessionJson(
+        jobId: 'cccc0003',
+        conversationId: 'talk-3',
+      );
+      final opened = await openWindow(
+        tester,
+        helper,
+        snapshot: snapshotJson(unloadedSessions: [unloaded]),
+      );
+      final said = <String>[];
+      heldSends.hold(
+        unloaded['id']! as String,
+        HeldSend(
+          kind: HeldKind.prompt,
+          text: 'go on',
+          go: () => said.add('go'),
+          back: () => said.add('back'),
+        ),
+      );
+      helper.publish(
+        snapshotJson(
+          capturedAt: later(3),
+          agents: [
+            agentSessionJson(
+              id: 'process-claude-501-7-1',
+              vendor: 'claude',
+              jobId: 'cccc0003',
+              conversationId: 'talk-3',
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+      expect(heldSends.holds(unloaded['id']! as String), isFalse);
+      expect(heldSends.of('process-claude-501-7-1').map((send) => send.text), [
+        'go on',
+      ]);
+      expect(heldSends.undoAll('process-claude-501-7-1'), isTrue);
+      expect(said, ['back']);
+      await opened.consoles.conductor.releaseAll();
     });
 
     testWidgets('a tab whose file went before the restart stays, with the '
@@ -7991,6 +8039,66 @@ void main() {
 
         expect(given, draft);
         expect(drafts.of(thread), isNull);
+        await opened.consoles.conductor.releaseAll();
+      });
+
+      // The second review of task 408, finding 1: the Conversation of a
+      // codex window naming no thread yet goes by the thread its terminal
+      // resumes, as the window tells it.
+      testWidgets('a conversation resumed from its row is told by its '
+          "terminal's tty for History's prompt", (tester) async {
+        final consoles = world();
+        helper.reply('set_session_own', {});
+        final opened = await openWindow(
+          tester,
+          helper,
+          snapshot: snapshotJson(),
+          world: consoles,
+        );
+        addTearDown(() => codexResumedOnTty = const {});
+        final side = tester.widget<CompactPanel>(
+          find.byType(CompactPanel).first,
+        );
+        side.host.resumeThread('~', thread);
+        await tester.pumpAndSettle();
+        final terminal = opened.consoles.conductor.shellTerminals.single;
+        for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        helper.publish(
+          snapshotJson(
+            agents: [
+              agentSessionJson(
+                id: 'process-codex-502-61-1',
+                vendor: 'codex',
+                cwd: '~',
+                tty: terminal.shell.tty,
+              ),
+            ],
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(codexResumedOnTty, {terminal.shell.tty!: thread});
+
+        // Named, it goes by its own conversation, and after `/new` by its
+        // row till the next is named, not by the one it resumed (the third
+        // review of task 408).
+        helper.publish(
+          snapshotJson(
+            capturedAt: '2026-08-24T09:00:05.000Z',
+            agents: [
+              agentSessionJson(
+                id: 'process-codex-502-61-1',
+                vendor: 'codex',
+                cwd: '~',
+                tty: terminal.shell.tty,
+                threadId: thread,
+              ),
+            ],
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(codexResumedOnTty, isEmpty);
         await opened.consoles.conductor.releaseAll();
       });
 

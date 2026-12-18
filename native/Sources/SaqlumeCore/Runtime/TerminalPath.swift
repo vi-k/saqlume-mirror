@@ -60,13 +60,23 @@ final class TerminalPath: Sendable {
     }
 
     /// The owner's login shell from the user database, as a terminal
-    /// starts it; `/bin/zsh` when it names none.
-    static func ownersShell() -> String {
+    /// starts it; when it names none, `/bin/zsh` on macOS, and on Linux,
+    /// which may have no zsh, `$SHELL`, then `/bin/sh` (task 110).
+    static func ownersShell(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
         if let entry = getpwuid(getuid()), let shell = entry.pointee.pw_shell {
             let text = String(cString: shell)
             if text.hasPrefix("/") { return text }
         }
+        return fallbackShell(environment: environment)
+    }
+
+    static func fallbackShell(environment: [String: String]) -> String {
+        #if os(Linux)
+        if let shell = environment["SHELL"], shell.hasPrefix("/") { return shell }
+        return "/bin/sh"
+        #else
         return "/bin/zsh"
+        #endif
     }
 
     /// [Ask] for real: the shell in a group of its own, stdin from

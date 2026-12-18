@@ -8,12 +8,19 @@
 set -u
 
 DIR="${1:?usage: smoke-linux-static.sh <folder>}"
+# Absolute: the case of an unknown name links to it from another folder.
+DIR="$(cd "${DIR}" && pwd)" || exit 1
 WORK="$(mktemp -d)"
 helper=""
 # Only the helper this run started: a bare `kill 0` would end the whole group.
 trap '[ -n "${helper}" ] && kill "${helper}" 2>/dev/null; rm -rf "${WORK}"' EXIT
 export HOME="${WORK}/home"
-mkdir -p "${HOME}"
+# The helper's socket is in $XDG_RUNTIME_DIR/saqlume (task 110): a folder of
+# this run's, not the account's, which a container may not have at all.
+export XDG_RUNTIME_DIR="${WORK}/run"
+unset XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_CONFIG_HOME
+mkdir -p "${HOME}" "${XDG_RUNTIME_DIR}"
+chmod 700 "${XDG_RUNTIME_DIR}"
 
 fail() { echo "smoke-linux-static: $*" >&2; exit 1; }
 
@@ -45,7 +52,7 @@ printf '{}' | "${DIR}/saqlume-hook" claude SessionStart >/dev/null 2>&1
 [ $? -eq 0 ] || fail "saqlume-hook did not exit 0"
 
 # The helper raises its socket and ends on SIGTERM.
-socket="${HOME}/.local/share/Saqlume/run/helper.sock"
+socket="${XDG_RUNTIME_DIR}/saqlume/helper.sock"
 "${DIR}/saqlume-helper" 2>"${WORK}/helper.log" &
 helper=$!
 tries=0

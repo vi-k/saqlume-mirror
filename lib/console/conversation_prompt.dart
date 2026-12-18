@@ -52,9 +52,37 @@ typedef _Refusal = ({String words, bool asks});
 /// What [session]'s draft goes by: its conversation, as its agent names it,
 /// where the helper says — the window's restart ends the process of an agent
 /// in a terminal of the window, and the conversation resumed has a new one,
-/// the same conversation; its process else.
+/// the same conversation; its process else. An unloaded conversation's row
+/// goes by the conversation its job goes on with, or by its codex thread,
+/// which is the conversation of the process that wakes it: «после
+/// восстановления сессии из выгруженных через несколько секунд очищается
+/// промпт» (the owner's task 408).
+///
+/// A window of codex resuming a thread names it a cycle or more after the
+/// helper shows it: until then it goes by the thread its terminal of the
+/// window resumes ([codexResumedOnTty]), the conversation shown before it
+/// (the second review of task 408, finding 1).
 String promptDraftKey(AgentSession session) =>
-    session.conversationId ?? session.id;
+    session.conversationId ??
+    session.unloaded?.conversationId ??
+    session.unloaded?.threadId ??
+    _resumedOn(session) ??
+    session.id;
+
+/// The codex thread each of the window's terminals resumes while codex is
+/// in it, by the terminal's tty: the window tells it as it tells its
+/// terminals ([promptDraftKey]).
+var codexResumedOnTty = const <String, String>{};
+
+/// The thread [session]'s terminal of the window resumes, where it is a
+/// window of codex naming no conversation yet.
+String? _resumedOn(AgentSession session) =>
+    session.vendor == AgentVendor.codex &&
+        session.pid != null &&
+        session.conversationId == null &&
+        session.threadId == null
+    ? codexResumedOnTty[session.tty]
+    : null;
 
 /// What was written in the Conversation of the window's launch [launch]
 /// ([LaunchingSession.id]) and not sent goes on in the helper's row of it,
@@ -73,6 +101,56 @@ void carryLaunchPrompt(String launch, AgentSession row) {
   }
   heldSends.rename(launch, row.id);
 }
+
+/// The sends still held for the rows of unloaded conversations the
+/// snapshot before listed, [before], go on held for the row of the process
+/// that woke each in [rows]: claude's by its job, codex's by its thread.
+/// The process's Conversation shows them waiting, and Esc there takes them
+/// back (task 408). What was written needs no carrying: both rows go by the
+/// conversation ([promptDraftKey]).
+///
+/// A codex thread comes back as the row of its shared server's thread
+/// before its window's row names it, and the window hides that row once its
+/// window's does (the first review of task 408, finding 3): the sends go to
+/// the window's row where it is there, to the thread's else, and the
+/// thread's row holding them is returned, to be looked at with the next
+/// snapshot as [before] again until its window's row comes or they go.
+List<AgentSession> carryWokenSends(
+  Iterable<AgentSession> before,
+  List<AgentSession> rows,
+) {
+  final again = <AgentSession>[];
+  for (final was in before) {
+    final woken = [
+      for (final row in rows)
+        if (row.id != was.id && row.unloaded == null && _woke(was, row)) row,
+    ];
+    final woke =
+        woken.where((row) => !_threadsRow(row)).firstOrNull ??
+        (_threadsRow(was) ? null : woken.firstOrNull);
+    if (woke == null) {
+      if (_threadsRow(was) && heldSends.holds(was.id)) again.add(was);
+      continue;
+    }
+    heldSends.rename(was.id, woke.id);
+    if (_threadsRow(woke) && heldSends.holds(woke.id)) again.add(woke);
+  }
+  return again;
+}
+
+/// Whether [row] is the row of a codex thread its shared server holds, no
+/// window showing it, rather than an unloaded thread's.
+bool _threadsRow(AgentSession row) => row.unloaded == null && row.isThreadRow;
+
+/// Whether [row], a process's, goes on with the unloaded conversation of
+/// [was].
+bool _woke(AgentSession was, AgentSession row) =>
+    switch ((was.jobId, was.threadId)) {
+      (final job?, _) => row.jobId == job,
+      (null, final thread?) =>
+        row.threadId == thread || promptDraftKey(row) == thread,
+      _ => false,
+    };
 
 /// [first]'s words, then [then]'s, the cursor after them; either alone
 /// where the other is none or the same words, with its own cursor. The
@@ -205,6 +283,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     return _valueOf(draft);
   }
 
+  /// The key [_heard] listens to: [_draftKey] as the field last took it.
+  late String _listened;
+
   /// What the draft of the session shown goes by ([promptDraftKey]).
   String get _draftKey => promptDraftKey(widget.session);
 
@@ -224,18 +305,48 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// conversation's own, and that key's draft goes: «Беседа, названная
   /// позже, забирает черновик сессии с собой», and the conversation's own
   /// is not lost to an empty field (the review of task 119, finding 1).
+  /// That key's draft kept on the disk too, and the one of the row its
+  /// unloaded conversation stood as ([_unloadedRowKey]): such a row went by
+  /// its own id before task 408, and a draft written there is found by the
+  /// process that woke it, its Conversation opened first there (the first
+  /// review of task 408, finding 1).
   PromptDraft? _draftFor(AgentSession session, {String? from}) {
     final key = promptDraftKey(session);
-    final own = _draftOf(key);
-    final earlier = from ?? session.id;
-    if (earlier == key) return own;
+    var draft = _draftOf(key);
     final book = conversationPromptDrafts;
-    final early = book[earlier];
-    if (early == null) return own;
-    final joined = _joinedDrafts(own, early);
-    book.move(earlier, key, joined, by: this);
-    return joined;
+    for (final earlier in {from ?? session.id, ?_unloadedRowKey(session)}) {
+      if (earlier == key) continue;
+      final early = _draftOf(earlier);
+      if (early == null) continue;
+      draft = _joinedDrafts(draft, early);
+      book.move(earlier, key, draft, by: this);
+    }
+    return draft;
   }
+
+  /// The id of the row [session]'s conversation stands as while unloaded,
+  /// as the helper names it: the row's own, or, for the row of a process
+  /// of the same user, its job's of Claude Code or its codex thread's.
+  /// Null where it has none.
+  static String? _unloadedRowKey(AgentSession session) {
+    if (session.unloaded != null) return session.id;
+    final user = _processUser.firstMatch(session.id)?.group(1);
+    if (user == null) return null;
+    return switch ((session.vendor, session.jobId)) {
+      (AgentVendor.claude, final job?) => 'job-claude-$user-$job',
+      (AgentVendor.codex, _) => switch (session.threadId ??
+          session.conversationId ??
+          _resumedOn(session)) {
+        final thread? => 'thread-codex-$user-$thread',
+        null => null,
+      },
+      _ => null,
+    };
+  }
+
+  /// A process's row id, `process-<vendor>-<uid>-<pid>-<start>`, and the
+  /// user in it.
+  static final _processUser = RegExp(r'^process-[a-z]+-(\d+)-');
 
   /// What the field shows of [draft]: its text, and the cursor where it
   /// stood.
@@ -271,7 +382,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   void initState() {
     super.initState();
     _text.addListener(_keep);
-    conversationPromptDrafts.listen(_draftKey, _heard);
+    conversationPromptDrafts.listen(_listened = _draftKey, _heard);
     if (!widget.holds) chosenWays.offer(widget.session.id, _take);
     widget.chosen?.addListener(_letChoiceGo);
     _refused = _refusalAway();
@@ -365,11 +476,13 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
       chosenWays.withdraw(old.session.id, _take);
       if (!widget.holds) chosenWays.offer(id, _take);
     }
-    final was = promptDraftKey(old.session);
+    // The key listened to: a window of codex's changes with its terminal's
+    // thread too ([codexResumedOnTty]), its row the same.
+    final was = _listened;
     if (was != _draftKey) {
       conversationPromptDrafts
         ..unlisten(was, _heard)
-        ..listen(_draftKey, _heard);
+        ..listen(_listened = _draftKey, _heard);
     }
     if (old.session.id == id || _launchBecame(old.session, widget.session)) {
       // The same session, its conversation named now or anew, or the
@@ -415,7 +528,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
 
   @override
   void dispose() {
-    conversationPromptDrafts.unlisten(_draftKey, _heard);
+    conversationPromptDrafts.unlisten(_listened, _heard);
     widget.chosen?.removeListener(_letChoiceGo);
     chosenWays.withdraw(widget.session.id, _take);
     _text.dispose();

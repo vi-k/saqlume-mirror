@@ -512,7 +512,7 @@ actor RoutineDesk {
         let words = switch nudge.kind {
         case .take: prompt(run: nudge.run, number: number)
         case .goOn:
-            "the Mac slept and cut your turn off. Go on with run \(nudge.run) of routine \(number), "
+            "\(HostWords.current.theMachine) slept and cut your turn off. Go on with run \(nudge.run) of routine \(number), "
                 + "and end it with finish_run."
         }
         return LiveHelperDaemon.windowsMark + words

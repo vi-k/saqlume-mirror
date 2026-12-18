@@ -115,10 +115,13 @@ for entry in "${ALPINE_PACKAGES[@]}"; do
   tar -xzf "${CACHE}/${package}.apk" -C "${musl}" usr 2>/dev/null || die "${package}.apk: not an archive"
 done
 
-# The build.
+# The build. The version is the app's, before its build number: `0.5.0` of
+# `version: 0.5.0+6` (task 110). Linux has no bundle to read it from.
+version="$(sed -n 's/^version:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' "${ROOT}/pubspec.yaml")"
+[[ -n "${version}" ]] || die "no version in pubspec.yaml"
 cd "${ROOT}/native"
 "${SWIFT}" build -c release --swift-sdk x86_64-swift-linux-musl --product saqlume-helper \
-  -Xcc -I"${musl}/usr/include" -Xlinker -L"${musl}/usr/lib" \
+  -Xcc -I"${musl}/usr/include" -Xcc -DSAQLUME_VERSION="\"${version}\"" -Xlinker -L"${musl}/usr/lib" \
   || die "the build failed"
 bin="$("${SWIFT}" build -c release --swift-sdk x86_64-swift-linux-musl --show-bin-path)"
 

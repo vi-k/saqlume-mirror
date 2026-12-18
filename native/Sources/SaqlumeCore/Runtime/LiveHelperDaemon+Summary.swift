@@ -140,8 +140,8 @@ extension LiveHelperDaemon {
             }
         }
         // The language the hooks speak to sessions in, for the bridge.
-        if let socketURL = foundation?.paths.socketURL {
-            AgentNotices.write(resolvedLanguage(), socketURL: socketURL)
+        if let boxes = foundation?.paths.runURL {
+            AgentNotices.write(resolvedLanguage(), boxes: boxes)
         }
         await show(summary, of: .session(vendor: vendor, sessionID: sessionID))
     }

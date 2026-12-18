@@ -22,7 +22,7 @@ final class LoadPauseLiveTests: XCTestCase {
 
     override func setUp() async throws {
         root = URL(fileURLWithPath: "/tmp/lp-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        let sockets = testApplicationSupport(in: root).appendingPathComponent("Saqlume/run", isDirectory: true)
+        let sockets = testSocketFolder(in: root)
         for folder in [sockets, places, root.appendingPathComponent("tmp")] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }

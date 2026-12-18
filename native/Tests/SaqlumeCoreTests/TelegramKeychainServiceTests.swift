@@ -21,11 +21,12 @@ final class TelegramKeychainServiceTests: XCTestCase {
     /// the path is spelled produced a different name, the owner's token would be
     /// orphaned and Telegram would go quiet with nothing to show for it.
     func testTheInstalledDirectorySpelledDifferentlyIsStillTheInstalledOne() {
+        let (support, name) = (Self.support, Self.folder)
         let spellings = [
-            "/Users/owner/Library/Application Support/Saqlume/",
-            "/Users/owner/Library/Application Support/./Saqlume",
-            "/Users/owner/Library/Application Support/Saqlume/logs/..",
-            "/Users/owner/Downloads/../Library/Application Support/Saqlume",
+            "/Users/owner/\(support)/\(name)/",
+            "/Users/owner/\(support)/./\(name)",
+            "/Users/owner/\(support)/\(name)/logs/..",
+            "/Users/owner/Downloads/../\(support)/\(name)",
         ]
 
         for spelling in spellings {
@@ -70,7 +71,7 @@ final class TelegramKeychainServiceTests: XCTestCase {
     /// A home that merely starts with the same characters is a different home.
     func testANeighbouringHomeIsNotTheOwnersHome() {
         let neighbour = URL(
-            fileURLWithPath: "/Users/owner2/Library/Application Support/Saqlume",
+            fileURLWithPath: "/Users/owner2/\(Self.support)/\(Self.folder)",
             isDirectory: true
         )
 
@@ -95,9 +96,9 @@ final class TelegramKeychainServiceTests: XCTestCase {
     func testTheDaemonNamesItsSecretsAfterTheInstallationItActuallyIs() {
         let temporary = FileManager.default.temporaryDirectory
             .appendingPathComponent("saqlume-\(UUID().uuidString)", isDirectory: true)
-        let real = TelegramKeychainService.realHomeDirectory()
-            .appendingPathComponent("Library/Application Support", isDirectory: true)
-            .appendingPathComponent("Saqlume", isDirectory: true)
+        // `~/Library/Application Support/Saqlume` on macOS,
+        // `~/.local/share/saqlume` on Linux (task 110).
+        let real = HelperInstallation.installedBaseDirectory()
 
         XCTAssertEqual(
             LiveHelperDaemon.installedCredentialStore(baseDirectory: real).service,
@@ -109,10 +110,15 @@ final class TelegramKeychainServiceTests: XCTestCase {
         )
     }
 
+    /// `~/Library/Application Support/Saqlume` on macOS,
+    /// `~/.local/share/saqlume` on Linux (task 110).
     private var installed: URL {
-        URL(
-            fileURLWithPath: "/Users/owner/Library/Application Support/Saqlume",
-            isDirectory: true
-        )
+        HelperInstallation.installedBaseDirectory(realHome: home)
     }
+
+    #if os(Linux)
+    private static let (support, folder) = (".local/share", "saqlume")
+    #else
+    private static let (support, folder) = ("Library/Application Support", "Saqlume")
+    #endif
 }

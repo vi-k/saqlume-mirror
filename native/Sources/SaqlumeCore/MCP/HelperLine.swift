@@ -103,6 +103,16 @@ struct UnixSocketHelperLine: HelperLine {
         _ arguments: [String: JSONValue],
         patience: Duration
     ) throws -> JSONValue {
+        try askBlocking(route, arguments, patience: patience, connected: { _ in })
+    }
+
+    /// The same, with the connected socket given to [connected] first.
+    func askBlocking(
+        _ route: String,
+        _ arguments: [String: JSONValue],
+        patience: Duration,
+        connected: (Int32) -> Void
+    ) throws -> JSONValue {
         let request = RequestEnvelope(
             requestID: "\(client)-\(getpid())-\(UUID().uuidString)",
             type: route,
@@ -110,14 +120,18 @@ struct UnixSocketHelperLine: HelperLine {
         )
         var line = try ProtocolCodec.encodeRequest(request)
         line.append(UInt8(ascii: "\n"))
-        return try Self.exchange(line, id: request.requestID, path: socketURL.path, patience: patience)
+        return try Self.exchange(
+            line, id: request.requestID, path: socketURL.path, patience: patience, connected: connected)
     }
 
+    /// `connected` is given the connected socket before anything is sent: the
+    /// installer asks the kernel there who listens (`HelperProbe`).
     private static func exchange(
         _ frame: Data,
         id: String,
         path: String,
-        patience: Duration
+        patience: Duration,
+        connected onConnected: (Int32) -> Void
     ) throws -> JSONValue {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw HelperLineError.unreachable(String(cString: strerror(errno))) }
@@ -147,6 +161,7 @@ struct UnixSocketHelperLine: HelperLine {
             if errno == ENOENT || errno == ECONNREFUSED { throw HelperLineError.noHelper(path: path) }
             throw HelperLineError.unreachable(String(cString: strerror(errno)))
         }
+        onConnected(descriptor)
 
         var offset = 0
         while offset < frame.count {

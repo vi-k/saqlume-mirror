@@ -74,8 +74,21 @@ func testApplicationSupport(in home: URL) -> URL {
     #endif
 }
 
+/// Where the built programs look for the helper's socket under `home`
+/// (`HelperPlaces`): in the data on macOS, in `$XDG_RUNTIME_DIR/saqlume` on
+/// Linux, which `pointHome` puts under `home` too.
+func testSocketFolder(in home: URL) -> URL {
+    #if os(macOS)
+    testApplicationSupport(in: home).appendingPathComponent("Saqlume/run", isDirectory: true)
+    #else
+    home.appendingPathComponent(".run/saqlume", isDirectory: true)
+    #endif
+}
+
 /// Points a child's home at `home`: `CFFIXED_USER_HOME` on macOS, which
-/// Foundation reads there; on Linux the home and the XDG folders under it.
+/// Foundation reads there; on Linux the home and every XDG folder under it,
+/// the runtime one and the state one too, so that no child of a case talks
+/// to the owner's helper or writes into the owner's journal.
 func pointHome(of environment: inout [String: String], at home: URL) {
     #if os(macOS)
     environment["CFFIXED_USER_HOME"] = home.path
@@ -84,6 +97,8 @@ func pointHome(of environment: inout [String: String], at home: URL) {
     environment["XDG_DATA_HOME"] = testApplicationSupport(in: home).path
     environment["XDG_CACHE_HOME"] = home.appendingPathComponent(".cache").path
     environment["XDG_CONFIG_HOME"] = home.appendingPathComponent(".config").path
+    environment["XDG_STATE_HOME"] = home.appendingPathComponent(".local/state").path
+    environment["XDG_RUNTIME_DIR"] = home.appendingPathComponent(".run").path
     #endif
 }
 

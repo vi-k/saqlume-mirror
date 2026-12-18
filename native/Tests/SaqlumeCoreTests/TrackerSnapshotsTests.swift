@@ -316,11 +316,12 @@ final class TrackerSnapshotsTests: XCTestCase {
         let own = LiveHelperDaemon.trackerSnapshotCache(
             baseDirectory: HelperInstallation.installedBaseDirectory())
         #if os(macOS)
-        let caches = "/Library/Caches"
+        let cache = "/Library/Caches/com.saqlume.Saqlume.helper"
         #else
-        let caches = "/.cache"
+        // `$XDG_CACHE_HOME/saqlume` (task 110).
+        let cache = "/saqlume"
         #endif
-        XCTAssertTrue(own.hasSuffix(caches + "/com.saqlume.Saqlume.helper/tracker-archive"), own)
+        XCTAssertTrue(own.hasSuffix(cache + "/tracker-archive"), own)
         let home = URL(fileURLWithPath: project, isDirectory: true)
         XCTAssertEqual(
             LiveHelperDaemon.trackerSnapshotCache(baseDirectory: home), project + "/tracker-archive")

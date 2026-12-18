@@ -1693,6 +1693,9 @@ void main() {
       'data_directory_basename': 'saqlume',
       'service_management_owned_by_ui': true,
     });
+    // A helper of task 110 says what of Telegram may be left; the window
+    // passes over a field it does not read.
+    helper.reply('remove_integrations', {'telegram_left': 'locked'});
     final controller = await openSettings(tester);
     // The window's part: its terminals and its world let go of the data
     // before it goes (the owner's word of 2026-11-01).

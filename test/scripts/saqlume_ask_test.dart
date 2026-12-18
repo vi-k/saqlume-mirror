@@ -58,6 +58,66 @@ void main() {
     environment: {'SAQLUME_SOCKET': socketPath},
   );
 
+  /// Where the script finds the helper's socket (task 110), asked of its
+  /// own function with an environment and a platform of the case's.
+  Future<String> socketFor(
+    Map<String, String> environ, {
+    String platform = 'linux',
+  }) async {
+    final result = await Process.run('python3', [
+      '-I',
+      '-B',
+      '-c',
+      'import importlib.util, json, sys\n'
+          'spec = importlib.util.spec_from_file_location("ask", sys.argv[1])\n'
+          'ask = importlib.util.module_from_spec(spec)\n'
+          'spec.loader.exec_module(ask)\n'
+          'print(ask.helper_socket(json.loads(sys.argv[2]), sys.argv[3]))',
+      'scripts/saqlume-ask.py',
+      jsonEncode(environ),
+      platform,
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+
+    return (result.stdout as String).trim();
+  }
+
+  test('on Linux the socket is where the installation says', () async {
+    final data = Directory('${root.path}/share/saqlume')
+      ..createSync(recursive: true);
+    File('${data.path}/places.json').writeAsStringSync(
+      jsonEncode({
+        'format': 1,
+        'socketFolder': '${root.path}/run/saqlume',
+        'logs': '${root.path}/state/saqlume',
+      }),
+    );
+    final home = {'HOME': '${root.path}/home'};
+
+    expect(
+      await socketFor({...home, 'XDG_DATA_HOME': '${root.path}/share'}),
+      '${root.path}/run/saqlume/helper.sock',
+    );
+    // No installation: the runtime folder; a relative variable counts for
+    // nothing.
+    expect(
+      await socketFor({
+        ...home,
+        'XDG_DATA_HOME': 'share',
+        'XDG_RUNTIME_DIR': '${root.path}/runtime',
+      }),
+      '${root.path}/runtime/saqlume/helper.sock',
+    );
+    expect(
+      await socketFor({...home, 'SAQLUME_SOCKET': '/named.sock'}),
+      '/named.sock',
+    );
+    expect(
+      await socketFor(home, platform: 'darwin'),
+      endsWith('/Library/Application Support/Saqlume/run/helper.sock'),
+    );
+  });
+
   test('prints the payload of the answer as JSON', () async {
     final payload = {
       'pid': 4242,

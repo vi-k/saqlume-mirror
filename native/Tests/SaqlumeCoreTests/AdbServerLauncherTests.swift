@@ -73,10 +73,15 @@ final class AdbServerLauncherTests: XCTestCase {
     /// The default list is the one the owner's machine actually has, and the
     /// order is «the SDK first»: that is the copy his own ritual uses.
     func testTheDefaultListStartsWithTheAndroidSdk() {
+        // Android Studio's SDK on Linux is `~/Android/Sdk` (task 110).
+        #if os(Linux)
+        let sdk = "Android/Sdk/platform-tools/adb"
+        #else
+        let sdk = "Library/Android/sdk/platform-tools/adb"
+        #endif
         XCTAssertEqual(
             AdbServerLauncher.defaultCandidates.first?.path,
-            FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Android/sdk/platform-tools/adb").path
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(sdk).path
         )
     }
 

@@ -24,19 +24,40 @@ import Foundation
 enum HelperInstallation {
     /// Where the account's own helper keeps its data.
     static func installedBaseDirectory(realHome: URL = realHomeDirectory()) -> URL {
+        #if os(Linux)
+        realHome
+            .appendingPathComponent(".local/share", isDirectory: true)
+            .appendingPathComponent(HelperPlaces.linuxFolderName, isDirectory: true)
+        #else
         realHome
             .appendingPathComponent("Library/Application Support", isDirectory: true)
             .appendingPathComponent("Saqlume", isDirectory: true)
+        #endif
     }
 
     /// Whether a helper working out of `baseDirectory` is the account's own — the
     /// only one allowed to touch state that belongs to the machine rather than to
     /// an installation.
+    ///
+    /// On Linux an installed copy is the account's own too, wherever
+    /// `$XDG_DATA_HOME` put it when it was installed (task 110).
     static func isTheAccountsOwn(
         baseDirectory: URL,
-        realHome: URL = realHomeDirectory()
+        realHome: URL = realHomeDirectory(),
+        installed: HelperPlaces? = installedPlaces()
     ) -> Bool {
-        canonical(baseDirectory) == canonical(installedBaseDirectory(realHome: realHome))
+        if let installed, canonical(baseDirectory) == canonical(installed.data) { return true }
+        return canonical(baseDirectory) == canonical(installedBaseDirectory(realHome: realHome))
+    }
+
+    /// This process's places when it is an installed copy; nil otherwise and
+    /// on macOS.
+    static func installedPlaces() -> HelperPlaces? {
+        #if os(Linux)
+        HelperPlaces.current.isInstalled ? HelperPlaces.current : nil
+        #else
+        nil
+        #endif
     }
 
     /// The home the account has, not the home the process was told about.

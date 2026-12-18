@@ -237,6 +237,35 @@ esac
     expect(output, contains('slot=2 cpus=3 memory=4096 place=token-1 '));
   });
 
+  // On Linux the helper publishes it under XDG_DATA_HOME (task 110); a
+  // `uname` that says Linux stands in for the system.
+  for (final xdg in [true, false]) {
+    test('on Linux the wrapper is under '
+        '${xdg ? 'XDG_DATA_HOME' : '~/.local/share'}', () async {
+      final system = Directory('${root.path}/linux-bin')..createSync();
+      final uname = File('${system.path}/uname')
+        ..writeAsStringSync('#!/bin/sh\necho Linux\n');
+      await Process.run('chmod', ['+x', uname.path]);
+      final data = xdg
+          ? '${root.path}/share'
+          : '${root.path}/home/.local/share';
+      final published = File('$data/saqlume/bin/saqlume-run')
+        ..createSync(recursive: true);
+      File(fake).copySync(published.path);
+      await Process.run('chmod', ['+x', published.path]);
+      final output = await take(
+        {
+          'FAKE_ANSWER': 'place',
+          'HOME': '${root.path}/home',
+          if (xdg) 'XDG_DATA_HOME': data else 'XDG_DATA_HOME': 'relative/x',
+          'PATH': '${system.path}:${Platform.environment['PATH']}',
+        },
+        before: ['env', '-u', 'SAQLUME_RUN_BIN'],
+      );
+      expect(output, contains('slot=2 cpus=3 memory=4096 place=token-1 '));
+    });
+  }
+
   test('a queue in a folder of its own is none of the desk\'s', () async {
     final output = await take({
       'FAKE_ANSWER': 'place',

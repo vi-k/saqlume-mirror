@@ -197,8 +197,7 @@ let linuxClockTicks: UInt64 = {
 /// a boot makes it, whoever it is, and every reader after reads it.
 final class BootAnchor: @unchecked Sendable {
     static let shared = BootAnchor(
-        directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("Saqlume", isDirectory: true),
+        directory: HelperPlaces.current.data,
         proc: ProcFileSystem())
 
     private let directory: URL?

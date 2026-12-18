@@ -58,7 +58,7 @@ final class HelperExecutableTests: XCTestCase {
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable.path))
 
         let home = try isolatedHome()
-        let socket = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run/helper.sock")
+        let socket = testSocketFolder(in: home).appendingPathComponent("helper.sock")
         // `sun_path` holds 104 bytes, so this case needs a short home to exist at all.
         try XCTSkipIf(socket.path.utf8.count >= 104, "no room for a socket path here")
 
@@ -112,7 +112,7 @@ final class HelperExecutableTests: XCTestCase {
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable.path))
 
         let home = try isolatedHome()
-        let socket = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run/helper.sock")
+        let socket = testSocketFolder(in: home).appendingPathComponent("helper.sock")
         try XCTSkipIf(socket.path.utf8.count >= 104, "no room for a socket path here")
 
         let helper = Process()

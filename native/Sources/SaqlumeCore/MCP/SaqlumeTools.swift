@@ -174,7 +174,7 @@ enum SaqlumeTools {
     /// What a session of any standing is told about the lease; an own session
     /// has it after the instructions above, a foreign one has nothing else.
     static let leaseInstructions = """
-        Saqlume leases this Mac's phones, emulators and simulators. Before a command \
+        Saqlume leases \(HostWords.current.thisMachine)'s phones, emulators and simulators. Before a command \
         touching one (install, launch, adb, flutter run, logs), call take_device on its own: \
         "held" means someone else has it — do not touch it; queue with wait at once and tell \
         the owner. Call drop_device once done or no longer waiting (name the phone to leave \
@@ -190,8 +190,8 @@ enum SaqlumeTools {
     /// exits with the same code.
     static let loadInstructions = """
         Heavy runs (full suites, model checks, full builds; not one test or analyzer) queue \
-        for this Mac: "$SAQLUME_RUN_BIN" [--label <what>] -- <command>; unset, \
-        ~/Library/Application Support/Saqlume/bin/saqlume-run; missing, as usual. Run it as \
+        for \(HostWords.current.thisMachine): "$SAQLUME_RUN_BIN" [--label <what>] -- <command>; unset, \
+        \(HostWords.current.runPath); missing, as usual. Run it as \
         a long command: it may wait minutes. While stderr says saqlume-run: waiting, tell \
         the owner who is ahead (describe_load). If it says "stopped by the owner", rerun \
         only on their word.
@@ -202,7 +202,7 @@ enum SaqlumeTools {
     /// the owner's tools. The load rule stands before the lease: these
     /// instructions end with `foreignInstructions` whole.
     static let instructions = """
-        Saqlume is the macOS app this session is one of. \
+        Saqlume is \(HostWords.current.app) this session is one of. \
         \(whatTheToolsDo)
 
         \(loadInstructions)
@@ -312,13 +312,13 @@ enum SaqlumeTools {
         // rule names it (task 149).
         tool(
             "describe_load",
-            "Who holds and who waits for this Mac's places for heavy runs (saqlume-run), and where "
+            "Who holds and who waits for \(HostWords.current.thisMachine)'s places for heavy runs (saqlume-run), and where "
                 + "yours stand. holders and waiting give each run's session_name, label, command, cwd "
                 + "and since; yours: true marks your own runs. you says whether your runs queue (runs: "
                 + "queued) or go at once and why, and, for a run of yours that waits, its position and "
                 + "the runs ahead of it: tell the owner whom you wait behind. A run under saqlume-run is "
                 + "told SAQLUME_RUN_STATE (held, nested, outside, unqueued) and, with a place, "
-                + "SAQLUME_RUN_CPUS and SAQLUME_RUN_MEMORY_MB: its share of the Mac, for shards and "
+                + "SAQLUME_RUN_CPUS and SAQLUME_RUN_MEMORY_MB: its share of \(HostWords.current.theMachine), for shards and "
                 + "workers. Its exit code is the command's, 128+n on a signal, 143 when the owner "
                 + "stopped it. saqlume-run inside a run that holds a place takes no second one. "
                 + "saqlume-run with no arguments prints its usage.",
@@ -669,7 +669,7 @@ enum SaqlumeTools {
                     "The settings that change, by the keys of the task's routine: rule "
                         + "(\(routineRuleForms)), zone, runner "
                         + "(agent, command or command_then_agent), command, agent, login, model, limit (as "
-                        + "90m or 2h), when (away: only while the owner is not at the Mac) and on_return (what "
+                        + "90m or 2h), when (away: only while the owner is not at \(HostWords.current.theMachine)) and on_return (what "
                         + "such a run does once the owner is back: go_on, lower, pause or ask; none, as the "
                         + "owner's settings say); null takes one away. What is not named stays."),
             ]),
@@ -1390,7 +1390,7 @@ enum SaqlumeTools {
                     "zone": .object([
                         "type": .string("string"),
                         "description": .string(
-                            "The IANA time zone of a rule by a time of day or of one run; the Mac's when left out."),
+                            "The IANA time zone of a rule by a time of day or of one run; \(HostWords.current.theMachine)'s when left out."),
                     ]),
                     "runner": .object([
                         "type": .string("string"),
@@ -1438,7 +1438,7 @@ enum SaqlumeTools {
                         "type": .string("string"),
                         "enum": .array([.string("away")]),
                         "description": .string(
-                            "away runs it only while the owner is not at the Mac, on the wall and cool: a run "
+                            "away runs it only while the owner is not at \(HostWords.current.theMachine), on the wall and cool: a run "
                                 + "falling due waits, and one going is stopped when the owner comes back."),
                     ]),
                 ]),

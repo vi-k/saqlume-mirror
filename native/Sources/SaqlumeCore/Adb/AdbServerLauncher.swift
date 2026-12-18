@@ -20,13 +20,25 @@ struct AdbServerLauncher: Sendable {
 
     /// Where the SDK puts it, then the two package managers, in that order:
     /// the copy under the home directory is the one the owner's own ritual
-    /// uses.
-    static let defaultCandidates: [URL] = [
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Android/sdk/platform-tools/adb"),
-        URL(fileURLWithPath: "/opt/homebrew/bin/adb"),
-        URL(fileURLWithPath: "/usr/local/bin/adb"),
-    ]
+    /// uses. On Linux (task 110): Android Studio's SDK, the distribution's
+    /// package, a copy by hand, a system-wide SDK.
+    static let defaultCandidates: [URL] = {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        #if os(Linux)
+        return [
+            home.appendingPathComponent("Android/Sdk/platform-tools/adb"),
+            URL(fileURLWithPath: "/usr/bin/adb"),
+            URL(fileURLWithPath: "/usr/local/bin/adb"),
+            URL(fileURLWithPath: "/opt/android-sdk/platform-tools/adb"),
+        ]
+        #else
+        return [
+            home.appendingPathComponent("Library/Android/sdk/platform-tools/adb"),
+            URL(fileURLWithPath: "/opt/homebrew/bin/adb"),
+            URL(fileURLWithPath: "/usr/local/bin/adb"),
+        ]
+        #endif
+    }()
 
     private let candidates: [URL]
     private let launch: Launch

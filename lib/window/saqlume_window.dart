@@ -27,7 +27,11 @@ import '../console/console_metrics.dart';
 import '../console/console_palette.dart';
 import '../console/console_session.dart';
 import '../console/conversation_prompt.dart'
-    show carryLaunchPrompt, conversationPromptDrafts;
+    show
+        carryLaunchPrompt,
+        carryWokenSends,
+        codexResumedOnTty,
+        conversationPromptDrafts;
 import '../console/held_sends.dart' show heldSends;
 import '../console/other_copy.dart' show shellWord;
 import '../console/picker_card.dart' show PickerCard;
@@ -466,6 +470,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// for much else.
   Snapshot? _followed;
 
+  /// The rows of unloaded conversations [_followed] listed, and the rows of
+  /// codex threads holding their sends until their windows' rows come: the
+  /// sends held for one go on in the row of the process that wakes it (task
+  /// 408).
+  List<AgentSession> _unloadedRows = const [];
+
   /// The consent plaque as the host was last told it, for its panel in a
   /// corner of the screen. None until there is one: the host has nothing to
   /// take down at launch.
@@ -668,6 +678,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final snapshot = controller.snapshot;
     if (snapshot != null && !identical(snapshot, _followed)) {
       _followed = snapshot;
+      final again = carryWokenSends(_unloadedRows, snapshot.agentRows);
+      _unloadedRows = [
+        for (final row in snapshot.agentRows)
+          if (row.unloaded != null) row,
+        ...again,
+      ];
       widget.consoles.follow(snapshot.agentRows);
       unawaited(_grants.follow(snapshot.deviceLeases, snapshot.agentRows));
       _sleepers.follow(snapshot.trackerOwed);
@@ -2594,6 +2610,16 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         terminal.unnamed = null;
       }
     }
+    // Only till the helper names a conversation of its window: after
+    // `/new` the thread it resumed is no longer the one it shows (the third
+    // review of task 408).
+    codexResumedOnTty = {
+      for (final terminal in terminals)
+        if (terminal.forCodex &&
+            terminal.resumed != null &&
+            terminal.threadSeen == null)
+          ?terminal.shell.tty: terminal.resumed!,
+    };
     widget.controller.reportWindowTerminals(
       {for (final terminal in terminals) terminal.id: ?terminal.shell.tty},
       resumed: {

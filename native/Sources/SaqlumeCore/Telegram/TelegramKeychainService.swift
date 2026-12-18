@@ -31,10 +31,18 @@ enum TelegramKeychainService {
     /// screen to say why.
     static let installed = "app.saqlume.telegram"
 
-    static func name(baseDirectory: URL, realHomeDirectory: URL) -> String {
+    /// [installed] is the installation the helper of [baseDirectory] is, when
+    /// the asking process is not it: `saqlume-helper uninstall` run from an
+    /// unpacked copy names the store of the installation it removes (task 110).
+    static func name(
+        baseDirectory: URL,
+        realHomeDirectory: URL,
+        installed places: HelperPlaces? = HelperInstallation.installedPlaces()
+    ) -> String {
         guard !HelperInstallation.isTheAccountsOwn(
             baseDirectory: baseDirectory,
-            realHome: realHomeDirectory
+            realHome: realHomeDirectory,
+            installed: places
         ) else { return installed }
         let base = HelperInstallation.canonical(baseDirectory)
         // Derived rather than fixed so a helper that stores a token can read it back

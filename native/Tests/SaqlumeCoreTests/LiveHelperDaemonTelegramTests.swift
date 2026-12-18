@@ -357,6 +357,8 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         await runtime.runtime.shutdown()
     }
 
+    /// The hooks go first (task 110): a secret store that refuses must not
+    /// leave them standing.
     func testRemoveIntegrationsStopsTelegramBeforeRemovingSecretsAndDisablesSetting() async throws {
         let fixture = try DaemonFixture(settings: Self.settings)
         defer { fixture.remove() }
@@ -374,15 +376,63 @@ final class LiveHelperDaemonTelegramTests: XCTestCase {
         // The sleep controller reconciles on its own schedule; this test is about the
         // order of the removal steps, not about when sleep was applied.
         XCTAssertEqual(fixture.events.values().filter { !$0.hasPrefix("sleep:") }, [
+            "hook:remove:codex",
+            "hook:remove:claude",
+            "hook:remove:agy",
             "session:100000:old-token:stop-input",
             "session:100000:old-token:flush",
             "session:100000:old-token:shutdown",
             "credential:remove-token",
             "credential:remove-binding",
-            "hook:remove:codex",
-            "hook:remove:claude",
-            "hook:remove:agy",
         ])
+        await runtime.runtime.shutdown()
+    }
+
+    /// A locked store (task 110): the hooks come off, the channel is written
+    /// off unread, and the answer says a token may be left — whether or not
+    /// the channel was on, as a locked store tells nothing of what is in it.
+    func testALockedStoreLeavesNoHookAndSaysATokenMayBeLeft() async throws {
+        for settings in [Self.settings, Settings(sleepMode: .off, monitoringEnabled: true, telegramEnabled: false)] {
+            let fixture = try DaemonFixture(settings: settings, installedVendors: [.codex, .claude])
+            defer { fixture.remove() }
+            let runtime = try await fixture.start(token: "100000:old-token")
+            fixture.credentials.refuse(.locked)
+
+            let response = try await runtime.daemon.handle(.removeIntegrations)
+
+            XCTAssertEqual(response.payload["telegram_left"], .string("locked"))
+            XCTAssertEqual(fixture.hookEditor.installed(), [])
+            fixture.credentials.refuse(nil)
+            let settingsData = try Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
+            XCTAssertFalse(try JSONDecoder().decode(Settings.self, from: settingsData).telegramEnabled)
+            await runtime.runtime.shutdown()
+        }
+    }
+
+    /// No store at all: said only when the channel was on.
+    func testNoStoreIsSaidOnlyWhenTheChannelWasOn() async throws {
+        for (settings, said): (Settings, JSONValue?) in [(Self.settings, .string("unavailable")), (Settings(sleepMode: .off, monitoringEnabled: true, telegramEnabled: false), nil)] {
+            let fixture = try DaemonFixture(settings: settings, installedVendors: [.codex])
+            defer { fixture.remove() }
+            let runtime = try await fixture.start()
+            fixture.credentials.refuse(.unavailable)
+
+            let response = try await runtime.daemon.handle(.removeIntegrations)
+
+            XCTAssertEqual(response.payload["telegram_left"], said)
+            XCTAssertEqual(fixture.hookEditor.installed(), [])
+            await runtime.runtime.shutdown()
+        }
+    }
+
+    func testAnOpenStoreLeavesNothingToSay() async throws {
+        let fixture = try DaemonFixture(settings: Self.settings)
+        defer { fixture.remove() }
+        let runtime = try await fixture.start(token: "100000:old-token")
+
+        let response = try await runtime.daemon.handle(.removeIntegrations)
+
+        XCTAssertNil(response.payload["telegram_left"])
         await runtime.runtime.shutdown()
     }
 

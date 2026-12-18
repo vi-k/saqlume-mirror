@@ -887,15 +887,15 @@ extension LiveHelperDaemon {
             // registration cycle too, which stops the running helper the same
             // way and is not a removal at all.
             isStoppingForUninstall = true
-            let disabled = Self.withTelegramEnabled(false, from: shared.settings())
-            try await transitionTelegramToDisabled(disabled)
-            try credentials.removeToken()
-            try await credentials.removeBinding()
+            // The hooks first (task 110): a secret store that is locked or
+            // missing must not leave them standing.
             await initialHookSetup?.value
             for vendor in AgentVendor.installationOrder {
                 try await Self.offActor(foundation?.hookManager) { try $0.remove(vendor: vendor) }
             }
-            return HelperRouteResponse(type: "integrations_removed", payload: [:])
+            var payload: [String: JSONValue] = [:]
+            if let left = try await removeTelegramForUninstall() { payload["telegram_left"] = .string(left) }
+            return HelperRouteResponse(type: "integrations_removed", payload: payload)
         case .shutdownHelper:
             Task { [termination] in
                 try? await Task.sleep(for: .milliseconds(250))

@@ -66,14 +66,9 @@ public enum SaqlumeRunMain {
         return LoadRunClient(options: options, settings: settings).run()
     }
 
-    /// The helper's socket, where `saqlume-mcp` finds it.
+    /// The helper's socket, where `saqlume-mcp` finds it (`HelperPlaces`).
     static func socketPath() -> String {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return support
-            .appendingPathComponent("Saqlume", isDirectory: true)
-            .appendingPathComponent("run", isDirectory: true)
-            .appendingPathComponent("helper.sock").path
+        HelperPlaces.current.socketURL.path
     }
 
     /// Ignores `signal`; whether it was not ignored before.

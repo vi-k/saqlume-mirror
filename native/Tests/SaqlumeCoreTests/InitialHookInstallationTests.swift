@@ -50,6 +50,11 @@ final class InitialHookInstallationTests: XCTestCase {
         try await assertStates(daemon, [.needsRepair, .ready, .ready])
     }
 
+    #if os(macOS)
+    /// macOS only: installations older than the mark exist there. On Linux
+    /// none does, and the installation lays its own files in the data before
+    /// the first start, so only the mark tells (task 110,
+    /// `RoleLinksTests.testANewInstallationIsOneWithoutTheMark`).
     func testExistingInstallationArtifactsDoNotEnableHooksOnUpgrade() async throws {
         // A database, settings or old logs alone are all evidence of an existing
         // installation, including one whose database was quarantined or removed.
@@ -70,6 +75,8 @@ final class InitialHookInstallationTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(atPath: home(fixture).path), artifact)
         }
     }
+
+    #endif
 
     func testRemovedHooksStayRemovedWhenTheHelperStartsAgain() async throws {
         let fixture = try fixture()

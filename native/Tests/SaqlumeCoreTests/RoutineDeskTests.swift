@@ -1426,7 +1426,7 @@ extension RoutineDeskTests {
         standing = await desk.standing
         XCTAssertEqual(standing, [])
         XCTAssertEqual(commands.notes, [
-            "paused: the Mac is too hot", "paused: the Mac is on battery", "went on after 3m12s",
+            "paused: \(HostWords.current.theMachine) is too hot", "paused: \(HostWords.current.theMachine) is on battery", "went on after 3m12s",
         ])
     }
 
@@ -1446,7 +1446,7 @@ extension RoutineDeskTests {
         await desk.gate(world(here: false), facts: stands)
         await desk.gate(world(here: false), facts: stands)
         XCTAssertEqual(commands.notes, [
-            "paused to make room for a run that cannot wait", "paused: the Mac is too hot",
+            "paused to make room for a run that cannot wait", "paused: \(HostWords.current.theMachine) is too hot",
             "may go on, waiting for a place",
         ])
         clock.pass(72)

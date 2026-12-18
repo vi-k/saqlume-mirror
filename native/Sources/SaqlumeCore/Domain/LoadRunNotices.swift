@@ -15,20 +15,21 @@ enum LoadRunNotices {
     static func text(_ note: LoadRunNote, of cpus: Int, in language: AppLanguage.Resolved) -> String {
         let command = String(note.command.joined(separator: " ").prefix(commandLength))
         let cores = Int(note.cores.rounded())
+        let host = HostWords.current
         let minutes = note.minutes
         switch (note.why, language) {
         case (.noWrapper, .en):
             return "Saqlume noticed (the helper's observation, not the owner's word): a heavy run in this session"
-                + " went past the queue of heavy runs. `\(command)` has used about \(cores) of this Mac's \(cpus)"
+                + " went past the queue of heavy runs. `\(command)` has used about \(cores) of \(host.thisMachine)'s \(cpus)"
                 + " cores for \(minutes) min without a place. Let it finish: do not stop or restart it. Start the"
                 + " next heavy run (full suites, model checks, full builds) through the queue:"
-                + " \"$SAQLUME_RUN_BIN\" -- <command>; unset, ~/Library/Application Support/Saqlume/bin/saqlume-run."
+                + " \"$SAQLUME_RUN_BIN\" -- <command>; unset, \(host.runPath)."
         case (.noWrapper, .ru):
             return "Saqlume заметил (наблюдение helper, а не слово владельца): тяжёлый прогон в этой сессии идёт"
-                + " мимо очереди тяжёлых прогонов. `\(command)` ест около \(cores) из \(cpus) ядер этого Mac уже"
+                + " мимо очереди тяжёлых прогонов. `\(command)` ест около \(cores) из \(cpus) ядер \(host.thisMachineRu) уже"
                 + " \(minutes) мин без места. Доведи его до конца: не останавливай и не перезапускай. Следующий"
                 + " тяжёлый прогон (полные сюиты, проверки моделей, полные сборки) запускай через очередь:"
-                + " \"$SAQLUME_RUN_BIN\" -- <команда>; без переменной — ~/Library/Application Support/Saqlume/bin/saqlume-run."
+                + " \"$SAQLUME_RUN_BIN\" -- <команда>; без переменной — \(host.runPath)."
         case (.sandbox, .en):
             return "Saqlume noticed (the helper's observation, not the owner's word): a heavy run in this session"
                 + " went at once, past the queue of heavy runs. `\(command)` has used about \(cores) of \(cpus)"

@@ -44,7 +44,7 @@ final class LoadRunClientTests: XCTestCase {
 
     /// Where the built wrapper finds the socket under `CFFIXED_USER_HOME`.
     private var socketFolder: URL {
-        testApplicationSupport(in: root).appendingPathComponent("Saqlume/run", isDirectory: true)
+        testSocketFolder(in: root)
     }
 
     // MARK: - A run with a place
@@ -363,8 +363,8 @@ final class LoadRunClientTests: XCTestCase {
         let words: [(String, String)] = [
             ("yield", "saqlume-run: stopped to make room for a run that cannot wait"),
             ("owner_back", "saqlume-run: stopped: the owner is back"),
-            ("on_battery", "saqlume-run: stopped: the Mac is on battery"),
-            ("hot", "saqlume-run: stopped: the Mac is too hot"),
+            ("on_battery", "saqlume-run: stopped: \(HostWords.current.theMachine) is on battery"),
+            ("hot", "saqlume-run: stopped: \(HostWords.current.theMachine) is too hot"),
             ("later", "saqlume-run: stopped by the helper"),
         ]
         for (by, line) in words {
@@ -481,7 +481,7 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertFalse(isLocked(place: 1))
         endCounting()
         XCTAssertEqual(run.finish(), 0)
-        XCTAssertTrue(run.lines.contains("saqlume-run: paused: the Mac is too hot"), "\(run.lines)")
+        XCTAssertTrue(run.lines.contains("saqlume-run: paused: \(HostWords.current.theMachine) is too hot"), "\(run.lines)")
     }
 
     func testAWaiterToldToStopNeverStartsItsCommand() throws {
@@ -946,9 +946,10 @@ final class LoadRunClientTests: XCTestCase {
     /// with, and in the places' folder.
     private func caseFiles() throws -> [String] {
         let manager = FileManager.default
-        // The socket's folder the case made: `Library` on macOS, `.local` on Linux.
-        let support = String(testApplicationSupport(in: root).path.dropFirst(root.path.count + 1).split(separator: "/")[0])
-        let made: Set = [support, "places", "tmp", "work"]
+        // The socket's folder the case made: `Library` on macOS, `.run` on
+        // Linux, and the data's, `.local`, there too.
+        func top(_ url: URL) -> String { String(url.path.dropFirst(root.path.count + 1).split(separator: "/")[0]) }
+        let made: Set = [top(testApplicationSupport(in: root)), top(testSocketFolder(in: root)), "places", "tmp", "work"]
         return try manager.contentsOfDirectory(atPath: root.path).filter { !made.contains($0) }.sorted()
             + manager.contentsOfDirectory(atPath: places.path).map { "places/\($0)" }.sorted()
     }

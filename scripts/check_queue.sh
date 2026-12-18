@@ -48,7 +48,8 @@
 #    `saqlume-run -- <command>` or a script that took one, and takes none;
 #    its share is SAQLUME_RUN_CPUS and SAQLUME_RUN_MEMORY_MB.
 # 2. The wrapper SAQLUME_RUN_BIN is executable (by default the one the helper
-#    publishes, ~/Library/Application Support/Saqlume/bin/saqlume-run; empty
+#    publishes, ~/Library/Application Support/Saqlume/bin/saqlume-run, on
+#    Linux ${XDG_DATA_HOME:-~/.local/share}/saqlume/bin/saqlume-run; empty
 #    means none) and CHECK_QUEUE_DIR is the desk's folder (the default one,
 #    or SAQLUME_LOAD_PLACES_DIR, which the wrapper locks in too): the wrapper
 #    holds the place in perl's stead (`saqlume-run --hold`), its waiting lines
@@ -135,6 +136,10 @@ _check_queue_run_bin() {
   local bin
   if [[ -n "${SAQLUME_RUN_BIN+set}" ]]; then
     bin="${SAQLUME_RUN_BIN}"
+  elif [[ "$(uname -s)" == Linux ]]; then
+    local data="${XDG_DATA_HOME:-}"
+    [[ "${data}" == /* ]] || data="${HOME:+${HOME}/.local/share}"
+    bin="${data:+${data}/saqlume/bin/saqlume-run}"
   else
     bin="${HOME:+${HOME}/Library/Application Support/Saqlume/bin/saqlume-run}"
   fi

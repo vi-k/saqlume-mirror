@@ -43,7 +43,7 @@ final class LoadRunNoticesTests: XCTestCase {
     func testEachReasonSaysWhatIsTheSessionsToDo() {
         let bare = LoadRunNotices.text(Self.note(.noWrapper), of: 14, in: .en)
         XCTAssertTrue(bare.contains(#""$SAQLUME_RUN_BIN" -- <command>"#), bare)
-        XCTAssertTrue(bare.contains("~/Library/Application Support/Saqlume/bin/saqlume-run."), bare)
+        XCTAssertTrue(bare.contains(HostWords.current.runPath + "."), bare)
         let sandbox = LoadRunNotices.text(Self.note(.sandbox), of: 14, in: .ru)
         XCTAssertTrue(sandbox.contains("Это настройка песочницы владельца (README saqlume, «Heavy runs»)"), sandbox)
         let unanswered = LoadRunNotices.text(Self.note(.notQueued), of: 14, in: .en)

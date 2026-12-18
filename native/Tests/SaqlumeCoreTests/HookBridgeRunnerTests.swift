@@ -872,7 +872,7 @@ final class HookBridgeRunnerTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: isolatedHome, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: isolatedHome) }
-        let missingSocket = testApplicationSupport(in: isolatedHome).appendingPathComponent("Saqlume/run/helper.sock")
+        let missingSocket = testSocketFolder(in: isolatedHome).appendingPathComponent("helper.sock")
         XCTAssertFalse(FileManager.default.fileExists(atPath: missingSocket.path))
 
         var environment = ProcessInfo.processInfo.environment
@@ -918,7 +918,7 @@ final class HookBridgeRunnerTests: XCTestCase {
 
         // Short, so that the socket's path fits `sun_path`.
         let home = URL(fileURLWithPath: "/tmp/g-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        let run = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run", isDirectory: true)
+        let run = testSocketFolder(in: home)
         try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         var environment = ProcessInfo.processInfo.environment
@@ -967,7 +967,7 @@ final class HookBridgeRunnerTests: XCTestCase {
         let executable = builtBridge()
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable.path))
         let home = URL(fileURLWithPath: "/tmp/g-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        let run = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run", isDirectory: true)
+        let run = testSocketFolder(in: home)
         try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         var environment = ProcessInfo.processInfo.environment
@@ -1005,7 +1005,7 @@ final class HookBridgeRunnerTests: XCTestCase {
     func testExecutableGuardReadsTheBuildByAChildOfItsOwn() throws {
         let executable = builtBridge()
         let home = URL(fileURLWithPath: "/tmp/g-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        let run = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run", isDirectory: true)
+        let run = testSocketFolder(in: home)
         try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         let app = home.appendingPathComponent("Real.app", isDirectory: true)
@@ -1348,7 +1348,7 @@ final class HookBridgeRunnerTests: XCTestCase {
     /// tests run under is not the bridge's: a case names one when it needs it.
     private func statusLineHome() throws -> (home: URL, run: URL, environment: [String: String]) {
         let home = URL(fileURLWithPath: "/tmp/s-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        let run = testApplicationSupport(in: home).appendingPathComponent("Saqlume/run", isDirectory: true)
+        let run = testSocketFolder(in: home)
         try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         var environment = ProcessInfo.processInfo.environment
         pointHome(of: &environment, at: home)

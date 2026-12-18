@@ -34,6 +34,7 @@
 		3F1C7A0E52B6417C9D4E8B21 /* Terminals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B2D9C4A18E34F55A0C6D3E7 /* Terminals.swift */; };
 		E1A0C0DE5A1E4F11B0E1A001 /* Emulators.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A0C0DE5A1E4F11B0E1A002 /* Emulators.swift */; };
 		A1B2C3D40001417C9D4E8B21 /* HelperInstallation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40002417C9D4E8B21 /* HelperInstallation.swift */; };
+		A1B2C3D40003417C9D4E8B21 /* HelperPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40004417C9D4E8B21 /* HelperPlaces.swift */; };
 		7381191F82930942C312236F /* MenuSign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BAAE797829D3CFD8443F360 /* MenuSign.swift */; };
 		5D0C1C0F0000000000000A01 /* DockIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0C1C0F0000000000000A02 /* DockIcon.swift */; };
 		027DA6393DADD449880170B0 /* NativeControlChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DCAD05514A7D1022F6CAE7B /* NativeControlChannelTests.swift */; };
@@ -111,6 +112,7 @@
 		7B2D9C4A18E34F55A0C6D3E7 /* Terminals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Terminals.swift; sourceTree = "<group>"; };
 		E1A0C0DE5A1E4F11B0E1A002 /* Emulators.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Emulators.swift; sourceTree = "<group>"; };
 		A1B2C3D40002417C9D4E8B21 /* HelperInstallation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HelperInstallation.swift; path = ../../native/Sources/SaqlumeCore/Runtime/HelperInstallation.swift; sourceTree = "<group>"; };
+		A1B2C3D40004417C9D4E8B21 /* HelperPlaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HelperPlaces.swift; path = ../../native/Sources/SaqlumeCore/Runtime/HelperPlaces.swift; sourceTree = "<group>"; };
 		2BAAE797829D3CFD8443F360 /* MenuSign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuSign.swift; sourceTree = "<group>"; };
 		5D0C1C0F0000000000000A02 /* DockIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockIcon.swift; sourceTree = "<group>"; };
 		3DCAD05514A7D1022F6CAE7B /* NativeControlChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeControlChannelTests.swift; sourceTree = "<group>"; };
@@ -241,6 +243,7 @@
 				E1A0C0DE5A1E4F11B0E1A002 /* Emulators.swift */,
 				C0A5E1F24B7D4C2E9A3F6B11 /* ConsoleTerminal.swift */,
 				A1B2C3D40002417C9D4E8B21 /* HelperInstallation.swift */,
+				A1B2C3D40004417C9D4E8B21 /* HelperPlaces.swift */,
 				2BAAE797829D3CFD8443F360 /* MenuSign.swift */,
 				5D0C1C0F0000000000000A02 /* DockIcon.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
@@ -475,6 +478,7 @@
 				E1A0C0DE5A1E4F11B0E1A001 /* Emulators.swift in Sources */,
 				C0A5E1F14B7D4C2E9A3F6B11 /* ConsoleTerminal.swift in Sources */,
 				A1B2C3D40001417C9D4E8B21 /* HelperInstallation.swift in Sources */,
+				A1B2C3D40003417C9D4E8B21 /* HelperPlaces.swift in Sources */,
 				7381191F82930942C312236F /* MenuSign.swift in Sources */,
 				5D0C1C0F0000000000000A01 /* DockIcon.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,

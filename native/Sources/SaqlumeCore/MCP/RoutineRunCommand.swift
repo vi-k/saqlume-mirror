@@ -7,7 +7,8 @@ import Foundation
 /// `run_routine` starts one, `by: trigger`.
 ///
 /// It is the MCP server's binary under a link of this name beside it in
-/// `~/Library/Application Support/Saqlume/bin/` (`StableHookManager`), told
+/// `~/Library/Application Support/Saqlume/bin/` (`StableHookManager`; on
+/// Linux `RoleLinks` in `~/.local/share/saqlume/bin/`), told
 /// apart by the name it was started by. The answer is one line and the exit
 /// code: 0 the run began, 1 the helper refused it, 2 the arguments are not a
 /// number, 3 no helper answered, 4 a run of the task goes on already. Any of
@@ -40,7 +41,7 @@ public struct RoutineRunCommand: Sendable {
         say: (String, Bool) -> Void
     ) -> Int32 {
         run(directory: directory, say: say) { route, payload in
-            guard let socketURL else { throw HelperLineError.noHelper(path: "~/Library/Application Support") }
+            guard let socketURL else { throw HelperLineError.noHelper(path: HostWords.current.dataPath) }
             var line = UnixSocketHelperLine(socketURL: socketURL)
             line.client = Self.name
             return try line.askBlocking(route, payload, patience: Self.patience)

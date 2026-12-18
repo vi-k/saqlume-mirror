@@ -56,6 +56,8 @@ public enum MultiCallEntry {
         let argv0 = commandLine.first ?? ""
         switch ProgramRole(argv0: argv0) {
         case .helper:
+            // With arguments, one of its commands (task 110): install, status.
+            if commandLine.count > 1 { HelperCommand.main(arguments: Array(commandLine.dropFirst())) }
             await HelperEntry.run()
         case .hook:
             HookEntry.run(arguments: Array(commandLine.dropFirst()))

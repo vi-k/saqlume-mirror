@@ -49,10 +49,15 @@ public struct LeaseNoticeBox: Sendable {
     /// (`SummaryStopGuard`).
     public static let ownerScriptFolder = "owner-script"
 
-    /// The box beside the helper's socket, in its `run` folder.
+    /// The box beside the helper's socket, in its `run` folder: where the
+    /// boxes are when everything lies under one folder (`HelperPlaces(base:)`).
     public init(socketURL: URL, folder: String = leaseFolder) {
-        directory = socketURL.deletingLastPathComponent()
-            .appendingPathComponent(folder, isDirectory: true)
+        self.init(boxes: socketURL.deletingLastPathComponent(), folder: folder)
+    }
+
+    /// The box in the folder of the boxes (`HelperPlaces.boxes`).
+    public init(boxes: URL, folder: String = leaseFolder) {
+        directory = boxes.appendingPathComponent(folder, isDirectory: true)
     }
 
     /// The file of one session. The id is the agent's to choose, so it is

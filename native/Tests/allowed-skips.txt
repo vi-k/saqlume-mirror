@@ -7,3 +7,5 @@ any TerminalNamesTests.testTheRealLookupNamesARealTerminal — needs a terminal 
 linux DBusClientTests.testTheSessionBusAnswersPingAndNamesItsOwner — needs a user session bus, which CI and a check outside a desktop session have not
 linux PowerDevilSleepTests.testTheRealPowerDevilTakesAndLetsGo — needs Plasma's PowerDevil on the session bus, which CI and a machine without Plasma have not
 linux SecretServiceTests.testTheRealSecretServiceKeepsAndForgets — needs an open Secret Service collection (KWallet with a wallet), which CI and a fresh session have not
+linux ServiceUnitTests.testSystemdReadsTheUnitWithoutAWord — needs systemd-analyze, which CI's container has not
+linux ServiceUnitTests.testTheLiveManagerOnAThrowawayService — needs a user service manager, which CI's container and a check outside a desktop session have not

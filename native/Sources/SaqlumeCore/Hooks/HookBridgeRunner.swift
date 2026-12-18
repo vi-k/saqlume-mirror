@@ -116,13 +116,31 @@ public struct HookBridgeRunner {
 
     /// The file this process runs from, for the guard to start itself as
     /// the reader of a build (`readAppIdentifier(arguments:output:)`).
+    ///
+    /// On Linux that file is `saqlume-helper`, whose name starts the helper
+    /// (`ProgramRole`): the bridge's own link beside it, `saqlume-hook`,
+    /// instead (task 110).
     public static func ownExecutable() -> URL? {
+        #if os(Linux)
+        return ownExecutable(running: HelperPlaces.runningExecutable())
+        #else
         var size: UInt32 = 0
         _ = _NSGetExecutablePath(nil, &size)
         var path = [CChar](repeating: 0, count: Int(size) + 1)
         guard _NSGetExecutablePath(&path, &size) == 0 else { return nil }
         let bytes = path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
         return URL(fileURLWithPath: String(decoding: bytes, as: UTF8.self)).standardizedFileURL
+        #endif
+    }
+
+    /// The bridge's link beside [running], the file `/proc/self/exe` names,
+    /// when that file is the one program of the roles; [running] itself
+    /// otherwise, as a suite's own bridge is.
+    static func ownExecutable(running: String?) -> URL? {
+        guard let running else { return nil }
+        let file = URL(fileURLWithPath: running)
+        guard file.lastPathComponent == ProgramRole.helperName else { return file }
+        return file.deletingLastPathComponent().appendingPathComponent("saqlume-hook")
     }
 
     /// The guard's answer for the agent's CLI, to be printed on stdout, or
@@ -133,15 +151,18 @@ public struct HookBridgeRunner {
     /// `DeviceGuard.overallPatience` from there, and is `nil` past it.
     /// `bridge` is the file to start as the reader of a build an install
     /// names (`readAppIdentifier(arguments:output:)`); without it no build is
-    /// read, and every id is unknown.
+    /// read, and every id is unknown. `boxes` is the folder of the helper's
+    /// notices (`HelperPlaces.boxes`); without it, the socket's own.
     public func guardAnswer(
         arguments: [String],
         input: Data,
         socketURL: URL,
+        boxes: URL? = nil,
         startedAt: DispatchTime = .now(),
         bridge: URL? = nil
     ) -> Data? {
         let deadline = DeviceGuard.deadline(from: startedAt)
+        let boxes = boxes ?? socketURL.deletingLastPathComponent()
         return guardAnswer(
             arguments: arguments,
             input: input,
@@ -150,15 +171,15 @@ public struct HookBridgeRunner {
                 readIdentifier: { artifact in
                     bridge.flatMap { DeviceGuard.identifier(of: artifact, readBy: $0, by: deadline) }
                 },
-                notices: LeaseNoticeBox(socketURL: socketURL),
-                summaryNotices: LeaseNoticeBox(socketURL: socketURL, folder: LeaseNoticeBox.summaryFolder),
-                trackerNotices: LeaseNoticeBox(socketURL: socketURL, folder: LeaseNoticeBox.trackerFolder)
+                notices: LeaseNoticeBox(boxes: boxes),
+                summaryNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.summaryFolder),
+                trackerNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.trackerFolder)
             ),
             stopGuard: SummaryStopGuard(
-                due: LeaseNoticeBox(socketURL: socketURL, folder: LeaseNoticeBox.summaryDueFolder),
-                owners: LeaseNoticeBox(socketURL: socketURL, folder: LeaseNoticeBox.ownerScriptFolder),
-                language: AgentNotices.read(socketURL: socketURL),
-                answer: MidTurnAnswerGuard(language: AgentNotices.read(socketURL: socketURL))
+                due: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.summaryDueFolder),
+                owners: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.ownerScriptFolder),
+                language: AgentNotices.read(boxes: boxes),
+                answer: MidTurnAnswerGuard(language: AgentNotices.read(boxes: boxes))
             ),
             pickerGuard: PickerGuard(line: UnixSocketPickerGuardLine(socketURL: socketURL)),
             permissionGuard: PermissionGuard(line: UnixSocketPickerGuardLine(
@@ -294,7 +315,23 @@ public struct HookBridgeRunner {
     ) -> Int32 {
         run(
             arguments: arguments, input: input, transport: transport,
-            language: AgentNotices.read(socketURL: socketURL), output: output
+            languageIn: socketURL.deletingLastPathComponent(), output: output
+        )
+    }
+
+    /// [run] in the language the helper left in the folder of the boxes
+    /// (`HelperPlaces.boxes`).
+    @discardableResult
+    public func run(
+        arguments: [String],
+        input: Data,
+        transport: any HookBridgeTransport,
+        languageIn boxes: URL,
+        output: (Data) -> Void = { _ in }
+    ) -> Int32 {
+        run(
+            arguments: arguments, input: input, transport: transport,
+            language: AgentNotices.read(boxes: boxes), output: output
         )
     }
 

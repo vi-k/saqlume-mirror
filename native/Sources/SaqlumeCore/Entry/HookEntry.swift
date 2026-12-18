@@ -13,14 +13,8 @@ public enum HookEntry {
     /// `arguments` are those after the program's name.
     public static func run(arguments: [String]) -> Never {
         let runner = HookBridgeRunner()
-        let socketURL = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first.map {
-            $0.appendingPathComponent("Saqlume", isDirectory: true)
-                .appendingPathComponent("run", isDirectory: true)
-                .appendingPathComponent("helper.sock")
-        }
+        let places = HelperPlaces.current
+        let socketURL = places.socketURL
 
         // The guard's reader of one build, started by the guard itself.
         if runner.readAppIdentifier(arguments: arguments, output: { try? FileHandle.standardOutput.write(contentsOf: $0) }) {
@@ -47,13 +41,13 @@ public enum HookEntry {
 
         switch BoundedHookInputReader.read(descriptor: STDIN_FILENO, by: inputDeadline) {
         case let .read(input):
-            guard let socketURL else { break }
             if guarding {
                 // A reader gone from stdout must not turn the exit code into a
                 // signal.
                 signal(SIGPIPE, SIG_IGN)
                 if let answer = runner.guardAnswer(
-                    arguments: arguments, input: input, socketURL: socketURL, startedAt: startedAt,
+                    arguments: arguments, input: input, socketURL: socketURL, boxes: places.boxes,
+                    startedAt: startedAt,
                     bridge: HookBridgeRunner.ownExecutable()
                 ) {
                     try? FileHandle.standardOutput.write(contentsOf: answer)
@@ -64,7 +58,7 @@ public enum HookEntry {
                     arguments: arguments,
                     input: input,
                     transport: UnixSocketHookTransport(socketURL: socketURL),
-                    languageBeside: socketURL,
+                    languageIn: places.boxes,
                     output: { try? FileHandle.standardOutput.write(contentsOf: $0) }
                 )
             }

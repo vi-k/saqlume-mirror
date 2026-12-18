@@ -9,10 +9,15 @@ final class HelperInstallationTests: XCTestCase {
     private let realHome = URL(fileURLWithPath: "/Users/someone", isDirectory: true)
 
     func testTheInstalledDirectoryIsTheAccountsOwn() {
+        #if os(Linux)
+        let installed = "/Users/someone/.local/share/saqlume"
+        #else
+        let installed = "/Users/someone/Library/Application Support/Saqlume"
+        #endif
         XCTAssertTrue(HelperInstallation.isTheAccountsOwn(
-            baseDirectory: URL(
-                fileURLWithPath: "/Users/someone/Library/Application Support/Saqlume"),
-            realHome: realHome
+            baseDirectory: URL(fileURLWithPath: installed),
+            realHome: realHome,
+            installed: nil
         ))
     }
 

@@ -69,14 +69,21 @@ struct StableHookManager: @unchecked Sendable {
     private let bridgeURL: URL
     private let editor: any HookConfigurationEditing
     private let prewarm: Prewarm
+    /// Whether the programs beside the bridge are links to one file
+    /// (`RoleLinks`, Linux, task 110): the bridge is then a link of ours,
+    /// missing links are laid again before anything is published, and the
+    /// links of the routine commands are `RoleLinks`' too.
+    private let roleLinks: Bool
 
     init(
         bridgeURL: URL,
+        roleLinks: Bool = false,
         editor: any HookConfigurationEditing = HookConfigurationEditor(),
         prewarm: @escaping Prewarm = { try StableHookManager.runSilentPrewarm($0) }
     ) {
         sourceURL = bridgeURL
         self.bridgeURL = bridgeURL
+        self.roleLinks = roleLinks
         self.editor = editor
         self.prewarm = prewarm
     }
@@ -90,8 +97,16 @@ struct StableHookManager: @unchecked Sendable {
     ) {
         self.sourceURL = sourceURL
         bridgeURL = destinationURL
+        roleLinks = false
         self.editor = editor
         self.prewarm = prewarm
+    }
+
+    /// Lays the role links that are missing (`RoleLinks`); true when one was.
+    /// Nothing without them: so «Repair» brings back a bridge someone deleted.
+    private func layRoleLinks() throws -> Bool {
+        guard roleLinks else { return false }
+        return try !RoleLinks.lay(in: bridgeURL.deletingLastPathComponent()).isEmpty
     }
 
     /// Installing is also repairing: the write is idempotent, and it republishes
@@ -107,6 +122,7 @@ struct StableHookManager: @unchecked Sendable {
     /// installation — and for Claude Code it wraps his status line. A press
     /// on another vendor's row leaves Claude's line as it stands.
     func install(vendor: AgentVendor) throws {
+        _ = try layRoleLinks()
         try activate(vendor: vendor, statusLine: .wrap)
         _ = try publishMCP()
         if try optionalIdentity(at: mcpURL) != nil {
@@ -155,10 +171,11 @@ struct StableHookManager: @unchecked Sendable {
     /// press that does — and ours is not given back; ours naming another
     /// bridge is only moved to this one.
     func mendBridge() throws -> Bool {
+        let laid = try layRoleLinks()
         let faults: Set<HookRepairReason> = [.bridgeMissing, .bridgeStale]
         guard let vendor = AgentVendor.installationOrder.first(where: {
             !faults.isDisjoint(with: state(vendor: $0).reasons)
-        }) else { return false }
+        }) else { return laid }
         try activate(vendor: vendor, statusLine: .repathOurs)
         return true
     }
@@ -211,6 +228,7 @@ struct StableHookManager: @unchecked Sendable {
     /// in the same folder, and `saqlume-run-periodic`, its name before task
     /// 393, beside it.
     func publishMCP() throws -> Bool {
+        if roleLinks { return try layRoleLinks() }
         let published = try publishCompanion(at: mcpURL)
         let linked = try linkRunCommand(at: runCommandURL)
         let formerLinked = try linkRunCommand(at: formerRunCommandURL)
@@ -236,7 +254,8 @@ struct StableHookManager: @unchecked Sendable {
     /// not it, as `publishMCP` does the server: a wrapper that is running
     /// keeps the file it started from. True when something was published.
     func publishRun() throws -> Bool {
-        try publishCompanion(at: runURL)
+        if roleLinks { return try layRoleLinks() }
+        return try publishCompanion(at: runURL)
     }
 
     /// A program the bundle ships beside the bridge, published under its own
@@ -509,6 +528,19 @@ struct StableHookManager: @unchecked Sendable {
         guard lstat(url.path, &status) == 0 else {
             if errno == ENOENT { return nil }
             throw StableHookError.unavailable
+        }
+        // A role link of ours stands for the program it names; its identity
+        // is the link's own, which a link laid again changes.
+        if roleLinks, status.st_mode & S_IFMT == S_IFLNK, RoleLinks.isOurs(url) {
+            var program = stat()
+            guard stat(url.path, &program) == 0 else {
+                if errno == ENOENT { return nil }
+                throw StableHookError.unavailable
+            }
+            guard program.st_mode & S_IFMT == S_IFREG, program.st_mode & 0o111 != 0 else {
+                throw StableHookError.unsafeArtifact
+            }
+            return FileIdentity(device: status.st_dev, inode: status.st_ino)
         }
         guard status.st_mode & S_IFMT == S_IFREG,
               status.st_mode & 0o111 != 0 else {

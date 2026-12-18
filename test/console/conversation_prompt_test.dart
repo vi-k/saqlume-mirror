@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +10,7 @@ import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/conversation_prompt.dart';
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
+import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
 import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/core/model/agent_session.dart';
@@ -281,6 +284,291 @@ void main() {
       expect(written(tester), isEmpty);
       await show(tester, standing);
       expect(written(tester), 'half a prompt');
+    });
+  });
+
+  // «после восстановления сессии из выгруженных через несколько секунд
+  // очищается промпт» (the owner's task 408, 2026-12-18): the row of the
+  // unloaded conversation goes as the helper sees its process.
+  group("an unloaded session's draft", () {
+    const thread = '01a164ad-82ff-7c60-b8ab-944bee4e580a';
+    final sleeping = UnloadedSession.fromJson(
+      unloadedSessionJson(conversationId: 'talk-1'),
+    ).asRow;
+    final sleepingThread = UnloadedSession.fromJson(
+      unloadedThreadJson(threadId: thread),
+    ).asRow;
+    AgentSession live(String conversation, {String vendor = 'claude'}) =>
+        AgentSession.fromJson(
+          agentSessionJson(
+            id: 'p-$conversation',
+            vendor: vendor,
+            jobId: vendor == 'claude' ? 'bb0b8993' : null,
+            conversationId: conversation,
+          ),
+        );
+    Future<void> show(
+      WidgetTester tester,
+      AgentSession shown, {
+      PromptDrafts? drafts,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: ConversationPrompt(
+              session: shown,
+              focusNode: keys,
+              drafts: drafts,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    String written(WidgetTester tester) =>
+        tester.widget<TextField>(field).controller!.text;
+
+    for (final (name, from, to) in [
+      ('claude', sleeping, live('talk-1')),
+      ('codex', sleepingThread, live(thread, vendor: 'codex')),
+    ]) {
+      testWidgets('goes on in the row of its process, $name', (tester) async {
+        await show(tester, from);
+        await tester.enterText(field, 'half a prompt');
+        await tester.pump();
+        await show(tester, to);
+        expect(written(tester), 'half a prompt');
+      });
+    }
+
+    testWidgets('goes on in the row of its process shown after another', (
+      tester,
+    ) async {
+      await show(tester, sleeping);
+      await tester.enterText(field, 'half a prompt');
+      await tester.pump();
+      await show(tester, live('talk-9'));
+      expect(written(tester), isEmpty, reason: 'another conversation');
+      await show(tester, live('talk-1'));
+      expect(written(tester), 'half a prompt');
+    });
+
+    testWidgets('kept on the disk under its row before, comes back to it and '
+        'goes on in its process', (tester) async {
+      final temporary = Directory.systemTemp.createTempSync('unloaded_draft');
+      addTearDown(() => temporary.deleteSync(recursive: true));
+      final drafts = PromptDrafts('${temporary.path}/prompt-drafts');
+      expect(
+        drafts.keep(sleeping.id, PromptDraft.atEnd('written last week')),
+        isTrue,
+      );
+      await show(tester, sleeping, drafts: drafts);
+      expect(written(tester), 'written last week');
+      await show(tester, live('talk-1'), drafts: drafts);
+      expect(written(tester), 'written last week');
+    });
+
+    // The first review of task 408, finding 1: the conversation woken with
+    // its Conversation never opened on its unloaded row.
+    for (final (name, before, process) in [
+      (
+        'claude',
+        sleeping.id,
+        agentSessionJson(
+          id: 'process-claude-501-7-1',
+          vendor: 'claude',
+          jobId: 'bb0b8993',
+          conversationId: 'talk-1',
+        ),
+      ),
+      (
+        'codex',
+        sleepingThread.id,
+        agentSessionJson(
+          id: 'process-codex-501-8-1',
+          vendor: 'codex',
+          conversationId: thread,
+        ),
+      ),
+    ]) {
+      testWidgets('kept on the disk under its row before, comes to its '
+          'process shown first, $name', (tester) async {
+        final temporary = Directory.systemTemp.createTempSync('unloaded_draft');
+        addTearDown(() => temporary.deleteSync(recursive: true));
+        final drafts = PromptDrafts('${temporary.path}/prompt-drafts');
+        expect(
+          drafts.keep(before, PromptDraft.atEnd('written last week')),
+          isTrue,
+        );
+        await show(tester, AgentSession.fromJson(process), drafts: drafts);
+        expect(written(tester), 'written last week');
+      });
+    }
+
+    testWidgets("kept on the disk under another job's row, stays there", (
+      tester,
+    ) async {
+      final temporary = Directory.systemTemp.createTempSync('unloaded_draft');
+      addTearDown(() => temporary.deleteSync(recursive: true));
+      final drafts = PromptDrafts('${temporary.path}/prompt-drafts');
+      expect(
+        drafts.keep('job-claude-501-ef56ab78', PromptDraft.atEnd('elsewhere')),
+        isTrue,
+      );
+      await show(
+        tester,
+        AgentSession.fromJson(
+          agentSessionJson(
+            id: 'process-claude-501-7-1',
+            vendor: 'claude',
+            jobId: 'bb0b8993',
+            conversationId: 'talk-1',
+          ),
+        ),
+        drafts: drafts,
+      );
+      expect(written(tester), isEmpty);
+    });
+
+    // The first review of task 408, finding 3: codex's shared server shows
+    // the thread before its window's row names it, and the window hides the
+    // thread's row once the window's comes.
+    test("a codex send held for its row goes by the thread's row to its "
+        "window's", () {
+      final said = <String>[];
+      heldSends.hold(
+        sleepingThread.id,
+        HeldSend(
+          kind: HeldKind.prompt,
+          text: 'go on',
+          go: () => said.add('go'),
+          back: () => said.add('back'),
+        ),
+      );
+      final threads = AgentSession.fromJson(
+        agentSessionJson(
+          id: 'thread-$thread',
+          vendor: 'codex',
+          pid: null,
+          threadId: thread,
+          conversationId: thread,
+        ),
+      );
+      final window = live(thread, vendor: 'codex');
+      final again = carryWokenSends([sleepingThread], [threads]);
+      expect([for (final row in again) row.id], [threads.id]);
+      expect(heldSends.of(threads.id).map((send) => send.text), ['go on']);
+      expect(carryWokenSends(again, [threads]), hasLength(1));
+      expect(carryWokenSends(again, [threads, window]), isEmpty);
+      expect(heldSends.holds(threads.id), isFalse);
+      expect(heldSends.of(window.id).map((send) => send.text), ['go on']);
+      expect(heldSends.undoAll(window.id), isTrue);
+      expect(said, ['back']);
+    });
+
+    // The second review of task 408, findings 1 and 2: codex's window comes
+    // before it names the thread its terminal of the window resumes.
+    group('a codex window naming no thread yet', () {
+      const tty = '/dev/ttys004';
+      setUp(() => codexResumedOnTty = const {tty: thread});
+      tearDown(() => codexResumedOnTty = const {});
+      AgentSession window({String? conversation}) => AgentSession.fromJson(
+        agentSessionJson(
+          id: 'process-codex-501-8-1',
+          vendor: 'codex',
+          tty: tty,
+          conversationId: conversation,
+        ),
+      );
+
+      testWidgets('keeps what is written, once, till it names it', (
+        tester,
+      ) async {
+        await show(tester, sleepingThread);
+        await tester.enterText(field, 'half a prompt');
+        await tester.pump();
+        await show(tester, window());
+        expect(written(tester), 'half a prompt');
+        await tester.enterText(field, 'half a prompt, more');
+        await tester.pump();
+        await show(tester, window(conversation: thread));
+        expect(written(tester), 'half a prompt, more');
+      });
+
+      testWidgets("another terminal's window takes none of it", (tester) async {
+        await show(tester, sleepingThread);
+        await tester.enterText(field, 'half a prompt');
+        await tester.pump();
+        await show(
+          tester,
+          AgentSession.fromJson(
+            agentSessionJson(
+              id: 'process-codex-501-9-1',
+              vendor: 'codex',
+              tty: '/dev/ttys009',
+            ),
+          ),
+        );
+        expect(written(tester), isEmpty);
+      });
+
+      test('a send held for the thread goes to the window, not to the '
+          "thread's row it hides", () {
+        final said = <String>[];
+        heldSends.hold(
+          sleepingThread.id,
+          HeldSend(
+            kind: HeldKind.prompt,
+            text: 'go on',
+            go: () => said.add('go'),
+            back: () => said.add('back'),
+          ),
+        );
+        final threads = AgentSession.fromJson(
+          agentSessionJson(
+            id: 'thread-$thread',
+            vendor: 'codex',
+            pid: null,
+            threadId: thread,
+            conversationId: thread,
+          ),
+        );
+        expect(carryWokenSends([sleepingThread], [threads, window()]), isEmpty);
+        expect(heldSends.of(window().id).map((send) => send.text), ['go on']);
+        expect(heldSends.undoAll(window().id), isTrue);
+        expect(said, ['back']);
+      });
+    });
+
+    test('a send held for its row goes on held for the row of the process '
+        'that woke it, and for no other', () {
+      final said = <String>[];
+      HeldSend send(String text) => HeldSend(
+        kind: HeldKind.prompt,
+        text: text,
+        go: () => said.add('go $text'),
+        back: () => said.add('back $text'),
+      );
+      heldSends
+        ..hold(sleeping.id, send('claude'))
+        ..hold(sleepingThread.id, send('codex'));
+      final claude = live('talk-1');
+      final codex = live(thread, vendor: 'codex');
+      carryWokenSends(
+        [sleeping, sleepingThread],
+        [live('talk-9', vendor: 'codex'), sleeping, codex],
+      );
+      expect(heldSends.holds(sleeping.id), isTrue, reason: 'not woken yet');
+      expect(heldSends.of(codex.id).map((send) => send.text), ['codex']);
+      carryWokenSends([sleeping], [claude]);
+      expect(heldSends.of(claude.id).map((send) => send.text), ['claude']);
+      expect(heldSends.undoAll(claude.id), isTrue);
+      expect(heldSends.undoAll(codex.id), isTrue);
+      expect(said, ['back claude', 'back codex']);
     });
   });
 

@@ -10,7 +10,10 @@ the answer's `payload` on stdout as JSON, and a refusal as `code: message` on
 stderr with exit code 1. Which questions an agent may ask freely and which only
 with the owner's word is in `.claude/skills/saqlume-agent-tools/SKILL.md`.
 
-The socket is the helper's own unless `SAQLUME_SOCKET` names another. The
+The socket is the helper's own unless `SAQLUME_SOCKET` names another: on macOS
+in Application Support, on Linux where the installation's `places.json` says
+(`$XDG_DATA_HOME/saqlume`, by default `~/.local/share/saqlume`), else in
+`$XDG_RUNTIME_DIR/saqlume`. The
 answer is waited for ten seconds: every route answers at once, `run_in_app`
 too — a run the owner has yet to allow is answered `awaiting_owner`, and its
 end is asked for later with `describe_run`. A capture is the exception: the
@@ -25,12 +28,38 @@ import socket
 import sys
 import time
 
-SOCKET = os.path.expanduser("~/Library/Application Support/Saqlume/run/helper.sock")
+MAC_SOCKET = os.path.expanduser("~/Library/Application Support/Saqlume/run/helper.sock")
 PROTOCOL_VERSION = 1
 PATIENCE_SECONDS = 10
 CAPTURE_PATIENCE_SECONDS = 130
 BRIEF_PATIENCE_SECONDS = 60
 USAGE = "usage: saqlume-ask.py <type> ['<json payload>']"
+
+
+def absolute(value):
+    """An XDG variable counts only when it names an absolute path."""
+    return value if value and os.path.isabs(value) else None
+
+
+def helper_socket(environ=os.environ, platform=sys.platform):
+    """Where the helper listens (task 110): `SAQLUME_SOCKET`, else the
+    platform's place."""
+    named = environ.get("SAQLUME_SOCKET")
+    if named:
+        return named
+    if not platform.startswith("linux"):
+        return MAC_SOCKET
+    home = environ.get("HOME") or os.path.expanduser("~")
+    data = absolute(environ.get("XDG_DATA_HOME")) or os.path.join(home, ".local/share")
+    try:
+        with open(os.path.join(data, "saqlume", "places.json"), encoding="utf-8") as places:
+            folder = json.load(places).get("socketFolder")
+        if isinstance(folder, str) and os.path.isabs(folder):
+            return os.path.join(folder, "helper.sock")
+    except (OSError, ValueError):
+        pass
+    runtime = absolute(environ.get("XDG_RUNTIME_DIR")) or f"/run/user/{os.getuid()}"
+    return os.path.join(runtime, "saqlume", "helper.sock")
 
 
 def fail(code, message):
@@ -99,7 +128,7 @@ def main(arguments):
         "type": kind,
         "payload": payload,
     }
-    path = os.environ.get("SAQLUME_SOCKET") or SOCKET
+    path = helper_socket()
     wait = patience(kind)
     deadline = time.monotonic() + wait
     try:

@@ -52,14 +52,11 @@ public enum HelperEntry {
         }
 
         do {
-            let support = try FileManager.default.url(
-                for: .applicationSupportDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
-            ).appendingPathComponent("Saqlume", isDirectory: true)
+            let places = HelperPlaces.current
+            let support = places.data
             let daemon = LiveHelperDaemon(
                 baseDirectory: support,
+                places: places,
                 bundle: .main,
                 termination: termination
             )

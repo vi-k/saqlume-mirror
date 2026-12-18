@@ -18,16 +18,7 @@ public enum MCPEntry {
         // with a signal it reports as a crash.
         signal(SIGPIPE, SIG_IGN)
 
-        guard let applicationSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first else {
-            Libc.exit(1)
-        }
-        let socketURL = applicationSupport
-            .appendingPathComponent("Saqlume", isDirectory: true)
-            .appendingPathComponent("run", isDirectory: true)
-            .appendingPathComponent("helper.sock")
+        let socketURL = HelperPlaces.current.socketURL
 
         // The same binary under the link `saqlume-run-routine`, or
         // `saqlume-run-periodic` as before task 393: a run of a routine asked for,

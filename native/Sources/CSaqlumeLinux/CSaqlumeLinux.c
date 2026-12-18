@@ -65,6 +65,12 @@ int saqlume_pidfd_alive(int pidfd) {
 
 long saqlume_getrandom(void *buffer, unsigned long count) { return getrandom(buffer, count, 0); }
 
+#ifndef SAQLUME_VERSION
+#define SAQLUME_VERSION "0.0.0"
+#endif
+
+const char *saqlume_version(void) { return SAQLUME_VERSION; }
+
 int saqlume_birth_time(const char *path, long long *seconds, unsigned int *nanoseconds, unsigned int *mode) {
     struct statx info;
     if (statx(AT_FDCWD, path, 0, STATX_BTIME | STATX_TYPE, &info) != 0) return -1;

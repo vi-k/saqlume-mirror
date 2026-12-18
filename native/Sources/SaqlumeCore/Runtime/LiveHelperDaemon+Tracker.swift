@@ -2521,11 +2521,15 @@ extension LiveHelperDaemon {
     /// account's own helper; a helper on a temporary home, as the suites
     /// start it, keeps the cache in that home and never sweeps the real one.
     static func trackerSnapshotCache(baseDirectory: URL) -> String {
-        let caches = HelperInstallation.isTheAccountsOwn(baseDirectory: baseDirectory)
-            ? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            : nil
+        let own = HelperInstallation.isTheAccountsOwn(baseDirectory: baseDirectory)
+        #if os(Linux)
+        // `$XDG_CACHE_HOME/saqlume` (task 110).
+        let folder = (own ? HelperPlaces.current.cache : nil) ?? baseDirectory
+        #else
+        let caches = own ? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first : nil
         let folder = caches?.appendingPathComponent("com.saqlume.Saqlume.helper", isDirectory: true)
             ?? baseDirectory
+        #endif
         return folder.appendingPathComponent("tracker-archive", isDirectory: true).path
     }
 
