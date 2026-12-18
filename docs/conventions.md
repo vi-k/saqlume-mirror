@@ -268,7 +268,8 @@ git, Java, jar TLC или файла — мир идёт. Переменные J
   `trackerChange`, `trackerNote`, `trackerRecipient`, `holdTrackerEvents`
   и квитанции слов (`tracker_events_seen`, `tracker_events_missed`,
   продление `tracker_events_wait`) helper, ожидание консоли на вопросе
-  (`TrackerBook._afterQuestion`, `asksInstead`),
+  (`TrackerBook._afterQuestion`, очередь `_atQuestion`, `asksInstead`,
+  `compacting`, `typeOnceAnswered` у `ConsoleSession`),
   `TrackerDesk.attempting`.
 - **Выбор в Беседе** — `tool/picker_model/check.sh`: `PickerDesk` (`ask`,
   `answer`, `decline`, `release`, слежка за процессом моста), отказ сторожа

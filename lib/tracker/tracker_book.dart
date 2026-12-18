@@ -1324,30 +1324,39 @@ final class TrackerBook extends ChangeNotifier {
   /// alone.
   final List<(String, TrackerProcess?)> _inFlight = [];
 
-  /// The holders whose consoles the book keeps words or events for till
-  /// the question they ask goes ([_afterQuestion], task 411), by the holder
-  /// and its process, a mark for each text waiting.
-  final List<(String, TrackerProcess?)> _atQuestion = [];
+  /// The texts the book keeps for consoles till the question they ask
+  /// goes ([_afterQuestion], task 411), the first decided first: each by
+  /// the holder and its process, and done once it went or was given up.
+  final List<_QuestionWait> _atQuestion = [];
 
   /// Whether the book keeps words or events for a console asking a
   /// question of a holder [mine] says is the one asked about: History says
   /// they go once the owner answers it there (task 411).
   bool waitsAtQuestion(bool Function(String holder) mine) =>
-      _atQuestion.any((wait) => mine(wait.$1));
+      _atQuestion.any((wait) => mine(wait.mark.$1));
 
   /// Keeps [mark] in [_inFlight] and [_atQuestion] while [waiting] runs,
-  /// and tells the listeners as it starts and ends.
+  /// and tells the listeners as it starts and ends. [waiting] is given its
+  /// turn: the texts kept for the same console before it, done. Texts go
+  /// into a console in the order they were decided, one at a time (codex
+  /// review of task 411, round 1, finding 2).
   void _waitAtQuestion(
     (String, TrackerProcess?) mark,
-    Future<void> Function() waiting,
+    Future<void> Function(Future<void> turn) waiting,
   ) {
+    final ahead = [
+      for (final wait in _atQuestion)
+        if (_sameConsole(wait.mark, mark)) wait.done.future,
+    ];
+    final wait = _QuestionWait(mark);
     _inFlight.add(mark);
-    _atQuestion.add(mark);
+    _atQuestion.add(wait);
     notifyListeners();
     unawaited(
-      waiting().whenComplete(() {
+      waiting(Future.wait(ahead)).whenComplete(() {
         _inFlight.remove(mark);
-        _atQuestion.remove(mark);
+        _atQuestion.remove(wait);
+        wait.done.complete();
         if (!_disposed) notifyListeners();
       }),
     );
@@ -1357,6 +1366,23 @@ final class TrackerBook extends ChangeNotifier {
   /// of [process] ([_inFlight]).
   bool _busy(String holder, TrackerProcess? process) =>
       _inFlight.any((busy) => _sameConsole(busy, (holder, process)));
+
+  /// Whether the book keeps texts for [holder]'s console of [process] till
+  /// its question goes ([_atQuestion]): words decided for it meanwhile wait
+  /// behind them, not as a note (codex review of task 411, round 1,
+  /// finding 2).
+  bool _keptAtQuestion(String holder, TrackerProcess? process) =>
+      _atQuestion.any((wait) => _sameConsole(wait.mark, (holder, process)));
+
+  /// Whether words of the book's other than those kept till its question
+  /// goes ([_keptAtQuestion]) are on their way into [holder]'s console of
+  /// [process]: one being typed, which another would take the place of.
+  bool _busyBeyondQuestion(String holder, TrackerProcess? process) {
+    bool same((String, TrackerProcess?) mark) =>
+        _sameConsole(mark, (holder, process));
+    return _inFlight.where(same).length >
+        _atQuestion.where((wait) => same(wait.mark)).length;
+  }
 
   /// Whether [a] and [b] name one console: one holder, and one process
   /// where both know it.
@@ -1713,22 +1739,30 @@ final class TrackerBook extends ChangeNotifier {
     bool kept = true,
     String? word,
     TrackerProcess? process,
+    bool turn = false,
   }) async {
     final line = '$trackerToldMark$text';
     var waited = Duration.zero;
+    // Words kept for a question ask the helper once more right before they
+    // are typed: a sleep of the Mac meanwhile may have let its patience end,
+    // and the note went (codex review of task 411, rounds 1 and 2, findings
+    // 3 and 7).
+    var asked = !turn || word == null;
     while (!_disposed) {
       final sessions = this.sessions;
       if (sessions == null) return;
       final input = sessions.consoleOf(holder, process);
       if (input != null && input.drafting) break;
-      if (input != null && _asks(input)) {
-        // The console asks the owner something where its prompt was: the
-        // words wait for it to go, however long, and the press that decided
-        // them is let go of (task 411). Their own mark keeps other words of
-        // the book's out of the console meanwhile.
+      if (input != null &&
+          (_asks(input) || !turn && _keptAtQuestion(holder, process))) {
+        // The console asks the owner something where its prompt was, or
+        // the book keeps other texts for it till its question goes: the
+        // words wait for it to go, however long, behind those, and the
+        // press that decided them is let go of (task 411). Their own mark
+        // keeps other words of the book's out of the console meanwhile.
         _waitAtQuestion(
           (holder, process),
-          () => _typeAfterQuestion(
+          (ahead) => _typeAfterQuestion(
             key,
             number,
             holder,
@@ -1736,9 +1770,15 @@ final class TrackerBook extends ChangeNotifier {
             kept: kept,
             word: word,
             process: process,
+            ahead: ahead,
           ),
         );
         return;
+      }
+      if (input != null && input.ready && !asked) {
+        asked = true;
+        if ((await _eventsWait(key, [word!])).contains(word)) return;
+        continue;
       }
       if (input != null && input.ready) {
         var over = false;
@@ -1775,8 +1815,10 @@ final class TrackerBook extends ChangeNotifier {
   }
 
   /// [_type] once [holder]'s console no longer asks the owner anything
-  /// ([_afterQuestion]): a console gone meanwhile is told to the window,
-  /// and the helper leaves the note at once (task 411).
+  /// and the texts [ahead] of it went ([_afterQuestion]): a console gone
+  /// meanwhile is told to the window, and the helper leaves the note at
+  /// once (task 411). Words the helper told as a note already are typed
+  /// nowhere.
   Future<void> _typeAfterQuestion(
     String key,
     int number,
@@ -1785,9 +1827,18 @@ final class TrackerBook extends ChangeNotifier {
     required bool kept,
     required String? word,
     required TrackerProcess? process,
+    required Future<void> ahead,
   }) async {
-    final input = await _afterQuestion(key, holder, process, [?word]);
-    if (_disposed) return;
+    final gone = <String>{};
+    final input = await _afterQuestion(
+      key,
+      holder,
+      process,
+      [?word],
+      ahead: ahead,
+      gone: gone,
+    );
+    if (_disposed || gone.contains(word)) return;
     if (input == null) {
       _missed(key, number, holder, kept: kept, word: word);
       return;
@@ -1800,6 +1851,7 @@ final class TrackerBook extends ChangeNotifier {
       kept: kept,
       word: word,
       process: process,
+      turn: true,
     );
   }
 
@@ -1819,6 +1871,7 @@ final class TrackerBook extends ChangeNotifier {
     String key,
     List<TrackerStageEvent> events, {
     (String, TrackerProcess?)? own,
+    bool turn = false,
   }) async {
     final sessions = this.sessions;
     if (sessions == null || events.isEmpty) return;
@@ -1838,15 +1891,17 @@ final class TrackerBook extends ChangeNotifier {
       final input = sessions.consoleOf(holder, process);
       final mine = own != null && _sameConsole(own, (holder, process));
       if (input != null &&
-          _asks(input) &&
+          (_asks(input) || !turn && _keptAtQuestion(holder, process)) &&
           !input.drafting &&
-          (mine || !_busy(holder, process))) {
-        // The console asks the owner something where its prompt was: the
-        // events wait for it to go, the change let go of (task 411).
+          (mine || !_busyBeyondQuestion(holder, process))) {
+        // The console asks the owner something where its prompt was, or
+        // the book keeps other texts for it till its question goes: the
+        // events wait for it to go, behind those, the change let go of
+        // (task 411).
         final mark = (holder, process);
         _waitAtQuestion(
           mark,
-          () => _printAfterQuestion(key, holder, process, told, mark),
+          (ahead) => _printAfterQuestion(key, holder, process, told, ahead),
         );
         continue;
       }
@@ -1885,25 +1940,60 @@ final class TrackerBook extends ChangeNotifier {
   }
 
   /// [_printEvents] of [told], all of [holder]'s console of [process], once
-  /// it no longer asks the owner anything ([_afterQuestion]), [mark] its
-  /// own; a console gone meanwhile is told to the helper, which leaves them
-  /// as notes at once (task 411).
+  /// it no longer asks the owner anything and the texts [ahead] of them
+  /// went ([_afterQuestion]); a console gone meanwhile is told to the
+  /// helper, which leaves them as notes at once (task 411). Those the
+  /// helper told as notes already are printed nowhere. A console still
+  /// typing a prompt of the owner's it kept for the question is waited for
+  /// as words wait ([_type]): printed beside it, they would be dropped
+  /// (codex review of task 411, round 1, finding 4).
   Future<void> _printAfterQuestion(
     String key,
     String holder,
     TrackerProcess? process,
     List<TrackerStageEvent> told,
-    (String, TrackerProcess?) mark,
+    Future<void> ahead,
   ) async {
-    final ids = [for (final event in told) event.id];
-    final input = await _afterQuestion(key, holder, process, ids);
+    final gone = <String>{};
+    final input = await _afterQuestion(
+      key,
+      holder,
+      process,
+      [for (final event in told) event.id],
+      ahead: ahead,
+      gone: gone,
+    );
     if (_disposed) return;
+    final left = [
+      for (final event in told)
+        if (!gone.contains(event.id)) event,
+    ];
+    if (left.isEmpty) return;
+    final ids = [for (final event in left) event.id];
     if (input == null) {
       _missedEvents(key, holder, ids);
       await _eventsMissed(key, ids);
       return;
     }
-    await _printEvents(key, told, own: mark);
+    final sessions = this.sessions;
+    var waited = Duration.zero;
+    while (sessions != null && !_disposed && waited < sessions.typingPatience) {
+      final now = sessions.consoleOf(holder, process);
+      if (now == null || now.ready || _asks(now)) break;
+      await Future<void>.delayed(sessions.typingPause);
+      waited += sessions.typingPause;
+    }
+    // Asked once more right before: a sleep of the Mac meanwhile may have
+    // let the helper's patience end (codex review of task 411, rounds 1
+    // and 2, finding 3 and 7).
+    final lost = await _eventsWait(key, ids);
+    if (_disposed) return;
+    final printed = [
+      for (final event in left)
+        if (!lost.contains(event.id)) event,
+    ];
+    if (printed.isEmpty) return;
+    await _printEvents(key, printed, own: (holder, process), turn: true);
   }
 
   /// Prints the notes of other sessions' entries a list of [key] carries
@@ -1960,17 +2050,20 @@ final class TrackerBook extends ChangeNotifier {
 
   /// Asks the helper to hold the notes of events or words [ids] of [key] a
   /// while longer (`tracker_events_wait`): the window keeps them for a
-  /// console asking the owner something (task 411).
-  Future<void> _eventsWait(String key, List<String> ids) async {
-    if (ids.isEmpty || _disposed) return;
+  /// console asking the owner something (task 411). The ids it holds no
+  /// more, told as notes already: the window types none of them (codex
+  /// review of task 411, round 1, finding 3).
+  Future<Set<String>> _eventsWait(String key, List<String> ids) async {
+    if (ids.isEmpty || _disposed) return const {};
     try {
-      await _controller.trackerEventsWait(key, ids);
+      return await _controller.trackerEventsWait(key, ids);
     } on HelperProtocolException {
       // A helper older than the route: its patience tells them, and the
       // holder may hear them twice rather than never.
     } on HelperDisconnectedException {
       // A helper that stops tells what it still holds.
     }
+    return const {};
   }
 
   /// [_eventsMissed] of the helper's note [word] of the owner's words, if
@@ -2061,49 +2154,66 @@ final class TrackerBook extends ChangeNotifier {
   bool _live(String holder) => sessions?.live(holder) ?? false;
 
   /// [holder]'s console, of [process] when known, when the window has it,
-  /// none of the book's words are on their way into it, and it takes words
-  /// now or asks the owner something where its prompt was ([_asks]): the
-  /// words wait for its prompt then (task 411). Not one with the owner's
-  /// own words in its prompt.
+  /// none of the book's words are on their way into it but those kept till
+  /// its question goes, and it takes words now or asks the owner something
+  /// where its prompt was ([_asks]): the words wait for its prompt then,
+  /// behind any kept (task 411). Not one with the owner's own words in its
+  /// prompt.
   TrackerSessionInput? _readyConsole(String holder, [TrackerProcess? process]) {
-    if (_busy(holder, process)) return null;
+    if (_busyBeyondQuestion(holder, process)) return null;
     final input = sessions?.consoleOf(holder, process);
     if (input == null || input.drafting) return null;
-    if (_asks(input) || input.ready) return input;
+    if (_asks(input) || _keptAtQuestion(holder, process) || input.ready) {
+      return input;
+    }
     return null;
   }
 
   /// Whether [input]'s console asks the owner something where its prompt
   /// was: a dialog of permission, or a question of its agent's no hook
   /// names (task 411). Words with Enter would answer it for them, so none
-  /// are typed until it is gone.
+  /// are typed until it is gone. Or its session's row says the owner's
+  /// compaction goes, whose agent drops what is typed meanwhile: a
+  /// decision released into it waits for it too (codex review of task
+  /// 411, round 2, finding 2).
   static bool _asks(TrackerSessionInput input) =>
-      input.askingOwner || input.asksInstead;
+      input.askingOwner || input.asksInstead || input.compacting;
 
   /// Waits while [holder]'s console of [process] asks the owner something
   /// ([_asks]), the helper asked every [TrackerSessions.waitRenewal] to
   /// hold the notes [ids] of [key] a while longer
   /// (`tracker_events_wait`): the window keeps them for the console as long
-  /// as it asks (task 411). The console that no longer asks, or null: it
-  /// went, or the book was let go of.
+  /// as it asks (task 411), and while the session's row says the owner's
+  /// compaction goes ([TrackerSessionInput.compacting]): Claude Code
+  /// compacts once asked to as it resumes, and drops what is typed
+  /// meanwhile; its console counts as asking a moment after its question
+  /// went, for the row to show it (codex review of task 411, rounds 1 and
+  /// 2, finding 1). And till the texts [ahead] of these went. The console
+  /// that no longer asks, or null: it went, or the book was let go of.
+  /// [gone] gains the ids the helper told as notes already.
   Future<TrackerSessionInput?> _afterQuestion(
     String key,
     String holder,
     TrackerProcess? process,
-    List<String> ids,
-  ) async {
+    List<String> ids, {
+    required Future<void> ahead,
+    required Set<String> gone,
+  }) async {
+    var waiting = true;
+    unawaited(ahead.then((_) => waiting = false));
     var since = Duration.zero;
     while (!_disposed) {
       final sessions = this.sessions;
       if (sessions == null) return null;
       final input = sessions.consoleOf(holder, process);
       if (input == null) return null;
-      if (!_asks(input)) return input;
+      if (!waiting && !_asks(input)) return input;
       await Future<void>.delayed(sessions.typingPause);
       since += sessions.typingPause;
       if (since >= sessions.waitRenewal) {
         since = Duration.zero;
-        unawaited(_eventsWait(key, ids));
+        gone.addAll(await _eventsWait(key, ids));
+        if (ids.isNotEmpty && gone.containsAll(ids)) return input;
       }
     }
     return null;
@@ -2690,4 +2800,14 @@ final class _Ending {
   /// When [text] was typed into its console: its word that it has wrapped
   /// up counts from then.
   DateTime? toldAt;
+}
+
+/// A text [TrackerBook] keeps for a console till its question goes
+/// (task 411): whose console, by the holder and its process, and done once
+/// it went or was given up.
+final class _QuestionWait {
+  _QuestionWait(this.mark);
+
+  final (String, TrackerProcess?) mark;
+  final done = Completer<void>();
 }

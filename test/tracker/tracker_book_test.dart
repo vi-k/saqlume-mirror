@@ -1510,6 +1510,86 @@ void main() {
       expect(idsOf('tracker_events_missed'), isEmpty);
     });
 
+    // Codex review of task 411, round 1, finding 4: a prompt of the
+    // owner's the console kept for the question is typed the moment it
+    // goes, and the event, finding the console not ready, went as a note.
+    test('an event kept for a question waits for the console to take words '
+        'once it went: a prompt of the owner\'s typed first', () async {
+      final console = FakeSessionInput(ready: false)..asksInstead = true;
+      final items = [itemJson(1, status: 'review', session: 'claude a1')];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude a1': console}),
+      );
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [
+          eventJson('1-2', 'claude a1', 'the owner accepted stage "Design".'),
+        ]),
+      );
+      await book
+          .change(
+            project,
+            const TrackerAcceptStage(number: 1, stage: 'design', since: 3),
+            words: en,
+          )
+          .timeout(const Duration(seconds: 1));
+      List<Object?> idsOf(String type) => [
+        for (final request in helper.requests)
+          if (request.type == type) ...(request.payload['ids']! as List),
+      ];
+
+      // The question goes; the console types the owner's prompt a while.
+      console.asksInstead = false;
+      await Future<void>.delayed(const Duration(milliseconds: 12));
+      expect(console.sent, isEmpty);
+      expect(idsOf('tracker_events_missed'), isEmpty);
+
+      console.ready = true;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(console.sent, [
+        '[event 1-2] Saqlume: the owner accepted stage "Design".',
+      ]);
+      expect(seenIds(), [project, '1-2']);
+      expect(idsOf('tracker_events_missed'), isEmpty);
+    });
+
+    // Codex review of task 411, round 2, finding 7: the helper told the
+    // event as a note while the window waited for the console to take
+    // words; printed after, it was heard twice.
+    test('an event the helper told meanwhile is printed nowhere once the '
+        'console takes words', () async {
+      final console = FakeSessionInput(ready: false)..asksInstead = true;
+      final items = [itemJson(1, status: 'review', session: 'claude a1')];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude a1': console}),
+      );
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [
+          eventJson('1-2', 'claude a1', 'the owner accepted stage "Design".'),
+        ]),
+      );
+      await book
+          .change(
+            project,
+            const TrackerAcceptStage(number: 1, stage: 'design', since: 3),
+            words: en,
+          )
+          .timeout(const Duration(seconds: 1));
+      console.asksInstead = false;
+      await Future<void>.delayed(const Duration(milliseconds: 8));
+      helper.reply('tracker_events_wait', {
+        'gone': ['1-2'],
+      });
+      console.ready = true;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(console.sent, isEmpty);
+      expect(seenIds(), isEmpty);
+    });
+
     test('the events of one holder go in one text, in their order', () async {
       final console = FakeSessionInput();
       final items = [
@@ -3356,19 +3436,113 @@ void main() {
         expect(missed.single, contains('item 2'));
       });
 
-      test('other words for a console whose question keeps the first go as '
-          'a note: one text at a time', () async {
+      // Codex review of task 411, round 1, finding 2: two decisions of one
+      // session pressed while its console asks were one typed, one a note
+      // that waited for the session's next call.
+      test('other words for a console whose question keeps the first wait '
+          'behind it, and go after it, one text at a time', () async {
         final console = FakeSessionInput(ready: false)..asksInstead = true;
         final book = await holding(console);
 
         await comment(book);
+        helper.reply('tracker_change', {
+          ...listJson(
+            project,
+            revision: 3,
+            items: [itemJson(2, title: 'Pay', session: 'claude a1')],
+          ),
+          'word': {'id': '0-6', 'session': 'claude a1'},
+        });
         await book.change(
           project,
           const TrackerComment(number: 2, text: 'And this'),
           words: en,
         );
+        expect(lastChange(), isNot(contains('delivered')));
+        expect(lastTyping(), 'claude a1');
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(console.sent, isEmpty);
+        expect(idsOf('tracker_events_missed'), isEmpty);
 
-        expect(lastChange(), containsPair('delivered', false));
+        console
+          ..asksInstead = false
+          ..ready = true;
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+
+        expect(console.sent, hasLength(2));
+        expect(idsOf('tracker_events_seen'), [project, '0-5', project, '0-6']);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+      });
+
+      // Codex review of task 411, round 1, finding 1: Claude Code compacts
+      // once the owner chose it in its question as it resumes, and drops
+      // what is typed meanwhile, while the window said it typed.
+      test('waits after the question went while the session compacts, and '
+          'is typed once it ended', () async {
+        final console = FakeSessionInput(ready: false)..asksInstead = true;
+        final book = await holding(console);
+
+        await comment(book);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        // The row says the compaction began while the console still counts
+        // as asking, a moment after its question (round 2, finding 1).
+        console.compacting = true;
+        console
+          ..asksInstead = false
+          ..ready = true;
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(console.sent, isEmpty);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+
+        console.compacting = false;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(console.sent, hasLength(1));
+        expect(idsOf('tracker_events_seen'), [project, '0-5']);
+      });
+
+      // Codex review of task 411, round 2, finding 2: a decision pressed
+      // while the console asked, released after the owner chose to compact
+      // in it, was typed into the compaction.
+      test('waits while the session compacts though its console takes '
+          'words, and is typed once it ended', () async {
+        final console = FakeSessionInput()..compacting = true;
+        final book = await holding(console);
+
+        await comment(book).timeout(const Duration(seconds: 1));
+        expect(lastChange(), isNot(contains('delivered')));
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(console.sent, isEmpty);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+
+        console.compacting = false;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(console.sent, hasLength(1));
+        expect(idsOf('tracker_events_seen'), [project, '0-5']);
+      });
+
+      // Codex review of task 411, round 1, finding 3: the Mac slept past
+      // the helper's patience, which told the word as a note; typed after,
+      // it was heard twice.
+      test('a word the helper told as a note meanwhile is typed nowhere once '
+          'the question goes', () async {
+        final console = FakeSessionInput(ready: false)..asksInstead = true;
+        final missed = <String>[];
+        final book = await holding(console, missed: missed);
+
+        await comment(book);
+        helper.reply('tracker_events_wait', {
+          'gone': ['0-5'],
+        });
+        console
+          ..asksInstead = false
+          ..ready = true;
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+
+        expect(console.sent, isEmpty);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+        expect(idsOf('tracker_events_seen'), isEmpty);
+        expect(missed, isEmpty);
+        expect(book.waitsAtQuestion((holder) => true), isFalse);
       });
 
       test("is said missed at once, nothing put, when the owner's words "

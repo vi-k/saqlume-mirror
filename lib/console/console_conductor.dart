@@ -222,7 +222,7 @@ final class ConsoleConductor extends ChangeNotifier {
     unawaited(
       terminal.shell.release().whenComplete(() {
         _terminalsLeaving.remove(terminal);
-        terminal.shell.dispose();
+        terminal.dispose();
       }),
     );
     // Its bottom terminal goes with it, as a console's does.
@@ -1016,7 +1016,7 @@ final class ConsoleConductor extends ChangeNotifier {
       console.removeListener(_changed);
     }
     for (final terminal in _terminals) {
-      terminal.shell.dispose();
+      terminal.dispose();
       _terminalBottoms[terminal]?.dispose();
     }
     super.dispose();

@@ -1265,6 +1265,13 @@ extension LiveHelperDaemon {
                 guard !named.isEmpty else { throw SummaryWordsRefusal(said, .noNumber, right: right) }
                 for number in named.sorted() {
                     guard let item = waiting.first(where: { $0.number == number }) else {
+                        // Stopped where the acceptance does not answer the
+                        // stop: the owner's continue comes first (task 413).
+                        if stopped.contains(where: { $0.number == number }) {
+                            throw SummaryWordsRefusal(
+                                said, .stoppedFirst(number),
+                                right: [TrackerAcceptance.continuePhrase(number: number, language: language)])
+                        }
                         throw SummaryWordsRefusal(said, .notWaiting(number), right: right)
                     }
                     let cycle = TrackerDesk.cycle(of: item, in: workflow)
@@ -1366,6 +1373,9 @@ struct SummaryWordsRefusal: Error, Equatable, Sendable {
         case noNumber
         /// The item named is none of the caller's waiting at a gate.
         case notWaiting(Int)
+        /// The task named is stopped, and its acceptance does not answer
+        /// the stop: the owner lets it go on first.
+        case stoppedFirst(Int)
         /// The words do not accept the gate the item waits at by their form.
         case notCounted(Int)
         /// The words do not let the stopped task go on by their form.
@@ -1392,6 +1402,9 @@ extension SummaryWordsRefusal: HelperRouteFailure, DiagnosticallyNameable {
             "it names no task or epic after «#», and the tracker counts only words that name the item"
         case let .notWaiting(number):
             "#\(number) is no task or epic of yours waiting for the owner at a gate"
+        case let .stoppedFirst(number):
+            "#\(number) is stopped and waits for no acceptance of the owner's: their word of going on "
+                + "comes first"
         case let .notCounted(number):
             "the tracker would not read it as accepting the gate #\(number) waits at: the word of acceptance "
                 + "beside the gate's name is the last piece of a line, only a skip of stages after it"

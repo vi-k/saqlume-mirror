@@ -10,6 +10,7 @@ import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart' show launchedCodexRow, launchedRow;
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../markdown/md_grid_view.dart' show MdGridChosen;
+import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/picture_intake.dart';
 import '../shared/undo_apart.dart';
 import '../shared/waiting_pictures.dart';
@@ -229,7 +230,8 @@ final class ConsoleQuestion {
 
   /// The words of the owner's prompts the console keeps till the question
   /// goes, the first first: shown under the line, quiet, that they are not
-  /// lost.
+  /// lost; and alone while it keeps them after the question went, a moment
+  /// more or while the session compacts.
   final List<String> Function() held;
 
   /// Shows the console, as a press on its tab does; none, the line is not
@@ -1049,9 +1051,20 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
           ListenableBuilder(
             listenable: question.changed,
             builder: (context, _) {
-              if (!question.asks()) return const SizedBox.shrink();
+              // What the window still keeps once the question went, a
+              // moment after it or while the session compacts, is said
+              // too: seen, that it is not written again (codex review of
+              // task 411, rounds 1 and 2).
+              final asks = question.asks();
+              final waits = question.waits();
+              final held = question.held();
+              if (!asks && !waits && held.isEmpty) {
+                return const SizedBox.shrink();
+              }
               final line = Text(
-                question.waits()
+                !asks
+                    ? words.conversationConsoleWaits
+                    : waits
                     ? words.conversationConsoleAsksHeld
                     : words.conversationConsoleAsks,
                 key: const ValueKey('conversation-console-asks'),
@@ -1068,15 +1081,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
                     if (open == null)
                       line
                     else
-                      MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: open,
-                          child: line,
-                        ),
-                      ),
-                    for (final (index, words) in question.held().indexed)
+                      // What it calls writes the press down.
+                      PlainPress(act: null, onPressed: open, child: line),
+                    for (final (index, words) in held.indexed)
                       Text(
                         '❯ ${words.trim()}',
                         key: ValueKey('conversation-console-held-$index'),

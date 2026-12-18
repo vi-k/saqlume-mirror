@@ -132,7 +132,33 @@ void main() {
     );
     expect(tester.getTopLeft(second).dy, lessThan(tester.getTopLeft(field).dy));
 
+    // Gone, the question; the prompts kept a moment more stand alone
+    // (codex review of task 411, round 1, finding 1).
+    // Gone, the question; what the window still keeps is said, and the
+    // prompts stand (codex review of task 411, rounds 1 and 2).
     asks = false;
+    changed.value++;
+    await tester.pump();
+    expect(
+      tester.widget<Text>(line).data,
+      'What you pressed here goes once the console takes words again',
+    );
+    expect(tester.widget<Text>(first).data, '❯ почини');
+    expect(tester.getTopLeft(second).dy, lessThan(tester.getTopLeft(field).dy));
+
+    held = [];
+    changed.value++;
+    await tester.pump();
+    expect(first, findsNothing);
+    expect(line, findsOneWidget, reason: 'an answer waits');
+
+    waits = false;
+    held = ['почини'];
+    changed.value++;
+    await tester.pump();
+    expect(line, findsOneWidget, reason: 'a prompt waits');
+
+    held = [];
     changed.value++;
     await tester.pump();
     expect(line, findsNothing);

@@ -1088,7 +1088,13 @@ void main() {
           expect(console.holdsForQuestion, isTrue);
 
           pty.say(claudePrompt);
+          // A moment after the question went (codex review of task 411,
+          // rounds 1 and 2, finding 1).
           async.elapse(const Duration(seconds: 5));
+          expect(pty.written, isEmpty);
+          expect(console.askedLately, isTrue);
+          async.elapse(const Duration(seconds: 3));
+          expect(console.askedLately, isFalse);
           expect(pty.written.join(), contains('one'));
           // The next once the first went and the prompt is drawn again.
           pty.say(claudePrompt);
@@ -1107,6 +1113,128 @@ void main() {
           console.dispose();
           expect(dropped, ['three']);
           expect(console.holdsForQuestion, isFalse);
+        });
+      });
+
+      // Codex review of task 411, round 1, finding 1: Claude Code compacts
+      // once the owner chose it in its question as it resumes, and drops
+      // what is typed meanwhile.
+      test('keeps a prompt a moment after its question went, and while the '
+          'session compacts', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudeLimitMenu);
+          async.elapse(const Duration(seconds: 2));
+          pty.written.clear();
+          var compacting = false;
+          console.typeOnceAnswered(
+            'one',
+            onDropped: () {},
+            holds: () => compacting,
+          );
+
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 1));
+          expect(pty.written, isEmpty, reason: 'the question just went');
+          compacting = true;
+          async.elapse(const Duration(seconds: 30));
+          expect(pty.written, isEmpty, reason: 'it compacts');
+          expect(console.holdsForQuestion, isTrue);
+
+          compacting = false;
+          async.elapse(const Duration(seconds: 3));
+          expect(pty.written.join(), contains('one'));
+          expect(console.holdsForQuestion, isFalse);
+          console.dispose();
+        });
+      });
+
+      // Codex review of task 411, round 2, finding 3: typed after the
+      // owner's own words, begun in the seconds it waited, it went with
+      // them, unfinished. Round 3, finding 2: kept for them, it waited for
+      // ever after a line typed and wiped out.
+      test('gives the prompts it keeps back, typing none, when the owner\'s '
+          'own words stand in the input line once its question went', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudeLimitMenu);
+          async.elapse(const Duration(seconds: 2));
+          final back = <String>[];
+          for (final text in ['one', 'two']) {
+            console.typeOnceAnswered(text, onDropped: () => back.add(text));
+          }
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 1));
+          console.terminal.textInput('x');
+          pty.written.clear();
+          async.elapse(const Duration(seconds: 20));
+          expect(pty.written.join(), isNot(contains('one')));
+          expect(console.holdsForQuestion, isFalse);
+          expect(back, ['two', 'one'], reason: 'the last first');
+          console.dispose();
+        });
+      });
+
+      // Codex review of task 411, round 3, finding 1: a prompt whose time
+      // came a moment after the question went was typed at once, into the
+      // compaction chosen in it.
+      test('keeps a prompt given a moment after a question went, and one '
+          'given while the session compacts', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudeLimitMenu);
+          async.elapse(const Duration(seconds: 2));
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 1));
+          pty.written.clear();
+          console.typeOnceAnswered('one', onDropped: () {});
+          expect(console.holdsForQuestion, isTrue);
+          async.elapse(const Duration(seconds: 3));
+          expect(pty.written, isEmpty);
+          async.elapse(const Duration(seconds: 5));
+          expect(pty.written.join(), contains('one'));
+
+          pty.written.clear();
+          var compacting = true;
+          console.typeOnceAnswered(
+            'two',
+            onDropped: () {},
+            holds: () => compacting,
+          );
+          async.elapse(const Duration(seconds: 10));
+          expect(pty.written, isEmpty);
+          compacting = false;
+          async.elapse(const Duration(seconds: 3));
+          expect(pty.written.join(), contains('two'));
+          console.dispose();
+        });
+      });
+
+      // Codex review of task 411, round 1, finding 8: each dropped one put
+      // its words before those put back already, the second over the first.
+      test('tells the prompts it keeps that they never go the last first, '
+          'that each put back before the rest stands in the order given', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudeLimitMenu);
+          async.elapse(const Duration(seconds: 2));
+          final field = <String>[];
+          for (final text in ['one', 'two', 'three']) {
+            console.typeOnceAnswered(
+              text,
+              onDropped: () => field.insert(0, text),
+            );
+          }
+          console.dispose();
+          expect(field, ['one', 'two', 'three']);
         });
       });
 

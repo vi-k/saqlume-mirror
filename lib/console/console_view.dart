@@ -29,6 +29,7 @@ import 'console_session.dart';
 import 'console_table_cells.dart';
 import 'conversation_prompt.dart' show conversationPromptDrafts;
 import 'field_choice.dart';
+import 'held_sends.dart';
 import 'history_slot.dart';
 import 'pasted_paths.dart';
 import 'picker_card.dart' show PickerCard;
@@ -455,11 +456,18 @@ final class _ConsoleViewState extends State<ConsoleView> {
 
   TakePrompt _bind() {
     final console = widget.console;
+    final session = widget.session?.id;
     return (text, {required images, required onDropped}) {
       if (console.typingWaits) return false;
       // Kept while Claude Code asks a question in its input line's place,
-      // and typed once it goes (task 411).
-      console.typeOnceAnswered(text, images: images, onDropped: onDropped);
+      // and typed once it goes, and the compaction the owner chose in it
+      // ended (task 411).
+      console.typeOnceAnswered(
+        text,
+        images: images,
+        onDropped: onDropped,
+        holds: session == null ? null : () => heldSends.compactingNow(session),
+      );
       return true;
     };
   }

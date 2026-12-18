@@ -390,17 +390,26 @@ extension LiveHelperDaemon {
     /// they go once it takes words again (task 411). Each one the helper
     /// holds waits a whole patience more from now; the window asks again
     /// before that ends, and a window gone asks no more. An id it does not
-    /// hold (told already, or of another helper) is passed over.
+    /// hold (told already, or of another helper) is answered `gone`.
     func trackerEventsWait(
         project: String, ids: [String], context: RequestContext
     ) async throws -> HelperRouteResponse {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
         guard let key = Self.trackerProject(of: project) else { throw TrackerRouteRefusal.notAProject }
         let until = ContinuousClock.now + dependencies.trackerEventPatience
-        for id in ids where trackerState.unseenEvents[key]?[id] != nil {
-            trackerState.waitedEvents[key, default: [:]][id] = until
+        var gone: [JSONValue] = []
+        for id in ids {
+            if trackerState.unseenEvents[key]?[id] != nil {
+                trackerState.waitedEvents[key, default: [:]][id] = until
+            } else {
+                gone.append(.string(id))
+            }
         }
-        return HelperRouteResponse(type: "tracker_events_wait", payload: [:])
+        // The ids it no longer holds: told already, maybe as its patience
+        // ended while the Mac slept, or never of this helper's. The window
+        // types none of them, or the holder would hear them twice (codex
+        // review of task 411, round 1, finding 3).
+        return HelperRouteResponse(type: "tracker_events_wait", payload: ["gone": .array(gone)])
     }
 
     /// Forgets the waits the window asked for [ids] of [project]

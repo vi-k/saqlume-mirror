@@ -32,6 +32,12 @@ abstract interface class TrackerSessionInput {
   /// wait for its prompt, as they do while it is [askingOwner] (task 411).
   bool get asksInstead;
 
+  /// Whether the session's row says the owner's compaction goes
+  /// (`AgentSession.compactingSince`): its agent drops what is typed
+  /// meanwhile, so words kept for a question wait for it to end too (codex
+  /// review of task 411, round 1, finding 1).
+  bool get compacting;
+
   /// Whether [send] would take words now: a console of Claude Code that is
   /// open, has none waiting to be typed and no words of the owner's in its
   /// prompt (task 180), codex with its composer shown and empty. False for

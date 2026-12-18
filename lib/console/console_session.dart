@@ -249,6 +249,8 @@ final class ConsoleSession extends ChangeNotifier {
     _asksSettling?.cancel();
     _asksSettling = null;
     _asksHeld = false;
+    _lately?.cancel();
+    _lately = null;
     _askedAgain();
     _dropAnswered();
     notifyListeners();
@@ -288,7 +290,32 @@ final class ConsoleSession extends ChangeNotifier {
   /// question where its input line was ([typeOnceAnswered]), the first
   /// first.
   final _afterQuestion =
-      <({String text, List<String> images, void Function() onDropped})>[];
+      <
+        ({
+          String text,
+          List<String> images,
+          void Function() onDropped,
+          bool Function()? holds,
+        })
+      >[];
+
+  /// Asks every [_answeredPace] whether the first prompt [_afterQuestion]
+  /// keeps may go ([_answeredGo]), while it keeps any.
+  Timer? _answering;
+  static const _answeredPace = Duration(milliseconds: 250);
+
+  /// How long after a question it was [asking] went it is still
+  /// [askedLately]: a compaction the owner chose in it begins a moment
+  /// later, and the window's snapshot says so only on the helper's next
+  /// sweep of its sessions, five seconds apart (`sampleInterval` of the
+  /// helper; codex review of task 411, rounds 1 and 2, finding 1).
+  static const answeredSettle = Duration(seconds: 7);
+
+  /// Whether a question it was [asking] went less than [answeredSettle]
+  /// ago: what was kept for it waits a moment more, for the compaction
+  /// chosen in it to show.
+  bool get askedLately => _lately != null;
+  Timer? _lately;
 
   /// Whether it keeps a prompt of the owner's till its question goes
   /// ([typeOnceAnswered]): History says the prompt goes once the owner
@@ -310,16 +337,32 @@ final class ConsoleSession extends ChangeNotifier {
   /// `/model` stood, came back refused and did not go once it closed). One
   /// dropped by a question that came as it was being typed is kept too.
   /// [onDropped] is told once if it never goes: the console let go of, or
-  /// another conversation shown.
+  /// another conversation shown. Once the question went it waits
+  /// [answeredSettle] more, and while [holds] says so: the session's row
+  /// says the owner's compaction goes, whose agent drops what is typed
+  /// meanwhile (codex review of task 411, round 1, finding 1).
   void typeOnceAnswered(
     String text, {
     List<String> images = const [],
     required void Function() onDropped,
+    bool Function()? holds,
   }) {
     if (_disposed || _leaving) return onDropped();
-    if (asksInstead || _afterQuestion.isNotEmpty) {
+    // Given a moment after the question went, or while the session
+    // compacts, it waits as one kept through the question does (codex
+    // review of task 411, round 3, finding 1).
+    if (asksInstead ||
+        askedLately ||
+        (holds?.call() ?? false) ||
+        _afterQuestion.isNotEmpty) {
       _note('word ${wordPrint(text)} kept for the question in its place');
-      _afterQuestion.add((text: text, images: images, onDropped: onDropped));
+      _afterQuestion.add((
+        text: text,
+        images: images,
+        onDropped: onDropped,
+        holds: holds,
+      ));
+      _answering ??= Timer.periodic(_answeredPace, (_) => _answeredGo());
       notifyListeners();
       return;
     }
@@ -329,7 +372,12 @@ final class ConsoleSession extends ChangeNotifier {
       images: images,
       onDropped: () {
         if (!_disposed && !_leaving && asksInstead) {
-          typeOnceAnswered(text, images: images, onDropped: onDropped);
+          typeOnceAnswered(
+            text,
+            images: images,
+            onDropped: onDropped,
+            holds: holds,
+          );
         } else {
           onDropped();
         }
@@ -338,26 +386,58 @@ final class ConsoleSession extends ChangeNotifier {
   }
 
   /// Types the first prompt [typeOnceAnswered] keeps once the question
-  /// went and nothing else waits to be typed.
+  /// went [answeredSettle] ago ([askedLately]), nothing holds it and
+  /// nothing else waits to be typed; gives them all back if the input line
+  /// holds words of the owner's then.
   void _answeredGo() {
-    if (_afterQuestion.isEmpty || asksInstead || typingWaits) return;
-    if (_disposed || _leaving) return;
+    if (_afterQuestion.isEmpty || _disposed || _leaving) {
+      _answering?.cancel();
+      _answering = null;
+      return;
+    }
+    if (asksInstead || askedLately || typingWaits) return;
+    if (_afterQuestion.first.holds?.call() ?? false) return;
+    // Not over the owner's own words in the input line either: glued to
+    // them, they would go unfinished (codex review of task 411, round 2,
+    // finding 3). Nor kept for them: the window cannot tell a line typed
+    // and wiped out from one written, and would keep them for ever
+    // (round 3, finding 2). They come back into History's field.
+    if (hasDraft) {
+      _note('words kept for the question given back: the owner writes');
+      _dropAnswered();
+      notifyListeners();
+      return;
+    }
     final next = _afterQuestion.removeAt(0);
     notifyListeners();
     _note('word ${wordPrint(next.text)} goes, the question gone');
     // Typed as given: one more question meanwhile keeps it again.
     final rest = List.of(_afterQuestion);
     _afterQuestion.clear();
-    typeOnceAnswered(next.text, images: next.images, onDropped: next.onDropped);
+    typeOnceAnswered(
+      next.text,
+      images: next.images,
+      onDropped: next.onDropped,
+      holds: next.holds,
+    );
     _afterQuestion.addAll(rest);
+    if (_afterQuestion.isEmpty) {
+      _answering?.cancel();
+      _answering = null;
+    }
   }
 
-  /// Tells each prompt [typeOnceAnswered] keeps that it never goes.
+  /// Tells each prompt [typeOnceAnswered] keeps that it never goes, the
+  /// last first: each told puts its words before those put back already,
+  /// and History's field gets them in the order given (codex review of
+  /// task 411, round 1, finding 8).
   void _dropAnswered() {
+    _answering?.cancel();
+    _answering = null;
     if (_afterQuestion.isEmpty) return;
     final dropped = List.of(_afterQuestion);
     _afterQuestion.clear();
-    for (final each in dropped) {
+    for (final each in dropped.reversed) {
       each.onDropped();
     }
   }
@@ -373,6 +453,8 @@ final class ConsoleSession extends ChangeNotifier {
         _asksSettling = null;
         if (_disposed || !asksInstead) return;
         _asksHeld = true;
+        _lately?.cancel();
+        _lately = null;
         notifyListeners();
       });
       return;
@@ -381,6 +463,12 @@ final class ConsoleSession extends ChangeNotifier {
     _asksSettling = null;
     if (!_asksHeld) return;
     _asksHeld = false;
+    _lately = Timer(answeredSettle, () {
+      _lately = null;
+      if (_disposed) return;
+      notifyListeners();
+      _answeredGo();
+    });
     notifyListeners();
   }
 
@@ -1560,6 +1648,7 @@ final class ConsoleSession extends ChangeNotifier {
     _stopWatching();
     _promptGone?.cancel();
     _asksSettling?.cancel();
+    _lately?.cancel();
     _ending('console let go', () {
       _giveUp();
       _pastedGone(sent: false);

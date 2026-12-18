@@ -64,10 +64,22 @@ final class ShellTerminal {
   ValueNotifier<bool>? _codexQuestion;
   Timer? _questionRead;
 
+  /// Lets its shell go ([BottomTerminal.dispose]), and the read of codex's
+  /// question still to come with it.
+  void dispose() {
+    _disposed = true;
+    _questionRead?.cancel();
+    _questionRead = null;
+    shell.dispose();
+  }
+
+  var _disposed = false;
+
   ValueNotifier<bool> _watchQuestion() {
     final terminal = shell.terminal;
     final asks = ValueNotifier(showsCodexQuestion(terminal));
     terminal.addListener(() {
+      if (_disposed) return;
       _questionRead ??= Timer(const Duration(milliseconds: 250), () {
         _questionRead = null;
         asks.value = showsCodexQuestion(terminal);

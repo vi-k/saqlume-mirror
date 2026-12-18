@@ -8086,6 +8086,10 @@
   "@conversationConsoleAsksHeld": {
     "description": "conversationConsoleAsks while the window keeps the owner's answer or decision on a task for the console till its question goes: it is typed into the session then. Task 411."
   },
+  "conversationConsoleWaits": "What you pressed here goes once the console takes words again",
+  "@conversationConsoleWaits": {
+    "description": "Over History's own prompt, in place of conversationConsoleAsksHeld once the console's question went, while the window still keeps what the owner pressed or sent for it: a moment after the question, for a compaction chosen in it to show, and while the session compacts. Task 411."
+  },
   "conversationPromptAsks": "Not sent: the session is waiting for an answer in the terminal",
   "@conversationPromptAsks": {
     "description": "Over History's own prompt, in the console's red, in place of conversationPromptRefused when Claude Code shows a question or a menu where its input line was: the text comes back into the field, and the owner is to answer in the session's terminal first."

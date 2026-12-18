@@ -1812,6 +1812,7 @@
   "conversationPromptRefused": "Не отправлено: сессия не приняла промпт",
   "conversationConsoleAsks": "Консоль ждёт ответа на свой вопрос",
   "conversationConsoleAsksHeld": "Консоль ждёт ответа на свой вопрос: нажатое здесь дойдёт, когда ты ответишь в ней",
+  "conversationConsoleWaits": "Нажатое здесь дойдёт, когда консоль снова примет ввод",
   "conversationPromptAsks": "Не отправлено: сессия ждёт ответа в терминале",
   "conversationPromptImageTooLarge": "Картинка больше 20 МБ, в промпт её не вложить",
   "conversationPromptTooManyPictures": "В промпт входит не больше {count} картинок, остальные не добавлены",

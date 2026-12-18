@@ -3819,7 +3819,11 @@ void main() {
       pty.say(claudePrompt);
       await tester.pump();
       expect(asks(), isFalse);
-      await tester.pump(const Duration(seconds: 2));
+      // A moment after the question went: a compaction chosen in it begins
+      // then (codex review of task 411, round 1, finding 1).
+      await tester.pump(const Duration(seconds: 5));
+      expect(pty.written, isEmpty);
+      await tester.pump(const Duration(seconds: 3));
       expect(pty.written, ['\x1b[200~почини\x1b[201~', '\r']);
       expect(dropped, isEmpty);
     }, variant: _macOS);

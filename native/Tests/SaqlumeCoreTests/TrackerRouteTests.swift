@@ -77,6 +77,53 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// At the session's call on the last stage, a gate, the owner's
+    /// acceptance closes the task all the same: the session names its phrase
+    /// beside the one of going on, and may suggest it (task 413).
+    func testLastGateCallNamesTheAcceptance() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try """
+            # Task
+            ## Build {id: build}
+            Build.
+            ## Acceptance {id: acceptance, gate}
+            Hand over.
+            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+        await running.daemon.runSamplingCycle()
+        func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) async throws -> HelperRouteResponse {
+            try await running.daemon.handle(try Self.agent(kind, payload), context: Self.sessionCaller)
+        }
+        _ = try await agent(.takeTask, ["task": .number(1)])
+        _ = try await agent(.setStage, ["task": .number(1), "stage": .string("build")])
+        _ = try await agent(.setStage, [
+            "task": .number(1), "stage": .string("acceptance"), "outcome": .string("Built."),
+        ])
+        let handed = try await agent(.setTask, [
+            "task": .number(1), "status": .string("review"), "reason": .string("Past the rounds"),
+        ])
+        guard case let .string(accept)? = handed.payload["accept_word"],
+              case let .string(goOn)? = handed.payload["continue_word"]
+        else { return XCTFail("expected both phrases: \(handed.payload)") }
+        let refused = await Self.failureCode {
+            try await running.daemon.handle(
+                .setSummary(overall: nil, now: nil, suggestions: [accept, goOn]), context: Self.sessionCaller)
+        }
+        XCTAssertNil(refused)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: (project as NSString).lastPathComponent, timestamp: fixture.clock.now(),
+            prompt: accept
+        )), context: .unknown)
+        _ = try await agent(.setTask, ["task": .number(1), "status": .string("done")])
+        let index = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
+        XCTAssertNil(try Self.items(index).first { $0["number"] == .number(1) }, "closed into the archive")
+        await running.runtime.shutdown()
+    }
+
     func testEveryChangeIsCommitted() async throws {
         guard let git = TrackerHistory.git() else { throw XCTSkip("no git on this machine") }
         let (fixture, running) = try await Self.start()
@@ -10634,6 +10681,34 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    /// Task 411, codex review round 1, finding 3: a word whose patience
+    /// ended without the window's wait, the Mac asleep, is told as a note,
+    /// and the window's late wait hears it gone: it types it nowhere. One
+    /// still held is not.
+    func testAWaitForAWordToldAlreadyAnswersItGone() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .milliseconds(300))
+        defer { fixture.remove() }
+
+        let word = try Self.word(try await Self.typedComment(project, running))
+        let held = try await running.daemon.handle(
+            try Self.waitWord(project, [word.id, "9-1"]), context: Self.windowCaller)
+        var told: String?
+        let came = await DaemonFixture.poll {
+            told = await Self.notice(running)
+            return told != nil
+        }
+        let late = try await running.daemon.handle(
+            try Self.waitWord(project, [word.id]), context: Self.windowCaller)
+
+        XCTAssertEqual(held.payload["gone"], .array([.string("9-1")]))
+        XCTAssertTrue(came, "the word was never told")
+        XCTAssertEqual(told, Self.refundsNote)
+        XCTAssertEqual(late.payload["gone"], .array([.string(word.id)]))
+        await running.runtime.shutdown()
+    }
+
     /// Task 411: the window kept the word waiting and then saw it go: no
     /// note after the wait it asked for either.
     func testAWordKeptWaitingAndThenSeenIsNotNoted() async throws {
@@ -14598,8 +14673,15 @@ extension TrackerRouteTests {
         XCTAssertEqual(refused, SummaryWordsRefusal("accept requirements", .noNumber, right: [accept]), "no number")
         refused = await suggest(["#1 accept requirements, but check the logs"])
         XCTAssertEqual(refused?.reason, .notCounted(1), "the word not last")
+        // A stopped task waits for the owner's continue first, and the
+        // refusal names it (task 413).
         refused = await suggest(["#2 accept requirements"])
-        XCTAssertEqual(refused?.reason, .notWaiting(2), "a task not on review")
+        XCTAssertEqual(
+            refused, SummaryWordsRefusal("#2 accept requirements", .stoppedFirst(2), right: [goOn]),
+            "a stopped task not on review")
+        XCTAssertTrue(refused?.routeFailureMessage.contains("#2 is stopped") ?? false)
+        refused = await suggest(["#3 accept requirements"])
+        XCTAssertEqual(refused?.reason, .notWaiting(3), "no task of the session's")
         refused = await suggest(["#1 accept"], drafts: ["#1 accept"])
         XCTAssertNil(refused, "a draft the owner corrects")
         refused = await suggest(["continue"])

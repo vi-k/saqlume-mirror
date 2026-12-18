@@ -5304,8 +5304,17 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(asks, findsNothing);
         expect(held, findsNothing);
+        // Kept a moment after the question went, and seen meanwhile
+        // (codex review of task 411, round 1, finding 1).
+        expect(waiting, findsOneWidget);
+        expect(
+          find.text(words.conversationConsoleWaits),
+          findsOneWidget,
+          reason: 'what waits is said (codex review, round 2, finding 6)',
+        );
+        await tester.pump(const Duration(seconds: 8));
         expect(waiting, findsNothing);
-        await tester.pump(const Duration(seconds: 2));
+        expect(find.text(words.conversationConsoleWaits), findsNothing);
         expect(pty.written, ['\x1b[200~#411 accept trial\x1b[201~', '\r']);
       });
 

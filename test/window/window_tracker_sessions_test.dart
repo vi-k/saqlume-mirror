@@ -107,6 +107,29 @@ void main() {
     world.ptys.last.say(claudePrompt);
     await tester.pump();
     expect(lead.ready, isTrue);
+    expect(lead.compacting, isFalse);
+
+    // A question of Claude Code's where the prompt was is one from its
+    // first frame, not after the console's second: words decided in that
+    // second wait for it, not a note (codex review of task 411, round 1,
+    // finding 5).
+    world.ptys.last.say(claudeLimitMenu);
+    await tester.pump();
+    expect(lead.asksInstead, isTrue);
+    expect(lead.ready, isFalse);
+    world.ptys.last.say(claudePrompt);
+    await tester.pump();
+    expect(lead.asksInstead, isFalse, reason: 'gone within its second');
+    // One that stood counts a moment after it went: a compaction chosen in
+    // it shows on the row only on the helper's next sweep (round 2,
+    // finding 1).
+    world.ptys.last.say(claudeLimitMenu);
+    await tester.pump(const Duration(seconds: 2));
+    world.ptys.last.say(claudePrompt);
+    await tester.pump();
+    expect(lead.asksInstead, isTrue);
+    await tester.pump(const Duration(seconds: 8));
+    expect(lead.asksInstead, isFalse);
 
     // The owner's words in Claude's prompt: the window types nothing over
     // them, the helper's note tells the holder (task 180).
@@ -153,6 +176,52 @@ void main() {
     lead.end();
     await settle(tester);
     expect(world.unloaded, [job]);
+    await hostAsks(tester, 'beforeQuit');
+  });
+
+  // Codex review of task 411, round 3, finding 3: words for a session
+  // whose console the window does not show waited for its compaction, the
+  // helper's note held back meanwhile, though nothing is typed there.
+  testWidgets('a holder of Claude Code compacts for the tracker only while '
+      'its console is shown', (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(
+      tester,
+      helper,
+      world: world,
+      snapshot: snapshotJson(
+        agents: [
+          {
+            ...agentSessionJson(
+              id: 'lead-row',
+              vendor: 'claude',
+              name: 'lead',
+              conversationId: 'conv-1',
+              jobId: job,
+            ),
+            'compacting_since': '2026-12-18T10:00:00.000Z',
+          },
+        ],
+      ),
+    );
+    final host = tester
+        .widget<CompactPanel>(find.byType(CompactPanel).first)
+        .host;
+    final conductor = opened.consoles.conductor;
+    final sessions = windowTrackerSessions(
+      opened.controller,
+      conductor,
+      host,
+      const NativeControl(),
+    );
+
+    final lead = sessions.console('claude conv-1')!;
+    expect(lead.compacting, isFalse, reason: 'no console shown');
+    lead.open();
+    await settle(tester);
+    await ttyIn(tester, conductor.shown!);
+    expect(lead.compacting, isTrue);
     await hostAsks(tester, 'beforeQuit');
   });
 

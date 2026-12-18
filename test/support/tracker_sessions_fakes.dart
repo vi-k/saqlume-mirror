@@ -45,6 +45,11 @@ final class FakeSessionInput implements TrackerSessionInput {
   @override
   var asksInstead = false;
 
+  /// Whether its row says the owner's compaction goes (codex review of
+  /// task 411, round 1, finding 1).
+  @override
+  var compacting = false;
+
   /// Whether the owner's words stand in its prompt.
   @override
   var drafting = false;

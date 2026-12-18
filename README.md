@@ -910,10 +910,12 @@ hidden and keeps what you wrote, and the suggestions take no clicks. When the
 console asks a question of its own where its input line stood, as Claude Code
 does when it resumes a long conversation, or Codex with a numbered list, a line
 over the prompt says **The console is waiting for an answer to its question**,
-and a click on it shows the console. A prompt you send, or an answer or a
-decision on a task you press, meanwhile waits for it, and the line says so, a
-prompt standing quiet under it: it is typed into the session once you answer
-the console. An answer or a decision
+and a click on it shows the console. An answer or a decision on a task you
+press meanwhile waits for it, and so does a prompt you send to Claude Code, and
+the line says so, a prompt standing quiet under it till it goes: they are typed
+into the session once you answer the console and a compaction you chose there
+has ended.
+A prompt to Codex comes back into the field, refused. An answer or a decision
 goes as a note if the console closes first, and a prompt comes back into the
 field. **All**,
 **Goals** and **Prompts**, in a row of their own under the

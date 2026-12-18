@@ -273,10 +273,26 @@ final class _ClaudeInput implements TrackerSessionInput {
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
 
-  /// Its viewer shows a question of Claude Code's where the prompt was
-  /// (`ConsoleSession.asking`, task 411).
+  /// Only while its console is shown, the one words are typed into: one
+  /// not shown is told by the helper's note (codex review of task 411,
+  /// round 3, finding 3).
   @override
-  bool get asksInstead => _consoles.consoleShowing(_job)?.asking ?? false;
+  bool get compacting =>
+      _consoles.consoleShowing(_job) != null && _row.compactingSince != null;
+
+  /// Its viewer shows a question of Claude Code's where the prompt was
+  /// (`ConsoleSession.asksInstead`, task 411): from its first frame, not
+  /// [ConsoleSession.asking]'s second later, or a press in that second went
+  /// as a note (codex review of task 411, round 1, finding 5). A redraw
+  /// without the input line keeps words a moment longer, no more. And
+  /// for [ConsoleSession.answeredSettle] after a question that stood
+  /// ([ConsoleSession.askedLately]): a compaction chosen in it shows on the
+  /// row only on the helper's next sweep (round 2, finding 1).
+  @override
+  bool get asksInstead => switch (_consoles.consoleShowing(_job)) {
+    final console? => console.asksInstead || console.askedLately,
+    null => false,
+  };
 
   @override
   bool get ready => switch (_consoles.consoleShowing(_job)) {
@@ -412,6 +428,9 @@ final class _CodexInput implements TrackerSessionInput {
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
 
+  @override
+  bool get compacting => _row.compactingSince != null;
+
   /// Codex runs and shows a question of its own where its composer was
   /// ([showsCodexQuestion], task 411).
   @override
@@ -513,6 +532,11 @@ final class _ClaudeTerminal implements TrackerSessionInput {
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
 
+  /// Typed into never: its words wait for no compaction, the helper's note
+  /// tells them (codex review of task 411, round 3, finding 3).
+  @override
+  bool get compacting => false;
+
   /// No console to show a question in.
   @override
   bool get asksInstead => false;
@@ -576,6 +600,10 @@ final class _ResumedThread implements TrackerSessionInput {
 
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
+
+  /// Typed into never: as [_ClaudeTerminal.compacting].
+  @override
+  bool get compacting => false;
 
   /// No console to show a question in.
   @override

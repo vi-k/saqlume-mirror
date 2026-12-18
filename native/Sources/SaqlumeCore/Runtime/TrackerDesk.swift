@@ -6959,13 +6959,15 @@ actor TrackerDesk {
     /// Whether the owner's acceptance of the gate task [item] stands on
     /// answers its stop as well (task 231): the session's call on that gate,
     /// or the gate's time run out. A task stopped so is the owner's to
-    /// accept or to let go on: the session names both phrases.
+    /// accept or to let go on: the session names both phrases. On the last
+    /// stage too: there the acceptance closes the task, which the stop does
+    /// not hold (task 413).
     static func acceptanceAnswersStop(_ item: TrackerItem, in workflow: TrackerWorkflowChoice) -> Bool {
         guard !item.isEpic, !item.isRelease, let limits = item.limits, let over = limits.over,
               over != TrackerOverReason.rounds.rawValue, let stage = item.stage, limits.stage == stage,
               let cycle = cycle(of: item, in: workflow)
         else { return false }
-        return TrackerStageRules.isGate(stage, in: cycle) && stage != cycle.last.id
+        return TrackerStageRules.isGate(stage, in: cycle)
     }
 
     /// Whether task [item], at work with a `resumedWait`, stands on a gate

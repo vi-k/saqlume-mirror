@@ -28,6 +28,9 @@
     "TrackerActionWord.onPressed: press.enabled && enabled(press.kind) ? () => _accept(offer, press.kind…",
     "TrackerActionWord.onPressed: deciding ? null : () => _edit(offer, press.press)"
   ],
+  "lib/console/conversation_prompt.dart": [
+    "PlainPress.onPressed: open"
+  ],
   "lib/console/conversation_view.dart": [
     "GestureDetector.onTap: onPressed"
   ],

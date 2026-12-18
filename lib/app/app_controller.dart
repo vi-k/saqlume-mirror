@@ -1773,12 +1773,22 @@ final class AppController extends ChangeNotifier {
   /// Tells the helper the window keeps the events or words [ids] of
   /// [project]'s tracker waiting for a console that asks the owner
   /// something where its prompt was: it holds their notes a whole patience
-  /// more (task 411).
-  Future<void> trackerEventsWait(String project, List<String> ids) =>
-      _client.request<Map<String, Object?>>(
-        type: 'tracker_events_wait',
-        payload: {'project': project, 'ids': ids},
-      );
+  /// more (task 411). The ids it no longer holds, told as notes already,
+  /// it answers gone: the window types none of them (codex review of task
+  /// 411, round 1, finding 3).
+  Future<Set<String>> trackerEventsWait(
+    String project,
+    List<String> ids,
+  ) async {
+    final answer = await _client.request<Map<String, Object?>>(
+      type: 'tracker_events_wait',
+      payload: {'project': project, 'ids': ids},
+    );
+    return switch (answer['gone']) {
+      final List<Object?> gone => {...gone.whereType<String>()},
+      _ => const {},
+    };
+  }
 
   /// Borrows every note of the tracker's box of the sleeping [holder]
   /// (`claude <id>`, `codex <thread>`), the window having woken it to type

@@ -157,6 +157,11 @@ final class HeldSends extends ChangeNotifier {
     }
   }
 
+  /// Whether the window's last snapshot says [session] is in the owner's
+  /// compaction ([compacting]): a prompt its console kept for a question
+  /// waits for it to end too (codex review of task 411, round 1, finding 1).
+  bool compactingNow(String session) => _compacting.contains(session);
+
   /// Gives [sends], which a compaction of [session] dropped, again, after
   /// what of [session] waits for it, one by one as [compacting] does.
   void again(String session, List<HeldSend> sends) {
