@@ -1753,22 +1753,64 @@ class _AgentsBlockState extends State<AgentsBlock>
       // view of the sessions puts it away.
       if (place.id == agentsTerminalsPlace) return widget.terminals.isNotEmpty;
       final rows = within(place);
-      // A folder set apart with nobody of its own still heads the sections
-      // standing after it, and carries the button that takes them back.
       if (rows.isEmpty) {
         // One he pinned stands with nobody in it, unless he hid it and the
         // control puts it away: then nothing in it calls.
         if (!place.owners && _isPinned(place.folder)) {
           return !(tucked && hidden(place.fold));
         }
-        return tree.isApart(place.folder) &&
-            tree.partsOf(place.folder).any((part) {
-              final at = places.at('folder:$part');
-              return at != null && standing(at);
-            });
+        // One holding a section that stands with nobody in it — one he
+        // pinned — frames it: the frame is what holds that section, and a
+        // folder taken back inside by the button of its sections would go
+        // with both of its pinned projects otherwise (task 409).
+        //
+        // A folder set apart holds none of its sections, and with nobody of
+        // its own it stands nowhere: they carry the button that takes them
+        // back. His word of 2026-12-18 (task 409), «раздел без своих рядов,
+        // где только вложенные, не показывай». Until then it headed them
+        // with nothing under the heading but the button.
+        if (places.under(place.id).any(standing)) {
+          return !(tucked && hidden(place.fold));
+        }
+        return false;
       }
       if (tucked && hidden(place.fold)) return rows.any(calls);
       return true;
+    }
+
+    /// The buttons in the card of a folder's section that take it back inside
+    /// each folder set apart above it that stands nowhere for nobody of its
+    /// own, nearest first: his answer of 2026-12-18 (task 409), «Кнопка в
+    /// карточке вложенного раздела». A press takes back every section that
+    /// folder held, as the button on its heading would.
+    List<Widget> backInside(AgentPlace place) {
+      if (place.owners || place.folder.isEmpty) return const [];
+      final buttons = <Widget>[];
+      // Up to the first that stands: its heading carries its own button, and
+      // the button of every one above it, if any, is in its card.
+      for (
+        var holder = tree.holderOf(place.folder);
+        holder != null && tree.isApart(holder);
+        holder = tree.holderOf(holder)
+      ) {
+        final at = places.at('folder:$holder');
+        if (at == null || standing(at)) break;
+        buttons.add(
+          RowAction.sign(
+            key: Key('section-inside-${at.id}-from-${place.id}'),
+            sign: AgentMark(AgentSign.sectionsInside, color: inCard),
+            tooltip: words.compactSectionInsideOf(at.label),
+            act: const Act(
+              OwnerAction.sectionChange,
+              what: ActOf.apart,
+              on: false,
+            ),
+            onPressed: () =>
+                widget.onFold!(agentsApartFold(at.folder), folded: false),
+          ),
+        );
+      }
+      return buttons;
     }
 
     /// The sections of his standing anywhere inside [place], as they are laid.
@@ -1976,10 +2018,23 @@ class _AgentsBlockState extends State<AgentsBlock>
     /// drawn, when he can order them.
     SectionCarry? carry(AgentPlace place) => widget.onOrder == null
         ? null
-        : _carry(place, [
-            for (final sibling in places.under(place.parent))
-              if (standing(sibling)) sibling,
-          ]);
+        : _carry(
+            place,
+            [
+              for (final sibling in places.under(place.parent))
+                if (standing(sibling)) sibling,
+            ],
+            all: places.under(place.parent),
+            heads: (sibling) =>
+                sibling.owners ||
+                    sibling.folder.isEmpty ||
+                    !tree.isApart(sibling.folder)
+                ? const {}
+                : {
+                    for (final part in tree.partsOf(sibling.folder))
+                      'folder:$part',
+                  },
+          );
 
     /// What kind of section a place is, before its name and in its colour:
     /// a folder's a folder, his own a tag. The owner's word of 2026-10-13:
@@ -2140,6 +2195,7 @@ class _AgentsBlockState extends State<AgentsBlock>
           if (widget.onColour != null) colouring(place.id, place.fold),
           ?pinning(place),
           if (widget.onFold != null) ?apartness(place),
+          if (widget.onFold != null) ...backInside(place),
           if (widget.onFold != null)
             hiding(place.id, place.fold, isHidden: isHidden),
           if (widget.onRevealFolder != null && place.folder != '')
@@ -2299,7 +2355,20 @@ class _AgentsBlockState extends State<AgentsBlock>
   /// What lets the owner carry the heading of [place] among the [siblings]
   /// that are drawn, and drop it before or after one of them: nothing for a
   /// section with no neighbour to pass.
-  SectionCarry? _carry(AgentPlace place, List<AgentPlace> siblings) {
+  ///
+  /// [all] is every place standing there, drawn or not, and the order sent
+  /// keeps the ones not drawn where they were: a folder set apart, which
+  /// [heads] the sections after it by their ids, goes on right before the
+  /// first of them,
+  /// the rest after the place that stood before it. Sent without them, his
+  /// order put them last, and a folder set apart with nobody of its own came
+  /// back after everything once a session of its own came (task 409).
+  SectionCarry? _carry(
+    AgentPlace place,
+    List<AgentPlace> siblings, {
+    required List<AgentPlace> all,
+    required Set<String> Function(AgentPlace) heads,
+  }) {
     if (siblings.length < 2 ||
         !siblings.any((sibling) => sibling.id == place.id)) {
       return null;
@@ -2313,11 +2382,29 @@ class _AgentsBlockState extends State<AgentsBlock>
       final carried = run.removeAt(from);
       final at = run.indexWhere((sibling) => sibling.id == place.id);
       run.insert(before ? at : at + 1, carried);
-      final names = [for (final sibling in run) sibling.fold];
-      if (listEquals(names, [for (final sibling in siblings) sibling.fold])) {
+      if (listEquals(
+        [for (final sibling in run) sibling.fold],
+        [for (final sibling in siblings) sibling.fold],
+      )) {
         return null;
       }
-      return names;
+      final drawn = {for (final sibling in siblings) sibling.id};
+      for (var index = 0; index < all.length; index++) {
+        final unseen = all[index];
+        if (drawn.contains(unseen.id)) continue;
+        final parts = heads(unseen);
+        final first = run.indexWhere((sibling) => parts.contains(sibling.id));
+        if (first >= 0) {
+          run.insert(first, unseen);
+          continue;
+        }
+        final prior = index == 0 ? null : all[index - 1].id;
+        final after = prior == null
+            ? -1
+            : run.indexWhere((sibling) => sibling.id == prior);
+        run.insert(after + 1, unseen);
+      }
+      return [for (final sibling in run) sibling.fold];
     }
 
     return SectionCarry(

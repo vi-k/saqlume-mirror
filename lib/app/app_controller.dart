@@ -1770,6 +1770,16 @@ final class AppController extends ChangeNotifier {
         payload: {'project': project, 'ids': ids},
       );
 
+  /// Tells the helper the window keeps the events or words [ids] of
+  /// [project]'s tracker waiting for a console that asks the owner
+  /// something where its prompt was: it holds their notes a whole patience
+  /// more (task 411).
+  Future<void> trackerEventsWait(String project, List<String> ids) =>
+      _client.request<Map<String, Object?>>(
+        type: 'tracker_events_wait',
+        payload: {'project': project, 'ids': ids},
+      );
+
   /// Borrows every note of the tracker's box of the sleeping [holder]
   /// (`claude <id>`, `codex <thread>`), the window having woken it to type
   /// them in: `tracker_notes_take` (task 277). The helper keeps them aside

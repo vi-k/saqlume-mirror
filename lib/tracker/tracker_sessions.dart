@@ -26,6 +26,12 @@ abstract interface class TrackerSessionInput {
   /// choices, which words typed with Enter would answer for the owner.
   bool get askingOwner;
 
+  /// Whether the session's console shows a question of its agent's where
+  /// its input line was, one no hook names: Claude Code's question as it
+  /// resumes a long conversation, a menu of its own. Words decided for it
+  /// wait for its prompt, as they do while it is [askingOwner] (task 411).
+  bool get asksInstead;
+
   /// Whether [send] would take words now: a console of Claude Code that is
   /// open, has none waiting to be typed and no words of the owner's in its
   /// prompt (task 180), codex with its composer shown and empty. False for
@@ -125,6 +131,7 @@ final class TrackerSessions {
     this.holderProcess,
     this.typingPatience = const Duration(seconds: 10),
     this.typingPause = const Duration(milliseconds: 250),
+    this.waitRenewal = const Duration(seconds: 10),
   });
 
   final TrackerConsole console;
@@ -188,6 +195,11 @@ final class TrackerSessions {
   /// to take a text (`ConsoleSession.type`).
   final Duration typingPatience;
   final Duration typingPause;
+
+  /// How often the helper is asked to hold the note of words a little
+  /// longer while they wait for a console asking a question
+  /// (`tracker_events_wait`, task 411): well inside its patience.
+  final Duration waitRenewal;
 
   /// Whether the session [holder] names is one the helper sees, as the
   /// helper judges a holder live: its row is in the snapshot, or it sleeps

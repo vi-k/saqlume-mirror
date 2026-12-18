@@ -64,7 +64,7 @@ extension HelperRouteKind {
              .trackerAnalytics,
              // The window's word on events it printed or did not: a field
              // this build cannot name is an event told twice or never.
-             .trackerEventsSeen, .trackerEventsMissed,
+             .trackerEventsSeen, .trackerEventsMissed, .trackerEventsWait,
              // The owner's presses on a periodic task: a field this build
              // cannot name is a run started or an end announced misread.
              .routineRun, .routineAnnounced,
@@ -784,6 +784,10 @@ extension HelperRouteRequest {
         case .trackerEventsMissed:
             try requireKeys(payload, kind: kind, required: ["project", "ids"])
             return .trackerEventsMissed(
+                project: try projectPath(payload["project"]), ids: try eventIDs(payload["ids"]))
+        case .trackerEventsWait:
+            try requireKeys(payload, kind: kind, required: ["project", "ids"])
+            return .trackerEventsWait(
                 project: try projectPath(payload["project"]), ids: try eventIDs(payload["ids"]))
         case .reviewStop, .reviewAgain:
             try requireKeys(payload, kind: kind, required: ["project", "number"])

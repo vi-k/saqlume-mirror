@@ -45,6 +45,7 @@ void main() {
     WidgetTester tester, {
     double width = 600,
     AgentSession? shown,
+    ConsoleQuestion? question,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -59,6 +60,7 @@ void main() {
               child: ConversationPrompt(
                 session: shown ?? session,
                 focusNode: keys,
+                question: question,
               ),
             ),
           ),
@@ -67,6 +69,74 @@ void main() {
     );
     await tester.pump();
   }
+
+  // Task 411: the console's question no hook names, Claude Code's as it
+  // resumes a long conversation; the owner's answer in the Conversation was
+  // lost to it.
+  testWidgets('says over the field while the console asks a question, and '
+      'that what was pressed waits for it; a press opens the console', (
+    tester,
+  ) async {
+    final changed = ValueNotifier(0);
+    addTearDown(changed.dispose);
+    var asks = false;
+    var waits = false;
+    var opened = 0;
+    var held = <String>[];
+    final line = find.byKey(const ValueKey('conversation-console-asks'));
+    await pump(
+      tester,
+      question: ConsoleQuestion(
+        changed: changed,
+        asks: () => asks,
+        waits: () => waits,
+        held: () => held,
+        open: () => opened++,
+      ),
+    );
+    expect(line, findsNothing);
+
+    asks = true;
+    changed.value++;
+    await tester.pump();
+    expect(line, findsOneWidget);
+    expect(
+      tester.widget<Text>(line).data,
+      'The console is waiting for an answer to its question',
+    );
+    expect(
+      tester.getTopLeft(line).dy,
+      lessThan(tester.getTopLeft(field).dy),
+      reason: 'over the field',
+    );
+
+    waits = true;
+    changed.value++;
+    await tester.pump();
+    expect(tester.widget<Text>(line).data, contains('once you answer it'));
+
+    await tester.tap(line);
+    expect(opened, 1);
+
+    // The prompts it keeps, under it, quiet.
+    held = ['почини', 'и тесты'];
+    changed.value++;
+    await tester.pump();
+    final first = find.byKey(const ValueKey('conversation-console-held-0'));
+    final second = find.byKey(const ValueKey('conversation-console-held-1'));
+    expect(tester.widget<Text>(first).data, '❯ почини');
+    expect(tester.widget<Text>(second).data, '❯ и тесты');
+    expect(
+      tester.getTopLeft(first).dy,
+      greaterThan(tester.getTopLeft(line).dy),
+    );
+    expect(tester.getTopLeft(second).dy, lessThan(tester.getTopLeft(field).dy));
+
+    asks = false;
+    changed.value++;
+    await tester.pump();
+    expect(line, findsNothing);
+  });
 
   testWidgets('no grey ground: a rule in the prompts\' orange over and '
       'under it, the whole width, a line of the console high', (tester) async {

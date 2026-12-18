@@ -1368,8 +1368,11 @@ void main() {
       expect(lastTyping(), isNull);
     });
 
-    test('a console asking the owner is not typed into: the helper leaves '
-        'the note', () async {
+    // Task 411: before it, the helper left a note, which waited for the
+    // session's next call, and a session the owner left at its question sat
+    // with it.
+    test('a console asking the owner is not typed into while it asks: the '
+        'words wait for its answer, and no note', () async {
       final console = FakeSessionInput(askingOwner: true);
       final book = await over([
         itemJson(2, title: 'Pay', session: 'claude a1'),
@@ -1380,9 +1383,16 @@ void main() {
         const TrackerComment(number: 2, text: 'Look'),
         words: en,
       );
+      await Future<void>.delayed(const Duration(milliseconds: 40));
 
-      expect(lastChange(), containsPair('delivered', false));
+      expect(lastChange(), isNot(contains('delivered')));
+      expect(lastTyping(), 'claude a1');
       expect(console.sent, isEmpty);
+
+      console.askingOwner = false;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(console.sent, [told(en.trackerToldComment('task', 2, 'Pay'))]);
     });
 
     test('a codex with no composer is not typed into either', () async {
@@ -1453,6 +1463,51 @@ void main() {
         '[event 1-2] Saqlume: the owner accepted stage "Design".',
       ]);
       expect(seenIds(), [project, '1-2']);
+    });
+
+    // Task 411.
+    test('an event for a console asking a question of its own waits for it, '
+        'the helper asked to hold it, and is printed once it goes', () async {
+      final console = FakeSessionInput(ready: false)..asksInstead = true;
+      final items = [itemJson(1, status: 'review', session: 'claude a1')];
+      final book = await over(
+        items,
+        fakeSessions(inputs: {'claude a1': console}),
+      );
+      helper.reply(
+        'tracker_change',
+        withEvents(items, [
+          eventJson('1-2', 'claude a1', 'the owner accepted stage "Design".'),
+        ]),
+      );
+
+      await book
+          .change(
+            project,
+            const TrackerAcceptStage(number: 1, stage: 'design', since: 3),
+            words: en,
+          )
+          .timeout(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      List<Object?> idsOf(String type) => [
+        for (final request in helper.requests)
+          if (request.type == type) ...(request.payload['ids']! as List),
+      ];
+      expect(console.sent, isEmpty);
+      expect(idsOf('tracker_events_missed'), isEmpty);
+      expect(idsOf('tracker_events_wait'), contains('1-2'));
+
+      console
+        ..asksInstead = false
+        ..ready = true;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(console.sent, [
+        '[event 1-2] Saqlume: the owner accepted stage "Design".',
+      ]);
+      expect(seenIds(), [project, '1-2']);
+      expect(idsOf('tracker_events_missed'), isEmpty);
     });
 
     test('the events of one holder go in one text, in their order', () async {
@@ -2957,8 +3012,8 @@ void main() {
       expect(console.sent, hasLength(2), reason: 'the first one went');
     });
 
-    test('a console now asking the owner is never typed into: the window '
-        'is told', () async {
+    test('a console now asking the owner is never typed into while it '
+        'asks: the words wait for its answer (task 411)', () async {
       final console = FakeSessionInput();
       final missed = <String>[];
       final book = await over([
@@ -2972,12 +3027,18 @@ void main() {
       );
       console.askingOwner = true;
       await going;
+      await Future<void>.delayed(const Duration(milliseconds: 40));
 
       expect(lastChange(), isNot(contains('delivered')), reason: 'decided');
       expect(console.sent, isEmpty);
       expect(console.putIn, isEmpty);
-      expect(missed.single, contains('item 2'));
-      expect(missed.single, contains('claude a1'));
+      expect(missed, isEmpty);
+
+      console.askingOwner = false;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(console.sent, hasLength(1));
+      expect(missed, isEmpty);
     });
 
     test('words a console took and later gave up on are told to the '
@@ -3171,18 +3232,143 @@ void main() {
         expect(missed.single, contains('item 2'));
       });
 
-      test('is said missed when the console starts asking the owner before '
-          'it is typed', () async {
+      // Task 411: a console asking the owner something keeps the words
+      // waiting for its prompt, not a note that waits for the session's next
+      // call.
+      test('waits while the console starts asking the owner before it is '
+          'typed, the helper asked to hold it, and is typed once it '
+          'answered', () async {
         final console = FakeSessionInput();
         final book = await holding(console);
 
         final going = comment(book);
         console.askingOwner = true;
         await going;
-        await pumpEventQueue();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+
+        expect(console.sent, isEmpty);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+        expect(
+          idsOf('tracker_events_wait'),
+          containsAllInOrder([project, '0-5']),
+        );
+
+        console.askingOwner = false;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(console.sent, hasLength(1));
+        expect(idsOf('tracker_events_seen'), [project, '0-5']);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+      });
+
+      test('a console with a question of its own where its prompt was at the '
+          'press is the one typed into once the question goes: no note, the '
+          'press let go of while it asks', () async {
+        final console = FakeSessionInput(ready: false)..asksInstead = true;
+        final book = await holding(console);
+        var heard = 0;
+        book.addListener(() => heard++);
+        bool mine(String holder) => holder == 'claude a1';
+
+        expect(book.waitsAtQuestion(mine), isFalse);
+        await comment(book).timeout(const Duration(seconds: 1));
+        expect(lastChange(), isNot(contains('delivered')));
+        expect(lastTyping(), 'claude a1');
+        expect(book.waitsAtQuestion(mine), isTrue);
+        expect(book.waitsAtQuestion((holder) => false), isFalse);
+        expect(heard, greaterThan(0));
+        heard = 0;
+        // Asking far longer than the typing patience.
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(console.sent, isEmpty);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+        expect(idsOf('tracker_events_wait').length ~/ 2, greaterThan(2));
+
+        console
+          ..asksInstead = false
+          ..ready = true;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(console.sent, [told(en.trackerToldComment('task', 2, 'Pay'))]);
+        expect(idsOf('tracker_events_seen'), [project, '0-5']);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+        expect(book.waitsAtQuestion(mine), isFalse);
+        expect(heard, greaterThan(0));
+        // Gone, it is held no longer.
+        final renewals = idsOf('tracker_events_wait').length;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(idsOf('tracker_events_wait').length, renewals);
+      });
+
+      test('the owner\'s answer to a question, pressed while the console asks '
+          'its own, reaches the session once it answered', () async {
+        final console = FakeSessionInput(ready: false)..asksInstead = true;
+        final book = await holding(console);
+
+        await book
+            .answerQuestion(
+              project,
+              const TrackerAnswerQuestion(
+                number: 2,
+                offer: 16,
+                option: 1,
+                said: 'Fix it now',
+              ),
+              words: en,
+            )
+            .timeout(const Duration(seconds: 1));
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(console.sent, isEmpty);
+
+        console
+          ..asksInstead = false
+          ..ready = true;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(console.sent, hasLength(1));
+        expect(console.sent.single, contains('Fix it now'));
+        expect(idsOf('tracker_events_seen'), [project, '0-5']);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+      });
+
+      test('a console gone while it asks is told to the window, and the '
+          'helper leaves the note at once', () async {
+        final console = FakeSessionInput(ready: false)..asksInstead = true;
+        final inputs = {'claude a1': console};
+        final missed = <String>[];
+        final items = [itemJson(2, title: 'Pay', session: 'claude a1')];
+        final book = await over(
+          items,
+          fakeSessions(inputs: inputs, missed: missed),
+        );
+        helper.reply('tracker_change', {
+          ...listJson(project, revision: 2, items: items),
+          'word': {'id': '0-5', 'session': 'claude a1'},
+        });
+
+        await comment(book);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        inputs.remove('claude a1');
+        await Future<void>.delayed(const Duration(milliseconds: 20));
 
         expect(console.sent, isEmpty);
         expect(idsOf('tracker_events_missed'), [project, '0-5']);
+        expect(missed.single, contains('item 2'));
+      });
+
+      test('other words for a console whose question keeps the first go as '
+          'a note: one text at a time', () async {
+        final console = FakeSessionInput(ready: false)..asksInstead = true;
+        final book = await holding(console);
+
+        await comment(book);
+        await book.change(
+          project,
+          const TrackerComment(number: 2, text: 'And this'),
+          words: en,
+        );
+
+        expect(lastChange(), containsPair('delivered', false));
       });
 
       test("is said missed at once, nothing put, when the owner's words "

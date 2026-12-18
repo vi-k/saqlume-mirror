@@ -457,7 +457,9 @@ final class _ConsoleViewState extends State<ConsoleView> {
     final console = widget.console;
     return (text, {required images, required onDropped}) {
       if (console.typingWaits) return false;
-      console.type(text, send: true, images: images, onDropped: onDropped);
+      // Kept while Claude Code asks a question in its input line's place,
+      // and typed once it goes (task 411).
+      console.typeOnceAnswered(text, images: images, onDropped: onDropped);
       return true;
     };
   }

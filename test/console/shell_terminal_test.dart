@@ -114,6 +114,61 @@ void main() {
       );
     });
 
+    // Task 411: words for it wait till the question goes, and History says
+    // the console asks.
+    test('its lists in the composer\'s place are a question of its own; the '
+        'composer, its lists over it and its list of agents are not', () {
+      for (final question in [
+        [
+          '  Folder access',
+          '  Trust this folder? Codex can read, edit, and run files here,',
+          '› 1. Trust and continue',
+          '  2. Keep current directory',
+          '  enter continue · esc cancel',
+        ],
+        [
+          '  Would you like to run the following command?',
+          '  \$ flutter test',
+          '› 1. Yes, proceed',
+          '  2. No, and tell Codex what to do differently',
+        ],
+      ]) {
+        expect(
+          showsCodexQuestion(drawn(question)),
+          isTrue,
+          reason: '$question',
+        );
+      }
+      expect(
+        showsCodexQuestion(
+          drawn(['› Ask Codex to do anything', '  ? for shortcuts']),
+        ),
+        isFalse,
+      );
+      // Its commands over a composer it still shows.
+      expect(
+        showsCodexQuestion(
+          drawn(['  /model  choose what model', '› /mo', '  ? for shortcuts']),
+        ),
+        isFalse,
+      );
+      // A numbered list the agent wrote above the composer.
+      expect(
+        showsCodexQuestion(drawn(['› 1. Fix the panel', '', '› '])),
+        isFalse,
+      );
+      expect(
+        showsCodexQuestion(
+          drawn([
+            '  Agent command center  Group: Project  g',
+            '  › 1. myфф                                 Ready           2m ago',
+            '  ? help  esc back  ↑/↓ move  enter open  n new',
+          ]),
+        ),
+        isFalse,
+      );
+    });
+
     test('not its list of agents, which is codex left', () {
       final list = drawn([
         '  Agent command center  Group: Project  g',

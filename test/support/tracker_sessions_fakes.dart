@@ -40,6 +40,11 @@ final class FakeSessionInput implements TrackerSessionInput {
   @override
   bool askingOwner;
 
+  /// Whether its console shows a question of its agent's where its input
+  /// line was (task 411).
+  @override
+  var asksInstead = false;
+
   /// Whether the owner's words stand in its prompt.
   @override
   var drafting = false;
@@ -185,4 +190,5 @@ TrackerSessions fakeSessions({
   missed: (line) => missed?.add(line),
   typingPatience: const Duration(milliseconds: 20),
   typingPause: const Duration(milliseconds: 2),
+  waitRenewal: const Duration(milliseconds: 6),
 );

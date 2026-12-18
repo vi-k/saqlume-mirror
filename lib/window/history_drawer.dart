@@ -84,6 +84,7 @@ class HistoryDrawer extends StatefulWidget {
     this.keys,
     this.onConsole,
     this.onAnswerPermission,
+    this.question,
     required this.child,
   });
 
@@ -91,6 +92,11 @@ class HistoryDrawer extends StatefulWidget {
   /// the question of permission the session waits on, at its page's end
   /// ([ConversationView.onConsole]). The owner's task 195.
   final VoidCallback? onConsole;
+
+  /// Whether the session's console asks a question where its input line
+  /// was, said over History's prompt ([ConversationPrompt.question], task
+  /// 411).
+  final ConsoleQuestion? question;
 
   /// Sends the owner's answer to the question of permission the session
   /// waits on, pressed under it on its page
@@ -504,6 +510,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
                     keeps: (press) =>
                         _onPage(press) || _onHeader(press) || _onOffers(press),
                     colours: _colours(context),
+                    question: widget.question,
                   ),
                 )
               : null,

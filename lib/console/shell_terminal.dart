@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:xterm2/xterm.dart';
 
 import 'bottom_terminal.dart';
@@ -53,6 +54,27 @@ final class ShellTerminal {
   /// Its own folder, `<root>/terminals/<id>/`: its shell's history, and the
   /// files codex's draft passes through (`codex_draft.dart`).
   final String directory;
+
+  /// Whether its screen shows a question of codex's where its composer was
+  /// ([showsCodexQuestion], task 411): read again a quarter of a second
+  /// after the screen changes, and told only as it changes, not at each
+  /// frame codex draws. Watched from the first ask on.
+  ValueListenable<bool> get codexQuestion =>
+      _codexQuestion ??= _watchQuestion();
+  ValueNotifier<bool>? _codexQuestion;
+  Timer? _questionRead;
+
+  ValueNotifier<bool> _watchQuestion() {
+    final terminal = shell.terminal;
+    final asks = ValueNotifier(showsCodexQuestion(terminal));
+    terminal.addListener(() {
+      _questionRead ??= Timer(const Duration(milliseconds: 250), () {
+        _questionRead = null;
+        asks.value = showsCodexQuestion(terminal);
+      });
+    });
+    return asks;
+  }
 
   /// The codex conversation this terminal was opened to resume, until the
   /// window has marked the codex window on its terminal Saqlume's: the press
@@ -455,6 +477,25 @@ final class CodexLaunch {
 
   /// The [prompt] went into the composer: sent, or only put there.
   var prompted = false;
+}
+
+/// Whether [terminal] shows a question of codex's where its composer was:
+/// the last line on its screen that opens with `›` is a numbered list's
+/// chosen entry — `› 1. Yes, proceed` on an approval, `› 1. Trust and
+/// continue` on its folder screen, `› 3. Skip until next version` on its
+/// update one — and the list of agents is not up (task 411). Words with
+/// Return would answer it. The lists codex opens over a composer it still
+/// shows stand above the composer, and are no question.
+bool showsCodexQuestion(Terminal terminal) {
+  if (showsCodexAgentList(terminal)) return false;
+  final buffer = terminal.buffer;
+  final first = (buffer.height - terminal.viewHeight).clamp(0, buffer.height);
+  for (var y = buffer.height - 1; y >= first; y--) {
+    final line = buffer.lines[y].getText().trim();
+    if (line == '›') return false;
+    if (line.startsWith('› ')) return _listEntry.hasMatch(line);
+  }
+  return false;
 }
 
 /// Whether [terminal] shows codex's composer, where `/rename` can be typed:

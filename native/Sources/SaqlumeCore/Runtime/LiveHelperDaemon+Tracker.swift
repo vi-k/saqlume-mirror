@@ -105,6 +105,11 @@ struct TrackerState {
     /// window types are held here too, as events of item 0 (tasks 178 and
     /// 180, `holdTrackerWord`).
     var unseenEvents: [String: [String: TrackerStageEvent]] = [:]
+    /// Of `unseenEvents`, by project and id, the end of the patience the
+    /// window asked for afresh (`tracker_events_wait`, task 411): it keeps
+    /// them for a console that asks the owner something where its prompt
+    /// was. Their patience over before then, they wait till it.
+    var waitedEvents: [String: [String: ContinuousClock.Instant]] = [:]
     /// Of `unseenEvents`, by project, the ids of the notes of another
     /// session's entry (`holdSessionWord`, task 252): born of no change of
     /// the window's, they reach it in the list it reads after the entry
@@ -376,7 +381,35 @@ extension LiveHelperDaemon {
             trackerState.unseenEvents[key]?.removeValue(forKey: id)
         }
         if trackerState.unseenEvents[key]?.isEmpty == true { trackerState.unseenEvents[key] = nil }
+        forgetWaits(project: key, ids: ids)
         return HelperRouteResponse(type: "tracker_events_seen", payload: [:])
+    }
+
+    /// The window keeps events or words it was given to print waiting: the
+    /// holder's console asks the owner something where its prompt was, and
+    /// they go once it takes words again (task 411). Each one the helper
+    /// holds waits a whole patience more from now; the window asks again
+    /// before that ends, and a window gone asks no more. An id it does not
+    /// hold (told already, or of another helper) is passed over.
+    func trackerEventsWait(
+        project: String, ids: [String], context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        guard let key = Self.trackerProject(of: project) else { throw TrackerRouteRefusal.notAProject }
+        let until = ContinuousClock.now + dependencies.trackerEventPatience
+        for id in ids where trackerState.unseenEvents[key]?[id] != nil {
+            trackerState.waitedEvents[key, default: [:]][id] = until
+        }
+        return HelperRouteResponse(type: "tracker_events_wait", payload: [:])
+    }
+
+    /// Forgets the waits the window asked for [ids] of [project]
+    /// (`trackerEventsWait`).
+    func forgetWaits(project: String, ids: [String]) {
+        for id in ids {
+            trackerState.waitedEvents[project]?.removeValue(forKey: id)
+        }
+        if trackerState.waitedEvents[project]?.isEmpty == true { trackerState.waitedEvents[project] = nil }
     }
 
     /// The window did not get events or words to their holders' consoles:
@@ -2025,7 +2058,7 @@ extension LiveHelperDaemon {
         if patience > .zero, !held.isEmpty {
             Task { [weak self] in
                 try? await Task.sleep(for: patience)
-                await self?.tellUnseenTrackerEvents(project: project, ids: held)
+                await self?.tellUnseenTrackerEventsAfterPatience(project: project, ids: held)
             }
         }
         return (told, shown)
@@ -2057,7 +2090,7 @@ extension LiveHelperDaemon {
             TrackerStageEvent(id: id, number: 0, session: session, text: text, process: process)
         Task { [weak self] in
             try? await Task.sleep(for: patience)
-            await self?.tellUnseenTrackerEvents(project: project, ids: [id])
+            await self?.tellUnseenTrackerEventsAfterPatience(project: project, ids: [id])
         }
         return .object(["id": .string(id), "session": .string(session)])
     }
@@ -2100,7 +2133,7 @@ extension LiveHelperDaemon {
         trackerState.sessionWords[project, default: []].append(id)
         Task { [weak self] in
             try? await Task.sleep(for: patience)
-            await self?.tellUnseenTrackerEvents(project: project, ids: [id])
+            await self?.tellUnseenTrackerEventsAfterPatience(project: project, ids: [id])
         }
     }
 
@@ -2130,6 +2163,32 @@ extension LiveHelperDaemon {
         .object(["pid": .number(Double(process.pid)), "start_time": .number(Double(process.startTime))])
     }
 
+    /// The patience over for events or words [ids] of [project]: the ones
+    /// the window asked to keep waiting (`trackerEventsWait`, task 411)
+    /// wait till their new end and are looked at again then, the rest are
+    /// told now (`tellUnseenTrackerEvents`).
+    func tellUnseenTrackerEventsAfterPatience(project: String, ids: [String]) {
+        let now = ContinuousClock.now
+        var later: [String] = []
+        var due: [String] = []
+        var first: ContinuousClock.Instant?
+        for id in ids {
+            if trackerState.unseenEvents[project]?[id] != nil,
+               let until = trackerState.waitedEvents[project]?[id], until > now {
+                later.append(id)
+                first = min(first ?? until, until)
+            } else {
+                due.append(id)
+            }
+        }
+        if !due.isEmpty { tellUnseenTrackerEvents(project: project, ids: due) }
+        guard let first else { return }
+        Task { [weak self] in
+            try? await Task.sleep(until: first, clock: .continuous)
+            await self?.tellUnseenTrackerEventsAfterPatience(project: project, ids: later)
+        }
+    }
+
     /// Tells the events [ids] of [project] the window has not said it
     /// printed, and forgets them. One the box did not take is held again
     /// and told after another patience: forgotten, it would be heard
@@ -2139,6 +2198,7 @@ extension LiveHelperDaemon {
         for id in ids {
             if let event = trackerState.unseenEvents[project]?.removeValue(forKey: id) { events.append(event) }
         }
+        forgetWaits(project: project, ids: ids)
         if trackerState.unseenEvents[project]?.isEmpty == true { trackerState.unseenEvents[project] = nil }
         var again: [String] = []
         for event in events {
@@ -2152,7 +2212,7 @@ extension LiveHelperDaemon {
         guard !again.isEmpty, patience > .zero else { return }
         Task { [weak self] in
             try? await Task.sleep(for: patience)
-            await self?.tellUnseenTrackerEvents(project: project, ids: again)
+            await self?.tellUnseenTrackerEventsAfterPatience(project: project, ids: again)
         }
     }
 
@@ -2572,6 +2632,7 @@ extension LiveHelperDaemon {
             tellUnseenTrackerEvents(project: project, ids: Array(events.keys))
         }
         trackerState.unseenEvents = [:]
+        trackerState.waitedEvents = [:]
         trackerState.sessionWords = [:]
         trackerState.stopped = true
         for watch in trackerState.watches.values { watch.stop() }

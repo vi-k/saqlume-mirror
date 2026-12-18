@@ -10588,6 +10588,92 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    private static func waitWord(_ project: String, _ ids: [String]) throws -> HelperRouteRequest {
+        try HelperRouteRequest.decode(
+            kind: .trackerEventsWait,
+            payload: ["project": .string(project), "ids": .array(ids.map(JSONValue.string))])
+    }
+
+    /// Task 411: the window keeps the typed comment waiting for a console
+    /// that asks the owner something where its prompt was, and says so
+    /// before each patience ends. The holder is left no note while it
+    /// does; once the window asks no more, the note comes after the last
+    /// patience, once. Only the owner's window asks.
+    func testAWordTheWindowKeepsWaitingIsToldOnlyOnceItStopsAsking() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .milliseconds(400))
+        defer { fixture.remove() }
+
+        let word = try Self.word(try await Self.typedComment(project, running))
+        let foreign = await Self.failureCode {
+            try await running.daemon.handle(try Self.waitWord(project, [word.id]), context: Self.sessionCaller)
+        }
+        var answers: [String] = []
+        for _ in 0..<6 {
+            try await Task.sleep(for: .milliseconds(200))
+            let answer = try await running.daemon.handle(
+                try Self.waitWord(project, [word.id, "9-1"]), context: Self.windowCaller)
+            answers.append(answer.type)
+        }
+        let kept = await Self.notice(running)
+        var told: String?
+        let came = await DaemonFixture.poll {
+            told = await Self.notice(running)
+            return told != nil
+        }
+        try await Task.sleep(for: .milliseconds(900))
+        let again = await Self.notice(running)
+
+        XCTAssertEqual(foreign, "owner_only")
+        XCTAssertEqual(Set(answers), ["tracker_events_wait"])
+        XCTAssertNil(kept, "told while the window kept it waiting: \(kept ?? "")")
+        XCTAssertTrue(came, "the word the window stopped keeping was never told")
+        XCTAssertEqual(told, Self.refundsNote)
+        XCTAssertNil(again, again ?? "")
+        await running.runtime.shutdown()
+    }
+
+    /// Task 411: the window kept the word waiting and then saw it go: no
+    /// note after the wait it asked for either.
+    func testAWordKeptWaitingAndThenSeenIsNotNoted() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, eventPatience: .milliseconds(300))
+        defer { fixture.remove() }
+
+        let word = try Self.word(try await Self.typedComment(project, running))
+        try await Task.sleep(for: .milliseconds(200))
+        _ = try await running.daemon.handle(try Self.waitWord(project, [word.id]), context: Self.windowCaller)
+        try await Task.sleep(for: .milliseconds(200))
+        _ = try await running.daemon.handle(try Self.seenWord(project, [word.id]), context: Self.windowCaller)
+        try await Task.sleep(for: .milliseconds(900))
+
+        let left = await Self.notice(running)
+        XCTAssertNil(left, left ?? "")
+        await running.runtime.shutdown()
+    }
+
+    /// The window's word that it keeps events or words waiting reads its
+    /// fixture line, and nothing else.
+    func testTheEventsWaitFixtureReads() throws {
+        let lines = try Self.fixtureLines("tracker_events_wait")
+        XCTAssertEqual(lines.count, 1)
+        let request = try ProtocolCodec.decodeRequest(Data(lines[0].utf8))
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .trackerEventsWait, payload: request.payload),
+            .trackerEventsWait(project: "/Users/owner/dev/app", ids: ["0-1765100000001", "3-1"]))
+        let app = JSONValue.string("/Users/owner/dev/app")
+        for bad: [String: JSONValue] in [
+            ["project": app],
+            ["project": app, "ids": .array([.string("0")])],
+            ["project": app, "ids": .array([]), "more": .bool(true)],
+            ["ids": .array([.string("0-1")])],
+        ] {
+            XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .trackerEventsWait, payload: bad), "\(bad)")
+        }
+    }
+
     /// The box does not take the note when the patience is over: the helper
     /// holds it still and tells it once the box takes notes again (the
     /// first review of tasks 178 and 180).

@@ -1890,6 +1890,9 @@ void main() {
       await commandV(tester);
       expect(folders, hasLength(1));
       expect(pty.written.join(), '\x16');
+      // The console says it asks once the question has stood a second
+      // (`ConsoleSession.asking`, task 411).
+      await tester.pump(const Duration(seconds: 1));
     }, variant: _macOS);
 
     /// «почему я не могу вставить картинку, скопированную из телеграма?»
@@ -3781,9 +3784,10 @@ void main() {
       expect(dropped, isFalse);
     }, variant: _macOS);
 
-    // Task 346.
+    // Task 346: none of it goes into the question. Task 411: it waits for
+    // the question, and goes once it went.
     testWidgets("a prompt from History's field goes to no question of Claude "
-        'Code, and the console says it asks', (tester) async {
+        'Code, waits for it to go and goes then', (tester) async {
       final rig = _Rig()
         ..history = true
         ..session = AgentSession.fromJson(
@@ -3809,11 +3813,15 @@ void main() {
         isTrue,
       );
       await tester.pump(const Duration(seconds: 11));
-      expect(dropped, [true]);
+      expect(asks(), isTrue);
+      expect(dropped, isEmpty);
       expect(pty.written, isEmpty);
       pty.say(claudePrompt);
       await tester.pump();
       expect(asks(), isFalse);
+      await tester.pump(const Duration(seconds: 2));
+      expect(pty.written, ['\x1b[200~почини\x1b[201~', '\r']);
+      expect(dropped, isEmpty);
     }, variant: _macOS);
 
     // «Отклик на нажатие» in docs/conventions.md: a prompt from History's

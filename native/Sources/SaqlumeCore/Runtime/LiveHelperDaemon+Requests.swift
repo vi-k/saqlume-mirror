@@ -577,6 +577,8 @@ extension LiveHelperDaemon {
             return try await trackerEventsSeen(project: project, ids: ids, context: context)
         case let .trackerEventsMissed(project, ids):
             return try await trackerEventsMissed(project: project, ids: ids, context: context)
+        case let .trackerEventsWait(project, ids):
+            return try await trackerEventsWait(project: project, ids: ids, context: context)
         case let .routineRun(project, number):
             return try await routineRun(project: project, number: number, context: context)
         case let .reviewStop(project, number):

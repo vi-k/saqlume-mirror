@@ -94,6 +94,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerAnalytics = "tracker_analytics"
     case trackerEventsSeen = "tracker_events_seen"
     case trackerEventsMissed = "tracker_events_missed"
+    case trackerEventsWait = "tracker_events_wait"
     case routineRun = "routine_run"
     case routineAnnounced = "routine_announced"
     case reviewStop = "review_stop"
@@ -688,6 +689,11 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// once, not at the end of its patience (tasks 178 and 180). Refused to
     /// any caller but the window.
     case trackerEventsMissed(project: String, ids: [String])
+    /// The window keeps the events or words `ids` of a project's tracker
+    /// waiting for their holder's console, which asks the owner something
+    /// where its prompt was (task 411): each the helper holds waits a whole
+    /// patience more from now. Refused to any caller but the window.
+    case trackerEventsWait(project: String, ids: [String])
     /// The owner's Run now of periodic task `number` (task 84): a run
     /// begins at once, the task's state as it was. Refused while one goes on
     /// (`tracker_routine_running`) or the task is closed. From a caller
@@ -965,6 +971,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .trackerAnalytics: .trackerAnalytics
         case .trackerEventsSeen: .trackerEventsSeen
         case .trackerEventsMissed: .trackerEventsMissed
+        case .trackerEventsWait: .trackerEventsWait
         case .routineRun: .routineRun
         case .reviewStop: .reviewStop
         case .reviewAgain: .reviewAgain

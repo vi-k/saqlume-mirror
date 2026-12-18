@@ -103,6 +103,13 @@ void main() {
       expect(tree.partsOf('~/d/my'), ['~/d/my/k', '~/d/my/z']);
       expect(tree.isApart('~/d/my'), isTrue);
       expect(tree.isApart('~/d'), isFalse);
+      // Who held each by its folders, set apart or not: what the card of a
+      // section asks to take it back inside (task 409).
+      expect(tree.holderOf('~/d/my/k'), '~/d/my');
+      expect(tree.holderOf('~/d/my/z/'), '~/d/my');
+      expect(tree.holderOf('~/d/my'), '~/d');
+      expect(tree.holderOf('~/d'), isNull, reason: 'the top of the block');
+      expect(tree.holderOf('~/d/my/x'), isNull, reason: 'no heading');
     });
 
     /// What it held goes on to the section it stands in, past a second one

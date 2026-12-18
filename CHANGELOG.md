@@ -948,6 +948,12 @@ and this project uses
 
 ### Fixed
 
+- **No empty heading in Agents.** A folder whose sections you set apart, with
+  no session of its own, hung there as a heading with nothing under it. Now it
+  is left out, and its sections stand in its place. To take them back inside,
+  use **Take the folders back inside “…”** in the card of any of them. A
+  folder you pinned stays as before. Once a session works in the folder again,
+  it comes back with its colour, place and fold.
 - **A new picture in a task no longer shows as a deleted one.** Delete the
   last picture of a task and add another, and the feed could draw the old one
   in its place until the window was restarted.

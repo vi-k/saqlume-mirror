@@ -203,6 +203,43 @@ const promptMostPictures = 64;
 /// pastes ([promptPasteFolder]), a thumbnail over the words with its ×.
 /// They go before the words, as the agent takes them: a picture is a path
 /// pasted alone (task 282).
+/// What History's prompt says of its session's console asking the owner a
+/// question where its input line was, one no hook names: Claude Code's
+/// question as it resumes a long conversation, a menu of its own (task
+/// 411). The owner answers it in the console first: until then nothing
+/// reaches the session, and what was pressed meanwhile waits.
+final class ConsoleQuestion {
+  const ConsoleQuestion({
+    required this.changed,
+    required this.asks,
+    this.waits = _none,
+    this.held = _nothing,
+    this.open,
+  });
+
+  /// Rings when [asks] or [waits] may have changed.
+  final Listenable changed;
+
+  /// Whether the console asks now.
+  final bool Function() asks;
+
+  /// Whether the window keeps the owner's words for it till the question
+  /// goes: an answer or a decision on a task pressed meanwhile.
+  final bool Function() waits;
+
+  /// The words of the owner's prompts the console keeps till the question
+  /// goes, the first first: shown under the line, quiet, that they are not
+  /// lost.
+  final List<String> Function() held;
+
+  /// Shows the console, as a press on its tab does; none, the line is not
+  /// pressed.
+  final VoidCallback? open;
+
+  static bool _none() => false;
+  static List<String> _nothing() => const [];
+}
+
 final class ConversationPrompt extends StatefulWidget {
   const ConversationPrompt({
     super.key,
@@ -213,7 +250,12 @@ final class ConversationPrompt extends StatefulWidget {
     this.drafts,
     this.keeps,
     this.colours,
+    this.question,
   });
+
+  /// Whether the session's console asks a question where its input line
+  /// was, said over the field (task 411); none, nothing said.
+  final ConsoleQuestion? question;
 
   /// The colours of the owner's prompts on the page: its rules wear their
   /// line, its sign the quieter colour of the ways to go on. History's own
@@ -1002,6 +1044,51 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
                   : null,
               unwritten: _unwritten ? words.pictureUnwritten : null,
             ),
+          ),
+        if (widget.question case final question?)
+          ListenableBuilder(
+            listenable: question.changed,
+            builder: (context, _) {
+              if (!question.asks()) return const SizedBox.shrink();
+              final line = Text(
+                question.waits()
+                    ? words.conversationConsoleAsksHeld
+                    : words.conversationConsoleAsks,
+                key: const ValueKey('conversation-console-asks'),
+                style: type.copyWith(color: console.yellow),
+                strutStyle: grid.strut,
+              );
+              final open = question.open;
+              return Padding(
+                padding: EdgeInsets.only(left: lead),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (open == null)
+                      line
+                    else
+                      MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: open,
+                          child: line,
+                        ),
+                      ),
+                    for (final (index, words) in question.held().indexed)
+                      Text(
+                        '❯ ${words.trim()}',
+                        key: ValueKey('conversation-console-held-$index'),
+                        style: quiet,
+                        strutStyle: grid.strut,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
+              );
+            },
           ),
         if (_refused case final refused?)
           Padding(

@@ -245,6 +245,12 @@ final class ConsoleSession extends ChangeNotifier {
     // one's.
     _ending('another conversation shown', () => _pastedGone(sent: false));
     _hasDraft = false;
+    // Another conversation's question is not this one's: it settles anew.
+    _asksSettling?.cancel();
+    _asksSettling = null;
+    _asksHeld = false;
+    _askedAgain();
+    _dropAnswered();
     notifyListeners();
     unawaited(_readFolder());
   }
@@ -264,6 +270,119 @@ final class ConsoleSession extends ChangeNotifier {
       _state is ConsoleLive &&
       terminal.bracketedPasteMode &&
       !showsClaudePrompt(terminal);
+
+  /// Whether Claude Code has shown a question where its input line was
+  /// ([asksInstead]) for [_asksSettle] now: its question as it resumes a
+  /// long conversation, a menu of its own, one no hook names (task 411).
+  /// A frame drawn in two reads, or a redraw while it starts, does not
+  /// count. Listeners hear when it starts and when it ends.
+  bool get asking => _asksHeld && asksInstead;
+
+  /// Whether [asksInstead] has held since the last frame without it for
+  /// [_asksSettle] ([asking]).
+  var _asksHeld = false;
+  Timer? _asksSettling;
+  static const _asksSettle = Duration(seconds: 1);
+
+  /// The owner's prompts from History kept while Claude Code asks a
+  /// question where its input line was ([typeOnceAnswered]), the first
+  /// first.
+  final _afterQuestion =
+      <({String text, List<String> images, void Function() onDropped})>[];
+
+  /// Whether it keeps a prompt of the owner's till its question goes
+  /// ([typeOnceAnswered]): History says the prompt goes once the owner
+  /// answers the question in the console.
+  bool get holdsForQuestion => _afterQuestion.isNotEmpty;
+
+  /// The words of the prompts it keeps till its question goes, the first
+  /// first: History shows them over its field, that they are not lost (the
+  /// owner at the show of task 411: «его не было видно ни в Беседе, ни в
+  /// строке промпта»).
+  List<String> get heldForQuestion => [
+    for (final each in _afterQuestion) each.text,
+  ];
+
+  /// [text], the owner's prompt from History, typed and sent as [type]
+  /// types it, but kept while Claude Code asks a question where its input
+  /// line was ([asksInstead]): typed once the question goes, in the order
+  /// given (task 411: the owner's «#411 пробу принимаю», pressed while
+  /// `/model` stood, came back refused and did not go once it closed). One
+  /// dropped by a question that came as it was being typed is kept too.
+  /// [onDropped] is told once if it never goes: the console let go of, or
+  /// another conversation shown.
+  void typeOnceAnswered(
+    String text, {
+    List<String> images = const [],
+    required void Function() onDropped,
+  }) {
+    if (_disposed || _leaving) return onDropped();
+    if (asksInstead || _afterQuestion.isNotEmpty) {
+      _note('word ${wordPrint(text)} kept for the question in its place');
+      _afterQuestion.add((text: text, images: images, onDropped: onDropped));
+      notifyListeners();
+      return;
+    }
+    type(
+      text,
+      send: true,
+      images: images,
+      onDropped: () {
+        if (!_disposed && !_leaving && asksInstead) {
+          typeOnceAnswered(text, images: images, onDropped: onDropped);
+        } else {
+          onDropped();
+        }
+      },
+    );
+  }
+
+  /// Types the first prompt [typeOnceAnswered] keeps once the question
+  /// went and nothing else waits to be typed.
+  void _answeredGo() {
+    if (_afterQuestion.isEmpty || asksInstead || typingWaits) return;
+    if (_disposed || _leaving) return;
+    final next = _afterQuestion.removeAt(0);
+    notifyListeners();
+    _note('word ${wordPrint(next.text)} goes, the question gone');
+    // Typed as given: one more question meanwhile keeps it again.
+    final rest = List.of(_afterQuestion);
+    _afterQuestion.clear();
+    typeOnceAnswered(next.text, images: next.images, onDropped: next.onDropped);
+    _afterQuestion.addAll(rest);
+  }
+
+  /// Tells each prompt [typeOnceAnswered] keeps that it never goes.
+  void _dropAnswered() {
+    if (_afterQuestion.isEmpty) return;
+    final dropped = List.of(_afterQuestion);
+    _afterQuestion.clear();
+    for (final each in dropped) {
+      each.onDropped();
+    }
+  }
+
+  /// [asking] read again after a frame or a change of what the console
+  /// shows: a question in the input line's place starts [_asksSettling],
+  /// one gone ends it at once.
+  void _askedAgain() {
+    if (_disposed) return;
+    if (asksInstead) {
+      if (_asksHeld || _asksSettling != null) return;
+      _asksSettling = Timer(_asksSettle, () {
+        _asksSettling = null;
+        if (_disposed || !asksInstead) return;
+        _asksHeld = true;
+        notifyListeners();
+      });
+      return;
+    }
+    _asksSettling?.cancel();
+    _asksSettling = null;
+    if (!_asksHeld) return;
+    _asksHeld = false;
+    notifyListeners();
+  }
 
   /// What waits to go, given before a launch knew its job, is for [job]:
   /// the one it learned or, for a text given before, the first shown.
@@ -647,6 +766,7 @@ final class ConsoleSession extends ChangeNotifier {
       _giveUp();
       _pastedGone(sent: false);
     });
+    _dropAnswered();
     if (quitting) _quitting = true;
     final pty = _pty;
     // Still looking for claude or making the pty: start() lets the viewer go
@@ -1271,6 +1391,8 @@ final class ConsoleSession extends ChangeNotifier {
       _promptLost ??= _runtime.clock();
       if (_aloneWaits) _promptGone ??= Timer(_promptFlicker, _promptWent);
     }
+    _askedAgain();
+    _answeredGo();
     if (_typing == null && !_entering) return;
     _quietAgain();
     if (!_promptUp) {
@@ -1437,10 +1559,12 @@ final class ConsoleSession extends ChangeNotifier {
     _disposed = true;
     _stopWatching();
     _promptGone?.cancel();
+    _asksSettling?.cancel();
     _ending('console let go', () {
       _giveUp();
       _pastedGone(sent: false);
     });
+    _dropAnswered();
     unawaited(_output?.cancel());
     controller.dispose();
     terminal.dispose();

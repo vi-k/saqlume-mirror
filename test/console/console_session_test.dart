@@ -1068,6 +1068,91 @@ void main() {
         });
       });
 
+      // Task 411: the Conversation shows it, and the tracker's words wait
+      // for it to go.
+      test('keeps the owner\'s prompts while a question stands in its input '
+          'line\'s place, types them in turn once it goes, and drops them '
+          'once let go (task 411)', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          pty.say(claudeLimitMenu);
+          async.elapse(const Duration(seconds: 2));
+          pty.written.clear();
+          final dropped = <String>[];
+          console.typeOnceAnswered('one', onDropped: () => dropped.add('one'));
+          console.typeOnceAnswered('two', onDropped: () => dropped.add('two'));
+          async.elapse(const Duration(seconds: 5));
+          expect(pty.written, isEmpty);
+          expect(console.holdsForQuestion, isTrue);
+
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 5));
+          expect(pty.written.join(), contains('one'));
+          // The next once the first went and the prompt is drawn again.
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 5));
+          expect(pty.written.join(), contains('two'));
+          expect(console.holdsForQuestion, isFalse);
+          expect(dropped, isEmpty);
+
+          pty.say(claudeLimitMenu);
+          async.elapse(const Duration(seconds: 2));
+          console.typeOnceAnswered(
+            'three',
+            onDropped: () => dropped.add('three'),
+          );
+          expect(console.holdsForQuestion, isTrue);
+          console.dispose();
+          expect(dropped, ['three']);
+          expect(console.holdsForQuestion, isFalse);
+        });
+      });
+
+      test('says it is asking once a question stood for a second, hears '
+          'each change, and not a question gone sooner', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          var heard = 0;
+          console.addListener(() => heard++);
+          final pty = _started(async, world, console);
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 2));
+          expect(console.asking, isFalse);
+
+          // A question gone within the second is no question.
+          pty.say(claudeLimitMenu);
+          async.elapse(const Duration(milliseconds: 500));
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 2));
+          expect(console.asking, isFalse);
+
+          heard = 0;
+          pty.say(claudeLimitMenu);
+          async.elapse(const Duration(milliseconds: 900));
+          expect(console.asking, isFalse, reason: 'not a second yet');
+          async.elapse(const Duration(milliseconds: 200));
+          expect(console.asking, isTrue);
+          expect(heard, greaterThan(0));
+
+          // Redraws of the question change nothing.
+          heard = 0;
+          pty.say(claudeLimitMenu);
+          async.elapse(const Duration(seconds: 2));
+          expect(console.asking, isTrue);
+          expect(heard, 0);
+
+          pty.say(claudePrompt);
+          async.flushMicrotasks();
+          expect(console.asking, isFalse);
+          expect(heard, greaterThan(0));
+          console.dispose();
+          expect(console.asking, isFalse);
+        });
+      });
+
       test('the text waiting says at its end that it asks, and the journal '
           'says so too', () {
         fakeAsync((async) {

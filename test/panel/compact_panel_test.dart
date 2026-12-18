@@ -5719,7 +5719,8 @@ void main() {
         await open(tester, snapshot: folders(tag: true));
         await tester.pump();
 
-        expect(_headings(tester), ['d', 'my', 'tez', 'регресс']);
+        // `d`, set apart with nobody of its own, stands nowhere (task 409).
+        expect(_headings(tester), ['my', 'tez', 'регресс']);
         expect(band(tester, 'folder:~/d/my'), tinted(tester, SectionHue.grey));
         expect(
           outline(tester, 'section:s1'),
@@ -8473,30 +8474,45 @@ void main() {
         await tester.pump();
 
         expect(tester.takeException(), isNull);
-        expect(_headings(tester), ['d', 'tez', 'my']);
-        expect(inSection(tester, '~/d', names), isEmpty);
+        // With nobody of its own it stands nowhere, by his word of
+        // 2026-12-18 (task 409): «раздел без своих рядов, где только
+        // вложенные, не показывай».
+        expect(_headings(tester), ['tez', 'my']);
         expect(inSection(tester, '~/d/tez', names), ['aaa', 'bbb']);
       });
 
       /// «при обратном объединении дочерние разделы, переместившись внутрь
-      /// родителя, должны сохранить порядок между собой».
-      testWidgets('set apart, it stands with nobody of its own and takes them '
-          'back inside in their order', (tester) async {
+      /// родителя, должны сохранить порядок между собой». Set apart with
+      /// nobody of its own, it has no heading to carry the button, so each
+      /// section it held carries it: his answer of 2026-12-18 (task 409),
+      /// «Кнопка в карточке вложенного раздела».
+      testWidgets('set apart with nobody of its own, it stands nowhere, and '
+          'a section it held takes them back inside in their order', (
+        tester,
+      ) async {
         helper.reply('set_panel_fold', {});
         await open(
           tester,
           snapshot: folders(folded: [apart], order: [top, tez, my]),
         );
-        expect(_headings(tester), ['d', 'tez', 'my']);
-        expect(inSection(tester, '~/d', names), isEmpty);
+        expect(_headings(tester), ['tez', 'my']);
 
-        await _cardOfSection(tester, _heading('d'));
-        final inside = find.byKey(const Key('section-inside-folder:~/d'));
-        expect(inside, findsOneWidget);
-        expect(signOf(tester, inside), AgentSign.sectionsInside);
-        expect(find.byKey(const Key('section-apart-folder:~/d')), findsNothing);
+        await _cardOfSection(tester, _heading('tez'));
+        final back = find.byKey(
+          const Key('section-inside-folder:~/d-from-folder:~/d/tez'),
+        );
+        expect(back, findsOneWidget);
+        expect(signOf(tester, back), AgentSign.sectionsInside);
+        expect(
+          tester
+              .widget<Tooltip>(
+                find.descendant(of: back, matching: find.byType(Tooltip)).first,
+              )
+              .message,
+          'Take the folders back inside “d”',
+        );
 
-        await tester.tap(inside);
+        await tester.tap(back);
         await tester.pump();
 
         expect(
@@ -8520,6 +8536,170 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(_headings(tester), ['d', 'tez', 'my']);
         expect(inSection(tester, '~/d', names), ['aaa', 'bbb', 'kkk', 'mmm']);
+      });
+
+      testWidgets('set apart with a session of its own, it stands with the '
+          'button on its heading, and the sections after it carry none', (
+        tester,
+      ) async {
+        await open(
+          tester,
+          snapshot: snapshotJson(
+            agents: [
+              at('a', '~/d/tez', name: 'aaa'),
+              at('b', '~/d/tez', name: 'bbb'),
+              at('k', '~/d/my', name: 'kkk'),
+              at('m', '~/d/my', name: 'mmm'),
+              at('o', '~/d', name: 'ooo'),
+            ],
+            settings: settingsJson(
+              compactFolded: [apart],
+              sectionOrder: [top, tez, my],
+            ),
+          ),
+        );
+        expect(_headings(tester), ['d', 'tez', 'my']);
+        expect(inSection(tester, '~/d', {...names, 'ooo'}), ['ooo']);
+
+        final mouse = await _cardOfSection(tester, _heading('tez'));
+        expect(
+          find.byKey(
+            const Key('section-inside-folder:~/d-from-folder:~/d/tez'),
+          ),
+          findsNothing,
+        );
+        await _cardOfSection(tester, _heading('d'), mouse: mouse);
+        expect(
+          find.byKey(const Key('section-inside-folder:~/d')),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('pinned and set apart, it stands with nobody of its own', (
+        tester,
+      ) async {
+        await open(
+          tester,
+          snapshot: snapshotJson(
+            agents: [
+              at('a', '~/d/tez', name: 'aaa'),
+              at('b', '~/d/tez', name: 'bbb'),
+              at('k', '~/d/my', name: 'kkk'),
+              at('m', '~/d/my', name: 'mmm'),
+            ],
+            settings: settingsJson(
+              compactFolded: [apart],
+              sectionOrder: [top, tez, my],
+              pinnedFolders: ['~/d'],
+            ),
+          ),
+        );
+        expect(_headings(tester), ['d', 'tez', 'my']);
+      });
+
+      /// Carried among the sections after it, a folder set apart with nobody
+      /// of its own keeps its place in his order right before them: sent
+      /// without it, his order put it last, and it came back after
+      /// everything once a session of its own came (task 409, the first
+      /// round of review).
+      testWidgets('a section carried past a folder set apart that stands '
+          'nowhere keeps that folder before its sections in his order', (
+        tester,
+      ) async {
+        helper.reply('set_section_order', {});
+        await open(tester, snapshot: folders(folded: [apart]));
+        expect(_headings(tester), ['my', 'tez']);
+
+        final mouse = await _carry(
+          tester,
+          _heading('tez'),
+          tester
+                  .getRect(find.byKey(const ValueKey('section-folder:~/d/my')))
+                  .topCenter +
+              const Offset(0, 4),
+        );
+        await mouse.up();
+        await tester.pump();
+
+        expect(
+          [
+            for (final request in helper.requests)
+              if (request.type == 'set_section_order') request.payload,
+          ],
+          [
+            {
+              'names': [top, tez, my],
+            },
+          ],
+        );
+      });
+
+      /// Taken back inside by the button of its sections, a folder with
+      /// nobody of its own whose sections are projects he pinned with nobody
+      /// in them frames them, rather than going with both (task 409, the
+      /// first round of review).
+      testWidgets('a folder with nobody of its own stands for the pinned '
+          'sections inside it', (tester) async {
+        await open(
+          tester,
+          snapshot: snapshotJson(
+            agents: [
+              at('e1', '~/e', name: 'eee'),
+              at('e2', '~/e', name: 'fff'),
+            ],
+            settings: settingsJson(pinnedFolders: ['~/d/x', '~/d/y']),
+          ),
+        );
+
+        expect(_headings(tester), containsAllInOrder(['d', 'x', 'y']));
+      });
+
+      /// Two set apart one inside the other, neither with anybody of its
+      /// own: a section inside both carries a button for each.
+      testWidgets('a section inside two folders set apart with nobody of '
+          'their own takes itself back into either', (tester) async {
+        helper.reply('set_panel_fold', {});
+        final tezApart = agentsApartFold('~/d/tez');
+        await open(
+          tester,
+          snapshot: snapshotJson(
+            agents: [
+              at('a', '~/d/tez/x', name: 'aaa'),
+              at('b', '~/d/tez/x', name: 'bbb'),
+              at('c', '~/d/tez/y', name: 'ccc'),
+              at('e', '~/d/tez/y', name: 'eee'),
+              at('k', '~/d/my', name: 'kkk'),
+              at('m', '~/d/my', name: 'mmm'),
+            ],
+            settings: settingsJson(compactFolded: [apart, tezApart]),
+          ),
+        );
+        expect(_headings(tester), ['my', 'x', 'y']);
+
+        final mouse = await _cardOfSection(tester, _heading('x'));
+        expect(
+          find.byKey(
+            const Key('section-inside-folder:~/d/tez-from-folder:~/d/tez/x'),
+          ),
+          findsOneWidget,
+        );
+        final intoTop = find.byKey(
+          const Key('section-inside-folder:~/d-from-folder:~/d/tez/x'),
+        );
+        expect(intoTop, findsOneWidget);
+
+        await _cardOfSection(tester, _heading('my'), mouse: mouse);
+        expect(
+          find.byKey(const Key('section-inside-folder:~/d-from-folder:~/d/my')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            const Key('section-inside-folder:~/d/tez-from-folder:~/d/my'),
+          ),
+          findsNothing,
+          reason: 'my was never inside tez',
+        );
       });
     });
 

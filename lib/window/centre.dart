@@ -17,6 +17,7 @@ import '../console/console_link.dart';
 import '../console/console_session.dart';
 import '../console/console_view.dart';
 import '../console/conversation_offers.dart' show SessionOffers;
+import '../console/conversation_prompt.dart' show ConsoleQuestion;
 import '../console/conversation_view.dart' show ConversationTasks;
 import '../console/drawer_colour.dart';
 import '../console/drawer_menu.dart';
@@ -918,6 +919,60 @@ class _CentrePagesState extends State<CentrePages> {
     return folder ? files?.folder : files?.file;
   }
 
+  /// What History's prompt says of [row]'s console, shown under [key],
+  /// asking a question where its input line was (task 411): Claude Code's
+  /// console on its job, codex's terminal of the window. Not a permission,
+  /// whose question History shows with its answers. None for a row the
+  /// window cannot see the screen of.
+  ConsoleQuestion? _question(String key, AgentSession row) {
+    final job = row.jobId;
+    final terminal = row.vendor == AgentVendor.codex
+        ? _terminalShown(controller, conductor)
+        : null;
+    if (job == null && terminal == null) return null;
+    bool permission() => row.state == AgentSessionState.waitingPermission;
+    final tracker = widget.tracker;
+    return ConsoleQuestion(
+      changed: Listenable.merge([
+        if (job != null) ?conductor.consoleShowing(job),
+        if (terminal != null) ...[terminal.codexQuestion, terminal.shell],
+        ?tracker,
+      ]),
+      asks: () {
+        if (permission()) return false;
+        if (job != null) return conductor.consoleShowing(job)?.asking ?? false;
+        return terminal!.shell.commandSince != null &&
+            terminal.codexQuestion.value;
+      },
+      waits: () =>
+          (job != null &&
+              (conductor.consoleShowing(job)?.holdsForQuestion ?? false)) ||
+          (tracker?.waitsAtQuestion(
+                (holder) =>
+                    trackerHolderTabs(
+                      holder,
+                      controller.agentRows,
+                      conductor.shellTerminals,
+                    )?.key ==
+                    key,
+              ) ??
+              false),
+      held: () => job == null
+          ? const []
+          : conductor.consoleShowing(job)?.heldForQuestion ?? const [],
+      open: () {
+        act(
+          const Act(
+            OwnerAction.tabOpen,
+            place: ActOf.conversation,
+            what: ActOf.console,
+          ),
+        );
+        _showConsole(key);
+      },
+    );
+  }
+
   /// The session's row the centre shows the agent of, under [key]: codex's
   /// in a terminal shown, a job's in its console; none over a page, a
   /// launch, a terminal with no agent in it.
@@ -1418,6 +1473,13 @@ class _CentrePagesState extends State<CentrePages> {
                                         );
                                         _showConsole(key);
                                       },
+                                // Its console asking a question where its
+                                // input line was, said over History's
+                                // prompt (task 411); not a permission, whose
+                                // question History shows with its answers.
+                                question: key == null || row == null
+                                    ? null
+                                    : _question(key, row),
                                 child: _shown(
                                   key,
                                   row,

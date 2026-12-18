@@ -5263,6 +5263,52 @@ void main() {
         ];
       }
 
+      // Task 411, its show: Claude Code's `/model` stood in the console,
+      // and History said nothing over its prompt.
+      testWidgets('History says over its prompt that the console asks a '
+          'question in its input line\'s place, and no more once it went', (
+        tester,
+      ) async {
+        final words = lookupAppLocalizations(const Locale('en'));
+        final asks = find.text(words.conversationConsoleAsks);
+        final pty = await failing(tester, 'console-asks', failed);
+        await _pressHistoryTab(tester);
+        await tester.pump();
+        expect(asks, findsNothing);
+
+        pty.say(claudeLimitMenu);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 1100));
+        expect(asks, findsOneWidget);
+
+        // A prompt sent meanwhile waits for the question, and is said to:
+        // it came back refused before (the show of task 411).
+        final held = find.text(words.conversationConsoleAsksHeld);
+        await tester.enterText(
+          find.byKey(const ValueKey('conversation-prompt-field')),
+          '#411 accept trial',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(heldSendDelay);
+        await tester.pump(const Duration(seconds: 2));
+        expect(held, findsOneWidget);
+        expect(find.text(words.conversationPromptAsks), findsNothing);
+        expect(pty.written.join(), isNot(contains('#411')));
+        // Seen, that it is not lost: «его не было видно ни в Беседе, ни
+        // в строке промпта» (the owner at the second show).
+        final waiting = find.text('❯ #411 accept trial');
+        expect(waiting, findsOneWidget);
+
+        pty.say(claudePrompt);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(asks, findsNothing);
+        expect(held, findsNothing);
+        expect(waiting, findsNothing);
+        await tester.pump(const Duration(seconds: 2));
+        expect(pty.written, ['\x1b[200~#411 accept trial\x1b[201~', '\r']);
+      });
+
       testWidgets('the strip offers «★ continue» and «try again», and a click '
           "sends one, History's and the strip's spent by it at once", (
         tester,

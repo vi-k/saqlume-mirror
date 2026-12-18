@@ -266,7 +266,9 @@ git, Java, jar TLC или файла — мир идёт. Переменные J
   и `typing` у `_ClaudeInput`, `type`, `follow`, `release` и `dispose`
   у `ConsoleSession` и её строка ввода (вставка, Enter, черновик, Ctrl+C),
   `trackerChange`, `trackerNote`, `trackerRecipient`, `holdTrackerEvents`
-  и квитанции слов (`tracker_events_seen`, `tracker_events_missed`) helper,
+  и квитанции слов (`tracker_events_seen`, `tracker_events_missed`,
+  продление `tracker_events_wait`) helper, ожидание консоли на вопросе
+  (`TrackerBook._afterQuestion`, `asksInstead`),
   `TrackerDesk.attempting`.
 - **Выбор в Беседе** — `tool/picker_model/check.sh`: `PickerDesk` (`ask`,
   `answer`, `decline`, `release`, слежка за процессом моста), отказ сторожа

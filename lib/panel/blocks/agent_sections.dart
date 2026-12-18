@@ -336,6 +336,17 @@ class AgentSectionTree {
   /// Whether the section of [path] stands apart from the sections inside it.
   bool isApart(String path) => _apart.contains(_pathOf(_segmentsOf(path)));
 
+  /// The section that holds [path] among its parts ([partsOf]) by its
+  /// folders, whether it stands apart from them or not: nothing for one at
+  /// the top of the block, and for a folder with no heading.
+  String? holderOf(String path) {
+    final key = _pathOf(_segmentsOf(path));
+    for (final MapEntry(key: holder, value: parts) in _inside.entries) {
+      if (parts.contains(key)) return holder;
+    }
+    return null;
+  }
+
   /// The block's own folder: the deepest one holding every family that has a
   /// folder at all. Nothing when none has one, or when they share no folder —
   /// one side of the disk and the other.

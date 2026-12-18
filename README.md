@@ -906,7 +906,16 @@ question, and **Submit** on the last tab, or ⌘Return, answers. In a question
 of several choices your own answer goes beside the choices marked. Esc takes
 the question back from the session, as Esc in the terminal does: the turn stops
 and the session waits for your prompt. While the card stands, the prompt is
-hidden and keeps what you wrote, and the suggestions take no clicks. **All**,
+hidden and keeps what you wrote, and the suggestions take no clicks. When the
+console asks a question of its own where its input line stood, as Claude Code
+does when it resumes a long conversation, or Codex with a numbered list, a line
+over the prompt says **The console is waiting for an answer to its question**,
+and a click on it shows the console. A prompt you send, or an answer or a
+decision on a task you press, meanwhile waits for it, and the line says so, a
+prompt standing quiet under it: it is typed into the session once you answer
+the console. An answer or a decision
+goes as a note if the console closes first, and a prompt comes back into the
+field. **All**,
 **Goals** and **Prompts**, in a row of their own under the
 summary, choose what the page shows, and a narrow map on its right marks the
 goals, the steps and your prompts: a click on a mark brings that place into

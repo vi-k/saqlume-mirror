@@ -1099,6 +1099,15 @@
   "@compactSectionInside": {
     "description": "Tooltip of a button on the heading of a folder's section the owner set apart from the sections of the folders inside it, under the pointer: those sections go back inside it, in the order they stand among themselves."
   },
+  "compactSectionInsideOf": "Take the folders back inside “{folder}”",
+  "@compactSectionInsideOf": {
+    "description": "Tooltip of a button in the card of a section of the agents block of the compact panel, under the pointer, that stood inside a folder the owner set apart and that stands nowhere now, since no session of its own works in it: the sections that folder held go back inside it, which stands again. {folder} is the name on that folder's heading.",
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
   "compactSectionUnhide": "Bring the section back",
   "@compactSectionUnhide": {
     "description": "Tooltip of the eye on the heading of a section the owner hid, under the pointer: the section stands in the panel again like any other."
@@ -8068,6 +8077,14 @@
   "conversationPromptRefused": "Not sent: the session did not take it",
   "@conversationPromptRefused": {
     "description": "Over History's own prompt, in the console's red, once the session refused what was sent from it or never typed it: the text stays in the field, or comes back into it, until it is written again."
+  },
+  "conversationConsoleAsks": "The console is waiting for an answer to its question",
+  "@conversationConsoleAsks": {
+    "description": "Over History's own prompt while the session's console shows a question or a menu of its agent's where its input line was, one no hook names (Claude Code's question as it resumes a long conversation): nothing reaches the session until the owner answers it there. A press opens the console. Task 411."
+  },
+  "conversationConsoleAsksHeld": "The console is waiting for an answer to its question: what you pressed here goes once you answer it",
+  "@conversationConsoleAsksHeld": {
+    "description": "conversationConsoleAsks while the window keeps the owner's answer or decision on a task for the console till its question goes: it is typed into the session then. Task 411."
   },
   "conversationPromptAsks": "Not sent: the session is waiting for an answer in the terminal",
   "@conversationPromptAsks": {

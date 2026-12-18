@@ -273,6 +273,11 @@ final class _ClaudeInput implements TrackerSessionInput {
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
 
+  /// Its viewer shows a question of Claude Code's where the prompt was
+  /// (`ConsoleSession.asking`, task 411).
+  @override
+  bool get asksInstead => _consoles.consoleShowing(_job)?.asking ?? false;
+
   @override
   bool get ready => switch (_consoles.consoleShowing(_job)) {
     final console? =>
@@ -407,6 +412,13 @@ final class _CodexInput implements TrackerSessionInput {
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
 
+  /// Codex runs and shows a question of its own where its composer was
+  /// ([showsCodexQuestion], task 411).
+  @override
+  bool get asksInstead =>
+      _terminal.shell.commandSince != null &&
+      showsCodexQuestion(_terminal.shell.terminal);
+
   @override
   bool get ready {
     final screen = _terminal.shell.terminal;
@@ -501,6 +513,10 @@ final class _ClaudeTerminal implements TrackerSessionInput {
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
 
+  /// No console to show a question in.
+  @override
+  bool get asksInstead => false;
+
   @override
   bool get ready => false;
 
@@ -560,6 +576,10 @@ final class _ResumedThread implements TrackerSessionInput {
 
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
+
+  /// No console to show a question in.
+  @override
+  bool get asksInstead => false;
 
   @override
   bool get ready => false;
