@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 37
+    static let version = 38
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -368,7 +368,10 @@ rules say.
 
 ## Changes {id: changes}
 Gather what goes into the release: describe_tracker gives its tasks. Make
-sure each of them is done and sum up the changes for users.
+sure each of them is done and sum up the changes for users. If the project's
+rules split releases, by package or by date, sort the tasks yourself: add a
+missing release with add_release, move a task with move_task {task, release}.
+The owner accepts the composition that ships at the gate.
 
 ## Version {id: version}
 Choose the version number by the project's rules and set it as the release
@@ -739,7 +742,10 @@ take_task. Сначала прочти комментарий владельца
 
 ## Изменения {id: changes}
 Собери, что входит в выпуск: его задачи отдаёт describe_tracker. Убедись,
-что каждая сделана, и сведи изменения в список для пользователей.
+что каждая сделана, и сведи изменения в список для пользователей. Если
+правила проекта делят выпуски — по пакетам, по срокам, — разложи задачи сама:
+недостающий выпуск заведи add_release, задачу перенеси
+move_task {task, release}. Состав, который выйдет, владелец примет на воротах.
 
 ## Версия {id: version}
 Выбери номер версии по правилам проекта и поставь его заголовком выпуска

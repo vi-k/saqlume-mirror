@@ -613,6 +613,10 @@ extension LiveHelperDaemon {
             return try await addEpic(title: title, text: text, slug: slug, context: context)
         case let .moveTask(task, epic, after):
             return try await moveTask(task, epic: epic, after: after, context: context)
+        case let .moveToRelease(task, release):
+            return try await moveTaskToRelease(task, release: release, context: context)
+        case let .addRelease(title):
+            return try await addRelease(title: title, context: context)
         case let .setRequest(target, text, reason):
             return try await setRequest(target, text: text, reason: reason, context: context)
         case let .postTask(target, text):
@@ -622,11 +626,11 @@ extension LiveHelperDaemon {
                 return try await takeRoutine(number, context: context)
             }
             return try await setTaskStatus(target, status: .working, slug: slug, context: context)
-        case let .setTask(target, status, quote, waits, reason, advice, outcome, known, files):
+        case let .setTask(target, status, quote, waits, reason, advice, outcome, known, files, composition):
             return try await setTaskStatus(
                 target, status: status, slug: nil, quote: quote, waits: waits, reason: reason,
                 advice: advice, outcome: TrackerStageOutcome(text: outcome, asked: known), files: files,
-                context: context)
+                composition: composition, context: context)
         case let .setStage(target, stage, skip, rework, outcome, known, files):
             return try await setStage(
                 target, stage: stage, skip: skip, rework: rework,

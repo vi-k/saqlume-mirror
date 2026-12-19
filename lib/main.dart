@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'agents/desk/agent_desk.dart';
 import 'agents/desk/capture_book.dart';
 import 'agents/desk/consent.dart';
+import 'agents/desk/desktop_pictures.dart';
 import 'agents/desk/privacy_prompt.dart';
 import 'agents/desk/run_book.dart';
 import 'agents/desk/run_journal.dart';
@@ -42,6 +43,7 @@ import 'core/platform/linux_host.dart';
 import 'core/platform/places.dart';
 import 'core/platform/session_environment.dart';
 import 'highlight/prism.dart' show prismLicense;
+import 'l10n/app_localizations.dart';
 import 'launch/claude_trust.dart';
 import 'launch/launch_controller.dart';
 import 'project/worktree_facts.dart' show findGit, gitRunner;
@@ -51,6 +53,7 @@ import 'tracker/tracker_push.dart';
 import 'tracker/tracker_saving.dart';
 import 'tracker/tracker_task_view.dart' show trackerFeedLog;
 import 'window/agent_versions.dart';
+import 'window/consent_plaque.dart';
 import 'window/native_window_memory.dart';
 import 'window/saqlume_app.dart';
 import 'window/window_controller.dart';
@@ -372,6 +375,31 @@ Future<void> main() async {
   // his own, and an agent's call answered there would be answered by a window
   // nobody looks at.
   if (runs != null && captures != null) {
+    // Linux (task 112): who asks for KDE's dialog, which names nobody, said
+    // by a quiet banner while it is up.
+    void askingOnDesktop(CaptureCaller caller, CaptureSubject subject) {
+      final words = lookupAppLocalizations(controller.resolvedLocale);
+      final lines = ConsentLines.ofCapture(
+        words,
+        ask: CaptureAsk(
+          caller: caller,
+          subject: subject,
+          askedAt: DateTime.now(),
+        ),
+        waiting: 0,
+      );
+      unawaited(
+        native
+            .postNotification(
+              id: 'capture:${caller.key}',
+              title: lines.title,
+              body: '${lines.command}. ${words.captureInDesktopDialog}',
+              quiet: true,
+            )
+            .catchError((Object _) {}),
+      );
+    }
+
     AgentDesk(
       client: client,
       capture: ScreenCapture(
@@ -392,6 +420,17 @@ Future<void> main() async {
       capturePolicy: () => controller.settings.agentCapturePolicy,
       note: note,
       privacyPrompts: privacyPrompts,
+      desktop: Platform.isLinux
+          ? LinuxDesktopPictures(
+              window: _windowPicture,
+              onAsking: askingOnDesktop,
+              onAsked: (caller) => unawaited(
+                native
+                    .withdrawNotification('capture:${caller.key}')
+                    .catchError((Object _) {}),
+              ),
+            )
+          : null,
       routine: () => controller.routineCalls,
     ).start();
   }
@@ -403,70 +442,80 @@ Future<void> main() async {
       ? (AgentVersions(script: versionsScript.path)..start())
       : null;
   runApp(
-    SaqlumeApp(
-      agentVersions: agentVersions,
-      initialTheme: remembered,
-      window: window,
-      builtAt: builtAt,
-      showBuildMoments: !kReleaseMode,
-      signsFollowView: true,
-      // Still until Flutter repaints a part of a window on macOS: see
-      // [SaqlumeApp.signsMayMove].
-      signsMayMove: false,
-      controller: controller,
-      consoles: ConsoleConductor(
-        runtime: ConsoleRuntime(
-          spawn: spawnFlutterPty,
-          claude: claude.find,
-          claudeShell: claude.shell,
-          terminalOf: native.terminalOf,
-          viewerWord: native.viewerWord,
-          folderOf: (job) => jobFolder(job, home: home),
-          note: note,
-          home: home,
-          environment: consoleVariables,
-          brightness: () => _shownBrightness(controller, remembered),
-          remove: (job) => removeClaudeJob(
-            job,
+    _pictured(
+      SaqlumeApp(
+        agentVersions: agentVersions,
+        initialTheme: remembered,
+        window: window,
+        builtAt: builtAt,
+        showBuildMoments: !kReleaseMode,
+        signsFollowView: true,
+        // Still until Flutter repaints a part of a window on macOS: see
+        // [SaqlumeApp.signsMayMove].
+        signsMayMove: false,
+        controller: controller,
+        consoles: ConsoleConductor(
+          runtime: ConsoleRuntime(
+            spawn: spawnFlutterPty,
             claude: claude.find,
-            environment: consoleVariables,
+            claudeShell: claude.shell,
+            terminalOf: native.terminalOf,
+            viewerWord: native.viewerWord,
+            folderOf: (job) => jobFolder(job, home: home),
+            note: note,
             home: home,
-          ),
-          unload: (job) => unloadClaudeJob(
-            job,
-            claude: claude.find,
             environment: consoleVariables,
-            home: home,
-          ),
-          shells: shells,
-          claudeTheme: claudeThemes == null
-              ? null
-              : (brightness) async => claudeThemes.install(brightness),
-          removeThread: (thread) => removeCodexThread(
-            thread,
-            codex: codex.find,
-            environment: consoleVariables,
-            home: home,
+            brightness: () => _shownBrightness(controller, remembered),
+            remove: (job) => removeClaudeJob(
+              job,
+              claude: claude.find,
+              environment: consoleVariables,
+              home: home,
+            ),
+            unload: (job) => unloadClaudeJob(
+              job,
+              claude: claude.find,
+              environment: consoleVariables,
+              home: home,
+            ),
+            shells: shells,
+            claudeTheme: claudeThemes == null
+                ? null
+                : (brightness) async => claudeThemes.install(brightness),
+            removeThread: (thread) => removeCodexThread(
+              thread,
+              codex: codex.find,
+              environment: consoleVariables,
+              home: home,
+            ),
           ),
         ),
+        links: ConsoleLinks(
+          opener: SystemLinkOpener(finder: native.selectInFinder),
+          home: home,
+          hostNames: thisMacNames(),
+          note: note,
+          browse: native.openInBrowser,
+        ),
+        bottoms: bottoms,
+        // For the app's life: Cmd-Q writes what it holds.
+        todo: TodoBook(ignore: TodoIgnore()),
+        launches: launches,
+        chooseFolder: native.chooseFolder,
+        world: world,
+        trackerSaving: trackerSaving,
       ),
-      links: ConsoleLinks(
-        opener: SystemLinkOpener(finder: native.selectInFinder),
-        home: home,
-        hostNames: thisMacNames(),
-        note: note,
-        browse: native.openInBrowser,
-      ),
-      bottoms: bottoms,
-      // For the app's life: Cmd-Q writes what it holds.
-      todo: TodoBook(ignore: TodoIgnore()),
-      launches: launches,
-      chooseFolder: native.chooseFolder,
-      world: world,
-      trackerSaving: trackerSaving,
     ),
   );
 }
+
+/// The boundary an agent's picture of the window is drawn from on Linux
+/// (task 112): around the whole app, so a dialog or a menu over the window
+/// is in the picture too. The Mac's host pictures the window itself.
+final _windowPicture = GlobalKey(debugLabel: 'window picture');
+
+Widget _pictured(Widget app) =>
+    Platform.isLinux ? RepaintBoundary(key: _windowPicture, child: app) : app;
 
 /// The brightness of the theme on screen, which a console with no view
 /// answers Claude Code's questions about colour by: the one the window was

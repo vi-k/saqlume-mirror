@@ -78,6 +78,9 @@ public actor MCPServer {
     /// And the fourth, of task 390 (`TrackerFields.reviews`): the app runs
     /// the reviews.
     private var reviewsKnown = false
+    /// And the fifth, of task 419 (`TrackerFields.releases`): a session's
+    /// releases.
+    private var releasesKnown = false
     private var initialized = false
 
     /// The question `initialize` asked, until it is answered: a `tools/list`
@@ -138,6 +141,7 @@ public actor MCPServer {
         briefsKnown = heard.briefsKnown
         judgesKnown = heard.judgesKnown
         reviewsKnown = heard.reviewsKnown
+        releasesKnown = heard.releasesKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -169,7 +173,8 @@ public actor MCPServer {
         let reviewed = reviewsKnown ? tools : SaqlumeTools.beforeAppReviews(tools)
         let shown = fieldsKnown ? reviewed : SaqlumeTools.withoutTrackerFields(reviewed)
         let briefed = briefsKnown ? shown : SaqlumeTools.withoutBriefFields(shown)
-        return judgesKnown ? briefed : SaqlumeTools.withoutJudgeFields(briefed)
+        let judged = judgesKnown ? briefed : SaqlumeTools.withoutJudgeFields(briefed)
+        return releasesKnown ? judged : SaqlumeTools.withoutReleaseFields(judged)
     }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
@@ -195,10 +200,13 @@ public actor MCPServer {
             default:
                 return MCPFrame.error(id: id, code: MCPFrame.invalidParams, message: "Arguments must be an object")
             }
-            var arguments = SaqlumeTools.briefArguments(
+            var arguments = SaqlumeTools.releaseArguments(
                 of: name,
-                SaqlumeTools.trackerArguments(of: name, SaqlumeTools.arguments(of: name, given), known: fieldsKnown),
-                known: briefsKnown, judgesKnown: judgesKnown, reviewsKnown: reviewsKnown)
+                SaqlumeTools.briefArguments(
+                    of: name,
+                    SaqlumeTools.trackerArguments(of: name, SaqlumeTools.arguments(of: name, given), known: fieldsKnown),
+                    known: briefsKnown, judgesKnown: judgesKnown, reviewsKnown: reviewsKnown),
+                known: releasesKnown)
             if forThreads, case let .object(meta)? = params["_meta"],
                case let .string(thread)? = meta["threadId"] {
                 arguments["thread"] = .string(thread)
@@ -254,6 +262,7 @@ public actor MCPServer {
         briefsKnown = heard?.briefsKnown ?? false
         judgesKnown = heard?.judgesKnown ?? false
         reviewsKnown = heard?.reviewsKnown ?? false
+        releasesKnown = heard?.releasesKnown ?? false
     }
 
     /// Whether the helper says the caller is in an own session, whether it
@@ -262,7 +271,7 @@ public actor MCPServer {
     /// nothing in time.
     private func callerStanding() async -> (
         own: Bool, settling: Bool, forThreads: Bool, foreign: Bool, fieldsKnown: Bool, briefsKnown: Bool,
-        judgesKnown: Bool, reviewsKnown: Bool
+        judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -278,7 +287,8 @@ public actor MCPServer {
             named.isSuperset(of: TrackerFields.known),
             named.isSuperset(of: TrackerFields.briefs),
             named.isSuperset(of: TrackerFields.judges),
-            named.isSuperset(of: TrackerFields.reviews)
+            named.isSuperset(of: TrackerFields.reviews),
+            named.isSuperset(of: TrackerFields.releases)
         )
     }
 

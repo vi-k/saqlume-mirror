@@ -321,6 +321,11 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// the same on both.
     let windowStartsRuns: Bool
 
+    /// Whether the owner picks every picture of the screen or of another
+    /// app's window in the desktop's own dialog: Linux's portal asks him
+    /// under «always allow» too (task 112), the Mac takes it at once.
+    let ownerChoosesCaptures: Bool
+
     /// How the devices block reaches the adb server, and how a server is raised
     /// when the owner presses for one. Named here rather than built where they
     /// are used so a case does not talk to whatever adb server the machine
@@ -472,7 +477,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         slowCycleThreshold: Duration = UnixSocketServer.defaultSlowRouteThreshold,
         helperStallThreshold: TimeInterval = LiveHelperDaemon.longestTurnNotWorthTelling,
         reviewCommands: (any ReviewCommandPort)? = nil,
-        windowStartsRuns: Bool = !LiveHelperDaemon.isLinux
+        windowStartsRuns: Bool = !LiveHelperDaemon.isLinux,
+        ownerChoosesCaptures: Bool = LiveHelperDaemon.isLinux
     ) {
         self.databaseRecovery = databaseRecovery
         self.hostSample = hostSample ?? SystemServices.hostSample()
@@ -539,6 +545,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.helperStallThreshold = helperStallThreshold
         self.reviewCommands = reviewCommands
         self.windowStartsRuns = windowStartsRuns
+        self.ownerChoosesCaptures = ownerChoosesCaptures
     }
 
     static func defaultSleep(_ seconds: TimeInterval) async throws {

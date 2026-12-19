@@ -120,9 +120,11 @@ extension TrackerDesk {
     /// `acceptance withdrawn: #<moved> <cause>`, and the release waits for
     /// the owner again. A release not open, or with no acceptance, is left
     /// as it is; so is one whose header cannot be read, which nothing can
-    /// publish either.
+    /// publish either. [noting], a session's move of the task in or out
+    /// (task 419), goes into the release's feed first, in the same commit,
+    /// whether or not anything is withdrawn.
     func withdrawAcceptance(
-        release: Int, moved: Int, cause: TrackerReleaseLeaving = .moved
+        release: Int, moved: Int, cause: TrackerReleaseLeaving = .moved, noting: TrackerNote? = nil
     ) throws {
         guard let item = openRelease(release) else { return }
         let file: String, text: String, doc: TrackerDocument
@@ -131,23 +133,22 @@ extension TrackerDesk {
         } catch TrackerRefusal.headerBroken {
             return
         }
-        guard doc.accepted != nil else {
+        var notes = noting.map { [$0] } ?? []
+        var out = text
+        if doc.accepted != nil {
+            var changed = doc
+            changed.dropAcceptance()
+            out = TrackerFormat.replacingHeader(in: text, with: changed)
+            notes.append(.acceptanceWithdrawn(moved, cause))
+        } else if let gate = doc.atGate, gate == doc.stage {
             // Handed over and not accepted: the handing no longer holds,
             // and the owner's words accept nothing until the lead hands it
             // over again (task 290), even when a second move puts the same
             // tasks back.
-            guard let gate = doc.atGate, gate == doc.stage else { return }
-            let out = TrackerFormat.appending(
-                entry(note: .handingStale(moved, cause)), to: text)
-            try commit(out, file: file, folder: item.folder)
-            current = scanned()
-            return
+            notes.append(.handingStale(moved, cause))
         }
-        var changed = doc
-        changed.dropAcceptance()
-        let out = TrackerFormat.appending(
-            entry(note: .acceptanceWithdrawn(moved, cause)),
-            to: TrackerFormat.replacingHeader(in: text, with: changed))
+        guard !notes.isEmpty else { return }
+        for note in notes { out = TrackerFormat.appending(entry(note: note), to: out) }
         try commit(out, file: file, folder: item.folder)
         current = scanned()
     }
@@ -225,11 +226,14 @@ extension TrackerDesk {
     }
 
     /// «New release…»: a release named [title], its folder slugged from
-    /// it; never the next one.
-    func newRelease(title: String, workflow: TrackerWorkflowChoice?) throws {
+    /// it; never the next one. A session's `add_release` names it [by], and
+    /// the feed starts with `added by <session>` (task 419).
+    func newRelease(title: String, workflow: TrackerWorkflowChoice?, by: TrackerAgent? = nil) throws {
         guard releasesOn(workflow) else { throw TrackerRefusal.releasesOff(0) }
         let number = try freshNumber()
-        _ = try makeItem(number: number, title: title, body: nil, parent: "", order: 0, kind: .release)
+        _ = try makeItem(
+            number: number, title: title, body: nil, parent: "", order: 0, kind: .release,
+            firstNote: by.map { .added(by: $0.name) } ?? .created)
     }
 
     /// «Release ▾» of task [number], live or in the archive: into an open
@@ -240,9 +244,13 @@ extension TrackerDesk {
     /// closed release shipped stays there (`releaseClosed`); one back from
     /// the archive with a closed release's number moves. Nothing is written
     /// for a move to where the task is. A move into an accepted open
-    /// release or out of one withdraws the acceptance.
+    /// release or out of one withdraws the acceptance. A session's move,
+    /// [by] its name (task 419), names it in the task's note and writes
+    /// `#<n> moved in|out by <session>` into the feeds of the open releases
+    /// it came out of and went into: a done task in the archive has no feed
+    /// of its own. The owner's writes none there.
     func moveToRelease(
-        number: Int, to target: TrackerReleaseTarget, workflow: TrackerWorkflowChoice?
+        number: Int, to target: TrackerReleaseTarget, workflow: TrackerWorkflowChoice?, by: String? = nil
     ) throws -> Bool {
         if current.item(number) == nil, let row = current.archive?.row(number) {
             guard row.kind == .task else { throw TrackerRefusal.noSuchItem(number) }
@@ -254,7 +262,7 @@ extension TrackerDesk {
             }
             try rewriteArchive(archive.settingRelease(to, of: number))
             current = scanned()
-            try withdrawAcceptances(of: [row.release, to], moved: number)
+            try withdrawAcceptances(from: row.release, to: to, moved: number, by: by)
             return true
         }
         let task = try item(number)
@@ -273,16 +281,16 @@ extension TrackerDesk {
         let note: TrackerNote
         if let to {
             changed.set("release", String(to))
-            note = .releaseChosen(to)
+            note = .releaseChosen(to, by: by)
         } else {
             changed.header.removeAll { $0.key == "release" }
-            note = .releaseLeft(from ?? 0)
+            note = .releaseLeft(from ?? 0, by: by)
         }
         let out = TrackerFormat.appending(
             entry(note: note), to: TrackerFormat.replacingHeader(in: fresh.text, with: changed))
         try commit(out, file: fresh.file, folder: moving.folder)
         current = scanned()
-        try withdrawAcceptances(of: [from, to], moved: number)
+        try withdrawAcceptances(from: from, to: to, moved: number, by: by)
         return true
     }
 
@@ -309,12 +317,17 @@ extension TrackerDesk {
         }
     }
 
-    /// `withdrawAcceptance` of each open release of [releases] a move of
-    /// task [moved] changed, once each.
-    private func withdrawAcceptances(of releases: [Int?], moved: Int) throws {
-        var seen = Set<Int>()
-        for case let release? in releases where seen.insert(release).inserted {
-            try withdrawAcceptance(release: release, moved: moved, cause: .moved)
+    /// `withdrawAcceptance` of the open releases a move of task [moved]
+    /// took it out of, [from], and put it into, [to]: a session's move, [by],
+    /// notes itself in each (task 419).
+    private func withdrawAcceptances(from: Int?, to: Int?, moved: Int, by: String?) throws {
+        if let from {
+            try withdrawAcceptance(
+                release: from, moved: moved, cause: .moved, noting: by.map { .releaseTaskOut(moved, by: $0) })
+        }
+        if let to, to != from {
+            try withdrawAcceptance(
+                release: to, moved: moved, cause: .moved, noting: by.map { .releaseTaskIn(moved, by: $0) })
         }
     }
 

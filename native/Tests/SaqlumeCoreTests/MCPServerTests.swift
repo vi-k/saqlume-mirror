@@ -212,7 +212,8 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(open["lead"] as? String, SaqlumeTools.releaseLeadInstructions)
         let rules = SaqlumeTools.releaseLeadInstructions
         for phrase in [
-            "take_release {release}", "set_stage", "set_task {release, status: review}", "auto",
+            "take_release {release}", "set_stage", "set_task {release, status: review, composition}", "auto",
+            "add_release", "move_task {task, release}", "tracker_release_changed",
             "composition", "set_release {release, title}", "set_release {release, closed: true}",
         ] {
             XCTAssertTrue(rules.contains(phrase), phrase)
@@ -303,6 +304,37 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(setTask["description"] as? String).contains(
             "ask the owner with ask_owner instead, optional, with the judge's verdict"))
         XCTAssertTrue(SaqlumeTools.advice(for: "tracker_not_held")?.contains("take_release") == true)
+    }
+
+    /// capture_screen's own words for its parameters: on Linux the owner picks
+    /// in KDE's dialog, so app and title only tell them what to pick, and
+    /// there is no Retina (the codex review of task 112, round 1); on the Mac
+    /// they stay as they were.
+    func testCaptureScreenParametersSayThisSystem() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", ownCaller)
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+
+        let result = try await resultOf(server.handle(request(2, "tools/list")))
+
+        let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+        let capture = try XCTUnwrap(tools.first { $0["name"] as? String == "capture_screen" })
+        let properties = try XCTUnwrap(
+            (capture["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+        func hint(_ name: String) throws -> String {
+            try XCTUnwrap((properties[name] as? [String: Any])?["description"] as? String, name)
+        }
+        #if os(Linux)
+        XCTAssertTrue(try hint("app").contains("picks it in the desktop's dialog"))
+        XCTAssertFalse(try hint("app").contains("bundle id"))
+        XCTAssertEqual(try hint("title"), "A part of the window's title, told to the owner with app.")
+        XCTAssertFalse(try hint("scale").contains("Retina"))
+        #else
+        XCTAssertTrue(try hint("app").contains("as its menu shows it or by its bundle id"))
+        XCTAssertEqual(try hint("title"), "A part of the window's title, to choose among the app's windows.")
+        XCTAssertTrue(try hint("scale").contains("Retina"))
+        #endif
     }
 
     /// add_task takes a type of three, tags and deferred (task 76).
@@ -1171,7 +1203,8 @@ final class MCPServerTests: XCTestCase {
         let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_task" })
         let description = try XCTUnwrap(tool["description"] as? String)
         XCTAssertFalse(description.contains("on an epic only open"), description)
-        XCTAssertTrue(description.contains("review on a release at its gate before publishing answers accept_word"), description)
+        XCTAssertTrue(description.contains("review on a release at its gate before publishing takes composition"), description)
+        XCTAssertTrue(description.contains("It answers accept_word too"), description)
         XCTAssertTrue(description.contains("name the owner both it and their Accept on the release's card"), description)
         XCTAssertTrue(description.contains("(an entry of «continue» alone after them takes nothing back)"), description)
         XCTAssertTrue(description.contains("review on an epic"), description)
@@ -1388,7 +1421,54 @@ final class MCPServerTests: XCTestCase {
             .string("review_brief"), .string("files"), .string("brief"),
             .string("judge_brief"),
             .string("start_review"), .string("fates"), .string("finding"),
+            .string("add_release"), .string("release_moves"), .string("composition"),
         ]))
+    }
+
+    /// The fifth group (task 419, the first review's finding 3): a helper
+    /// from before it lists no add_release, a move_task of epics alone and
+    /// a set_task with no composition, and the fields a model still sends
+    /// are dropped; one that names it lists and passes them.
+    func testTheReleaseGroupIsShownAndSentOnlyWhenTheHelperNamesIt() async throws {
+        guard case var .object(fields) = briefingCaller(ownCaller), case let .array(named)? = fields["tracker_fields"]
+        else { return XCTFail("no fields named") }
+        fields["tracker_fields"] = .array(
+            named + (TrackerFields.judges + TrackerFields.reviews).map(JSONValue.string))
+        let before = JSONValue.object(fields)
+        fields["tracker_fields"] = .array(
+            named + (TrackerFields.judges + TrackerFields.reviews + TrackerFields.releases).map(JSONValue.string))
+        for (caller, known) in [(before, false), (JSONValue.object(fields), true)] {
+            let helper = FakeHelperLine()
+            helper.answer("describe_caller", caller)
+            helper.answer("move_task", .object(["number": .number(1)]))
+            helper.answer("set_task", .object(["number": .number(5)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+
+            let result = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
+            let names = tools.compactMap { $0["name"] as? String }
+            XCTAssertEqual(names.contains("add_release"), known)
+            XCTAssertTrue(names.contains("start_review"), "the fourth group stays")
+            func schema(_ name: String) throws -> [String: Any] {
+                let tool = try XCTUnwrap(tools.first { $0["name"] as? String == name })
+                return try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+            }
+            let move = try schema("move_task")
+            XCTAssertEqual((move["properties"] as? [String: Any])?["release"] != nil, known)
+            XCTAssertNotNil((move["properties"] as? [String: Any])?["epic"])
+            XCTAssertEqual(move["required"] as? [String], known ? ["task"] : ["task", "epic"])
+            XCTAssertEqual((try schema("set_task")["properties"] as? [String: Any])?["composition"] != nil, known)
+
+            _ = try await resultOf(server.handle(call(
+                3, "move_task", ["task": .number(1), "release": .number(4)])))
+            XCTAssertEqual(helper.asked.last?.arguments["release"] != nil, known)
+            _ = try await resultOf(server.handle(call(
+                4, "set_task",
+                ["release": .number(5), "status": .string("review"), "composition": .array([.number(1)])])))
+            XCTAssertEqual(helper.asked.last?.arguments["composition"] != nil, known)
+            XCTAssertEqual(helper.asked.last?.arguments["status"], .string("review"))
+        }
     }
 
     private func briefingCaller(_ caller: JSONValue) -> JSONValue {

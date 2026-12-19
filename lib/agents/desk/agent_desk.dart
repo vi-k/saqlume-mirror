@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/scheduler.dart';
 
@@ -50,6 +51,35 @@ final class AppFacts {
 /// moments are written by the window.
 String wireMoment(DateTime moment) => moment.toUtc().toIso8601String();
 
+/// How the window takes pictures on Linux (task 112, design §3), where no
+/// program pictures the screen by itself: the window draws itself, and the
+/// screen or another app's window is the owner's pick in KDE's dialog,
+/// through the desktop portal. Null on the Mac.
+abstract interface class DesktopPictures {
+  /// A PNG of the window as it is drawn, at [scale] pixels a point.
+  Future<Uint8List> ownWindow(int scale);
+
+  /// Opens KDE's dialog and waits for it: the picture's file, or null when
+  /// the owner turned it down. Throws [CaptureFailure] when the portal
+  /// fails.
+  Future<String?> pick();
+
+  /// Closes the dialog [pick] waits on; [pick] then answers null.
+  Future<void> cancel();
+
+  /// The picture of [path] at [scale]: the dialog's are in real pixels, and
+  /// a scale of 1 is the screen's points. The file goes: the owner's
+  /// Pictures folder is not where the agents' are kept.
+  Future<Uint8List> read(String path, int scale);
+
+  /// Tells the owner who asks for the dialog he sees, which names nobody:
+  /// a quiet banner, while [pick] waits.
+  void asking(CaptureCaller caller, CaptureSubject subject);
+
+  /// The dialog answered: what [asking] told goes.
+  void asked(CaptureCaller caller);
+}
+
 /// Answers what the helper asks the window on an agent's behalf.
 ///
 /// The helper has already checked what only it can check — which session the
@@ -72,10 +102,23 @@ final class AgentDesk {
     required this._capturePolicy,
     required this._note,
     this._privacyPrompts,
+    this._desktop,
+    this._desktopWait = CaptureBook.wait,
     RoutineCalls? Function()? routine,
     Future<void> Function()? settled,
   }) : _routine = routine ?? _noRoutine,
        _settled = settled ?? _framesDrawn;
+
+  /// Linux's pictures (task 112); null on the Mac.
+  final DesktopPictures? _desktop;
+
+  /// How long KDE's dialog is waited for: as long as the plaque is, so
+  /// that the agent hears `awaiting_owner` before the helper gives up.
+  final Duration _desktopWait;
+
+  /// The names an agent may call this window by on Linux: the program's,
+  /// and the application id the desktop knows it by.
+  static const _ownNames = {'saqlume', 'app.saqlume.saqlume'};
 
   static RoutineCalls? _noRoutine() => null;
 
@@ -344,6 +387,16 @@ final class AgentDesk {
       if (policy == AgentRunPolicy.deny) {
         return (result: null, error: 'capture_disabled');
       }
+      if (_desktop case final desktop?) {
+        return await _captureOnDesktop(
+          desktop,
+          app: app,
+          title: title,
+          scale: scale,
+          caller: caller,
+          policy: policy,
+        );
+      }
       // Nothing to ask the owner about: the agent hears it at once, and the
       // plaque tells the owner where the right is given.
       if (!await _capture.mayRecord()) {
@@ -393,6 +446,90 @@ final class AgentDesk {
       _note('agent desk: capture failed: $error');
       return (result: null, error: 'capture_failed');
     }
+  }
+
+  /// Linux (task 112, design §3). The window itself is drawn by Flutter,
+  /// after the plaque under «ask». The screen or another app's window is
+  /// KDE's dialog, under «ask» and «always allow» alike — the owner's
+  /// answer to question 1 of task 112: the dialog is his consent, and an
+  /// app named is only what the banner tells him to pick.
+  Future<({Map<String, Object?>? result, String? error})> _captureOnDesktop(
+    DesktopPictures desktop, {
+    required String? app,
+    required String? title,
+    required int scale,
+    required CaptureCaller caller,
+    required AgentRunPolicy policy,
+  }) async {
+    if (!ScreenCapture.scales.contains(scale)) {
+      throw CaptureFailure('no scale of $scale');
+    }
+    final CaptureResult taken;
+    if (app != null && _ownNames.contains(app.toLowerCase())) {
+      if (policy == AgentRunPolicy.ask) {
+        switch (await _captures.ask(
+          caller,
+          WindowSubject(id: 0, app: app, title: title),
+        )) {
+          case CaptureAnswer.allowed:
+            await _settled();
+          case CaptureAnswer.denied:
+            return (result: null, error: 'capture_denied');
+          case CaptureAnswer.unanswered:
+            return (result: null, error: 'awaiting_owner');
+        }
+      }
+      taken = await _capture.keepPicture(
+        await desktop.ownWindow(scale),
+        kind: 'window',
+      );
+    } else {
+      final subject = app == null
+          ? const ScreenSubject()
+          : SoughtWindow(app: app, title: title);
+      desktop.asking(caller, subject);
+      final String? path;
+      try {
+        final picked = desktop.pick();
+        final answered = Completer<bool>();
+        final timer = Timer(_desktopWait, () => answered.complete(true));
+        void done() {
+          if (!answered.isCompleted) answered.complete(false);
+        }
+
+        unawaited(
+          picked.then<void>((_) => done(), onError: (Object _) => done()),
+        );
+        final late = await answered.future;
+        timer.cancel();
+        if (late) {
+          await desktop.cancel();
+          unawaited(picked.then<void>((_) {}, onError: (Object _) {}));
+          return (result: null, error: 'awaiting_owner');
+        }
+        path = await picked;
+      } finally {
+        desktop.asked(caller);
+      }
+      if (path == null) return (result: null, error: 'capture_denied');
+      taken = await _capture.keepPicture(
+        await desktop.read(path, scale),
+        kind: app == null ? 'screen' : 'window',
+      );
+    }
+    return (
+      result: {
+        'path': taken.path,
+        'width': taken.width,
+        'height': taken.height,
+        'taken_at': wireMoment(taken.takenAt),
+        'app_started': wireMoment(_facts.startedAt),
+        'app_build': _facts.buildAt == null
+            ? null
+            : wireMoment(_facts.buildAt!),
+      },
+      error: null,
+    );
   }
 }
 

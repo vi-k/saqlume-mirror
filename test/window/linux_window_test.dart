@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/core/platform/linux_banners.dart';
 import 'package:saqlume/core/platform/linux_host.dart';
 import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/core/platform/platform_keys.dart';
@@ -21,6 +23,26 @@ import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/window_app.dart';
+
+/// Plasma's notification server, numbering the banners from 41.
+class _Server implements BannerServer {
+  int _next = 40;
+
+  @override
+  Future<int> notify({
+    required int replaces,
+    required String title,
+    required String body,
+    required List<String> actions,
+    required bool quiet,
+  }) async => replaces > 0 ? replaces : ++_next;
+
+  @override
+  Future<void> close(int number) async {}
+
+  @override
+  Future<String?> owner() async => ':1.20';
+}
 
 /// The window on Linux (task 111): its own menu bar and its keys (design
 /// §4), and the console it names as the owner's (§5).
@@ -415,6 +437,7 @@ void main() {
         memory: WindowMemoryFile('${home.path}/window.json'),
         windowProgram: '${home.path}/bundle/saqlume',
         run: (_, _) async => ProcessResult(1, 1, '', ''),
+        bannerServer: _Server(),
       );
       debugKeysSystem = PlacesSystem.linux;
     });
@@ -524,6 +547,55 @@ void main() {
         allOf(contains('\x1bOR'), contains('\x1b[1;2R')),
       );
       await opened.consoles.conductor.releaseAll();
+    });
+
+    // Task 112: a banner of a session in a terminal of the window names only
+    // its terminal; a press brings that terminal into the centre, and the
+    // runner raises the window. A number not the window's raises nothing.
+    testWidgets('a press on a banner of a terminal of the window brings it '
+        'into the centre', (tester) async {
+      final world = FakeConsoleWorld();
+      addTearDown(world.cleanUp);
+      final opened = await openWindow(
+        tester,
+        helper,
+        layout: WindowLayout.initial.showing(DashboardSection.overview),
+        snapshot: snapshotJson(),
+        world: world,
+      );
+      final terminals = opened.consoles.conductor;
+      await hostSays(tester, 'newTerminal', {});
+      final terminal = terminals.shellTerminals.single;
+      for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      final tty = terminal.shell.tty!;
+      await hostSays(tester, 'openSection', {'section': 'settings'});
+      expect(find.byKey(DashboardSection.settings.key), findsOneWidget);
+      unawaited(
+        const NativeControl().postNotification(
+          id: 'session-1@t',
+          title: 'kj',
+          body: 'waits for you',
+          tty: tty,
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        await hostAsks(tester, 'bannerPressed', {'id': 7, 'action': 'default'}),
+        isFalse,
+      );
+      expect(find.byKey(DashboardSection.settings.key), findsOneWidget);
+      expect(
+        await hostAsks(tester, 'bannerPressed', {
+          'id': 41,
+          'action': 'default',
+        }),
+        isTrue,
+      );
+      expect(find.byKey(DashboardSection.settings.key), findsNothing);
+      await terminals.releaseAll();
     });
 
     testWidgets('names the terminal in the centre while the window has the '

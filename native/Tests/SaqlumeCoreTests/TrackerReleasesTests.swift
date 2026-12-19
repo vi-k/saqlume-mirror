@@ -202,9 +202,23 @@ final class TrackerReleasesTests: XCTestCase {
         .agentStage(number: number, by: lead, stage: key, skip: skip, workflow: workflow ?? on)
     }
 
-    private func review(_ number: Int, _ workflow: TrackerWorkflowChoice? = nil) -> TrackerChange {
+    /// The lead hands release [number] over naming [composition], or the
+    /// composition the disk has now when left out (task 419).
+    private func review(
+        _ number: Int, _ workflow: TrackerWorkflowChoice? = nil, composition: [Int]? = nil
+    ) -> TrackerChange {
         .agentStatus(
-            number: number, by: lead, status: .review, slug: nil, expecting: nil, workflow: workflow ?? on)
+            number: number, by: lead, status: .review, slug: nil, expecting: nil, workflow: workflow ?? on,
+            composition: composition ?? releaseComposition(number))
+    }
+
+    /// The tasks of release [number] on the disk: live ones whose header
+    /// names it, and rows of the archive.
+    private func releaseComposition(_ number: Int) -> [Int] {
+        let live = TrackerScan.scan(project: project).items
+            .filter { !$0.isEpic && !$0.isRelease && $0.release == number }.map(\.number)
+        let archived = rows().filter { $0.kind == .task && $0.release == number }.map(\.number)
+        return Set(live + archived).sorted()
     }
 
     /// The owner's "Accept stage" of the release at [relative], in the wait
@@ -970,6 +984,11 @@ final class TrackerReleasesTests: XCTestCase {
         let stale = try XCTUnwrap(TrackerDesk.releaseHanding(in: release, at: "acceptance"))
         XCTAssertEqual(stale.composition, [1, 2])
         XCTAssertTrue(stale.stale)
+        // The press refuses it as the words do, though the window shows the
+        // tasks there are (task 419, the first review's finding 2).
+        let pressed = await refusal { try await desk.apply(self.accept(3, "3-release/release.md", composition: [1, 2])) }
+        XCTAssertEqual(pressed, .stageStale(3))
+        XCTAssertNil(doc("3-release/release.md").accepted)
 
         _ = try await desk.apply(.moveToRelease(number: 4, release: .number(3)))
         let index = try await desk.apply(review(3))
@@ -1224,8 +1243,10 @@ final class TrackerReleasesTests: XCTestCase {
         XCTAssertTrue(refused?.routeFailureMessage.contains("#2") == true)
         XCTAssertEqual(snapshot(), before)
 
-        // Out of it, the rest is accepted.
+        // Out of it, the rest is accepted once the lead hands it over
+        // again: the move staled the handing (task 419).
         _ = try await desk.apply(.moveToRelease(number: 2, release: .none))
+        _ = try await desk.apply(review(3))
         _ = try await desk.apply(accept(3, "3-release/release.md", composition: [1]))
         // Into it by hand: no acceptance is withdrawn, and the step onto
         // publish is refused all the same.
@@ -1751,5 +1772,142 @@ final class TrackerReleasesTests: XCTestCase {
         let refused = await refusal { try await desk.apply(.setType(number: 1, type: .bug)) }
 
         XCTAssertEqual(refused, .noSuchItem(1))
+    }
+
+    // MARK: A session's releases (task 419)
+
+    /// A session that is no lead: it sorts the releases.
+    private let sorter = TrackerAgent(holder: "claude S", author: "session sorter")
+
+    // A session's add_release: a release whose feed names it, never the
+    // next one.
+    func testASessionsNewReleaseNamesIt() async throws {
+        let desk = try await createdDesk()
+
+        let index = try await desk.apply(.newRelease(title: "solo_lints 0.5.0", by: sorter))
+
+        let release = try XCTUnwrap(index.item(1))
+        XCTAssertTrue(release.isRelease)
+        XCTAssertFalse(release.next)
+        XCTAssertEqual(notes(doc(release.folder + "/release.md")), ["added by sorter"])
+    }
+
+    // A session's move of a live task: the task's note names it, the feeds
+    // of both open releases say which task came and went, in the same
+    // commit as the task's.
+    func testASessionsMoveIsNotedInTheTaskAndBothReleases() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "a")
+        _ = try await desk.apply(.newRelease(title: "one"))
+        _ = try await desk.apply(.newRelease(title: "two"))
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .number(2)))
+        let commits = git(["rev-list", "--count", "HEAD"])
+
+        let index = try await desk.apply(.moveToRelease(number: 1, release: .number(3), by: sorter))
+
+        XCTAssertEqual(index.item(1)?.release, 3)
+        XCTAssertEqual(notes(doc("1-a/task.md")).last, "release 3 by sorter")
+        XCTAssertEqual(notes(doc("2-one/release.md")).last, "#1 moved out by sorter")
+        XCTAssertEqual(notes(doc("3-two/release.md")).last, "#1 moved in by sorter")
+        XCTAssertEqual(git(["status", "--porcelain"]), "")
+        XCTAssertGreaterThan(Int(git(["rev-list", "--count", "HEAD"])) ?? 0, Int(commits) ?? 0)
+
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .none, by: sorter))
+
+        XCTAssertEqual(notes(doc("1-a/task.md")).last, "out of release 3 by sorter")
+        XCTAssertEqual(notes(doc("3-two/release.md")).last, "#1 moved out by sorter")
+    }
+
+    // The owner's move writes nothing into the releases' feeds: the window
+    // shows it in the task's, as before.
+    func testTheOwnersMoveLeavesTheReleasesFeedsAlone() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "a")
+        _ = try await desk.apply(.newRelease(title: "one"))
+        let before = notes(doc("2-one/release.md"))
+
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .number(2)))
+
+        XCTAssertEqual(notes(doc("2-one/release.md")), before)
+        XCTAssertEqual(notes(doc("1-a/task.md")).last, "release 2 by owner")
+    }
+
+    // A done task in the archive moves by its row; the releases' feeds name
+    // the session, for it has no feed of its own.
+    func testASessionMovesADoneTaskByItsRow() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "a")
+        _ = try await desk.apply(done(1))
+        _ = try await desk.apply(.newRelease(title: "b"))
+
+        let index = try await desk.apply(.moveToRelease(number: 1, release: .number(3), by: sorter))
+
+        XCTAssertEqual(index.archive?.row(1)?.release, 3)
+        XCTAssertEqual(notes(doc("2-release/release.md")).last, "#1 moved out by sorter")
+        XCTAssertEqual(notes(doc("3-b/release.md")).last, "#1 moved in by sorter")
+        XCTAssertEqual(git(["status", "--porcelain"]), "")
+    }
+
+    // A session's move into an accepted release writes its note and the
+    // withdrawal in one change of the release's file, the move first.
+    func testASessionsMoveIntoAnAcceptedReleaseNotesBoth() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "a")
+        _ = try await desk.apply(.newRelease(title: "one"))
+        acceptByHand("2-one/release.md")
+        await desk.rescan()
+
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .number(2), by: sorter))
+
+        let release = doc("2-one/release.md")
+        XCTAssertNil(release.value("accepted"))
+        XCTAssertEqual(Array(notes(release).suffix(2)), ["#1 moved in by sorter", "acceptance withdrawn: #1 moved"])
+        XCTAssertEqual(git(["status", "--porcelain"]), "")
+    }
+
+    // A move to where the task stands writes nothing.
+    func testASessionsMoveToWhereTheTaskStandsWritesNothing() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "a")
+        _ = try await desk.apply(.newRelease(title: "one"))
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .number(2)))
+        let before = snapshot()
+
+        _ = try await desk.apply(.moveToRelease(number: 1, release: .number(2), by: sorter))
+
+        XCTAssertEqual(snapshot(), before)
+    }
+
+    // Task 419, the owner's question 4: the lead hands the release over
+    // with the composition it summed up; with none, or another set than the
+    // release has now, nothing is handed over, and the refusal says which
+    // tasks came and went. The order of the numbers does not matter.
+    func testTheLeadHandsOverTheCompositionItSummedUp() async throws {
+        let desk = try await releaseDesk()
+        try await walk(desk, 3)
+        let before = snapshot()
+
+        var refused = await refusal { try await desk.apply(self.review(3, composition: [])) }
+        XCTAssertEqual(refused, .releaseCompositionDiffers(3, said: [], now: [1, 2]))
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_release_changed")
+        XCTAssertEqual(snapshot(), before)
+
+        refused = await refusal {
+            try await desk.apply(
+                .agentStatus(number: 3, by: self.lead, status: .review, slug: nil, expecting: nil, workflow: self.on))
+        }
+        XCTAssertEqual(refused, .releaseCompositionDiffers(3, said: nil, now: [1, 2]))
+        XCTAssertTrue(refused?.routeFailureMessage.contains("describe_tracker {release: 3}") == true)
+        XCTAssertEqual(snapshot(), before)
+
+        refused = await refusal { try await desk.apply(self.review(3, composition: [1, 4])) }
+        let message = try XCTUnwrap(refused?.routeFailureMessage)
+        XCTAssertTrue(message.contains("#2 came in"), message)
+        XCTAssertTrue(message.contains("#4 went out"), message)
+        XCTAssertEqual(snapshot(), before)
+
+        _ = try await desk.apply(review(3, composition: [2, 1]))
+
+        XCTAssertEqual(notes(doc("3-release/release.md")).last, "at gate acceptance by lead\ncomposition: #1, #2")
     }
 }

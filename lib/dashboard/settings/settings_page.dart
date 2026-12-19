@@ -288,7 +288,12 @@ class SettingsPage extends StatelessWidget {
         // owner, this one is what agents ask it to do for them.
         _Section(
           title: words.settingsAgentsTitle,
-          description: words.settingsAgentsDescription,
+          // On Linux KDE's dialog asks for every picture of the screen or of
+          // another app's window, whatever the rule says short of «deny»
+          // (task 112): the plaque asks only for saqlume's own window.
+          description: onLinux
+              ? words.settingsAgentsDescriptionLinux
+              : words.settingsAgentsDescription,
           children: [AgentCommands(controller: _controller)],
         ),
         // Right after what agents ask for: the stages the tracker's agents
@@ -378,12 +383,11 @@ class SettingsPage extends StatelessWidget {
               label: words.settingsHelperLabel,
               status: _controller.helperRegistration,
             ),
-            // Linux: the window is not a login item (task 112).
-            if (!onLinux)
-              _StatusLine(
-                label: words.settingsOpenAtLogin,
-                status: _controller.loginItemRegistration,
-              ),
+            // Linux: an entry of the desktop's autostart (task 112).
+            _StatusLine(
+              label: words.settingsOpenAtLogin,
+              status: _controller.loginItemRegistration,
+            ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 12,
@@ -426,42 +430,44 @@ class SettingsPage extends StatelessWidget {
                 ),
                 // What macOS answers is its own to say, so the press shows it
                 // is under way rather than the answer it may not give.
-                if (!onLinux)
-                  OutlinedButton(
-                    onPressed: acted(
-                      Act(
-                        OwnerAction.settingChange,
-                        what: ActOf.openAtLogin,
-                        on:
+                OutlinedButton(
+                  onPressed: acted(
+                    Act(
+                      OwnerAction.settingChange,
+                      what: ActOf.openAtLogin,
+                      on:
+                          _controller.loginItemRegistration !=
+                          NativeServiceStatus.enabled,
+                    ),
+                    _controller.isChangingLoginItem
+                        ? null
+                        : () => _controller.setLoginItemEnabled(
                             _controller.loginItemRegistration !=
-                            NativeServiceStatus.enabled,
-                      ),
-                      _controller.isChangingLoginItem
-                          ? null
-                          : () => _controller.setLoginItemEnabled(
-                              _controller.loginItemRegistration !=
-                                  NativeServiceStatus.enabled,
-                            ),
-                    ),
-                    child: _pressed(
-                      _controller.loginItemRegistration ==
-                              NativeServiceStatus.enabled
-                          ? words.settingsDoNotOpenAtLogin
-                          : words.settingsOpenAtLogin,
-                      going: _controller.isChangingLoginItem,
-                    ),
+                                NativeServiceStatus.enabled,
+                          ),
                   ),
-                if (!onLinux)
-                  TextButton(
-                    onPressed: acted(
-                      const Act(
-                        OwnerAction.settingsPress,
-                        what: ActOf.loginItems,
-                      ),
-                      _controller.showLoginItemsSettings,
-                    ),
-                    child: Text(words.noticeOpenLoginItems),
+                  child: _pressed(
+                    _controller.loginItemRegistration ==
+                            NativeServiceStatus.enabled
+                        ? words.settingsDoNotOpenAtLogin
+                        : words.settingsOpenAtLogin,
+                    going: _controller.isChangingLoginItem,
                   ),
+                ),
+                TextButton(
+                  onPressed: acted(
+                    const Act(
+                      OwnerAction.settingsPress,
+                      what: ActOf.loginItems,
+                    ),
+                    _controller.showLoginItemsSettings,
+                  ),
+                  child: Text(
+                    onLinux
+                        ? words.settingsOpenAutostart
+                        : words.noticeOpenLoginItems,
+                  ),
+                ),
               ],
             ),
           ],
@@ -1752,6 +1758,12 @@ class _UninstallCardState extends State<_UninstallCard> {
         return;
       }
       if (!await _controller.unregisterHelper()) return;
+      // Linux: the window's autostart entry stays with no bundle to take it
+      // away, and would open the window at the next login, which installs
+      // the helper again (task 112). The Mac's login item goes with the app.
+      if (NativeControl.linux != null) {
+        await _controller.setLoginItemEnabled(false);
+      }
       // Linux: what the helper could not take away, with how to (task 111).
       if (_controller.helperLeftovers case final left?) {
         final said = [

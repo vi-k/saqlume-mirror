@@ -25,13 +25,13 @@ enum SaqlumeTools {
     /// its console shows, and its word that it may be ended.
     static let everyoneNames: [String] = leaseNames + trackerNames + ["set_summary", "ready_to_end"]
 
-    /// The tracker's tools: one to read, twenty-four to write; `review_brief`
+    /// The tracker's tools: one to read, twenty-five to write; `review_brief`
     /// and `judge_brief` only beside a helper from before task 390
     /// (`beforeAppReviews`).
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
         "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release",
-        "start_review", "post_review", "review_brief", "judge_brief", "finish_run", "run_routine", "propose_edit",
+        "add_release", "start_review", "post_review", "review_brief", "judge_brief", "finish_run", "run_routine", "propose_edit",
         "set_edit",
     ]
 
@@ -144,14 +144,18 @@ enum SaqlumeTools {
     static let releaseLeadInstructions = """
         To lead this release, take_release {release}: you become its lead. If it answers \
         tracker_taken, another session leads the release: tell the owner so and stop. Then \
-        follow the text set_stage returns on each stage. Leave the release's tasks as they \
-        are: they are done, and moving one to another release is the owner's. At the gate \
-        before the last stage, set_task {release, status: review} and wait, in auto mode \
-        too: there the owner accepts the composition it has then, with the press on its card \
-        in the window or with the phrase its answer's accept_word names ("#7 accept \
-        release"): give them both. Their words count only while the composition is the one \
-        you handed over: changed since, set_stage refuses tracker_release_changed, and you \
-        hand the release over again with set_task review. Set the version with \
+        follow the text set_stage returns on each stage. Its tasks are done. When the \
+        project's rules or a stage's text split releases (by package, by date), sort them \
+        yourself: add_release for a release that is missing, move_task {task, release} to \
+        move a task into another open release, or out of releases with 0. The owner accepts \
+        the composition at the gate. At the gate before the last stage, set_task {release, \
+        status: review, composition} and wait, in auto mode too: composition is the tasks \
+        you summed up, as describe_tracker {release} lists them; another set now is refused \
+        (tracker_release_changed). There the owner accepts that composition, with the press \
+        on its card in the window or with the phrase its answer's accept_word names ("#7 \
+        accept release"): give them both. Their words count only while the composition is \
+        the one you handed over: changed since, set_stage refuses tracker_release_changed, \
+        and you hand the release over again with set_task review. Set the version with \
         set_release {release, title} when a stage's text asks for it; on the last stage, \
         once its work is done, close the release with set_release {release, closed: true}. \
         A comment of the owner's is told, not quoted: read it with describe_tracker. After \
@@ -238,30 +242,73 @@ enum SaqlumeTools {
         Its tools: capture_screen (the screen), run_in_app (as the window).
         """
 
+    /// The Mac's words letter for letter; Linux's say KDE's dialog (task
+    /// 112), where the owner picks every picture of the screen or of another
+    /// app's window, and the app named only tells them what to pick.
+    static var captureDescription: String {
+        #if os(Linux)
+        "A PNG picture of the screen or of one app's window, as the owner sees it. On this "
+            + "computer the owner picks the screen, a window or an area in the desktop's own dialog "
+            + "every time, and the call waits up to two minutes for them: app only tells them what "
+            + "to pick, and a refusal there is capture_denied. saqlume's own window (app saqlume) "
+            + "is taken without the dialog."
+        #else
+        "A PNG picture of the main display, or of the topmost window of one app, as the owner "
+            + "sees it. Unless the owner allowed pictures for good or for this session, they "
+            + "are asked first, and the call waits up to two minutes for their answer."
+        #endif
+    }
+
+    /// What `app` of `capture_screen` is. On Linux it only tells the owner
+    /// what to pick in KDE's dialog (task 112); saqlume names its own window.
+    static var captureAppHint: String {
+        #if os(Linux)
+        "The app whose window to picture, told to the owner, who picks it in the desktop's "
+            + "dialog; saqlume for saqlume's own window, taken without the dialog. The whole "
+            + "screen when left out."
+        #else
+        "The app whose window to picture, as its menu shows it or by its bundle id; "
+            + "the whole screen when left out."
+        #endif
+    }
+
+    /// What `title` of `capture_screen` is; on Linux the owner picks the
+    /// window, so it is told to them too.
+    static var captureTitleHint: String {
+        #if os(Linux)
+        "A part of the window's title, told to the owner with app."
+        #else
+        "A part of the window's title, to choose among the app's windows."
+        #endif
+    }
+
+    /// What `scale` of `capture_screen` is; Linux has no Retina, only the
+    /// screen's own scale.
+    static var captureScaleHint: String {
+        #if os(Linux)
+        "Pixels per point: 1 by default; 2 keeps a scaled screen's full pixels, four times the size."
+        #else
+        "Pixels per point: 1 by default; 2 for a Retina picture four times the size."
+        #endif
+    }
+
     static let list: [JSONValue] = [
         tool(
             "capture_screen",
-            "A PNG picture of the main display, or of the topmost window of one app, as the owner "
-                + "sees it. Unless the owner allowed pictures for good or for this session, they "
-                + "are asked first, and the call waits up to two minutes for their answer.",
+            captureDescription,
             properties: [
                 "app": .object([
                     "type": .string("string"),
-                    "description": .string(
-                        "The app whose window to picture, as its menu shows it or by its bundle id; "
-                            + "the whole screen when left out."
-                    ),
+                    "description": .string(captureAppHint),
                 ]),
                 "title": .object([
                     "type": .string("string"),
-                    "description": .string("A part of the window's title, to choose among the app's windows."),
+                    "description": .string(captureTitleHint),
                 ]),
                 "scale": .object([
                     "type": .string("integer"),
                     "enum": .array([.number(1), .number(2)]),
-                    "description": .string(
-                        "Pixels per point: 1 by default; 2 for a Retina picture four times the size."
-                    ),
+                    "description": .string(captureScaleHint),
                 ]),
             ]
         ),
@@ -368,8 +415,8 @@ enum SaqlumeTools {
             + "add_task for a task the owner asks for, offer_task to offer the owner a finding beyond "
             + "your task, set_offer to make such an offer a task on the owner's words, ask_owner for a "
             + "decision you need of them (not post_task), set_question to close "
-            + "such a question, add_epic for a new epic, move_task to move a "
-            + "task into an epic or out of one, set_type for a task's kind, set_request to correct "
+            + "such a question, add_epic for a new epic, add_release for a new release, move_task to "
+            + "move a task into an epic or out of one, or into a release or out of one, set_type for a task's kind, set_request to correct "
             + "the request of a task or an epic, put_file for a design, plan or report, start_review to have "
             + "Saqlume review a stage (review_brief and judge_brief where it is not among your tools), "
             + "post_review for what you do with a round's findings, and propose_edit and set_edit for an "
@@ -425,7 +472,7 @@ enum SaqlumeTools {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
             setOfferTool, askOwnerTool, setQuestionTool, addEpicTool, moveTaskTool, setTypeTool, setRequestTool, putFileTool, takeReleaseTool, setReleaseTool,
-            startReviewTool, postReviewTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
+            addReleaseTool, startReviewTool, postReviewTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
         ]
     }
 
@@ -872,7 +919,10 @@ enum SaqlumeTools {
             + "stage \"#48 accept task\", on an epic's \"#207 accept epic\"): a bare word accepts "
             + "nothing; give it to them word for word "
             + "when you ask them to look. "
-            + "review on a release at its gate before publishing answers accept_word too (\"#7 "
+            + "review on a release at its gate before publishing takes composition, the numbers of "
+            + "the tasks you summed up as describe_tracker {release} lists them: a release whose tasks "
+            + "are another set now is not handed over (tracker_release_changed, with the tasks that "
+            + "came and went). It answers accept_word too (\"#7 "
             + "accept release\"): name the owner both it and their Accept on the release's card; "
             + "the words accept only the composition it was handed over with; "
             + "changed since, review it again. "
@@ -956,6 +1006,14 @@ enum SaqlumeTools {
                 "With review of a task at a gate, and only there: the stage's documents, files of the task "
                     + "you put with put_file, such as the requirements or the design; not reports or a sheet. "
                     + "The owner accepts them as they are then, and a reviewer reads them so (tracker_no_gate_file)."),
+            "composition": .object([
+                "type": .string("array"),
+                "items": .object(["type": .string("integer"), "minimum": .number(1)]),
+                "maxItems": .number(1_000),
+                "description": .string(
+                    "With review of a release, and needed there: the numbers of its tasks you summed up, as "
+                        + "describe_tracker {release} lists them, in any order."),
+            ]),
         ],
         required: ["status"]
     )
@@ -1284,13 +1342,23 @@ enum SaqlumeTools {
     )
 
     /// `move_task`: a live task into an epic, out of one or along its place
-    /// (task 106).
+    /// (task 106); a task, live or done, into a release or out of one (task
+    /// 419).
     private static let moveTaskTool = tool(
         "move_task",
-        "Moves a live task into epic epic, from one epic into another, or out of the epics with epic "
-            + "0; last there, or right after task after of that place. Any task not closed, deferred "
-            + "or in the archive moves, taken by a session or not: its session and the leads of both "
-            + "epics hear of it, and a move into another epic is noted in the task's conversation.",
+        "Give exactly one of epic and release. With epic: moves a live task into epic epic, from one "
+            + "epic into another, or out of the epics with epic 0; last there, or right after task after "
+            + "of that place. Any task not closed, deferred or in the archive moves, taken by a session "
+            + "or not: its session and the leads of both epics hear of it, and a move into another epic "
+            + "is noted in the task's conversation. With release: moves a task into open release "
+            + "release, from one into another, or out of the releases with release 0; a done task in "
+            + "the archive moves too, an epic, a routine or a release does not, nor into "
+            + "a closed release (tracker_closed), nor while releases are switched off "
+            + "(tracker_releases_off). A move into or out of a release the owner accepted takes the "
+            + "acceptance back, one handed over waits to be handed over again; its session and the "
+            + "leads of both releases hear of it, and the feeds note it. The answer says number, "
+            + "release (null for none), moved, false when it already stood there, and folder for a "
+            + "live task.",
         properties: [
             "task": taskNumber,
             "epic": .object([
@@ -1302,10 +1370,34 @@ enum SaqlumeTools {
                 "type": .string("integer"),
                 "minimum": .number(1),
                 "description": .string(
-                    "A task of that place to put the task right after; last when left out."),
+                    "With epic: a task of that place to put the task right after; last when left out."),
+            ]),
+            "release": .object([
+                "type": .string("integer"),
+                "minimum": .number(0),
+                "description": .string("The open release the task goes into; 0 for out of the releases."),
             ]),
         ],
-        required: ["task", "epic"]
+        required: ["task"]
+    )
+
+    /// `add_release`: a new release, never the next one (task 419).
+    private static let addReleaseTool = tool(
+        "add_release",
+        "Adds a release titled title, for the tasks the project's rules put apart, such as a "
+            + "package of its own; move_task {task, release} puts tasks into it. It is not the "
+            + "next release, and adding it does not make you its lead: take_release does. Refused "
+            + "while releases are switched off in the workflow (tracker_releases_off). The answer says "
+            + "its number and folder.",
+        properties: [
+            "title": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(60),
+                "description": .string("The release's title: the version it ships, one line."),
+            ]),
+        ],
+        required: ["title"]
     )
 
     private static let addTaskTool = tool(
@@ -1748,7 +1840,7 @@ enum SaqlumeTools {
             + "switched off in the workflow (tracker_releases_off). The answer says where the release "
             + "stands, as take_task's does: stage and stage_text, or first_thing on no stage yet, and "
             + "stages. Move it with set_stage {release}, hand it over at a gate with set_task {release, "
-            + "status: review}, and name and close it with set_release.",
+            + "status: review, composition}, and name and close it with set_release.",
         properties: ["release": releaseNumber],
         required: ["release"]
     )
@@ -2016,6 +2108,30 @@ enum SaqlumeTools {
     /// `judge_brief`, the tool and the field of `post_review`.
     static func withoutJudgeFields(_ tools: [JSONValue]) -> [JSONValue] {
         without("judge_brief", fields: TrackerFields.judgeFields, in: tools)
+    }
+
+    /// [tools] for a helper from before task 419: no `add_release`, no
+    /// `release` of `move_task`, which takes `epic` again as that helper
+    /// does, and no `composition` of `set_task`.
+    static func withoutReleaseFields(_ tools: [JSONValue]) -> [JSONValue] {
+        without("add_release", fields: TrackerFields.releaseFields, in: tools).map { tool in
+            guard case var .object(listed) = tool, listed["name"] == .string("move_task"),
+                case var .object(schema)? = listed["inputSchema"]
+            else { return tool }
+            schema["required"] = .array([.string("task"), .string("epic")])
+            listed["inputSchema"] = .object(schema)
+            return .object(listed)
+        }
+    }
+
+    /// The arguments of a call of [tool] without the fifth group's fields
+    /// when the helper did not say it [known] them (task 419): an older
+    /// helper refuses a key it does not know.
+    static func releaseArguments(of tool: String, _ given: [String: JSONValue], known: Bool) -> [String: JSONValue] {
+        guard !known else { return given }
+        var arguments = given
+        for (field, tools) in TrackerFields.releaseFields where tools.contains(tool) { arguments[field] = nil }
+        return arguments
     }
 
     /// [tools] without the tool [gone] and the [fields] of others, by field.

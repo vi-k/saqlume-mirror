@@ -81,7 +81,7 @@ extension HelperRouteKind {
              // An agent's writes into the owner's project: a field this build
              // cannot name is a change it would make misread.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
-             .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
+             .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
              .askOwner, .setQuestion, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
              .runRoutine,
              .proposeEdit, .setEdit,
@@ -129,6 +129,8 @@ extension HelperRouteKind {
         case .describeTracker, .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile: true
         // And leads a release of it.
         case .takeRelease, .setRelease: true
+        // And adds releases to it (task 419).
+        case .addRelease: true
         // And sets the kind of a task in it.
         case .setType: true
         // And makes epics in it and moves its tasks.
@@ -857,7 +859,7 @@ extension HelperRouteRequest {
                 payload, kind: kind, required: ["status"],
                 optional: [
                     "task", "epic", "release", "quote", "waits", "reason", "recommend", "recommend_reason",
-                    "outcome", "files", "tracker_fields_known",
+                    "outcome", "files", "composition", "tracker_fields_known",
                 ])
             guard let status = TrackerStatus(rawValue: try string(payload["status"], maximum: 16)) else {
                 throw HelperRouteValidationError.invalidPayload
@@ -909,10 +911,17 @@ extension HelperRouteRequest {
             if files != nil {
                 guard status == .review, case .task = target else { throw HelperRouteValidationError.invalidPayload }
             }
+            // composition goes with a release's handing over (task 419): the
+            // tasks its lead summed up. Its want is the desk's to refuse, by
+            // name.
+            let composition = try nullable(payload["composition"], compositionTasks)
+            if composition != nil {
+                guard status == .review, case .release = target else { throw HelperRouteValidationError.invalidPayload }
+            }
             return .setTask(
                 target, status: status, quote: quote, waits: waits, reason: reason, advice: advice,
                 outcome: outcome, fieldsKnown: try nullable(payload[TrackerFields.markKey], flag) ?? false,
-                files: files)
+                files: files, composition: composition)
         case .takeRelease:
             try requireKeys(payload, kind: kind, required: ["release"])
             return .takeRelease(release: try itemNumber(payload["release"]))
@@ -936,9 +945,19 @@ extension HelperRouteRequest {
                 text: try payload["text"].map(trackerText),
                 slug: try payload["slug"].map(trackerSlug)
             )
+        case .addRelease:
+            try requireKeys(payload, kind: kind, required: ["title"])
+            return .addRelease(title: try releaseTitle(payload["title"] ?? .null))
         case .moveTask:
-            // `epic` is always said: 0 is out of the epics, so a key a client
-            // lost never reads as that.
+            // Exactly one of `epic` and `release` (task 419), always said: 0
+            // is out of the epics or of the releases, so a key a client lost
+            // never reads as that. `after` places a task among an epic's.
+            if payload["release"] != nil {
+                try requireKeys(payload, kind: kind, required: ["task", "release"])
+                let release = try integer(payload["release"])
+                guard release >= 0 else { throw HelperRouteValidationError.invalidPayload }
+                return .moveToRelease(task: try itemNumber(payload["task"]), release: release == 0 ? nil : release)
+            }
             try requireKeys(payload, kind: kind, required: ["task", "epic"], optional: ["after"])
             let epic = try integer(payload["epic"])
             guard epic >= 0 else { throw HelperRouteValidationError.invalidPayload }
@@ -1408,6 +1427,15 @@ extension HelperRouteRequest {
             throw HelperRouteValidationError.invalidPayload
         }
         return try values.map { try string($0, maximum: 1_024) }
+    }
+
+    /// A release's composition as its lead names it: task numbers, a
+    /// release's worth.
+    private static func compositionTasks(_ value: JSONValue?) throws -> [Int] {
+        guard case let .array(values)? = value, values.count <= 1_000 else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try values.map(itemNumber)
     }
 
     private static func waitTasks(_ value: JSONValue?) throws -> [Int] {

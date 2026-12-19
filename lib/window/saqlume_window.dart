@@ -3810,6 +3810,32 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             widget.links.pressItem?.call(project, number, by: ActBy.banner);
           }
         }
+      case 'bannerPressed':
+        // A press on a banner in Plasma's centre (task 112): the runner
+        // names it by the server's number. Its places are tried in the
+        // Mac's host's order, a call answering false passing on to the next;
+        // true has the runner raise the window with the press's token. A
+        // button leaves the window where it is.
+        final number = arguments['id'];
+        final action = arguments['action'];
+        final press = number is int && action is String
+            ? NativeControl.linux?.banners.pressed(number, action)
+            : null;
+        if (press == null) return false;
+        if (press.button case final button?) {
+          await _answerTheHost(
+            MethodCall('pressBannerButton', {'id': press.id, 'button': button}),
+          );
+          return false;
+        }
+        for (final (method, place) in press.places) {
+          if (await _answerTheHost(MethodCall(method, place)) != false) break;
+        }
+        return true;
+      case 'bannerClosed':
+        // The server closed a banner: pressed, cleared or taken away.
+        final number = arguments['id'];
+        if (number is int) NativeControl.linux?.banners.closed(number);
       case 'pressBannerButton':
         // A button of a banner, which leaves the window where it is (task
         // 152).

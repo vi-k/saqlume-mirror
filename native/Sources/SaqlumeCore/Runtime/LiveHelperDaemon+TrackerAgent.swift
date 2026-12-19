@@ -52,7 +52,8 @@ extension LiveHelperDaemon {
     func setTaskStatus(
         _ target: TrackerTarget, status: TrackerStatus, slug: String?, quote: String? = nil,
         waits: [Int] = [], reason: String? = nil, advice: TrackerStageAdvice? = nil,
-        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, context: RequestContext
+        outcome: TrackerStageOutcome = .unasked, files: [String]? = nil, composition: [Int]? = nil,
+        context: RequestContext
     ) async throws -> HelperRouteResponse {
         let number = target.number
         let agent = try await trackerAgent(context)
@@ -78,7 +79,7 @@ extension LiveHelperDaemon {
                 : .agentStatus(
                     number: number, by: agent, status: status, slug: slug, expecting: held, workflow: workflow,
                     quote: quote, waits: waits, reason: reason, advice: advice, outcome: outcome,
-                    files: files),
+                    files: files, composition: composition),
             number: number, place: place, answering: agent
         )
         var payload: [String: JSONValue] = [
@@ -649,6 +650,73 @@ extension LiveHelperDaemon {
             "epic": written.item.epic.map { .number(Double($0)) } ?? .null,
             "folder": .string(written.folder),
         ])
+    }
+
+    /// `add_release`: a release titled [title], never the next one, whose
+    /// feed starts with `added by <session>` (task 419). Any session of the
+    /// project adds one, as an epic; leading it is `take_release`. Off
+    /// releases refuse it.
+    func addRelease(title: String, context: RequestContext) async throws -> HelperRouteResponse {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        let workflow = trackerWorkflow(project: place.index.project)
+        let written = try await agentWrite(
+            .newRelease(title: title, workflow: workflow, by: agent), number: nil, place: place)
+        return HelperRouteResponse(type: "tracker_release_added", payload: [
+            "number": .number(Double(written.item.number)),
+            "folder": .string(written.folder),
+        ])
+    }
+
+    /// `move_task {task, release}`: task [number], live or done in the
+    /// archive, into open release [release], nil for out of any (task 419),
+    /// by the desk's rules of the owner's «Release ▾»: the task's note and
+    /// the feeds of both open releases name the session. Its live holder and
+    /// the live leads of both releases hear of it, the caller never. The
+    /// answer says where the task stands now and whether it moved.
+    func moveTaskToRelease(_ number: Int, release: Int?, context: RequestContext) async throws
+        -> HelperRouteResponse
+    {
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        // A live task as a task is checked; a row of the archive is the
+        // desk's to judge, a done task's only (task 419).
+        if place.index.item(number) != nil {
+            try Self.check(.task(number), in: place.index)
+        } else if let row = place.index.archive?.row(number), row.kind != .task {
+            throw TrackerRefusal.noSuchItem(number)
+        }
+        let workflow = trackerWorkflow(project: place.index.project)
+        let change = TrackerChange.moveToRelease(
+            number: number, release: release.map { .number($0) } ?? .none, workflow: workflow, by: agent)
+        await trackerState.beforeAgentWrite?()
+        let (before, outcome, events, after) = await place.desk.attempting(change)
+        // Where the task stood and stands: its header, or its row.
+        func standing(_ index: TrackerIndex) -> Int? {
+            index.item(number).map(\.release) ?? index.archive?.row(number)?.release
+        }
+        let from = standing(before), to = standing(after)
+        let mover = Self.trackerHolder(agent.holder)
+        // A move git did not commit stands on the disk, and is told all the
+        // same.
+        for note in trackerReleaseMoveNotes(
+            of: number, from: from, to: to, before: before, after: after, by: agent.author, mover: mover,
+            moverProcess: agent.process)
+        {
+            tellTracker(note.holder, note.text, process: note.process, about: number)
+        }
+        tellTrackerEvents(events)
+        let applied = try outcome.get()
+        await noteTrackerRevision(project: applied.index.project, revision: applied.revision)
+        var payload: [String: JSONValue] = [
+            "number": .number(Double(number)),
+            "release": to.map { .number(Double($0)) } ?? .null,
+            "moved": .bool(from != to),
+        ]
+        if let item = applied.index.item(number) {
+            payload["folder"] = .string(applied.index.project + "/" + TrackerScan.folderName + "/" + item.folder)
+        }
+        return HelperRouteResponse(type: "tracker_moved", payload: payload)
     }
 
     /// `set_request`: the request of a live task or epic becomes `text`,

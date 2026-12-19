@@ -301,6 +301,64 @@ void main() {
     });
   });
 
+  group('open at login (task 112)', () {
+    test('turned on, the entry starts this program, quoted, and reads on; '
+        'turned off, it is gone', () async {
+      final linux = host(windowProgram: '${home.path}/my "apps"/100%/saqlume');
+      expect(linux.openAtLoginStatus(), NativeServiceStatus.notRegistered);
+      expect(await linux.setOpenAtLogin(true), NativeServiceStatus.enabled);
+      final entry = File(linux.autostartPath);
+      expect(
+        entry.path,
+        '${home.path}/.config/autostart/app.saqlume.Saqlume.desktop',
+      );
+      expect(
+        entry.readAsLinesSync(),
+        contains('Exec="${home.path}/my \\\\"apps\\\\"/100%%/saqlume"'),
+      );
+      expect(entry.readAsLinesSync().first, '[Desktop Entry]');
+      expect(
+        await linux.setOpenAtLogin(false),
+        NativeServiceStatus.notRegistered,
+      );
+      expect(entry.existsSync(), isFalse);
+      expect(
+        await linux.setOpenAtLogin(false),
+        NativeServiceStatus.notRegistered,
+      );
+    });
+
+    test(
+      'an entry hidden in Plasma, or starting another program, is off',
+      () async {
+        final linux = host();
+        await linux.setOpenAtLogin(true);
+        final entry = File(linux.autostartPath);
+        final written = entry.readAsStringSync();
+        entry.writeAsStringSync('${written}Hidden=true\n');
+        expect(linux.openAtLoginStatus(), NativeServiceStatus.notRegistered);
+        entry.writeAsStringSync(
+          written.replaceAll('/bundle/saqlume', '/old/saqlume'),
+        );
+        expect(linux.openAtLoginStatus(), NativeServiceStatus.notRegistered);
+        expect(await linux.setOpenAtLogin(true), NativeServiceStatus.enabled);
+      },
+    );
+
+    test(
+      'the settings open Plasma\'s «Autostart», left to live by itself',
+      () async {
+        answers['sh'] = (_) => said('');
+        expect(await host().openAutostartSettings(), isTrue);
+        expect(ran.single, [
+          'sh',
+          '-c',
+          'exec setsid -f systemsettings kcm_autostart >/dev/null 2>&1',
+        ]);
+      },
+    );
+  });
+
   group('the helper', () {
     late String installed;
     late String bundled;

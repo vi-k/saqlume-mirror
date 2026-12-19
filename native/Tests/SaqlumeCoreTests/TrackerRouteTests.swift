@@ -1427,6 +1427,8 @@ final class TrackerRouteTests: XCTestCase {
             .setTask(
                 .task(14), status: .review, outcome: "Requirements with the owner's answers.", fieldsKnown: true,
                 files: ["requirements.md"]),
+            // The composition the lead sums up (task 419).
+            .setTask(.release(5), status: .review, composition: [11, 14]),
             .setStage(.task(14), stage: "build", skip: nil),
             .setStage(.task(14), stage: "build", skip: "A one-line fix needs no plan."),
             .setStage(.epic(3), stage: "work", skip: nil),
@@ -1473,9 +1475,13 @@ final class TrackerRouteTests: XCTestCase {
             .setType(task: 14, type: .bug),
             .addEpic(title: "Payments", text: nil, slug: nil),
             .addEpic(title: "Payments", text: "Refunds and receipts.", slug: "payments"),
+            .addRelease(title: "Spring"),
             .moveTask(task: 14, epic: 3, after: nil),
             .moveTask(task: 14, epic: 3, after: 12),
             .moveTask(task: 14, epic: nil, after: nil),
+            // Into a release and out of any (task 419).
+            .moveToRelease(task: 14, release: 4),
+            .moveToRelease(task: 14, release: nil),
             // An offer to the owner (task 167).
             .offerTask(
                 .task(14), title: "The export drops the time zone",
@@ -9104,7 +9110,7 @@ final class TrackerRouteTests: XCTestCase {
     /// The twelve routes a session writes through.
     private static let agentRoutes: [HelperRouteKind] = [
         .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile, .takeRelease, .setRelease, .setType,
-        .addEpic, .moveTask, .offerTask, .postReview, .startReview, .judgeBrief,
+        .addEpic, .addRelease, .moveTask, .offerTask, .postReview, .startReview, .judgeBrief,
     ]
 
     private static func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) throws -> HelperRouteRequest {
@@ -11939,7 +11945,10 @@ extension TrackerRouteTests {
         _ = try await ask(running, .setStage, [
             "release": .number(3), "stage": .string("acceptance"), "skip": .string("Nothing to run."),
         ])
-        _ = try await ask(running, .setTask, ["release": .number(3), "status": .string("review")])
+        let tasks = await desk.releaseTasks(3).map { JSONValue.number(Double($0.number)) }
+        _ = try await ask(running, .setTask, [
+            "release": .number(3), "status": .string("review"), "composition": .array(tasks),
+        ])
         await desk.rescan()
         let waiting = await desk.index().item(3)?.waitSince
         let since = try XCTUnwrap(waiting)
@@ -11971,7 +11980,9 @@ extension TrackerRouteTests {
             "release": .number(3), "stage": .string("acceptance"), "skip": .string("Nothing to run."),
         ])
 
-        let handed = try await Self.ask(running, .setTask, ["release": .number(3), "status": .string("review")])
+        let handed = try await Self.ask(running, .setTask, [
+            "release": .number(3), "status": .string("review"), "composition": .array([.number(1), .number(2)]),
+        ])
 
         let language = await running.daemon.trackerLanguage()()
         let word = language == .ru ? "#3 выпуск принимаю" : "#3 accept release"
@@ -16237,6 +16248,198 @@ extension TrackerRouteTests {
                 "task": .number(2), "edit": .number(2), "decision": .string("accept"), "quote": .string("принимай"),
             ]), running)
         XCTAssertEqual(press, .routineEditNeedsPress(2, 2))
+        await running.runtime.shutdown()
+    }
+}
+
+// A session adds releases and moves tasks between them (task 419).
+extension TrackerRouteTests {
+    /// The release file in [folder], a whole path.
+    private static func releaseFile(_ project: String, _ number: Int, folder: String) throws -> TrackerDocument {
+        TrackerFormat.parse(try String(contentsOfFile: folder + "/release.md", encoding: .utf8))
+    }
+
+    /// add_release: a release whose feed names the session, never the next
+    /// one, and nobody's lead.
+    func testAddReleaseNamesTheSessionAndIsNotNext() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.releaseWithTwoTasks(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let answer = try await Self.ask(running, .addRelease, ["title": .string("solo_lints 0.5.0")])
+
+        XCTAssertEqual(answer.type, "tracker_release_added")
+        XCTAssertEqual(answer.payload["number"], .number(4))
+        let folder = try XCTUnwrap(answer.payload["folder"]?.text)
+        XCTAssertTrue(folder.hasPrefix(project + "/.tracker/4-"), folder)
+        let added = await desk.index().item(4)
+        let release = try XCTUnwrap(added)
+        XCTAssertTrue(release.isRelease)
+        XCTAssertFalse(release.next)
+        XCTAssertNil(release.session, "adding it does not make the session its lead")
+        XCTAssertEqual(Self.notes(try Self.releaseFile(project, 4, folder: folder)), ["added by tracker"])
+        await running.runtime.shutdown()
+    }
+
+    /// move_task {release}: a done task in the archive goes from one open
+    /// release into another; the answer says where it stands, the lead of
+    /// the release it left hears of it, the caller does not, and both feeds
+    /// name the session. Back out of the releases with 0; a move to where it
+    /// stands is no move.
+    func testMoveTaskIntoAReleaseTellsTheLeadsAndNotesTheFeeds() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.releaseWithTwoTasks(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeRelease, ["release": .number(3)], as: Self.secondCaller)
+        let added = try await Self.ask(running, .addRelease, ["title": .string("async_job_lints 0.3.0")])
+        let folder = try XCTUnwrap(added.payload["folder"]?.text)
+        _ = await Self.notice(running, session: Self.secondSession)
+        _ = await Self.notice(running)
+
+        let moved = try await Self.ask(running, .moveTask, ["task": .number(1), "release": .number(4)])
+
+        XCTAssertEqual(moved.type, "tracker_moved")
+        XCTAssertEqual(moved.payload["number"], .number(1))
+        XCTAssertEqual(moved.payload["release"], .number(4))
+        XCTAssertEqual(moved.payload["moved"], .bool(true))
+        XCTAssertNil(moved.payload["folder"], "a done task has no folder")
+        let row = await desk.index().archive?.row(1)
+        XCTAssertEqual(row?.release, 4)
+        let told = await Self.notice(running, session: Self.secondSession)
+        XCTAssertEqual(
+            told,
+            "Saqlume: session tracker moved task 1 \"a\" from release 3 \"release\" into release 4 "
+                + "\"async_job_lints 0.3.0\".")
+        let toCaller = await Self.notice(running)
+        XCTAssertNil(toCaller)
+        XCTAssertEqual(Self.notes(try Self.releaseFile(project)).last, "#1 moved out by tracker")
+        XCTAssertEqual(Self.notes(try Self.releaseFile(project, 4, folder: folder)).last, "#1 moved in by tracker")
+
+        // The window's card of the closed task names its release now.
+        let card: HelperRouteResponse
+        do {
+            card = try await running.daemon.handle(
+                try HelperRouteRequest.decode(
+                    kind: .trackerArchivedTask, payload: ["project": .string(project), "number": .number(1)]),
+                context: Self.windowCaller)
+        } catch {
+            return XCTFail("card: \(error)")
+        }
+        guard case let .object(item)? = card.payload["item"] else { return XCTFail("no item: \(card.payload)") }
+        XCTAssertEqual(item["release"], .number(4))
+
+        let again = try await Self.ask(running, .moveTask, ["task": .number(1), "release": .number(4)])
+        XCTAssertEqual(again.payload["moved"], .bool(false))
+
+        let out = try await Self.ask(running, .moveTask, ["task": .number(1), "release": .number(0)])
+        XCTAssertEqual(out.payload["release"], .null)
+        XCTAssertEqual(out.payload["moved"], .bool(true))
+        XCTAssertEqual(Self.notes(try Self.releaseFile(project, 4, folder: folder)).last, "#1 moved out by tracker")
+        await running.runtime.shutdown()
+    }
+
+    /// A live task moves too: its note names the session, and the answer
+    /// its folder.
+    func testMoveTaskIntoAReleaseMovesALiveTask() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.releaseWithTwoTasks(project, running)
+        try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("c")], delivered: nil)
+        await running.daemon.runSamplingCycle()
+
+        let moved = try await Self.ask(running, .moveTask, ["task": .number(4), "release": .number(3)])
+
+        XCTAssertEqual(moved.payload["release"], .number(3))
+        let folder = try XCTUnwrap(moved.payload["folder"]?.text)
+        XCTAssertTrue(folder.hasPrefix(project + "/.tracker/4-"), folder)
+        let task = await desk.index().item(4)
+        XCTAssertEqual(task?.release, 3)
+        let feed = try await Self.feed(4, desk, project)
+        XCTAssertEqual(feed.last?.text.trimmingCharacters(in: .newlines), "release 3 by tracker")
+        await running.runtime.shutdown()
+    }
+
+    /// What the window would not carry, a session does not either: an epic,
+    /// a release, a closed release, a number of nothing; and the route takes
+    /// exactly one of epic and release, after only with epic.
+    func testMoveTaskIntoAReleaseRefusesWhatTheWindowWouldNot() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        _ = try await Self.releaseWithTwoTasks(project, running)
+        await running.daemon.runSamplingCycle()
+
+        let release = await Self.failureCode {
+            try await Self.ask(running, .moveTask, ["task": .number(3), "release": .number(3)])
+        }
+        XCTAssertEqual(release, "tracker_no_such_item")
+        let nothing = await Self.failureCode {
+            try await Self.ask(running, .moveTask, ["task": .number(1), "release": .number(9)])
+        }
+        XCTAssertEqual(nothing, "tracker_no_such_item")
+        for payload: [String: JSONValue] in [
+            ["task": .number(1), "release": .number(3), "epic": .number(0)],
+            ["task": .number(1), "release": .number(3), "after": .number(2)],
+            ["task": .number(1), "release": .number(-1)],
+            ["task": .number(1)],
+        ] {
+            XCTAssertThrowsError(try Self.agent(.moveTask, payload), "\(payload)")
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// set_task review of a release takes composition: without it, or with
+    /// another set, it is refused tracker_release_changed and nothing is
+    /// handed over; with it, in any order, it is. A task or an epic takes no
+    /// composition.
+    func testAReleaseIsHandedOverWithItsComposition() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.releaseWithTwoTasks(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeRelease, ["release": .number(3)])
+        for key in ["changes", "version", "verify", "build"] {
+            _ = try await Self.ask(running, .setStage, ["release": .number(3), "stage": .string(key)])
+        }
+        _ = try await Self.ask(running, .setStage, [
+            "release": .number(3), "stage": .string("acceptance"), "skip": .string("Nothing to run."),
+        ])
+        let before = try Self.releaseFile(project)
+
+        let none = await Self.failureCode {
+            try await Self.ask(running, .setTask, ["release": .number(3), "status": .string("review")])
+        }
+        XCTAssertEqual(none, "tracker_release_changed")
+        let other = await Self.failureCode {
+            try await Self.ask(running, .setTask, [
+                "release": .number(3), "status": .string("review"), "composition": .array([.number(1)]),
+            ])
+        }
+        XCTAssertEqual(other, "tracker_release_changed")
+        XCTAssertEqual(try Self.releaseFile(project), before)
+
+        _ = try await Self.ask(running, .setTask, [
+            "release": .number(3), "status": .string("review"), "composition": .array([.number(2), .number(1)]),
+        ])
+        let handed = await desk.index().item(3)
+        XCTAssertEqual(handed?.atGate, "acceptance")
+        XCTAssertEqual(Self.notes(try Self.releaseFile(project)).last, "at gate acceptance by tracker\ncomposition: #1, #2")
+
+        XCTAssertThrowsError(
+            try Self.agent(.setTask, ["task": .number(1), "status": .string("review"), "composition": .array([])]))
+        XCTAssertThrowsError(
+            try Self.agent(.setTask, ["release": .number(3), "status": .string("open"), "composition": .array([])]))
         await running.runtime.shutdown()
     }
 }

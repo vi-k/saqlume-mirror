@@ -21,9 +21,10 @@ enum CallerStanding: String, Sendable {
 /// `docs/records/2026-10-19-agent-capabilities-design.md` and
 /// `docs/records/2026-10-19-own-sessions-design.md`.
 extension LiveHelperDaemon {
-    /// How long the helper waits for a capture the owner is asked about: the
-    /// window waits two minutes for his answer, and this a little longer, so
-    /// that his «not yet» reaches the agent rather than a timeout.
+    /// How long the helper waits for a capture the owner is asked about, by
+    /// Saqlume's plaque or by the desktop's dialog on Linux: the window waits
+    /// two minutes for his answer, and this a little longer, so that his
+    /// «not yet» reaches the agent rather than a timeout.
     static let captureWaitForOwner: Duration = .seconds(125)
 
     /// How long after Claude Code made a job the window may still be about to
@@ -57,8 +58,12 @@ extension LiveHelperDaemon {
             arguments["app"] = .string(app)
             arguments["title"] = title.map(JSONValue.string)
         }
+        // On Linux the owner picks the screen or the window in KDE's dialog
+        // whatever the policy (task 112), and five seconds are not enough for
+        // that; the window takes its own one at once still.
+        let ownerAnswers = policy == .ask || dependencies.ownerChoosesCaptures
         let found = try await callWindow(
-            "capture", arguments: arguments, timeout: policy == .ask ? Self.captureWaitForOwner : nil
+            "capture", arguments: arguments, timeout: ownerAnswers ? Self.captureWaitForOwner : nil
         )
         return HelperRouteResponse(type: "captured", payload: found)
     }
@@ -139,8 +144,8 @@ extension LiveHelperDaemon {
     /// The fields of the tracker's tools this helper knows (task 322): the
     /// server of MCP shows them only when the helper names them.
     static let trackerFields: JSONValue = .array(
-        (TrackerFields.known + TrackerFields.briefs + TrackerFields.judges + TrackerFields.reviews)
-            .map(JSONValue.string))
+        (TrackerFields.known + TrackerFields.briefs + TrackerFields.judges + TrackerFields.reviews
+            + TrackerFields.releases).map(JSONValue.string))
 
     /// When the process began, from the microseconds its identity holds.
     private static func started(_ process: ProcessIdentity) -> Date {

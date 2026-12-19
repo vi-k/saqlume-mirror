@@ -1852,14 +1852,6 @@ extension LiveHelperDaemon {
             else { return nil }
             return (holder, item?.sessionProcess)
         }
-        // One session: by the process where both are known, else by the id.
-        func one(
-            _ lead: (holder: LeaseHolder, process: ProcessIdentity?), _ other: LeaseHolder,
-            _ process: ProcessIdentity?
-        ) -> Bool {
-            if let process, let own = lead.process { return process == own }
-            return oneSession(lead.holder, other)
-        }
         func epic(_ epic: Int, in index: TrackerIndex) -> String {
             "epic \(epic) \"\(index.item(epic)?.title ?? "")\""
         }
@@ -1872,8 +1864,62 @@ extension LiveHelperDaemon {
         }
         let text = "Saqlume: \(who) moved task \(number) \"\(now.title)\" \(way)."
         let leads = [live(now), was.epic.flatMap { live(before.item($0)) }, now.epic.flatMap { live(after.item($0)) }]
+        return trackerHearers(leads.compactMap { $0 }, mover: mover, moverProcess: moverProcess).map {
+            ($0.holder, text, $0.process)
+        }
+    }
+
+    /// Who is to hear that a session [who] moved task [number] from release
+    /// [from] into release [to], nil for none, between [before] and [after]
+    /// (task 419): the task's live holder and the live leads of both
+    /// releases, each once and never [mover]. A done task in the archive
+    /// has no holder.
+    func trackerReleaseMoveNotes(
+        of number: Int, from: Int?, to: Int?, before: TrackerIndex, after: TrackerIndex, by who: String,
+        mover: LeaseHolder?, moverProcess: ProcessIdentity? = nil
+    ) -> [(holder: LeaseHolder, text: String, process: ProcessIdentity?)] {
+        guard from != to else { return [] }
+        func live(_ item: TrackerItem?) -> (holder: LeaseHolder, process: ProcessIdentity?)? {
+            guard let value = item?.session, let holder = Self.trackerHolder(value), trackerLive(holder)
+            else { return nil }
+            return (holder, item?.sessionProcess)
+        }
+        func release(_ release: Int, in index: TrackerIndex) -> String {
+            "release \(release) \"\(index.item(release)?.title ?? "")\""
+        }
+        let way: String
+        switch (from, to) {
+        case let (from?, to?): way = "from \(release(from, in: before)) into \(release(to, in: after))"
+        case let (nil, to?): way = "into \(release(to, in: after))"
+        case let (from?, nil): way = "out of \(release(from, in: before))"
+        case (nil, nil): return []
+        }
+        let title = after.item(number)?.title ?? after.archive?.row(number)?.title ?? ""
+        let text = "Saqlume: \(who) moved task \(number) \"\(title)\" \(way)."
+        let leads = [
+            live(after.item(number)), from.flatMap { live(before.item($0)) }, to.flatMap { live(after.item($0)) },
+        ]
+        return trackerHearers(leads.compactMap { $0 }, mover: mover, moverProcess: moverProcess).map {
+            ($0.holder, text, $0.process)
+        }
+    }
+
+    /// [leads] once each, but [mover]: by its process where both are known,
+    /// else by any id it goes by, or another thread of its Codex window (as
+    /// `heldElsewhere`).
+    private func trackerHearers(
+        _ leads: [(holder: LeaseHolder, process: ProcessIdentity?)], mover: LeaseHolder?,
+        moverProcess: ProcessIdentity?
+    ) -> [(holder: LeaseHolder, process: ProcessIdentity?)] {
+        func one(
+            _ lead: (holder: LeaseHolder, process: ProcessIdentity?), _ other: LeaseHolder,
+            _ process: ProcessIdentity?
+        ) -> Bool {
+            if let process, let own = lead.process { return process == own }
+            return oneSession(lead.holder, other)
+        }
         var heard: [(holder: LeaseHolder, process: ProcessIdentity?)] = []
-        for lead in leads.compactMap({ $0 }) {
+        for lead in leads {
             // The mover by its process, or by any id it goes by, or another
             // thread of its Codex window (as `heldElsewhere`).
             if let mover,
@@ -1883,7 +1929,7 @@ extension LiveHelperDaemon {
             if heard.contains(where: { one($0, lead.holder, lead.process) }) { continue }
             heard.append(lead)
         }
-        return heard.map { ($0.holder, text, $0.process) }
+        return heard
     }
 
     /// Whether [one] and [other] are one session by two ids: one is going
@@ -1998,10 +2044,10 @@ extension LiveHelperDaemon {
         case let .stageClock(busy, processes, nil):
             .stageClock(busy: busy, processes: processes, workflow: trackerWorkflow(project: project))
         // Whether releases are on is the project's workflow's to say.
-        case let .newRelease(title, nil):
-            .newRelease(title: title, workflow: trackerWorkflow(project: project))
-        case let .moveToRelease(number, release, nil):
-            .moveToRelease(number: number, release: release, workflow: trackerWorkflow(project: project))
+        case let .newRelease(title, nil, by):
+            .newRelease(title: title, workflow: trackerWorkflow(project: project), by: by)
+        case let .moveToRelease(number, release, nil, by):
+            .moveToRelease(number: number, release: release, workflow: trackerWorkflow(project: project), by: by)
         case let .setFoundIn(number, release, nil):
             .setFoundIn(number: number, release: release, workflow: trackerWorkflow(project: project))
         case let .retitleRelease(number, title, nil):
@@ -2804,7 +2850,7 @@ struct TrackerTaskView: Sendable {
     }
 
     /// The archived item of `row` as its snapshot at `folder` holds it: the
-    /// row says its number, title, epic, status and stamps, the header its
+    /// row says its number, title, epic, release, status and stamps, the header its
     /// mode and a task's tags and kind; nobody holds it. A release has no
     /// status, and its tasks are not in its folder.
     static func read(archived row: TrackerArchiveRow, folder: String) throws -> TrackerTaskView {
@@ -2827,6 +2873,9 @@ struct TrackerTaskView: Sendable {
             skipped: doc.skipped, accepted: doc.accepted, atGate: doc.atGate,
             marked: doc.workflowMark, waitSince: doc.waitSince)
         item.routineOrigin = row.routine
+        // The release its row names now: a move after closing changes the
+        // row alone (task 419).
+        if row.kind == .task { item.release = row.release }
         return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
     }
 

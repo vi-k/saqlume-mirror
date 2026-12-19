@@ -170,19 +170,22 @@ final class NativeControl {
 
   /// Registration state of the main app as a login item.
   Future<NativeServiceStatus> mainAppLoginStatus() async => linux != null
-      ? NativeServiceStatus.notFound
+      ? linux!.openAtLoginStatus()
       : _status('mainAppLoginStatus');
 
   /// Turns the main app login item on or off and reports the resulting state.
   Future<NativeServiceStatus> setMainAppLoginEnabled(bool enabled) async =>
       linux != null
-      ? NativeServiceStatus.notFound
+      ? linux!.setOpenAtLogin(enabled)
       : _status('setMainAppLoginEnabled', {'enabled': enabled});
 
   /// Opens the system Login Items settings pane so the owner can approve a
-  /// registration macOS is holding.
+  /// registration macOS is holding; Plasma's «Autostart» on Linux.
   Future<void> showLoginItemsSettings() async {
-    if (linux != null) return;
+    if (linux case final host?) {
+      await host.openAutostartSettings();
+      return;
+    }
     await _channel.invokeMethod<void>('showLoginItemsSettings');
   }
 
@@ -794,6 +797,28 @@ final class NativeControl {
           'window_id': ?windowId,
         });
 
+  /// Linux (task 112): KDE's dialog through the screenshot portal, which
+  /// the owner answers however long he takes. `taken` with the picture's
+  /// `file:` address, `cancelled` when he turned it down or
+  /// [cancelScreenshot] closed it, `failed` with a reason — `busy` while
+  /// another dialog is up.
+  Future<({String result, String? uri, String? reason})> screenshot() async {
+    final answer = await _channel.invokeMapMethod<String, Object?>(
+      'screenshot',
+    );
+    return (
+      result: answer?['result'] is String
+          ? answer!['result']! as String
+          : 'failed',
+      uri: answer?['uri'] is String ? answer!['uri']! as String : null,
+      reason: answer?['reason'] is String ? answer!['reason']! as String : null,
+    );
+  }
+
+  /// Closes the dialog [screenshot] waits on.
+  Future<void> cancelScreenshot() =>
+      _channel.invokeMethod<void>('cancelScreenshot');
+
   /// Whether the window is in the owner's sight: some of it on the screen he
   /// is looking at, not in the Dock, the app not hidden. Asked once as the
   /// window starts; every change after that the host tells the window
@@ -858,8 +883,21 @@ final class NativeControl {
     bool quiet = false,
     List<({String id, String title})> buttons = const [],
   }) async {
-    // Banners on Linux come with task 112.
-    if (linux != null) return;
+    if (linux case final host?) {
+      return host.banners.post(
+        id: id,
+        title: title,
+        body: body,
+        tty: tty,
+        job: job,
+        session: session,
+        section: section,
+        anchor: anchor,
+        item: item,
+        quiet: quiet,
+        buttons: buttons,
+      );
+    }
     await _channel.invokeMethod<void>('postNotification', {
       'id': id,
       'title': title,
@@ -882,14 +920,14 @@ final class NativeControl {
   /// those a window before this one posted among them: the centre keeps them
   /// across launches. Nothing when the host has no answer.
   Future<List<String>> deliveredNotifications() async => linux != null
-      ? const []
+      ? await linux!.banners.delivered()
       : await _channel.invokeListMethod<String>('deliveredNotifications') ??
             const [];
 
   /// Takes a banner back: the episode it announced is over, or was seen another
   /// way. Nothing happens for a banner that was never shown.
   Future<void> withdrawNotification(String id) async {
-    if (linux != null) return;
+    if (linux case final host?) return host.banners.withdraw(id);
     await _channel.invokeMethod<void>('withdrawNotification', {'id': id});
   }
 

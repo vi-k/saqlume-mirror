@@ -1042,8 +1042,11 @@ final _oldNameTaken = RegExp(
 );
 final _titled = RegExp(r'^title (.+) by (.+?)$');
 final _nextTakenOff = RegExp(r'^next taken off: #(\d+) is next$');
-final _intoRelease = RegExp(r'^release (\d+) by (saqlume|owner)$');
-final _outOfRelease = RegExp(r'^out of release (\d+) by owner$');
+// By saqlume, the owner or a session (task 419).
+final _intoRelease = RegExp(r'^release (\d+) by (.+)$');
+final _outOfRelease = RegExp(r'^out of release (\d+) by (.+)$');
+// A release's feed: a session moved a task in or out (task 419).
+final _releaseTask = RegExp(r'^#(\d+) moved (in|out) by (.+)$');
 final _compositionChanged = RegExp(
   r'^(handing stale|acceptance withdrawn): #(\d+) '
   r'(moved|dropped|reopened|forgotten)$',
@@ -1074,12 +1077,21 @@ String? _placeNoted(
     return words.trackerNoteNextTakenOff('#${m[1]}');
   }
   if (_intoRelease.firstMatch(said) case final m?) {
-    return m[2] == 'owner'
-        ? words.trackerNoteReleaseChosen('#${m[1]}')
-        : words.trackerNoteReleaseGathered('#${m[1]}');
+    return switch (m[2]!) {
+      'owner' => words.trackerNoteReleaseChosen('#${m[1]}'),
+      'saqlume' => words.trackerNoteReleaseGathered('#${m[1]}'),
+      final name => words.trackerNoteReleaseChosenBy(name, '#${m[1]}'),
+    };
   }
   if (_outOfRelease.firstMatch(said) case final m?) {
-    return words.trackerNoteReleaseLeft('#${m[1]}');
+    return m[2] == 'owner'
+        ? words.trackerNoteReleaseLeft('#${m[1]}')
+        : words.trackerNoteReleaseLeftBy(m[2]!, '#${m[1]}');
+  }
+  if (_releaseTask.firstMatch(said) case final m?) {
+    return m[2] == 'in'
+        ? words.trackerNoteReleaseTaskIn(m[3]!, '#${m[1]}')
+        : words.trackerNoteReleaseTaskOut(m[3]!, '#${m[1]}');
   }
   if (_compositionChanged.firstMatch(said) case final m?) {
     return m[1] == 'handing stale'

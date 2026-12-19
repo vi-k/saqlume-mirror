@@ -54,6 +54,15 @@ enum TrackerFields {
     /// The tools whose calls carry a field of the fourth group, by field.
     static let reviewFields: [String: Set<String>] = ["fates": ["post_review"], "finding": ["offer_task"]]
 
+    /// The fifth group (task 419), a session's releases: the tool
+    /// `add_release`, `release` of `move_task` and `composition` of
+    /// `set_task`. A server shows them only when the helper names them:
+    /// an older helper refuses the keys and knows no such route.
+    static let releases = ["add_release", "release_moves", "composition"]
+
+    /// The tools whose calls carry a field of the fifth group, by field.
+    static let releaseFields: [String: Set<String>] = ["release": ["move_task"], "composition": ["set_task"]]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

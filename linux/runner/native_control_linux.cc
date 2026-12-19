@@ -15,6 +15,15 @@ constexpr guint kBeforeQuitSeconds = 3;
 constexpr guint kQuestionSeconds = 5;
 // The size is told once it stops changing, not at every step of a drag.
 constexpr guint kResizeQuietMs = 400;
+// The desktop's notification server and its interface (task 112).
+constexpr gchar kNotifications[] = "org.freedesktop.Notifications";
+constexpr gchar kNotificationsPath[] = "/org/freedesktop/Notifications";
+// The token a press on a banner brings is the window's to raise itself
+// with only so long: KWin's tokens are for the moment of the press.
+constexpr gint64 kTokenMicroseconds = 30 * G_USEC_PER_SEC;
+// The desktop portal, through which KDE's dialog takes a picture.
+constexpr gchar kPortal[] = "org.freedesktop.portal.Desktop";
+constexpr gchar kPortalPath[] = "/org/freedesktop/portal/desktop";
 
 struct NativeControl {
   GtkApplication* application;
@@ -39,6 +48,13 @@ struct NativeControl {
   // What Dart last heard of [window_in_sight], asked or told: the window
   // shows only at Flutter's first frame, after Dart asked.
   gboolean told_in_sight;
+  // The session bus, for the notification server and the portal; null
+  // when there is none.
+  GDBusConnection* bus;
+  // The activation token each banner's press brought, by its number.
+  GHashTable* tokens;
+  // The picture being taken through the portal, one at a time.
+  struct Shot* shot;
 };
 
 NativeControl* control_state = nullptr;
@@ -446,6 +462,305 @@ gboolean delete_asked(GtkWidget* widget, GdkEvent* event, gpointer data) {
   return TRUE;
 }
 
+// MARK: Banners
+
+struct Token {
+  gchar* token;
+  gint64 at;
+};
+
+void token_free(gpointer data) {
+  auto* token = static_cast<Token*>(data);
+  g_free(token->token);
+  g_free(token);
+}
+
+void notified(GObject* source, GAsyncResult* result, gpointer data) {
+  auto* call = static_cast<FlMethodCall*>(data);
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(GVariant) reply =
+      g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
+  if (reply == nullptr) {
+    respond_error(call, "notify_failed", error->message);
+  } else {
+    guint32 number = 0;
+    g_variant_get(reply, "(u)", &number);
+    g_autoptr(FlValue) value = fl_value_new_int(number);
+    respond(call, value);
+  }
+  g_object_unref(call);
+}
+
+// A banner in the desktop's centre, in place of the one numbered `replaces`:
+// a press on it is the action `default`, its buttons the actions after.
+void notify(FlMethodCall* call, FlValue* arguments) {
+  if (control_state->bus == nullptr) {
+    respond_error(call, "notify_failed", "no session bus");
+    return;
+  }
+  const gdouble replaces = number_argument(arguments, "replaces");
+  const gchar* title = string_argument(arguments, "title");
+  const gchar* body = string_argument(arguments, "body");
+  GVariantBuilder actions;
+  g_variant_builder_init(&actions, G_VARIANT_TYPE("as"));
+  g_variant_builder_add(&actions, "s", "default");
+  g_variant_builder_add(&actions, "s", "");
+  FlValue* buttons = fl_value_lookup_string(arguments, "actions");
+  if (buttons != nullptr && fl_value_get_type(buttons) == FL_VALUE_TYPE_LIST) {
+    for (size_t i = 0; i < fl_value_get_length(buttons); i++) {
+      FlValue* word = fl_value_get_list_value(buttons, i);
+      if (fl_value_get_type(word) == FL_VALUE_TYPE_STRING) {
+        g_variant_builder_add(&actions, "s", fl_value_get_string(word));
+      }
+    }
+  }
+  GVariantBuilder hints;
+  g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+  g_variant_builder_add(&hints, "{sv}", "desktop-entry",
+                        g_variant_new_string(APPLICATION_ID));
+  g_variant_builder_add(&hints, "{sv}", "urgency", g_variant_new_byte(1));
+  if (bool_argument(arguments, "quiet")) {
+    g_variant_builder_add(&hints, "{sv}", "suppress-sound",
+                          g_variant_new_boolean(TRUE));
+  }
+  g_dbus_connection_call(
+      control_state->bus, kNotifications, kNotificationsPath, kNotifications,
+      "Notify",
+      g_variant_new("(susssasa{sv}i)", "saqlume",
+                    replaces > 0 ? static_cast<guint32>(replaces) : 0u, "",
+                    title != nullptr ? title : "", body != nullptr ? body : "",
+                    &actions, &hints, -1),
+      G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, nullptr, notified,
+      g_object_ref(call));
+}
+
+void close_notification(FlMethodCall* call, FlValue* arguments) {
+  const gdouble number = number_argument(arguments, "id");
+  if (control_state->bus != nullptr && number > 0) {
+    g_dbus_connection_call(control_state->bus, kNotifications,
+                           kNotificationsPath, kNotifications,
+                           "CloseNotification",
+                           g_variant_new("(u)", static_cast<guint32>(number)),
+                           nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr,
+                           nullptr, nullptr);
+  }
+  respond(call, nullptr);
+}
+
+void server_named(GObject* source, GAsyncResult* result, gpointer data) {
+  auto* call = static_cast<FlMethodCall*>(data);
+  g_autoptr(GVariant) reply = g_dbus_connection_call_finish(
+      G_DBUS_CONNECTION(source), result, nullptr);
+  const gchar* owner = nullptr;
+  if (reply != nullptr) g_variant_get(reply, "(&s)", &owner);
+  g_autoptr(FlValue) value =
+      owner != nullptr ? fl_value_new_string(owner) : fl_value_new_null();
+  respond(call, value);
+  g_object_unref(call);
+}
+
+// The server's own name on the bus: another once plasmashell started again,
+// and its numbers are then nobody's.
+void notification_server(FlMethodCall* call) {
+  if (control_state->bus == nullptr) {
+    g_autoptr(FlValue) none = fl_value_new_null();
+    respond(call, none);
+    return;
+  }
+  g_dbus_connection_call(control_state->bus, "org.freedesktop.DBus",
+                         "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                         "GetNameOwner", g_variant_new("(s)", kNotifications),
+                         G_VARIANT_TYPE("(s)"), G_DBUS_CALL_FLAGS_NONE, -1,
+                         nullptr, server_named, g_object_ref(call));
+}
+
+void press_answered(GObject* object, GAsyncResult* result, gpointer data) {
+  const guint32 number = GPOINTER_TO_UINT(data);
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(FlMethodResponse) response = fl_method_channel_invoke_method_finish(
+      FL_METHOD_CHANNEL(object), result, &error);
+  FlValue* answer =
+      response != nullptr ? fl_method_response_get_result(response, nullptr)
+                          : nullptr;
+  if (answer == nullptr || fl_value_get_type(answer) != FL_VALUE_TYPE_BOOL ||
+      !fl_value_get_bool(answer)) {
+    return;  // Another program's banner, or a button.
+  }
+  // KWin raises a window only with the token of the press: without it the
+  // window's button in the panel merely lights up.
+  auto* token = static_cast<Token*>(
+      g_hash_table_lookup(control_state->tokens, GUINT_TO_POINTER(number)));
+  if (token != nullptr &&
+      g_get_monotonic_time() - token->at < kTokenMicroseconds) {
+    gtk_window_set_startup_id(control_state->window, token->token);
+  }
+  gtk_window_present(control_state->window);
+  g_hash_table_remove(control_state->tokens, GUINT_TO_POINTER(number));
+}
+
+gboolean old_token(gpointer key, gpointer value, gpointer data) {
+  return g_get_monotonic_time() - static_cast<Token*>(value)->at >=
+         kTokenMicroseconds;
+}
+
+// What the server says of banners, those of other programs among them:
+// Dart knows which numbers are the window's.
+void server_said(GDBusConnection* connection, const gchar* sender,
+                 const gchar* path, const gchar* interface,
+                 const gchar* signal, GVariant* parameters, gpointer data) {
+  if (g_strcmp0(signal, "ActivationToken") == 0 &&
+      g_variant_is_of_type(parameters, G_VARIANT_TYPE("(us)"))) {
+    guint32 number = 0;
+    const gchar* word = nullptr;
+    g_variant_get(parameters, "(u&s)", &number, &word);
+    g_hash_table_foreach_remove(control_state->tokens, old_token, nullptr);
+    auto* token = g_new0(Token, 1);
+    token->token = g_strdup(word);
+    token->at = g_get_monotonic_time();
+    g_hash_table_replace(control_state->tokens, GUINT_TO_POINTER(number),
+                         token);
+  } else if (g_strcmp0(signal, "ActionInvoked") == 0 &&
+             g_variant_is_of_type(parameters, G_VARIANT_TYPE("(us)"))) {
+    guint32 number = 0;
+    const gchar* action = nullptr;
+    g_variant_get(parameters, "(u&s)", &number, &action);
+    g_autoptr(FlValue) arguments = fl_value_new_map();
+    fl_value_set_string_take(arguments, "id", fl_value_new_int(number));
+    fl_value_set_string_take(arguments, "action", fl_value_new_string(action));
+    fl_method_channel_invoke_method(control_state->to_window, "bannerPressed",
+                                    arguments, nullptr, press_answered,
+                                    GUINT_TO_POINTER(number));
+  } else if (g_strcmp0(signal, "NotificationClosed") == 0 &&
+             g_variant_is_of_type(parameters, G_VARIANT_TYPE("(uu)"))) {
+    guint32 number = 0;
+    guint32 reason = 0;
+    g_variant_get(parameters, "(uu)", &number, &reason);
+    g_autoptr(FlValue) arguments = fl_value_new_map();
+    fl_value_set_string_take(arguments, "id", fl_value_new_int(number));
+    tell_window("bannerClosed", arguments);
+  }
+}
+
+// MARK: The screenshot portal
+
+// A picture asked of KDE's dialog through the portal: the call waits for the
+// dialog's answer on the request's own object.
+struct Shot {
+  FlMethodCall* call;
+  gchar* handle;
+  guint subscription;
+};
+
+void shot_answer(const gchar* result, const gchar* uri, const gchar* reason) {
+  Shot* shot = control_state->shot;
+  if (shot == nullptr) return;
+  control_state->shot = nullptr;
+  if (shot->subscription != 0) {
+    g_dbus_connection_signal_unsubscribe(control_state->bus,
+                                         shot->subscription);
+  }
+  g_autoptr(FlValue) value = fl_value_new_map();
+  fl_value_set_string_take(value, "result", fl_value_new_string(result));
+  if (uri != nullptr) {
+    fl_value_set_string_take(value, "uri", fl_value_new_string(uri));
+  }
+  if (reason != nullptr) {
+    fl_value_set_string_take(value, "reason", fl_value_new_string(reason));
+  }
+  respond(shot->call, value);
+  g_object_unref(shot->call);
+  g_free(shot->handle);
+  g_free(shot);
+}
+
+// The dialog answered: 0 with the picture's file, 1 when the owner turned it
+// down, 2 for anything else.
+void shot_responded(GDBusConnection* connection, const gchar* sender,
+                    const gchar* path, const gchar* interface,
+                    const gchar* signal, GVariant* parameters, gpointer data) {
+  if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(ua{sv})"))) return;
+  guint32 response = 2;
+  g_autoptr(GVariant) results = nullptr;
+  g_variant_get(parameters, "(u@a{sv})", &response, &results);
+  const gchar* uri = nullptr;
+  if (response == 0) g_variant_lookup(results, "uri", "&s", &uri);
+  if (response == 0 && uri != nullptr) {
+    shot_answer("taken", uri, nullptr);
+  } else if (response == 1) {
+    shot_answer("cancelled", nullptr, nullptr);
+  } else {
+    shot_answer("failed", nullptr, "portal");
+  }
+}
+
+void shot_asked(GObject* source, GAsyncResult* result, gpointer data) {
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(GVariant) reply =
+      g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
+  // An answer of the call itself, not of the dialog: only a failure ends it.
+  if (reply == nullptr && control_state->shot == data) {
+    shot_answer("failed", nullptr, error->message);
+  }
+}
+
+void screenshot(FlMethodCall* call) {
+  if (control_state->bus == nullptr) {
+    g_autoptr(FlValue) value = fl_value_new_map();
+    fl_value_set_string_take(value, "result", fl_value_new_string("failed"));
+    fl_value_set_string_take(value, "reason", fl_value_new_string("no bus"));
+    respond(call, value);
+    return;
+  }
+  if (control_state->shot != nullptr) {
+    g_autoptr(FlValue) value = fl_value_new_map();
+    fl_value_set_string_take(value, "result", fl_value_new_string("failed"));
+    fl_value_set_string_take(value, "reason", fl_value_new_string("busy"));
+    respond(call, value);
+    return;
+  }
+  // The request's object is named by the bus name and a token of ours, so
+  // the answer is listened for before it is asked.
+  g_autofree gchar* token =
+      g_strdup_printf("saqlume%u", g_random_int_range(0, G_MAXINT));
+  g_autofree gchar* sender =
+      g_strdup(g_dbus_connection_get_unique_name(control_state->bus) + 1);
+  for (gchar* c = sender; *c != '\0'; c++) {
+    if (*c == '.') *c = '_';
+  }
+  auto* shot = g_new0(Shot, 1);
+  shot->call = FL_METHOD_CALL(g_object_ref(call));
+  shot->handle =
+      g_strdup_printf("%s/request/%s/%s", kPortalPath, sender, token);
+  shot->subscription = g_dbus_connection_signal_subscribe(
+      control_state->bus, nullptr, "org.freedesktop.portal.Request",
+      "Response", shot->handle, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+      shot_responded, nullptr, nullptr);
+  control_state->shot = shot;
+  GVariantBuilder options;
+  g_variant_builder_init(&options, G_VARIANT_TYPE("a{sv}"));
+  g_variant_builder_add(&options, "{sv}", "handle_token",
+                        g_variant_new_string(token));
+  g_variant_builder_add(&options, "{sv}", "interactive",
+                        g_variant_new_boolean(TRUE));
+  g_dbus_connection_call(control_state->bus, kPortal, kPortalPath,
+                         "org.freedesktop.portal.Screenshot", "Screenshot",
+                         g_variant_new("(sa{sv})", "", &options),
+                         G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, -1,
+                         nullptr, shot_asked, shot);
+}
+
+// The agent stopped waiting: KDE's dialog goes, and the call is answered.
+void cancel_screenshot(FlMethodCall* call) {
+  if (Shot* shot = control_state->shot) {
+    g_dbus_connection_call(control_state->bus, kPortal, shot->handle,
+                           "org.freedesktop.portal.Request", "Close", nullptr,
+                           nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr,
+                           nullptr, nullptr);
+    shot_answer("cancelled", nullptr, nullptr);
+  }
+  respond(call, nullptr);
+}
+
 // MARK: The channel
 
 void method_called(FlMethodChannel* channel, FlMethodCall* call,
@@ -541,6 +856,16 @@ void method_called(FlMethodChannel* channel, FlMethodCall* call,
                                   "gtk-application-prefer-dark-theme");
     }
     respond(call, nullptr);
+  } else if (strcmp(method, "notify") == 0) {
+    notify(call, arguments);
+  } else if (strcmp(method, "closeNotification") == 0) {
+    close_notification(call, arguments);
+  } else if (strcmp(method, "notificationServer") == 0) {
+    notification_server(call);
+  } else if (strcmp(method, "screenshot") == 0) {
+    screenshot(call);
+  } else if (strcmp(method, "cancelScreenshot") == 0) {
+    cancel_screenshot(call);
   } else if (strcmp(method, "quit") == 0) {
     // Answered first: the quit asks Dart before the window goes.
     respond(call, nullptr);
@@ -588,4 +913,19 @@ void saqlume_native_control_attach(GtkApplication* application,
   gtk_drag_dest_set(GTK_WIDGET(view), GTK_DEST_DEFAULT_ALL, uri_list, 1,
                     GDK_ACTION_COPY);
   g_signal_connect(view, "drag-data-received", G_CALLBACK(dropped), nullptr);
+
+  control_state->tokens =
+      g_hash_table_new_full(g_direct_hash, g_direct_equal, nullptr, token_free);
+  g_autoptr(GError) error = nullptr;
+  control_state->bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error);
+  if (control_state->bus == nullptr) {
+    g_warning("native_control: no session bus: %s", error->message);
+    return;
+  }
+  // By no sender: a well-known name GDBus compares as it is with the
+  // unique one the signal comes from.
+  g_dbus_connection_signal_subscribe(
+      control_state->bus, nullptr, kNotifications, nullptr,
+      kNotificationsPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, server_said,
+      nullptr, nullptr);
 }

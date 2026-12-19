@@ -183,6 +183,10 @@ final class DaemonFixture: @unchecked Sendable {
     /// Linux too, for the cases of the run routes; one of Linux's sets it
     /// false (task 111).
     var windowStartsRuns = true
+    /// Whether the owner picks each picture of the screen in the desktop's
+    /// dialog: the Mac's way, on Linux too, for the capture cases; one of
+    /// Linux's sets it true (task 112).
+    var ownerChoosesCaptures = false
     /// Opens once the sampling loop has taken its first pass and parked in its sleep.
     ///
     /// The loop samples before it sleeps, and in a fixture that pass draws from the
@@ -460,7 +464,8 @@ final class DaemonFixture: @unchecked Sendable {
             slowCycleThreshold: slowCycleThreshold,
             helperStallThreshold: helperStallThreshold,
             reviewCommands: QuietReviewCommands(root: root.appendingPathComponent("review-runs").path),
-            windowStartsRuns: windowStartsRuns
+            windowStartsRuns: windowStartsRuns,
+            ownerChoosesCaptures: ownerChoosesCaptures
         )
         return LiveHelperDaemon(
             baseDirectory: baseDirectory ?? root,

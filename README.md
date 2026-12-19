@@ -137,15 +137,16 @@ inside `.tracker/`, where a deleted or archived item stays. The folder is yours
 to keep out of a public git repository: the window offers to add it to
 `.gitignore`, and **Untrack** where the project's git has it. Agents read the
 tracker with the `describe_tracker` tool and write to it through saqlume with
-twenty-three more: `post_task` answers in a task's conversation, `take_task`
+twenty-four more: `post_task` answers in a task's conversation, `take_task`
 and `set_task` take a task up and say it is ready for you to look at,
 `set_stage` moves it from stage to stage, `offer_task` offers you a task for a
 finding beyond the task the agent holds, `set_offer` makes such an offer a task
 for later when you ask for it in words, `ask_owner` asks you a question and
 `set_question` closes it on your words or takes it back, `add_task` adds a task
 (one put off for later, or one in another project, only on your words, which
-the agent quotes), `add_epic` adds an epic, `move_task` moves a task into an
-epic or out of one, `set_type` sets a task's kind, `set_request` corrects the
+the agent quotes), `add_epic` adds an epic, `add_release` adds a release,
+`move_task` moves a task into an epic or out of one, or into a release or out of
+one, `set_type` sets a task's kind, `set_request` corrects the
 request of a task or an epic, with a note in its conversation of who changed
 it, why and which words went and came, `put_file` puts a design, plan or report
 into a task's folder, `start_review` has the app review a design or a round of
@@ -613,8 +614,16 @@ version or a word, such as hotfix 0.5.1, or out of any; set before the task is
 done, it sends the task there rather than into the next. A release's tab lists
 its tasks, each with **Take out of the release** and **To release ▾**. A task
 for a bug in a shipped version can say so with **Found in release ▾**, the
-magnifier on the tab's bar, a list of the closed releases, newest first.
-`{releases: none}` on the workflow's Release heading, or no Release section at
+magnifier on the tab's bar, a list of the closed releases, newest first. A
+session sorts releases too, where the project's rules split them, by package or
+by date: `add_release` adds a release, and `move_task` moves a task, done or
+not, into another open release or out of any. Its move is noted with the
+session's name in the conversation of each open release the task left or
+entered and, while the task is not closed, in its own; those releases' leads
+hear of it. The lead hands its release over naming the tasks it summed up. A
+move after that stales the handing over, and neither your words nor the button
+accept the release until its lead hands it over again: you accept the
+composition the lead saw. `{releases: none}` on the workflow's Release heading, or no Release section at
 all, turns releases off: no task goes into one, and the releases already open
 stay in the block marked releases off and take no change until they are on
 again.

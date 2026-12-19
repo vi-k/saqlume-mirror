@@ -147,8 +147,15 @@ enum TrackerNote: Equatable, Sendable {
     case nextTakenOff(for: Int)
     case nextStarted
     case releaseGathered(Int)
-    case releaseChosen(Int)
-    case releaseLeft(Int)
+    /// [by] nil is the owner's press in the window; a session's name
+    /// otherwise (task 419).
+    case releaseChosen(Int, by: String? = nil)
+    case releaseLeft(Int, by: String? = nil)
+    /// A session moved task [Int] into this release or out of it: a note of
+    /// the release's feed, for a done task in the archive has none of its
+    /// own (task 419).
+    case releaseTaskIn(Int, by: String)
+    case releaseTaskOut(Int, by: String)
     case handingStale(Int, TrackerReleaseLeaving)
     case acceptanceWithdrawn(Int, TrackerReleaseLeaving)
 
@@ -182,6 +189,7 @@ enum TrackerNote: Equatable, Sendable {
         case offer, offerDecided, offerDecidedOnWord, offerNotDecided, question, questionEnded, edit, editEnded
         case requestEdited, file, title, movedInto, movedOut, movedBetween, oldNameTaken
         case nextRelease, nextTakenOff, nextStarted, releaseGathered, releaseChosen, releaseLeft
+        case releaseTaskIn, releaseTaskOut
         case handingStale, acceptanceWithdrawn
         case run, nextRunOnce, workflowText
     }
@@ -267,6 +275,8 @@ enum TrackerNote: Equatable, Sendable {
         case .releaseGathered: .releaseGathered
         case .releaseChosen: .releaseChosen
         case .releaseLeft: .releaseLeft
+        case .releaseTaskIn: .releaseTaskIn
+        case .releaseTaskOut: .releaseTaskOut
         case .handingStale: .handingStale
         case .acceptanceWithdrawn: .acceptanceWithdrawn
         case .run: .run
@@ -388,8 +398,10 @@ enum TrackerNote: Equatable, Sendable {
         case let .nextTakenOff(kept): "next taken off: #\(kept) is next"
         case .nextStarted: "next taken off: started"
         case let .releaseGathered(release): "release \(release) by saqlume"
-        case let .releaseChosen(release): "release \(release) by owner"
-        case let .releaseLeft(release): "out of release \(release) by owner"
+        case let .releaseChosen(release, by): "release \(release) by \(by ?? "owner")"
+        case let .releaseLeft(release, by): "out of release \(release) by \(by ?? "owner")"
+        case let .releaseTaskIn(number, by): "#\(number) moved in by \(by)"
+        case let .releaseTaskOut(number, by): "#\(number) moved out by \(by)"
         case let .handingStale(number, cause): "\(TrackerDesk.staleHanding) #\(number) \(cause.rawValue)"
         case let .acceptanceWithdrawn(number, cause):
             "\(TrackerDesk.withdrawnAcceptance) #\(number) \(cause.rawValue)"

@@ -305,7 +305,7 @@ enum TrackerChange: Equatable, Sendable {
         number: Int, by: TrackerAgent, status: TrackerStatus, slug: String?, expecting: TrackerHeld?,
         workflow: TrackerWorkflowChoice? = nil, quote: String? = nil, waits: [Int] = [],
         reason: String? = nil, advice: TrackerStageAdvice? = nil, outcome: TrackerStageOutcome = .unasked,
-        files: [String]? = nil)
+        files: [String]? = nil, composition: [Int]? = nil)
     /// `set_stage` of a session: the item goes onto stage `stage` of its
     /// cycle in `workflow` by the stage rules (`TrackerStageRules.move`),
     /// stages passed over skipped for the reason `skip`. Only the holder
@@ -519,13 +519,15 @@ enum TrackerChange: Equatable, Sendable {
     /// The owner's «New release…»: a release named `title`, its folder
     /// slugged from it, never the next one. Refused with releases off
     /// (`releasesOff`); `workflow` says whether they are, nil the standard.
-    case newRelease(title: String, workflow: TrackerWorkflowChoice? = nil)
+    /// A session's `add_release` names it [by] (task 419).
+    case newRelease(title: String, workflow: TrackerWorkflowChoice? = nil, by: TrackerAgent? = nil)
     /// The owner's «Release ▾» of a task, live or in the archive: into an
     /// open release, into the next one (found or made, as `done` finds it)
     /// or out of any. A move into or out of an accepted release withdraws
-    /// its acceptance. Refused with releases off, as `newRelease`.
+    /// its acceptance. Refused with releases off, as `newRelease`. A
+    /// session's `move_task {release}` names it [by] (task 419).
     case moveToRelease(
-        number: Int, release: TrackerReleaseTarget, workflow: TrackerWorkflowChoice? = nil)
+        number: Int, release: TrackerReleaseTarget, workflow: TrackerWorkflowChoice? = nil, by: TrackerAgent? = nil)
     /// The owner's «Found in release ▾» of a task: a closed release of the
     /// archive index, or nil for none. Refused with releases off, as
     /// `newRelease`: the window hides it then.
@@ -564,7 +566,7 @@ extension TrackerChange {
     var taskOnly: Int? {
         switch self {
         case let .setStatus(number, _, _, _), let .setWaits(number, _), let .setMode(number, _, _),
-            let .setTags(number, _), let .setType(number, _), let .agentStatus(number, _, _, _, _, _, _, _, _, _, _, _),
+            let .setTags(number, _), let .setType(number, _), let .agentStatus(number, _, _, _, _, _, _, _, _, _, _, _, _),
             let .agentStage(number, _, _, _, _, _, _, _, _), let .acceptStage(number, _, _, _, _, _),
             let .stageLimit(number, _, _, _, _), let .returnToStage(number, _, _, _),
             let .agentUndefer(number, _, _, _), let .agentOffer(number, _, _, _, _, _, _, _, _, _),
@@ -573,7 +575,7 @@ extension TrackerChange {
             let .decideOffer(number, _, _, _, _),
             let .agentAsk(number, _, _, _, _), let .answerQuestion(number, _, _),
             let .agentEndQuestion(number, _, _, _, _), let .agentEditRequest(number, _, _, _, _),
-            let .moveToRelease(number, _, _), let .setFoundIn(number, _, _):
+            let .moveToRelease(number, _, _, _), let .setFoundIn(number, _, _):
             return number
         case let .place(number, epic, _):
             return epic == nil ? nil : number
@@ -642,7 +644,7 @@ extension TrackerChange {
         case .rekeyHolder, .rekeyHolders: "Hand #… to another session"
         case let .post(number, _, _, _): "Session post on #\(number)"
         case let .ownerSaid(number, _, _, _, _, _, _): "Owner's words in #\(number)"
-        case let .agentStatus(number, _, status, _, _, _, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
+        case let .agentStatus(number, _, status, _, _, _, _, _, _, _, _, _, _): "#\(number) is \(status.rawValue) by a session"
         case let .agentStage(number, _, stage, _, _, _, _, _, _): "#\(number) on stage \(stage) by a session"
         case let .startReview(number, _, _, _, _, _): "Review of #\(number) begun"
         case let .reviewRun(number, _, change, _, _): "Review of #\(number): \(change.summary)"
@@ -682,10 +684,13 @@ extension TrackerChange {
         case let .noteStage(stage, task, .add, _, _): "Rule of stage \(stage) from #\(task)"
         case let .noteStage(stage, task, .drop, _, _): "Drop the rule of stage \(stage) from #\(task)"
         case let .noteStage(stage, task, .dismiss, _, _): "Let go the return of #\(task) to stage \(stage)"
-        case let .newRelease(title, _): "New release: \(title)"
-        case let .moveToRelease(number, .number(release), _): "Move #\(number) to release \(release)"
-        case let .moveToRelease(number, .next, _): "Move #\(number) to the next release"
-        case let .moveToRelease(number, .none, _): "Take #\(number) out of its release"
+        case let .newRelease(title, _, nil): "New release: \(title)"
+        case let .newRelease(title, _, _?): "New release by a session: \(title)"
+        case let .moveToRelease(number, .number(release), _, by):
+            "Move #\(number) to release \(release)" + (by == nil ? "" : " by a session")
+        case let .moveToRelease(number, .next, _, _): "Move #\(number) to the next release"
+        case let .moveToRelease(number, .none, _, by):
+            "Take #\(number) out of its release" + (by == nil ? "" : " by a session")
         case let .setFoundIn(number, release?, _): "#\(number) found in release \(release)"
         case let .setFoundIn(number, nil, _): "#\(number) found in no release"
         case let .retitleRelease(number, title, _): "Release #\(number) is \(title)"
@@ -1036,6 +1041,11 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// (nil: one handed over before handings named it) is not the
     /// composition now, or it changed since. The lead hands it over again.
     case releaseChanged(Int, handed: [Int]?, now: [Int])
+    /// The lead hands release (the first) over naming the composition
+    /// [said] (nil: it named none), and its tasks now are [now] (task 419):
+    /// another session moved tasks in or out since the lead read it. The
+    /// lead reads the release again and hands over what it has.
+    case releaseCompositionDiffers(Int, said: [Int]?, now: [Int])
     /// Release (the first) has these tasks, live or archived: deleting it
     /// would leave them naming a release that is gone.
     case releaseHasTasks(Int, [Int])
@@ -1187,7 +1197,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .releasesOff: "tracker_releases_off"
         case .releaseClosed: "tracker_closed"
         case .releaseUnfinished: "tracker_release_unfinished"
-        case .releaseChanged: "tracker_release_changed"
+        case .releaseChanged, .releaseCompositionDiffers: "tracker_release_changed"
         case .releaseHasTasks: "tracker_release_has_tasks"
         case .offersOpen: "tracker_offers_open"
         case .offerDecided: "tracker_offer_decided"
@@ -1267,6 +1277,27 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             + "their word. "
             + ownersWay(
                 "set_stage {task: \(number), stage: \"\(key)\"}", goOn: goOn, letGo: letGo, timeOut: timeOut)
+    }
+
+    /// `releaseCompositionDiffers` said: which tasks came and went since
+    /// the lead read the release, or that it named none.
+    private static func compositionDiffers(_ number: Int, said: [Int]?, now: [Int]) -> String {
+        func list(_ numbers: [Int]) -> String {
+            numbers.isEmpty ? "no tasks" : numbers.sorted().map { "#\($0)" }.joined(separator: ", ")
+        }
+        guard let said else {
+            return "Release \(number) is handed over with the composition its lead summed up: say it in "
+                + "composition, the numbers of its tasks as describe_tracker {release: \(number)} lists them "
+                + "(now \(list(now))). Nothing was handed over."
+        }
+        let came = Set(now).subtracting(said), went = Set(said).subtracting(now)
+        var changes: [String] = []
+        if !came.isEmpty { changes.append("\(list(Array(came))) came in") }
+        if !went.isEmpty { changes.append("\(list(Array(went))) went out") }
+        return "Release \(number) has \(list(now)) now, not the composition you named (\(list(said))): "
+            + changes.joined(separator: ", ")
+            + ". Another session moved tasks since you read it. Nothing was handed over: read it again "
+            + "with describe_tracker {release: \(number)}, sum up what it has and hand it over with that."
     }
 
     /// The words that tell a stopped task to go on, as a refusal names
@@ -1696,6 +1727,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 } ?? "it was handed over before a handing over named its composition")
                 + ". Their words accepted nothing: hand it over again (set_task review), and the owner "
                 + "accepts the composition it has then."
+        case let .releaseCompositionDiffers(number, said, now):
+            Self.compositionDiffers(number, said: said, now: now)
         case let .releaseHasTasks(number, tasks):
             "Release \(number) has \(tasks.count == 1 ? "a task" : "tasks"): "
                 + tasks.map { "#\($0)" }.joined(separator: ", ")
@@ -2791,13 +2824,15 @@ actor TrackerDesk {
             return try ownerSaid(
                 number: number, holder: holder, text: text, addressee: addressee, process: process,
                 workflow: workflow, pictures: pictures)
-        case let .agentStatus(number, by, status, slug, expecting, workflow, quote, waits, reason, advice, outcome, files):
+        case let .agentStatus(
+            number, by, status, slug, expecting, workflow, quote, waits, reason, advice, outcome, files, composition):
             if status == .waiting {
                 try agentWait(number: number, by: by, waits: waits, expecting: expecting, quote: quote)
             } else {
                 try agentStatus(
                     number: number, by: by, status: status, slug: slug, expecting: expecting,
-                    workflow: workflow, quote: quote, reason: reason, advice: advice, outcome: outcome, files: files)
+                    workflow: workflow, quote: quote, reason: reason, advice: advice, outcome: outcome, files: files,
+                    composition: composition)
             }
             return true
         case let .setWaits(number, waits):
@@ -2965,11 +3000,11 @@ actor TrackerDesk {
                 }
             }
             return true
-        case let .newRelease(title, workflow):
-            try newRelease(title: title, workflow: workflow)
+        case let .newRelease(title, workflow, by):
+            try newRelease(title: title, workflow: workflow, by: by)
             return true
-        case let .moveToRelease(number, release, workflow):
-            return try moveToRelease(number: number, to: release, workflow: workflow)
+        case let .moveToRelease(number, release, workflow, by):
+            return try moveToRelease(number: number, to: release, workflow: workflow, by: by?.name)
         case let .setFoundIn(number, release, workflow):
             return try setFoundIn(number: number, release: release, workflow: workflow)
         case let .retitleRelease(number, title, workflow):
@@ -4737,7 +4772,8 @@ actor TrackerDesk {
     private func agentStatus(
         number: Int, by caller: TrackerAgent, status: TrackerStatus, slug: String?, expecting: TrackerHeld?,
         workflow: TrackerWorkflowChoice?, quote: String? = nil, reason: String? = nil,
-        advice: TrackerStageAdvice? = nil, outcome: TrackerStageOutcome = .unasked, files: [String]? = nil
+        advice: TrackerStageAdvice? = nil, outcome: TrackerStageOutcome = .unasked, files: [String]? = nil,
+        composition: [Int]? = nil
     ) throws {
         let reason = reason.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
         let by = caller
@@ -4874,6 +4910,15 @@ actor TrackerDesk {
             guard isHeld(doc.held, by: by) else { throw TrackerRefusal.notHeld(number) }
             guard let cycle else {
                 throw TrackerRefusal.gate(number, stages.stage ?? "", kind: Self.kind(of: item))
+            }
+            // The lead names the composition it summed up, and it is the
+            // release's now: one another session changed since it read the
+            // release is not handed over (task 419).
+            if item.isRelease {
+                let now = releaseTasks(number).map(\.number)
+                guard let composition, Set(composition) == Set(now) else {
+                    throw TrackerRefusal.releaseCompositionDiffers(number, said: composition, now: now)
+                }
             }
             // A release handed over whose handing no longer holds is
             // handed over again (task 290).
@@ -7185,6 +7230,10 @@ actor TrackerDesk {
             guard let composition, Set(composition) == Set(members.map(\.number)) else {
                 throw TrackerRefusal.stageStale(number)
             }
+            // A handing over a move staled holds no more for the press than
+            // for the words (task 419, the first review's finding 2): the
+            // lead hands the release over again with what it holds now.
+            if Self.releaseHanding(in: doc, at: key)?.stale == true { throw TrackerRefusal.stageStale(number) }
             let unfinished = members.filter { !$0.done }.map(\.number)
             guard unfinished.isEmpty else { throw TrackerRefusal.releaseUnfinished(number, unfinished) }
             accepted = members.map { TrackerComposition.Line(number: $0.number, commit: nil, title: $0.title) }

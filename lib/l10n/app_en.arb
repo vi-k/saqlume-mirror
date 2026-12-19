@@ -1388,6 +1388,7 @@
   "noticeWaiting": "Waiting for the saqlume helper to answer.",
   "noticeLoginItems": "macOS is holding the saqlume helper until you allow it in Login Items.",
   "noticeOpenLoginItems": "Open Login Items",
+  "settingsOpenAutostart": "Open Autostart",
   "errorCopied": "Error copied.",
   "errorCopy": "Copy error",
   "stopRefusedTitle": "saqlume will not stop this session",
@@ -1967,6 +1968,10 @@
     }
   },
   "consentCaptureReason": "The agent will see the picture.",
+  "captureInDesktopDialog": "Pick it in KDE's dialog",
+  "@captureInDesktopDialog": {
+    "description": "Linux: the end of the quiet banner while KDE's screenshot dialog, which names nobody, is up for an agent's picture."
+  },
   "@consentCaptureReason": {
     "description": "On the capture plaque, in the place of a run's reason: what an allowed picture is for."
   },
@@ -5501,6 +5506,10 @@
   "settingsAgentsDescription": "Agents in saqlume's own sessions can ask it for a picture of the screen or of an app's window and to run a command. A plaque asks you first unless you decide for all sessions here.",
   "@settingsAgentsDescription": {
     "description": "Under the title of the Agent requests card in Settings."
+  },
+  "settingsAgentsDescriptionLinux": "Agents in saqlume's own sessions can ask it for a picture of the screen or of an app's window and to run a command. For a picture of saqlume's window and for a command a plaque asks you first unless you decide for all sessions here. A picture of the screen or of another app's window you pick yourself in KDE's dialog each time, unless this says «Always deny».",
+  "@settingsAgentsDescriptionLinux": {
+    "description": "Under the title of the Agent requests card in Settings on Linux, where KDE's dialog asks for every picture of the screen or of another app's window (task 112)."
   },
   "settingsAgentCapturePolicy": "Screen pictures",
   "@settingsAgentCapturePolicy": {
@@ -10389,6 +10398,38 @@
     "description": "A service entry of a tracker item's feed (note out of release 9 by owner in the file, task 361): the owner took the task out of the release {release} (\"#9\"), into no other.",
     "placeholders": {
       "release": {"type": "String"}
+    }
+  },
+  "trackerNoteReleaseChosenBy": "session {name} moved the task into release {release}",
+  "@trackerNoteReleaseChosenBy": {
+    "description": "A service entry of a tracker item's feed (note release 9 by <session> in the file, task 419): the session named {name} put the task into the release {release} (\"#9\").",
+    "placeholders": {
+      "name": {"type": "String"},
+      "release": {"type": "String"}
+    }
+  },
+  "trackerNoteReleaseLeftBy": "session {name} took the task out of release {release}",
+  "@trackerNoteReleaseLeftBy": {
+    "description": "A service entry of a tracker item's feed (note out of release 9 by <session> in the file, task 419): the session named {name} took the task out of the release {release} (\"#9\"), into no other.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "release": {"type": "String"}
+    }
+  },
+  "trackerNoteReleaseTaskIn": "session {name} moved {task} into this release",
+  "@trackerNoteReleaseTaskIn": {
+    "description": "A service entry of a release's feed (note #12 moved in by <session> in the file, task 419): the session named {name} moved the task {task} (\"#12\") into this release.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "task": {"type": "String"}
+    }
+  },
+  "trackerNoteReleaseTaskOut": "session {name} took {task} out of this release",
+  "@trackerNoteReleaseTaskOut": {
+    "description": "A service entry of a release's feed (note #12 moved out by <session> in the file, task 419): the session named {name} took the task {task} (\"#12\") out of this release.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "task": {"type": "String"}
     }
   },
   "trackerNoteHandingStale": "the release has to be handed over again: {cause, select, dropped{task {task} was dropped} reopened{task {task} was reopened} forgotten{task {task} was deleted from the archive} other{task {task} was moved into it or out of it}}",

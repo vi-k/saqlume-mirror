@@ -67,6 +67,8 @@ void main() {
     bool mayRecord = true,
     PrivacyPromptBook? privacyPrompts,
     RoutineCalls? routine,
+    DesktopPictures? desktop,
+    Duration desktopWait = const Duration(seconds: 120),
   }) {
     final desk = AgentDesk(
       client: client,
@@ -89,6 +91,8 @@ void main() {
       settled: () async => steps.add('settled'),
       note: notes.add,
       privacyPrompts: privacyPrompts,
+      desktop: desktop,
+      desktopWait: desktopWait,
       routine: () => routine,
     );
     desk.start();
@@ -594,6 +598,127 @@ void main() {
     expect(await screen, {'error': 'screen_recording_needed'});
   });
 
+  // Task 112: on Linux the window draws itself, and the screen or another
+  // app's window is the owner's pick in KDE's dialog, whatever the policy.
+  group('on Linux', () {
+    late _Desktop desktop;
+    setUp(() => desktop = _Desktop(steps));
+
+    Future<Map<Object?, Object?>> picked(
+      Future<Map<Object?, Object?>> answer,
+      String? path,
+    ) async {
+      await pumpEventQueue();
+      desktop.picking!.complete(path);
+      return answer;
+    }
+
+    test('the window itself is drawn after the plaque under ask, at once '
+        'under allow', () async {
+      capturePolicy = AgentRunPolicy.ask;
+      deskWith(desktop: desktop);
+      final asked = helper.callTheWindow('capture', screenCall(app: 'Saqlume'));
+      await pumpEventQueue();
+      expect(captures.pending.single.subject, isA<WindowSubject>());
+      captures.settle('session:session-1', allow: true);
+      final answer = await asked;
+      expect(answer['path'], endsWith('-window.png'));
+      expect((answer['width'], answer['height']), (10, 10));
+      expect(steps, ['settled', 'own 1']);
+
+      capturePolicy = AgentRunPolicy.allow;
+      steps.clear();
+      expect(
+        await helper.callTheWindow('capture', {
+          ...screenCall(app: 'app.saqlume.Saqlume'),
+          'scale': 2,
+        }),
+        contains('path'),
+      );
+      expect(steps, ['own 2']);
+    });
+
+    for (final policy in [AgentRunPolicy.ask, AgentRunPolicy.allow]) {
+      test('under $policy the screen is KDE\'s dialog, with no plaque, and '
+          'the banner names who asks', () async {
+        capturePolicy = policy;
+        deskWith(desktop: desktop);
+        final answer = await picked(
+          helper.callTheWindow('capture', screenCall()),
+          '/home/dev/Pictures/Screenshot_1.png',
+        );
+        expect(captures.pending, isEmpty);
+        expect(answer['path'], endsWith('-screen.png'));
+        expect(answer['path'], startsWith('${root.path}/captures/'));
+        expect((answer['width'], answer['height']), (640, 400));
+        expect(steps, [
+          'asking session:session-1 ScreenSubject',
+          'dialog',
+          'asked',
+          'read /home/dev/Pictures/Screenshot_1.png 1',
+        ]);
+      });
+    }
+
+    test('another app\'s window is the dialog too, the app only what the '
+        'banner says', () async {
+      deskWith(desktop: desktop);
+      final answer = await picked(
+        helper.callTheWindow('capture', {
+          ...screenCall(app: 'Dolphin'),
+          'scale': 2,
+        }),
+        '/p.png',
+      );
+      expect(answer['path'], endsWith('-window.png'));
+      expect(steps, [
+        'asking session:session-1 SoughtWindow Dolphin',
+        'dialog',
+        'asked',
+        'read /p.png 2',
+      ]);
+    });
+
+    test('turned down in the dialog is capture_denied', () async {
+      deskWith(desktop: desktop);
+      expect(
+        await picked(helper.callTheWindow('capture', screenCall()), null),
+        {'error': 'capture_denied'},
+      );
+      expect(steps.last, 'asked');
+    });
+
+    test('a dialog left open past the wait is closed, and the agent hears '
+        'awaiting_owner', () async {
+      deskWith(desktop: desktop, desktopWait: const Duration(milliseconds: 20));
+      expect(await helper.callTheWindow('capture', screenCall()), {
+        'error': 'awaiting_owner',
+      });
+      expect(steps, [
+        'asking session:session-1 ScreenSubject',
+        'dialog',
+        'cancel',
+        'asked',
+      ]);
+    });
+
+    test('a portal that fails is capture_failed, and never denied', () async {
+      capturePolicy = AgentRunPolicy.deny;
+      deskWith(desktop: desktop);
+      expect(await helper.callTheWindow('capture', screenCall()), {
+        'error': 'capture_disabled',
+      });
+      expect(steps, isEmpty, reason: 'no dialog under «always deny»');
+
+      capturePolicy = AgentRunPolicy.allow;
+      desktop.failure = const CaptureFailure('portal');
+      expect(await helper.callTheWindow('capture', screenCall()), {
+        'error': 'capture_failed',
+      });
+      expect(steps.last, 'asked');
+    });
+  });
+
   group('without the right to record the screen', () {
     test('the agent hears so at once, and the owner reads it', () async {
       for (final policy in [AgentRunPolicy.ask, AgentRunPolicy.allow]) {
@@ -760,6 +885,53 @@ Uint8List _pngHeader(int width, int height) {
   data.setUint32(16, width);
   data.setUint32(20, height);
   return data.buffer.asUint8List();
+}
+
+/// Linux's pictures (task 112): the window draws itself 10 × 10 points, and
+/// KDE's dialog waits for [picking] to be completed.
+final class _Desktop implements DesktopPictures {
+  _Desktop(this.steps);
+
+  final List<String> steps;
+  Completer<String?>? picking;
+  CaptureFailure? failure;
+
+  @override
+  Future<Uint8List> ownWindow(int scale) async {
+    steps.add('own $scale');
+    return _pngHeader(10 * scale, 10 * scale);
+  }
+
+  @override
+  Future<String?> pick() {
+    steps.add('dialog');
+    if (failure case final failure?) return Future.error(failure);
+    return (picking = Completer()).future;
+  }
+
+  @override
+  Future<void> cancel() async {
+    steps.add('cancel');
+    picking?.complete(null);
+  }
+
+  @override
+  Future<Uint8List> read(String path, int scale) async {
+    steps.add('read $path $scale');
+    return _pngHeader(640 * scale, 400 * scale);
+  }
+
+  @override
+  void asking(CaptureCaller caller, CaptureSubject subject) => steps.add(
+    [
+      'asking ${caller.key}',
+      subject.runtimeType,
+      if (subject case SoughtWindow(:final app)) app,
+    ].join(' '),
+  );
+
+  @override
+  void asked(CaptureCaller caller) => steps.add('asked');
 }
 
 /// The window's side of a periodic run: what it was asked.

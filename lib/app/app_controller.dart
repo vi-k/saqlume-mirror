@@ -5259,6 +5259,23 @@ final class AppController extends ChangeNotifier {
       }
       if (id.startsWith(_routinePrefix)) {
         _announcedRoutine.add(id);
+        // Else a question the run asks no more stays in the centre: only
+        // [_standingAsks] are taken back (task 112).
+        if (id.contains(_askMark)) _standingAsks.add(id);
+        continue;
+      }
+      // A review nobody is left to run is `review:<tab>@<run>@<since>`: no
+      // session's episode, which the first look at the waits would take
+      // back and [announceStuckReviews] say again with its sound (task 112).
+      if (id.startsWith(_reviewPrefix)) {
+        final run = id.lastIndexOf('@');
+        final tab = run <= 0 ? -1 : id.lastIndexOf('@', run - 1);
+        final task = tab < 0
+            ? null
+            : trackerTabOf(id.substring(_reviewPrefix.length, tab));
+        if (task != null) {
+          _stuckReviews.putIfAbsent(task.project, () => {}).add(id);
+        }
         continue;
       }
       (id.contains('@') ? _announcedEpisodes : _announcedHooks).add(id);

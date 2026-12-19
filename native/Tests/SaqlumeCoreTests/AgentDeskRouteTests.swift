@@ -1032,12 +1032,17 @@ extension AgentDeskRouteTests {
 
     /// Under «ask» the window waits up to two minutes for the owner, so the
     /// helper waits a little longer than that; under «allow» nobody is asked.
+    /// On Linux the owner picks the picture in KDE's dialog under «allow»
+    /// too, so the helper waits for him as long as under «ask» (task 112).
     func testAskWaitsForTheOwnerLongerThanAllow() async throws {
-        for (policy, seconds) in [(AgentRunPolicy.ask, 125.0), (.allow, 5.0)] {
+        for (policy, chooses, seconds) in [
+            (AgentRunPolicy.ask, false, 125.0), (.allow, false, 5.0), (.allow, true, 125.0),
+        ] {
             let fixture = try DaemonFixture(
                 settings: Settings(sleepMode: .off, monitoringEnabled: true, agentCapturePolicy: policy),
                 processes: [[Self.agent, Self.script]]
             )
+            fixture.ownerChoosesCaptures = chooses
             defer { fixture.remove() }
             let running = try await fixture.start()
             await running.daemon.runSamplingCycle()

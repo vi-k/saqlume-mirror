@@ -13,6 +13,7 @@ import '../native/native_control.dart';
 import 'editor_links.dart';
 import 'freedesktop_trash.dart';
 import 'host_commands.dart';
+import 'linux_banners.dart';
 import 'linux_processes.dart';
 import 'places.dart';
 import 'window_memory_file.dart';
@@ -77,9 +78,14 @@ class LinuxHost {
     this.clipboardImage,
     this.helperAnswers,
     this.saveLog,
+    BannerServer? bannerServer,
   }) : processes = processes ?? LinuxProcesses(),
        _run = run ?? _processRun,
-       windowProgram = windowProgram ?? Platform.resolvedExecutable;
+       windowProgram = windowProgram ?? Platform.resolvedExecutable,
+       banners = LinuxBanners(
+         server: bannerServer ?? const RunnerBannerServer(),
+         file: File('${places.windowLog}/banners.json'),
+       );
 
   /// The host of this window's user.
   factory LinuxHost.current({
@@ -122,6 +128,9 @@ class LinuxHost {
   final Future<void> Function(File target)? saveLog;
 
   static const _commands = HostCommands(PlacesSystem.linux);
+
+  /// The window's banners in Plasma's notification centre (task 112).
+  final LinuxBanners banners;
 
   /// What the window draws in its own menu bar: the Mac's NSMenu's state,
   /// told by the same calls (task 111, design §4).
@@ -613,6 +622,87 @@ class LinuxHost {
     ).join();
     return '$folder/$kind-$id.$ext';
   }
+
+  // MARK: Open at login
+
+  /// The window's entry in the desktop's autostart (task 112, design §2):
+  /// `$XDG_CONFIG_HOME/autostart/app.saqlume.Saqlume.desktop`, the XDG
+  /// Autostart standard Plasma reads at login.
+  String get autostartPath {
+    final named = environment['XDG_CONFIG_HOME'];
+    final config = named != null && named.startsWith('/')
+        ? named
+        : '${environment['HOME'] ?? ''}/.config';
+    return '$config/autostart/app.saqlume.Saqlume.desktop';
+  }
+
+  /// [windowProgram] as an `Exec` key's value: quoted, the quote, `` ` ``,
+  /// `$` and `\` escaped inside the quotes, then `\` escaped again as a
+  /// string of the file, and `%` doubled — the Desktop Entry spec.
+  String get _autostartExec {
+    final quoted = windowProgram.replaceAllMapped(
+      RegExp(r'["`$\\]'),
+      (match) => '\\${match[0]}',
+    );
+    return '"$quoted"'.replaceAll(r'\', r'\\').replaceAll('%', '%%');
+  }
+
+  /// Whether the window opens at login: what stands in the system, not what
+  /// the window remembers. An entry hidden, or one that starts another
+  /// program — the bundle moved — is off; turning it on writes it anew.
+  NativeServiceStatus openAtLoginStatus() {
+    final List<String> lines;
+    try {
+      lines = File(autostartPath).readAsLinesSync();
+    } on FileSystemException {
+      return NativeServiceStatus.notRegistered;
+    }
+    var exec = false;
+    for (final line in lines) {
+      final trimmed = line.trim();
+      if (trimmed == 'Hidden=true') return NativeServiceStatus.notRegistered;
+      if (trimmed.startsWith('Exec=')) {
+        exec = trimmed.substring(5) == _autostartExec;
+      }
+    }
+    return exec
+        ? NativeServiceStatus.enabled
+        : NativeServiceStatus.notRegistered;
+  }
+
+  /// Writes the window's autostart entry, beside it and renamed into place,
+  /// or removes it. A file of a few lines: written at once, as a press in
+  /// the settings or the removal waits for it.
+  Future<NativeServiceStatus> setOpenAtLogin(bool enabled) async {
+    final file = File(autostartPath);
+    try {
+      if (enabled) {
+        file.parent.createSync(recursive: true);
+        final next = File('$autostartPath.next')
+          ..writeAsStringSync(
+            '[Desktop Entry]\n'
+            'Type=Application\n'
+            'Name=saqlume\n'
+            'Exec=$_autostartExec\n'
+            'Icon=app.saqlume.Saqlume\n',
+            flush: true,
+          );
+        next.renameSync(autostartPath);
+      } else if (file.existsSync()) {
+        file.deleteSync();
+      }
+    } on FileSystemException {
+      // What stands is what is told.
+    }
+    return openAtLoginStatus();
+  }
+
+  /// Opens Plasma's «Autostart» settings, where the owner sees the entry
+  /// beside the others. The settings window lives on by itself.
+  Future<bool> openAutostartSettings() => _ran((
+    'sh',
+    ['-c', 'exec setsid -f systemsettings kcm_autostart >/dev/null 2>&1'],
+  ));
 
   // MARK: The helper
 

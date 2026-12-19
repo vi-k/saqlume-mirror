@@ -112,6 +112,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case putFile = "put_file"
     case takeRelease = "take_release"
     case setRelease = "set_release"
+    case addRelease = "add_release"
     case setType = "set_type"
     case addEpic = "add_epic"
     case moveTask = "move_task"
@@ -195,7 +196,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // A session's writes: each finds its caller in the process
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
-             .takeRelease, .setRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
+             .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .offerTask,
              .askOwner, .setQuestion, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
              .runRoutine,
              .proposeEdit, .setEdit,
@@ -762,7 +763,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     case setTask(
         TrackerTarget, status: TrackerStatus, quote: String? = nil, waits: [Int] = [],
         reason: String? = nil, advice: TrackerStageAdvice? = nil, outcome: String? = nil,
-        fieldsKnown: Bool = false, files: [String]? = nil)
+        fieldsKnown: Bool = false, files: [String]? = nil, composition: [Int]? = nil)
     /// A session moves a task or an epic it holds (or a task of the epic it
     /// leads) onto stage `stage` of its workflow; the optional stages passed
     /// over are skipped for the reason `skip`. The owner's words that pass
@@ -804,6 +805,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     case takeRelease(release: Int)
     /// The lead of release `release` names it (its version) or closes it.
     case setRelease(release: Int, edit: TrackerReleaseEdit)
+    /// A session adds a release titled `title`, never the next one (task
+    /// 419).
+    case addRelease(title: String)
     /// A session sets the kind of live task `task`, held by it or not (the
     /// owner, 2026-12-04).
     case setType(task: Int, type: TrackerTaskType)
@@ -813,6 +817,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// epics (`0` on the wire), after task `after` of that place or last
     /// (task 106).
     case moveTask(task: Int, epic: Int?, after: Int?)
+    /// `move_task {task, release}`: a session moves task `task`, live or
+    /// done in the archive, into open release `release`, nil for out of
+    /// any (`0` on the wire) (task 419).
+    case moveToRelease(task: Int, release: Int?)
     /// A session gives task or epic `target` the request `text`, for the
     /// reason `reason`, one line (task 155).
     case setRequest(TrackerTarget, text: String, reason: String)
@@ -989,9 +997,10 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .putFile: .putFile
         case .takeRelease: .takeRelease
         case .setRelease: .setRelease
+        case .addRelease: .addRelease
         case .setType: .setType
         case .addEpic: .addEpic
-        case .moveTask: .moveTask
+        case .moveTask, .moveToRelease: .moveTask
         case .offerTask: .offerTask
         case .askOwner: .askOwner
         case .setQuestion: .setQuestion

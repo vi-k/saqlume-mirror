@@ -37,6 +37,12 @@ import '../support/fake_native_host.dart';
 import '../support/hand_ticker.dart';
 import '../support/snapshot_fixtures.dart';
 
+/// The banner of task 7's review nobody is left to run, as its window named
+/// it (task 390).
+final _stuckReview =
+    'review:${trackerTabPath('/p', 7)}@r7@'
+    '${DateTime.parse('2026-12-17T15:40:00+05:00').millisecondsSinceEpoch}';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   // The window's localizations load the formats of its dates; a banner of
@@ -4282,6 +4288,78 @@ void main() {
       time.flushMicrotasks();
       expect(helper.requests, hasLength(asked));
     });
+
+    // Task 112: a question a window before this one put up is still the
+    // centre's after a restart, and goes once the run asks no more.
+    waitingTest(
+      'a run\'s question a window before put up is not said again, and is '
+      'taken back once the run asks no more',
+      (time, controller) {
+        void publish({required bool asks}) {
+          helper.publish(
+            snapshotJson()
+              ..['presence'] = {'away': false}
+              ..['routine_tasks'] = [
+                {
+                  ...routine(phase: 'command'),
+                  'run': '84-12',
+                  'pausable': true,
+                  if (asks) 'asks': true,
+                },
+              ],
+          );
+          time.flushMicrotasks();
+        }
+
+        publish(asks: true);
+        expect(_banners(host), isEmpty);
+        publish(asks: false);
+        expect(_withdrawn(host), [
+          'periodic:${trackerTabPath('/p', 84)}@back 84-12',
+        ]);
+      },
+      delivered: ['periodic:${trackerTabPath('/p', 84)}@back 84-12'],
+    );
+
+    // Task 112: a review nobody is left to run whose banner a window before
+    // this one put up is no session's wait: not taken back by the waits, not
+    // said a second time with its sound.
+    waitingTest(
+      'a stuck review a window before said out loud is not said again, and is '
+      'taken back once it begins again',
+      (time, controller) {
+        TrackerItem item(String phase) => TrackerItem.fromJson({
+          'number': 7,
+          'folder': '7-task',
+          'title': 'Task 7',
+          'status': 'working',
+          'review_run': {
+            'id': 'r7',
+            'stage': 'review',
+            'brief': 2,
+            'since': '2026-12-17T15:40:00+05:00',
+            'phase': phase,
+            if (phase == 'waiting')
+              'out': [
+                {
+                  'agent': {'vendor': 'codex'},
+                  'why': 'login',
+                },
+              ],
+          },
+        });
+        helper.publish(snapshotJson());
+        time.flushMicrotasks();
+        controller.announceStuckReviews('/p', [item('waiting')]);
+        time.flushMicrotasks();
+        expect(_banners(host), isEmpty);
+        expect(_withdrawn(host), isEmpty);
+        controller.announceStuckReviews('/p', [item('reviewer')]);
+        time.flushMicrotasks();
+        expect(_withdrawn(host), [_stuckReview]);
+      },
+      delivered: [_stuckReview],
+    );
 
     // A task whose stage's time ran out (task 72): its session works on and
     // waits for nobody, so no banner of the sessions calls the owner.

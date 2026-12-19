@@ -1783,8 +1783,34 @@ void main() {
 
   /// The window quits once the data is in the Trash: a bar about the token
   /// went with it unread (review of task 111, round 2, finding 2).
+  /// Task 112: on Linux KDE's dialog asks for every picture of the screen or
+  /// of another app's window, so the card does not promise that the rule
+  /// spares the owner the asking.
+  testWidgets('on Linux the agent requests card says KDE\'s dialog asks for '
+      'the screen', (tester) async {
+    final home = Directory.systemTemp.createTempSync('settings_linux');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final environment = {'HOME': home.path};
+    NativeControl.linux = LinuxHost(
+      places: Places.of(
+        environment: environment,
+        system: PlacesSystem.linux,
+        placesJson: '',
+        uid: 1000,
+      ),
+      environment: environment,
+      memory: WindowMemoryFile('${home.path}/window.json'),
+      windowProgram: '${home.path}/bundle/saqlume',
+      run: (_, _) async => ProcessResult(1, 0, '{}', ''),
+    );
+    addTearDown(() => NativeControl.linux = null);
+    await openSettings(tester);
+    await reveal(tester, find.textContaining("in KDE's dialog each time"));
+    expect(find.textContaining('A plaque asks you first unless'), findsNothing);
+  });
+
   testWidgets('on Linux what the removal left waits for a press before the '
-      'data goes', (tester) async {
+      'data goes, and the autostart entry goes with it', (tester) async {
     final home = Directory.systemTemp.createTempSync('settings_linux');
     addTearDown(() => home.deleteSync(recursive: true));
     final environment = {'HOME': home.path};
@@ -1807,7 +1833,11 @@ void main() {
       'service_management_owned_by_ui': true,
     });
     helper.reply('remove_integrations', {'telegram_left': 'unavailable'});
+    // Task 112: the window opened at login; the removal takes the entry away.
+    final linux = NativeControl.linux!;
+    await linux.setOpenAtLogin(true);
     final controller = await openSettings(tester);
+    expect(find.text('Open Autostart'), findsOneWidget);
     var gone = false;
     controller.beforeLocalDataGoes(() async => gone = true);
 
@@ -1829,6 +1859,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'OK'));
     await tester.pumpAndSettle();
     expect(gone, isTrue);
+    expect(File(linux.autostartPath).existsSync(), isFalse);
   });
 
   // The owner's word of 2026-11-13: «Сделай, чтобы удаление Saqlume убирало

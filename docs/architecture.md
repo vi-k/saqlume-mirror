@@ -9179,11 +9179,30 @@ helper снял или перенёс, — на прежний ряд. Запи�
         из указателя или `null`). Любая смена состава принятого открытого
         выпуска — перенос, снятие, возврат — снимает `accepted` записью
         `acceptance withdrawn: #<n> moved|dropped|reopened`.
+        Сессии — `move_task {task, release}` (ровно один ключ из `epic`
+        и `release`; `release: 0` — вон из выпусков, цели «следующий» нет,
+        `after` только с `epic`) и `add_release {title}` (ответ
+        `tracker_release_added {number, folder}`; следующим не бывает, ведущей
+        не делает, лента начинается с `added by <имя>`); задача 419. Это те же
+        `moveToRelease` и `newRelease` стола с автором `by`: те же отказы,
+        переносится и сделанная задача в архиве (строка указателя). Перенос
+        сессией пишет в ленту живой задачи `release <n> by <имя>` или `out of
+        release <n> by <имя>`, а в ленты открытых выпусков, откуда и куда, —
+        `#<n> moved out by <имя>` и `#<n> moved in by <имя>`, тем же коммитом,
+        что снятие приёмки или сдачи. Ответ — `tracker_moved {number, release,
+        moved}`, у живой задачи ещё `folder`. Держатель задачи и живые ведущие
+        обоих выпусков, кроме переносящей, получают записку
+        `trackerReleaseMoveNotes`. `add_release`, `release` у `move_task`
+        и `composition` у `set_task` — пятая группа полей
+        (`TrackerFields.releases`): сервер MCP показывает их, только когда
+        helper назвал их в `tracker_fields` `describe_caller`, иначе
+        вырезает из схем и вызовов, а `move_task` снова требует `epic`.
       - **Цикл и ворота.** Ведущая — как у эпика: `session`, `mode`, у ворот
         `at_gate` (`set_task {release, status: review}`, другого статуса
         у выпуска нет). Ворота перед последним этапом держат и в `auto`.
         «Принять» на них — `accept_stage` с `composition`, номерами задач,
-        которые показало окно (иной список на столе — `tracker_stage_stale`):
+        которые показало окно (иной список на столе или сдача, погашенная
+        переносом, `handing stale`, — `tracker_stage_stale`, задача 419):
         стол пишет в тело `release.md` перед лентой раздел `## Composition`,
         строку на задачу `- #<номер> <заголовок>`. Шаг на последний этап
         и закрытие идут, только если каждая задача выпуска `done` (иначе
@@ -9193,7 +9212,11 @@ helper снял или перенёс, — на прежний ряд. Запи�
         у эпика (задача 290): `waitsOnWords` берёт выпуск на этих воротах
         при включённых выпусках, фраза — «#7 выпуск принимаю» (слово
         выпуска `TrackerAcceptance.Words.release`), строки без номера
-        в консоли ведущей — выпуску, если он у неё один ждущий. Сдача пишет
+        в консоли ведущей — выпуску, если он у неё один ждущий. Сдача
+        называет состав, который ведущая свела в итог: `set_task {release,
+        status: review, composition}` (задача 419); без него или с иным
+        набором, чем сейчас, — `tracker_release_changed` с пришедшими
+        и ушедшими номерами, ничего не записано. Сдача пишет
         в заметку `at gate <ворота> by <ведущая>` вторую строку
         `composition: #1, #2` — состав сейчас; смена состава у сданного
         и не принятого выпуска пишет `handing stale: #<n> moved|dropped|
@@ -9221,9 +9244,10 @@ helper снял или перенёс, — на прежний ряд. Запи�
         `tracker_releases_off`; `post_task` и `put_file` в выпуск пишут,
         а задача уходит из выпуска сама (снятие, возврат), как при включённых.
       - **Сессиям** — `take_release {release}` (ответ `tracker_release_taken`
-        с этапами, как у `take_task`)
-        и `set_release {release, title | closed: true}` (ответ
-        `tracker_release_set`); `describe_tracker`, `post_task`, `set_task`,
+        с этапами, как у `take_task`),
+        `set_release {release, title | closed: true}` (ответ
+        `tracker_release_set`), `add_release` и `move_task {release}`
+        (перенос, выше); `describe_tracker`, `post_task`, `set_task`,
         `set_stage` и `put_file` берут цель `release`. `trackerTarget` требует
         ровно одно из `task`, `epic`, `release`; номер не того вида —
         `tracker_no_such_item`, закрытый выпуск — `tracker_closed`.

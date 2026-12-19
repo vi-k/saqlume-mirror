@@ -191,6 +191,27 @@ final class ScreenCapture {
     return turn;
   }
 
+  /// Keeps a picture taken another way — Linux's window drawing itself, or
+  /// KDE's dialog (task 112) — as [take] keeps the host's: named by the
+  /// moment and [kind] (`screen` or `window`), written whole, the folder
+  /// pruned, one at a time with the host's pictures.
+  Future<CaptureResult> keepPicture(Uint8List bytes, {required String kind}) {
+    final turn = _last.then((_) async {
+      final takenAt = _now().toUtc();
+      final (width, height) = _pngSize(bytes);
+      final path = await _write(bytes, '${_stamp(takenAt)}-$kind.png');
+      await _prune(keeping: path);
+      return CaptureResult(
+        path: path,
+        width: width,
+        height: height,
+        takenAt: takenAt,
+      );
+    });
+    _last = turn.then<void>((_) {}, onError: (Object _) {});
+    return turn;
+  }
+
   /// Only the wait for the host is bounded by [left]. A picture that came in
   /// time is written whole and the folder pruned before the next capture
   /// starts: a deadline that fell mid-write would report a failure over a

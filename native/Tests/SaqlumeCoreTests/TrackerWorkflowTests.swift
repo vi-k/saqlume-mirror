@@ -1250,7 +1250,34 @@ final class TrackerWorkflowTests: XCTestCase {
             XCTAssertEqual(review.agents, ReviewAgents.standard, "\(language)")
             XCTAssertFalse(review.text.contains("reviewer:"), "\(language)")
         }
-        XCTAssertEqual(TrackerWorkflowStandard.version, 37)
+        XCTAssertEqual(TrackerWorkflowStandard.version, 38)
+    }
+
+    // The release's changes tell its lead to sort the tasks itself when the
+    // project's rules split releases, with the tools that do it, and that
+    // the owner accepts the composition at the gate (task 419).
+    func testTheStandardTellsTheLeadToSortReleases() throws {
+        let words: [AppLanguage.Resolved: [String]] = [
+            .en: [
+                "If the project's rules split releases", "sort the tasks yourself",
+                "add a missing release with add_release", "move a task with move_task {task, release}",
+                "The owner accepts the composition that ships at the gate",
+            ],
+            .ru: [
+                "Если правила проекта делят выпуски", "разложи задачи сама",
+                "недостающий выпуск заведи add_release", "задачу перенеси move_task {task, release}",
+                "Состав, который выйдет, владелец примет на воротах",
+            ],
+        ]
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let release = try XCTUnwrap(workflow.cycles[.release])
+            let changes = try XCTUnwrap(release.stages.first { $0.id == "changes" }).text
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            for phrase in try XCTUnwrap(words[language]) {
+                XCTAssertTrue(changes.contains(phrase), "\(language): \(phrase) in \(changes)")
+            }
+        }
     }
 
     // A grave defect the check finds after the last round goes back to
