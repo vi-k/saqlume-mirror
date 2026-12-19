@@ -7358,7 +7358,7 @@ extension SessionTrackerTests {
 
         func tick(_ second: TimeInterval, _ event: HookEvent? = nil) throws -> TrackedAgentSession {
             if let id {
-                tracker.setOpenQuestions(questions.isEmpty ? [:] : [id: questions.map(at)])
+                tracker.setOpenQuestions(questions.isEmpty ? [:] : [id: questions.map { (at: at($0), words: "q") }])
             }
             let session = try XCTUnwrap(tracker.reconcile(
                 processes: [process], events: event.map { [$0] } ?? [], now: at(second)
@@ -7485,5 +7485,38 @@ extension SessionTrackerTests {
         world.tracker.setOwnerTerminal("ttys041", at: world.at(1))
         world.questions = [2]
         XCTAssertEqual(try world.tick(5).attention, .seen)
+    }
+}
+
+/// The review of task 403, round 1.
+extension SessionTrackerTests {
+    /// A visit sees the questions asked before it, not those after: two
+    /// questions and a visit between them within one cycle leave the second
+    /// calling (finding 3).
+    func testAVisitBetweenTwoQuestionsLeavesTheSecondCalling() throws {
+        let tracker = makeTracker()
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let process = agentSnapshot(tty: "ttys041")
+        var id: String?
+        func tick(_ second: TimeInterval, _ questions: [TimeInterval], hook: String? = nil) throws -> TrackedAgentSession {
+            if let id { tracker.setOpenQuestions(questions.isEmpty ? [:] : [id: questions.map {
+                (at: base.addingTimeInterval($0), words: "q\($0)")
+            }]) }
+            let session = try XCTUnwrap(tracker.reconcile(
+                processes: [process],
+                events: hook.map { [hookEvent(name: $0, sessionID: "s", timestamp: base.addingTimeInterval(second))] } ?? [],
+                now: base.addingTimeInterval(second)
+            ).sessions.first)
+            id = session.id
+            return session
+        }
+        _ = try tick(0, [], hook: "PreToolUse")
+        _ = try tick(1, [])
+        tracker.setOwnerTerminal("ttys041", at: base.addingTimeInterval(5))
+        tracker.setOwnerTerminal(nil, at: base.addingTimeInterval(6))
+        let asked = try tick(10, [2, 8])
+        XCTAssertEqual(asked.askedMidTurnSince, base.addingTimeInterval(8), "the one after the visit begins it")
+        XCTAssertEqual(asked.attention, .unseen)
+        XCTAssertEqual(asked.askedMidTurnText, "q8.0")
     }
 }

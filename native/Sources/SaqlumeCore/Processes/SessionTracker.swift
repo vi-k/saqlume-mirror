@@ -189,6 +189,10 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
     /// wait calls then — and before this tracker has heard a hook of the
     /// session (task 403).
     let askedMidTurnSince: Date?
+    /// The first line of the last such question, as this tracker read its
+    /// moment: the banner's words and the episode the owner sees come from
+    /// one reading (the review of task 403, round 1, finding 4).
+    let askedMidTurnText: String?
 
     /// Which model this session runs, and which of the two answers that is. Both
     /// or neither: a model with nothing to say about where it came from would be
@@ -288,6 +292,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         jobAsksOutLoud: Bool = false,
         attention: SessionAttention? = nil,
         askedMidTurnSince: Date? = nil,
+        askedMidTurnText: String? = nil,
         model: String? = nil,
         modelSource: SessionModelSource? = nil,
         login: ClaudeLogin = .unnamed,
@@ -320,6 +325,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         self.jobAsksOutLoud = jobAsksOutLoud
         self.attention = attention
         self.askedMidTurnSince = askedMidTurnSince
+        self.askedMidTurnText = askedMidTurnText
         self.model = model
         self.modelSource = modelSource
         self.login = login
@@ -357,6 +363,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
             jobAsksOutLoud: jobAsksOutLoud,
             attention: .seen,
             askedMidTurnSince: askedMidTurnSince,
+            askedMidTurnText: askedMidTurnText,
             model: model,
             modelSource: modelSource,
             login: login,
@@ -556,6 +563,10 @@ struct TrackedViewer: Equatable, Sendable {
     /// The login in the word the owner's alias gives it (`c2`).
     var accountSlot: String? { login.accountSlot }
 }
+
+/// A question codex asked the owner mid-turn that stands open, as the helper
+/// read it from the conversation: its moment and its first line (task 403).
+typealias OpenQuestion = (at: Date, words: String?)
 
 final class SessionTracker: @unchecked Sendable {
     private struct HookBinding {
@@ -833,7 +844,7 @@ final class SessionTracker: @unchecked Sendable {
     /// moments of their asking, the earliest first, as the helper read them
     /// from their conversations after the last cycle (`setOpenQuestions`,
     /// task 403).
-    private var openQuestions: [String: [Date]] = [:]
+    private var openQuestions: [String: [OpenQuestion]] = [:]
     private static let pendingHookEventCapacity = 256
 
     /// The thread a process under a shared server works for, and the program
@@ -1090,7 +1101,7 @@ final class SessionTracker: @unchecked Sendable {
     /// the moments of their asking, the earliest first, as their
     /// conversations say after this cycle: the next cycle reads them (task
     /// 403). A row not named has none.
-    func setOpenQuestions(_ questions: [String: [Date]]) {
+    func setOpenQuestions(_ questions: [String: [OpenQuestion]]) {
         lock.withLock { openQuestions = questions }
     }
 
@@ -2675,16 +2686,21 @@ final class SessionTracker: @unchecked Sendable {
             // again cannot tell a sleeping turn from one the owner cut with
             // Esc, which writes no end of the turn into the conversation, and
             // the session's first hook tells it (the design's second review).
-            let asked: [Date] = vendor == .codex && hookBinding != nil && !holdsJob
+            let questions: [OpenQuestion] = vendor == .codex && hookBinding != nil && !holdsJob
                 && !state.isWaitingForOwner && state != .ended
                 ? openQuestions[stableSessionID(vendor: vendor, identity: process.identity)] ?? [] : []
+            let asked = questions.map(\.at)
             let lastAsked = asked.last
             // What he saw in the last cycle's episode counts as seen, though
             // no cycle came between his «Видел» or his visit and the next
             // question: the mark is laid on the episode, not on the cycle.
-            let questionSeenThrough = previous?.askedMidTurnSince != nil && previous?.attention == .seen
+            let seenBefore = previous?.askedMidTurnSince != nil && previous?.attention == .seen
                 ? [previousEntry?.questionSeenThrough, previousEntry?.lastQuestionAt].compactMap { $0 }.max()
                 : previousEntry?.questionSeenThrough
+            // A visit sees the questions asked before it, not one asked
+            // after he left (the review of task 403, round 1, finding 3).
+            let visitedThrough = lastVisit.flatMap { visit in asked.last { $0 <= visit } }
+            let questionSeenThrough = [seenBefore, visitedThrough].compactMap { $0 }.max()
             // One episode for the questions asked while it calls, so a second
             // one rings nothing; a question after one he saw begins another.
             let askedMidTurnSince: Date? = if lastAsked == nil {
@@ -2699,8 +2715,7 @@ final class SessionTracker: @unchecked Sendable {
                 if since == previous?.askedMidTurnSince, let was = previous?.attention {
                     ownerIsHere ? .seen : was
                 } else {
-                    ownerIsHere || lastVisit.map { $0 >= since } == true
-                        || questionSeenThrough.map { $0 >= lastAsked } == true ? .seen : .unseen
+                    ownerIsHere || questionSeenThrough.map { $0 >= lastAsked } == true ? .seen : .unseen
                 }
             } else {
                 nil
@@ -2812,6 +2827,7 @@ final class SessionTracker: @unchecked Sendable {
                 jobAsksOutLoud: jobAsksOutLoud,
                 attention: attention,
                 askedMidTurnSince: askedMidTurnSince,
+                askedMidTurnText: askedMidTurnSince == nil ? nil : questions.last?.words,
                 model: model,
                 modelSource: modelSource,
                 login: named.login,

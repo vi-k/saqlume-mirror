@@ -1400,17 +1400,16 @@ extension LiveHelperDaemon {
         // (`takeCodexTurnFailures`, the owner's task 228).
         // And the questions codex asked the owner while its turn goes on,
         // which call him (task 403): the next cycle's tracker reads their
-        // moments, and the banner the first line of the last.
-        var openQuestions: [String: [Date]] = [:]
-        var questionWords: [String: String] = [:]
+        // moments and their first lines together, so the banner says the
+        // question whose episode the row shows.
+        var openQuestions: [String: [OpenQuestion]] = [:]
         for session in delta.sessions.prefix(256) where session.vendor == .codex {
             guard let id = writtenConversation(of: session) else { continue }
             takeCodexTurnFailures(threadID: id, cwdBasename: session.cwdBasename)
             takeOwnerCommands(vendor: .codex, sessionID: id)
             let open = openCodexQuestions(sessionID: id)
-            guard let last = open.last else { continue }
-            openQuestions[session.id] = open.map(\.at)
-            questionWords[session.id] = Self.questionWords(last.text)
+            guard !open.isEmpty else { continue }
+            openQuestions[session.id] = open.map { (at: $0.at, words: Self.questionWords($0.text)) }
         }
         sessions.setOpenQuestions(openQuestions)
         // Nor does a `/compact` Claude Code refused: its end is read the same
@@ -1493,7 +1492,7 @@ extension LiveHelperDaemon {
                     lastCompaction: $0.lastCompaction,
                     attention: $0.attention?.rawValue,
                     askedMidTurnSince: $0.askedMidTurnSince,
-                    askedMidTurnText: $0.askedMidTurnSince == nil ? nil : questionWords[$0.id],
+                    askedMidTurnText: $0.askedMidTurnText,
                     model: $0.model,
                     modelSource: $0.modelSource?.rawValue,
                     accountSlot: Self.login(of: $0, runningJob: delta.jobs[$0.id], in: dependencies.claudeJobs)
