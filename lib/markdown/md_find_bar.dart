@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/compact_block.dart' show BlockAction, HoverGround;
 import '../panel/search_frame.dart';
@@ -64,7 +65,7 @@ class MdFindBar extends StatelessWidget {
     final key = event.logicalKey;
     final composing =
         query.value.composing.isValid && !query.value.composing.isCollapsed;
-    if (keys.isMetaPressed && !keys.isControlPressed && !keys.isAltPressed) {
+    if (primaryHeld(keys) && !otherHeld(keys) && !keys.isAltPressed) {
       if (key == LogicalKeyboardKey.keyG) {
         _step(forward: !keys.isShiftPressed);
         return KeyEventResult.handled;
@@ -196,8 +197,12 @@ class MdFindBar extends StatelessWidget {
                     child: BlockAction(
                       icon: Icons.keyboard_arrow_up,
                       tooltip: upward
-                          ? words.markdownFindNext
-                          : words.markdownFindPrevious,
+                          ? (keysAreLinux
+                                ? words.markdownFindNextLinux
+                                : words.markdownFindNext)
+                          : (keysAreLinux
+                                ? words.markdownFindPreviousLinux
+                                : words.markdownFindPrevious),
                       act: Act(
                         OwnerAction.editCommand,
                         what: upward ? ActOf.findNext : ActOf.findPrevious,
@@ -209,8 +214,12 @@ class MdFindBar extends StatelessWidget {
                     child: BlockAction(
                       icon: Icons.keyboard_arrow_down,
                       tooltip: upward
-                          ? words.markdownFindPrevious
-                          : words.markdownFindNext,
+                          ? (keysAreLinux
+                                ? words.markdownFindPreviousLinux
+                                : words.markdownFindPrevious)
+                          : (keysAreLinux
+                                ? words.markdownFindNextLinux
+                                : words.markdownFindNext),
                       act: Act(
                         OwnerAction.editCommand,
                         what: upward ? ActOf.findPrevious : ActOf.findNext,

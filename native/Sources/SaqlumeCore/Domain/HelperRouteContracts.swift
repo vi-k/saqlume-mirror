@@ -473,7 +473,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     case removeIntegrations
     case shutdownHelper
     /// The owner has seen that this session waits for him.
-    case acknowledgeSession(String)
+    case acknowledgeSession(String, since: Date? = nil)
     /// The owner stops watching this session, or watches it again.
     case setSessionTracking(sessionID: String, muted: Bool)
     /// The owner makes a session Saqlume's, or foreign again; the window marks

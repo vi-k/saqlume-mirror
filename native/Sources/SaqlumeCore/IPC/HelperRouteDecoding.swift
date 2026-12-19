@@ -356,7 +356,13 @@ extension HelperRouteRequest {
             try requireEmpty(payload, kind: kind)
             return .shutdownHelper
         case .acknowledgeSession:
-            return .acknowledgeSession(try identifier(payload, kind: kind, key: "session_id"))
+            // With the beginning of the episode the owner saw, when the
+            // window gives it (task 403).
+            try requireKeys(payload, kind: kind, required: ["session_id"], optional: ["since"])
+            return .acknowledgeSession(
+                try identifierValue(payload["session_id"]),
+                since: try payload["since"].map { try date($0) }
+            )
         case .setSessionTracking:
             try requireKeys(payload, kind: kind, required: ["session_id", "muted"])
             return .setSessionTracking(
@@ -2474,16 +2480,24 @@ extension HelperRouteRequest {
         return name
     }
 
-    /// A terminal name as the kernel spells it — `ttys` and three digits — or
-    /// `null` for none. It is compared with names the helper read from the
-    /// kernel itself, so nothing of another shape can ever match; refusing it
-    /// here keeps a caller's mistake from looking like an owner who is elsewhere.
-    private static func terminalName(_ value: JSONValue?) throws -> String? {
+    /// A terminal name as the kernel spells it — `ttys` and three digits on
+    /// macOS, `pts/` and a number on Linux (`ProcFileSystem.terminalName`,
+    /// task 111) — or `null` for none. It is compared with names the helper
+    /// read from the kernel itself, so nothing of another shape can ever
+    /// match; refusing it here keeps a caller's mistake from looking like an
+    /// owner who is elsewhere.
+    static func terminalName(_ value: JSONValue?) throws -> String? {
         if case .null? = value { return nil }
-        let name = try string(value, maximum: 7)
-        guard name.count == 7,
-              name.hasPrefix("ttys"),
-              name.dropFirst(4).allSatisfy(\.isNumber) else {
+        let name = try string(value, maximum: 12)
+        let digits: Substring
+        if name.hasPrefix("ttys"), name.count == 7 {
+            digits = name.dropFirst(4)
+        } else if name.hasPrefix("pts/") {
+            digits = name.dropFirst(4)
+        } else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else {
             throw HelperRouteValidationError.invalidPayload
         }
         return name

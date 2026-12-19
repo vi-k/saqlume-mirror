@@ -7,6 +7,7 @@ import 'package:xterm2/xterm.dart';
 
 import '../app/formatting.dart';
 import '../core/model/agent_session.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import 'agent_frame.dart';
@@ -324,9 +325,15 @@ final class _ShellViewState extends State<ShellView> {
         columns: shell.terminal.viewWidth,
         rows: shell.terminal.viewHeight,
         hints: (
-          none: words.terminalRevealHint,
-          empty: words.terminalHistoryHint,
-          kept: words.terminalHistoryKeptHint,
+          none: (keysAreLinux
+              ? words.terminalRevealHintLinux
+              : words.terminalRevealHint),
+          empty: (keysAreLinux
+              ? words.terminalHistoryHintLinux
+              : words.terminalHistoryHint),
+          kept: (keysAreLinux
+              ? words.terminalHistoryKeptHintLinux
+              : words.terminalHistoryKeptHint),
         ),
         restored: (kept, {required thisRun}) => thisRun
             ? words.terminalKeptThisRun(formatDayAndTime(words, kept))

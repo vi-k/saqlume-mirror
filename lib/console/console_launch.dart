@@ -4,6 +4,9 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show Locale;
 
+import '../core/platform/host_commands.dart';
+import '../core/platform/places.dart';
+import '../core/platform/session_environment.dart';
 import 'console_link.dart' show mainFolderOf;
 import 'project_files.dart' show checkoutOf;
 import 'saqlume_run_bin.dart';
@@ -51,15 +54,14 @@ String consoleLanguage(
   return localeExists(name) ? name : fallback;
 }
 
-/// Whether this Mac has the locale [name]: `/usr/share/locale/<name>` is
-/// there.
-bool systemHasLocale(String name) =>
-    FileSystemEntity.typeSync('/usr/share/locale/$name') !=
-    FileSystemEntityType.notFound;
+/// Whether the system has the locale [name] (`HostCommands.hasLocale`).
+bool systemHasLocale(String name) => HostCommands.current.hasLocale(name);
 
 /// The whole environment of the viewer, in this order: TERM, COLORTERM,
-/// LANG, FORCE_HYPERLINK, HOME, USER, PATH, and SSH_AUTH_SOCK when launchd
-/// has an ssh agent ([sshAgent], from [launchdSshAgent]).
+/// LANG, FORCE_HYPERLINK, HOME, USER, PATH, on Linux the login session's
+/// variables ([session], from `loginSessionEnvironment`), and SSH_AUTH_SOCK
+/// when the session has an ssh agent ([sshAgent], from [launchdSshAgent]).
+/// Without the session's a viewer on Linux opens no browser to log in.
 ///
 /// The variables a terminal of its own gives a program, and no others.
 /// Saqlume started by an agent or from a terminal carries that agent's and
@@ -75,6 +77,7 @@ Map<String, String> consoleEnvironment({
   required String path,
   required String language,
   String? sshAgent,
+  Map<String, String> session = const {},
 }) => {
   'TERM': 'xterm-256color',
   'COLORTERM': 'truecolor',
@@ -83,7 +86,15 @@ Map<String, String> consoleEnvironment({
   'HOME': home,
   'USER': user,
   'PATH': path,
+  ...withoutSshAgent(session),
   'SSH_AUTH_SOCK': ?sshAgent,
+};
+
+/// [session] without its ssh agent, which [sshAgent] of the environments
+/// says on its own: the shell's may stand in for the session's.
+Map<String, String> withoutSshAgent(Map<String, String> session) => {
+  for (final MapEntry(:key, :value) in session.entries)
+    if (key != 'SSH_AUTH_SOCK') key: value,
 };
 
 /// Where the ssh agent listens, as launchd gives it to every app of the
@@ -94,13 +105,24 @@ Map<String, String> consoleEnvironment({
 /// over ssh asks for the key's passphrase — in a console, of an agent that has
 /// no one to answer. Asked of launchd rather than taken from this process: the
 /// app may have been started by an agent, and none of its variables are
-/// passed on. The owner's choice of 2026-10-21.
+/// passed on. The owner's choice of 2026-10-21. On Linux the user's
+/// services say it, as they say the session's other variables
+/// (`loginSessionEnvironment`, task 111).
 Future<String?> launchdSshAgent({
   Future<ProcessResult> Function(String executable, List<String> arguments)
       run =
       Process.run,
   Duration patience = const Duration(seconds: 2),
+  PlacesSystem? system,
 }) async {
+  if ((system ?? PlacesSystem.current) == PlacesSystem.linux) {
+    final session = await loginSessionEnvironment(
+      system: PlacesSystem.linux,
+      run: run,
+      patience: patience,
+    );
+    return session['SSH_AUTH_SOCK'];
+  }
   final ProcessResult result;
   try {
     result = await run('/bin/launchctl', [

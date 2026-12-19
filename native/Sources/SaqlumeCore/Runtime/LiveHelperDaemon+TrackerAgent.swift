@@ -226,9 +226,19 @@ extension LiveHelperDaemon {
                 + "the table of the rounds into the feed and call the owner with set_task review with reason, "
                 + "naming a round past the limit or a change of approach."
         }
-        return "No round of stage \(stage.id) begun: its \(limits.round) rounds are spent. A minor fix closed "
-            + "by a test goes on to the next stage; for a round more, call start_review, and "
-            + "the owner decides."
+        let spent = "No round of stage \(stage.id) begun: its \(limits.round) rounds are spent. A minor fix closed "
+            + "by a test goes on to the next stage"
+        // Back from a stage after it, where a grave defect may have been
+        // found that no result names (task 407): the way the stage's text
+        // gives for an unchecked fix, which the owner's word answers with
+        // the round.
+        guard let cycle = TrackerDesk.cycle(of: item, in: choice),
+            TrackerDesk.cameBack(doc, to: stage.id, cycle: cycle)
+        else { return spent + "; for a round more, call start_review, and the owner decides." }
+        return spent + ". The fix of a critical or important defect found since the last round needs a "
+            + "round past the limit: post the table of the rounds into the feed and call the owner with "
+            + "set_task review with reason, naming a round past the limit or a change of approach. Their "
+            + "Continue, pressed or said, gives the round, and start_review then begins it."
     }
 
     /// `post_review`: the holder of a task, or its epic's lead, says what it

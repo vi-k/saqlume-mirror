@@ -9,6 +9,7 @@ import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
 import '../../app/formatting.dart';
 import '../../core/model/settings.dart';
+import '../../core/native/native_control.dart';
 import '../../l10n/app_localizations.dart';
 import '../desktop_controls.dart';
 
@@ -63,7 +64,10 @@ final class AgentCommands extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        _RecordingRight(controller: controller),
+        // Linux: a picture of the screen goes through the system's own
+        // dialog (task 112), with no right to grant here.
+        if (NativeControl.linux == null)
+          _RecordingRight(controller: controller),
         const SizedBox(height: 12),
         _Labelled(
           label: words.settingsAgentPolicy,

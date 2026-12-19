@@ -6,6 +6,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/fallback_agents.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/panel/blocks/agents_block.dart';
 
 /// An entry as `claude agents --json --all` writes it, every field of the
@@ -327,5 +328,23 @@ void main() {
       );
       expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
     });
+  });
+
+  test('Linux builds none and asks claude nothing: its jobs would come '
+      'past the helper\'s own rows (task 111)', () {
+    var asked = 0;
+    Future<String?> ask() async {
+      asked++;
+      return '[]';
+    }
+
+    expect(
+      fallbackAgentsOn(PlacesSystem.linux, ask: ask, home: '/home/a'),
+      isNull,
+    );
+    final mac = fallbackAgentsOn(PlacesSystem.macos, ask: ask, home: '/u/a');
+    expect(mac, isNotNull);
+    mac!.dispose();
+    expect(asked, 0);
   });
 }

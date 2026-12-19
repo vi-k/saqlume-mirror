@@ -23,6 +23,7 @@ import '../core/model/load_desk.dart';
 import '../core/model/own_rules.dart';
 import '../core/model/settings.dart';
 import '../core/model/snapshot.dart';
+import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart' show absoluteFolder;
 import '../project/commit_pulls.dart';
@@ -2190,10 +2191,15 @@ class _CompactPanelState extends State<CompactPanel>
             widget.controller.handOverDeviceLease(device, row: row, to: to),
           ),
         ),
-        onShowEmulator: (avd, row) =>
-            unawaited(widget.controller.showEmulator(avd, row: row)),
-        onShowSimulator: (udid, row) =>
-            unawaited(widget.controller.showSimulator(udid, row: row)),
+        // Linux raises no emulator's window (task 111, requirement 10).
+        onShowEmulator: NativeControl.linux != null
+            ? null
+            : (avd, row) =>
+                  unawaited(widget.controller.showEmulator(avd, row: row)),
+        onShowSimulator: NativeControl.linux != null
+            ? null
+            : (udid, row) =>
+                  unawaited(widget.controller.showSimulator(udid, row: row)),
         onSetDevicePin: (device, {required pinned}) =>
             unawaited(widget.controller.setDevicePin(device, pinned: pinned)),
       ),

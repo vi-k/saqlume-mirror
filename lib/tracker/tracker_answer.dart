@@ -9,6 +9,7 @@ import '../console/console_palette.dart';
 import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
 import '../console/field_choice.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
 import 'tracker_book.dart';
@@ -149,8 +150,7 @@ class _QuestionAnswersState extends State<TrackerQuestionAnswers> {
             SizedBox(
               height: press.lines.length * grid.cell.height,
               child: Listener(
-                onPointerDown: (_) =>
-                    _command = HardwareKeyboard.instance.isMetaPressed,
+                onPointerDown: (_) => _command = primaryHeld(),
                 child: trackerOfferTipped(
                   trackerQuestionPressTip(words, question, press.option),
                   TrackerActionWord(

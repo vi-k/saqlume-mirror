@@ -38,6 +38,10 @@ struct ConversationSaid: Equatable, Sendable {
     let kind: Kind
     let text: String
     let at: Date
+    /// Whether a [Kind.message] is codex's question, one with its ways
+    /// (`request_user_input_async`), and not a message: a question calls the
+    /// owner while the turn goes on, a message does not (task 403).
+    var asks = false
 }
 
 /// Where the session's turn stands at the event a conversation's file is
@@ -360,6 +364,9 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
               let payload = object["payload"] as? [String: Any],
               let at = (object["timestamp"] as? String).flatMap(moment) else { return nil }
         let text: String
+        // A question carries its questions beside the text (task 403); a
+        // message carries none.
+        let questions: Any?
         switch payload["type"] as? String {
         case "item_completed":
             guard let item = payload["item"] as? [String: Any],
@@ -367,15 +374,18 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
                   let content = item["content"] as? [[String: Any]] else { return nil }
             text = content.compactMap { $0["type"] as? String == "Text" ? $0["text"] as? String : nil }
                 .joined(separator: "\n")
+            questions = item["questions"]
         case "agent_message":
             guard payload["delivery"] as? String == "async",
                   let message = payload["message"] as? String else { return nil }
             text = message
+            questions = payload["questions"]
         default:
             return nil
         }
+        let asks = (questions as? [Any]).map { !$0.isEmpty } ?? false
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? nil : ConversationSaid(kind: .message, text: text, at: at)
+            ? nil : ConversationSaid(kind: .message, text: text, at: at, asks: asks)
     }
 
     private static func said(_ words: String, at: Date) -> OwnerShellCommand? {

@@ -1250,7 +1250,37 @@ final class TrackerWorkflowTests: XCTestCase {
             XCTAssertEqual(review.agents, ReviewAgents.standard, "\(language)")
             XCTAssertFalse(review.text.contains("reviewer:"), "\(language)")
         }
-        XCTAssertEqual(TrackerWorkflowStandard.version, 36)
+        XCTAssertEqual(TrackerWorkflowStandard.version, 37)
+    }
+
+    // A grave defect the check finds after the last round goes back to
+    // review, and review's text calls the owner for its fix as for one a
+    // round found (task 407): one way, the one the tracker's answers give.
+    func testTheStandardSendsAGraveDefectOfTheCheckBackToReview() throws {
+        let words: [AppLanguage.Resolved: [String: [String]]] = [
+            .en: [
+                "verify": ["A critical or important defect found here, after the review", "go back to Review",
+                           "a minor one its test closes"],
+                "review": ["or the check did after the last round, do not go on", "set_task review with reason"],
+            ],
+            .ru: [
+                "verify": ["Критичный или важный дефект, найденный здесь, после ревью", "вернись на «Ревью»",
+                           "мелкий закрывает тест"],
+                "review": ["после последнего круга, например на «Проверке», — дальше не иди",
+                           "set_task review с reason"],
+            ],
+        ]
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
+            let task = try XCTUnwrap(workflow.cycles[.task])
+            for (id, phrases) in try XCTUnwrap(words[language]) {
+                let text = try XCTUnwrap(task.stages.first { $0.id == id }).text
+                    .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                for phrase in phrases {
+                    XCTAssertTrue(text.contains(phrase), "\(language) \(id): \(phrase)")
+                }
+            }
+        }
     }
 
     // The last stage is every type's: a task closes there, so a type without

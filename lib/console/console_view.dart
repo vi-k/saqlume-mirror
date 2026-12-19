@@ -8,6 +8,7 @@ import 'package:xterm2/xterm.dart';
 import '../app/action_log.dart';
 import '../core/model/agent_session.dart';
 import '../core/native/native_control.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart' show absoluteFolder;
 import '../markdown/md_grid_view.dart' show MdGridChosen;
@@ -219,12 +220,12 @@ final class _ConsoleViewState extends State<ConsoleView> {
     final down = HardwareKeyboard.instance;
     final ConsoleCopy? how = switch (event.logicalKey) {
       LogicalKeyboardKey.keyC
-          when event is! KeyUpEvent &&
-              down.isMetaPressed &&
-              !down.isControlPressed =>
+          when event is! KeyUpEvent && consoleCommandHeld(down) =>
         down.isAltPressed
             ? ConsoleCopy.markdown
-            : down.isShiftPressed
+            // Linux: Shift is part of Control-Shift, and the words have
+            // no key of their own there.
+            : down.isShiftPressed && !consolePastesWithControlShift
             ? ConsoleCopy.words
             : ConsoleCopy.table,
       _ => null,
@@ -792,7 +793,7 @@ void openPlainLink(
   Offset position = Offset.zero,
   TaskFiles? files,
 }) {
-  if (!HardwareKeyboard.instance.isMetaPressed) return;
+  if (!primaryHeld()) return;
   final read = files ?? TaskFiles(links, session: folder);
   final address = terminal.hyperlinkAt(cell);
   // An OSC 8 link went to onHyperlinkTap, unless the tasks' folders read

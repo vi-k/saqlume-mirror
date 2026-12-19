@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../core/model/pending_picker.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../shared/whole_commands.dart' show wholeCommands;
@@ -864,7 +865,7 @@ class _PickerCardState extends State<PickerCard> {
     final at = _at[index].clamp(0, count);
     final key = event.logicalKey;
     final keys = HardwareKeyboard.instance;
-    if (_isEnter(key) && keys.isMetaPressed) return _handled(_sendAll());
+    if (_isEnter(key) && primaryHeld(keys)) return _handled(_sendAll());
     if (_tabKey(key)) return KeyEventResult.handled;
     if (key == LogicalKeyboardKey.arrowUp) {
       if (at > 0) _point(index, at - 1);
@@ -901,7 +902,7 @@ class _PickerCardState extends State<PickerCard> {
     final key = event.logicalKey;
     final keys = HardwareKeyboard.instance;
     final empty = own.text.isEmpty;
-    if (_isEnter(key) && keys.isMetaPressed) return _handled(_sendAll());
+    if (_isEnter(key) && primaryHeld(keys)) return _handled(_sendAll());
     if (_tabKey(key)) return KeyEventResult.handled;
     final count = _questions[index].options.length;
     if (key == LogicalKeyboardKey.arrowUp) {

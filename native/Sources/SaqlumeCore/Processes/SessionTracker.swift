@@ -182,6 +182,14 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
     /// waiting. See `SessionAttention`.
     let attention: SessionAttention?
 
+    /// Since when codex has asked the owner a question while its turn goes on
+    /// (`request_user_input_async`) that he has not answered: the episode's
+    /// beginning, its first question, or the first after the last he saw.
+    /// Nothing while there is none, while the session waits for him — the
+    /// wait calls then — and before this tracker has heard a hook of the
+    /// session (task 403).
+    let askedMidTurnSince: Date?
+
     /// Which model this session runs, and which of the two answers that is. Both
     /// or neither: a model with nothing to say about where it came from would be
     /// a claim the panel cannot weigh. See `SessionModelSource`.
@@ -279,6 +287,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         jobHeldSince: Date? = nil,
         jobAsksOutLoud: Bool = false,
         attention: SessionAttention? = nil,
+        askedMidTurnSince: Date? = nil,
         model: String? = nil,
         modelSource: SessionModelSource? = nil,
         login: ClaudeLogin = .unnamed,
@@ -310,6 +319,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
         self.jobHeldSince = jobHeldSince
         self.jobAsksOutLoud = jobAsksOutLoud
         self.attention = attention
+        self.askedMidTurnSince = askedMidTurnSince
         self.model = model
         self.modelSource = modelSource
         self.login = login
@@ -346,6 +356,7 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
             jobHeldSince: jobHeldSince,
             jobAsksOutLoud: jobAsksOutLoud,
             attention: .seen,
+            askedMidTurnSince: askedMidTurnSince,
             model: model,
             modelSource: modelSource,
             login: login,
@@ -748,6 +759,14 @@ final class SessionTracker: @unchecked Sendable {
         /// The tabs that show this conversation besides the row's own: a
         /// second viewer in it. The owner standing in any of them sees it.
         var otherTabs: Set<String> = []
+        /// The moment of the last open question codex asked that this cycle
+        /// read (`askedMidTurnSince`): a later one is a new question.
+        var lastQuestionAt: Date?
+        /// The moment of the last question the owner has seen in this
+        /// session: one asked again after a wait for permission is not a new
+        /// call (task 403, the design's second review). In memory, as every
+        /// episode's attention is.
+        var questionSeenThrough: Date?
     }
 
     /// How much earlier than the hook's own time the agent's word may be stamped
@@ -810,6 +829,11 @@ final class SessionTracker: @unchecked Sendable {
     /// next cycle, which reads the tabs again, says which rows his leaving
     /// was a moment at (the fifth codex review of 2026-12-03).
     private var departures: [String: Date] = [:]
+    /// The open questions of codex's sessions by their rows' ids, the
+    /// moments of their asking, the earliest first, as the helper read them
+    /// from their conversations after the last cycle (`setOpenQuestions`,
+    /// task 403).
+    private var openQuestions: [String: [Date]] = [:]
     private static let pendingHookEventCapacity = 256
 
     /// The thread a process under a shared server works for, and the program
@@ -1035,16 +1059,39 @@ final class SessionTracker: @unchecked Sendable {
     /// True when there was an episode to mark. False for a session that is not
     /// waiting — he may have clicked in the second the agent answered — or one the
     /// tracker does not know; neither is an error, and nothing changes.
+    ///
+    /// With [since], the beginning of the episode he saw, as the row he
+    /// pressed drew it: a session that has gone on to another episode since
+    /// — its turn ended on the question, another question came after one he
+    /// had seen — keeps the new one's call (task 403, the design's second
+    /// review). Without it, any episode, as a window built before it asks.
     @discardableResult
-    func acknowledgeSession(id: String) -> Bool {
+    func acknowledgeSession(id: String, since: Date? = nil) -> Bool {
         lock.withLock {
             guard let key = entries.first(where: { $0.value.session.id == id })?.key,
                   var entry = entries[key],
                   entry.session.attention != nil else { return false }
+            if let since {
+                let session = entry.session
+                let begun = session.state.isWaitingForOwner
+                    ? session.waitingSince
+                    : session.jobHeldSince ?? session.askedMidTurnSince
+                // The wire keeps whole seconds at worst: the same second is
+                // the same episode.
+                guard let begun, abs(begun.timeIntervalSince(since)) < 1 else { return false }
+            }
             entry.session = entry.session.seen()
             entries[key] = entry
             return true
         }
+    }
+
+    /// The open questions codex's sessions have asked, by their rows' ids,
+    /// the moments of their asking, the earliest first, as their
+    /// conversations say after this cycle: the next cycle reads them (task
+    /// 403). A row not named has none.
+    func setOpenQuestions(_ questions: [String: [Date]]) {
+        lock.withLock { openQuestions = questions }
     }
 
     /// The terminal the owner is sitting in, or nothing when what is in front of
@@ -2619,11 +2666,52 @@ final class SessionTracker: @unchecked Sendable {
             // names its new terminal a second after it opens a conversation,
             // and the viewer's trace says what that terminal shows only on the
             // next scan: the terminal reaches him before the row does.
+            // The fourth episode: codex asked the owner a question and works on
+            // (task 403). It holds by the conversation, not by the work the
+            // row shows: ten minutes of a long command with no hook take the
+            // row off work, and the question stands (the design's first
+            // review). Not while the session waits — the wait calls — nor
+            // before this tracker has heard the session: a helper started
+            // again cannot tell a sleeping turn from one the owner cut with
+            // Esc, which writes no end of the turn into the conversation, and
+            // the session's first hook tells it (the design's second review).
+            let asked: [Date] = vendor == .codex && hookBinding != nil && !holdsJob
+                && !state.isWaitingForOwner && state != .ended
+                ? openQuestions[stableSessionID(vendor: vendor, identity: process.identity)] ?? [] : []
+            let lastAsked = asked.last
+            // What he saw in the last cycle's episode counts as seen, though
+            // no cycle came between his «Видел» or his visit and the next
+            // question: the mark is laid on the episode, not on the cycle.
+            let questionSeenThrough = previous?.askedMidTurnSince != nil && previous?.attention == .seen
+                ? [previousEntry?.questionSeenThrough, previousEntry?.lastQuestionAt].compactMap { $0 }.max()
+                : previousEntry?.questionSeenThrough
+            // One episode for the questions asked while it calls, so a second
+            // one rings nothing; a question after one he saw begins another.
+            let askedMidTurnSince: Date? = if lastAsked == nil {
+                nil
+            } else if let going = previous?.askedMidTurnSince, asked.contains(going),
+                      lastAsked == previousEntry?.lastQuestionAt || previous?.attention == .unseen {
+                going
+            } else {
+                asked.first { question in questionSeenThrough.map { question > $0 } ?? true } ?? asked.first
+            }
+            let questionAttention: SessionAttention? = if let since = askedMidTurnSince, let lastAsked {
+                if since == previous?.askedMidTurnSince, let was = previous?.attention {
+                    ownerIsHere ? .seen : was
+                } else {
+                    ownerIsHere || lastVisit.map { $0 >= since } == true
+                        || questionSeenThrough.map { $0 >= lastAsked } == true ? .seen : .unseen
+                }
+            } else {
+                nil
+            }
             let attention: SessionAttention? = switch (state.isWaitingForOwner, episodeContinues) {
             case (false, _): if jobHeldContinues, let asked = previous?.attention {
                 ownerIsHere ? .seen : asked
+            } else if jobAsksForHim {
+                .unseen
             } else {
-                jobAsksForHim ? .unseen : nil
+                questionAttention
             }
             case (true, true): restsLeftShown.contains(process.identity) || ownerIsHere
                 ? .seen : previous?.attention ?? .unseen
@@ -2723,6 +2811,7 @@ final class SessionTracker: @unchecked Sendable {
                 jobHeldSince: jobHeldSince,
                 jobAsksOutLoud: jobAsksOutLoud,
                 attention: attention,
+                askedMidTurnSince: askedMidTurnSince,
                 model: model,
                 modelSource: modelSource,
                 login: named.login,
@@ -2774,7 +2863,9 @@ final class SessionTracker: @unchecked Sendable {
                 namedLogin: named.login,
                 knownSessionIDs: ownSessionIDs,
                 sessionsKeptElsewhere: sessionsKeptElsewhere,
-                otherTabs: otherTabs
+                otherTabs: otherTabs,
+                lastQuestionAt: lastAsked,
+                questionSeenThrough: questionSeenThrough
             )
             if hookBinding?.reportedState != .ended {
                 let previousWasEnded = previousEntry?.hookBinding?.reportedState == .ended

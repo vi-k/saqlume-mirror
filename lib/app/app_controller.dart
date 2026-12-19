@@ -41,6 +41,8 @@ import '../core/model/stop.dart';
 import '../core/model/telegram_channel_state.dart';
 import '../core/model/uninstall_plan.dart';
 import '../core/native/native_control.dart';
+import '../core/platform/linux_host.dart';
+import '../core/platform/places.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launching_row.dart';
 import '../tracker/tracker_model.dart';
@@ -2153,24 +2155,50 @@ final class AppController extends ChangeNotifier {
   /// The row is seen from the press on ([agentRows]), and the robot of the
   /// status bar stops calling for it, until a snapshot says the same; a
   /// refusal takes it back.
+  ///
+  /// The press is on the episode the row shows, named by its beginning: a
+  /// session that has gone on to another — its turn ended on the question,
+  /// codex asked again after one he saw — calls for the new one (task 403).
   Future<void> acknowledgeSession(String sessionId) {
-    _seenAsked.add(sessionId);
+    final row = _snapshot?.agents
+        .where((row) => row.id == sessionId)
+        .firstOrNull;
+    final since = row == null ? null : _episodeSince(row);
+    final key = _seenKey(sessionId, since);
+    _seenAsked.add(key);
     _announceWaitingNow();
     _notify();
     return _attempt(() async {
       try {
         await _client.request<Map<String, Object?>>(
           type: 'acknowledge_session',
-          payload: {'session_id': sessionId},
+          payload: {
+            'session_id': sessionId,
+            if (since != null) 'since': _timestamp(since),
+          },
         );
       } catch (_) {
         // Taken back before the refusal is put in words, as a silence is.
-        _seenAsked.remove(sessionId);
+        _seenAsked.remove(key);
         _announceWaitingNow();
         rethrow;
       }
     });
   }
+
+  /// When the episode [row] calls for began, as the helper weighs a press
+  /// on it: the wait, the job holding it, or codex's question.
+  static DateTime? _episodeSince(AgentSession row) => row.isWaitingForOwner
+      ? row.waitingSince
+      : row.jobHeldSince ?? row.askedMidTurnSince;
+
+  /// The name of a session's episode among those he pressed «Видел» on.
+  static String _seenKey(String id, DateTime? since) =>
+      '$id@${since?.toIso8601String() ?? ''}';
+
+  /// Whether the owner pressed «Видел» on the episode [row] shows.
+  bool _seenPressed(AgentSession row) =>
+      _seenAsked.contains(_seenKey(row.id, _episodeSince(row)));
 
   /// The processes a stop was confirmed on, by [TopConsumer.identity]: each
   /// leaves the list at once, until a snapshot comes without it or the stop
@@ -2328,8 +2356,8 @@ final class AppController extends ChangeNotifier {
     return row.stoppedAt(at);
   }
 
-  /// The sessions the owner said he has seen and the helper still sends
-  /// unseen: see [acknowledgeSession].
+  /// The episodes the owner said he has seen and the helper still sends
+  /// unseen, by [_seenKey]: see [acknowledgeSession].
   final _seenAsked = <String>{};
 
   /// [row] as the owner left it: seen, if he pressed «Видел» on it and the
@@ -2340,7 +2368,7 @@ final class AppController extends ChangeNotifier {
   };
 
   AgentSession _asSeen(AgentSession row) =>
-      row.attention == SessionAttention.unseen && _seenAsked.contains(row.id)
+      row.attention == SessionAttention.unseen && _seenPressed(row)
       ? row.seen()
       : row;
 
@@ -4266,11 +4294,18 @@ final class AppController extends ChangeNotifier {
   );
 
   Future<bool> removeIntegrations() => _command(() async {
-    await _client.request<Map<String, Object?>>(
+    _telegramLeft = null;
+    final said = await _client.request<Map<String, Object?>>(
       type: 'remove_integrations',
       payload: const {},
     );
+    if (said['telegram_left'] case final String left) _telegramLeft = left;
   });
+
+  /// What of Telegram [removeIntegrations] said is left: the token's store
+  /// was locked or out of reach. The uninstall after it reads the channel
+  /// already off and says nothing of it (review of task 111, finding 4).
+  String? _telegramLeft;
 
   /// Asks the helper to stop. The answer arrives before the process is gone, so
   /// the caller has to watch the socket rather than believe this reply.
@@ -4351,7 +4386,11 @@ final class AppController extends ChangeNotifier {
     final ours = appVersion;
     final theirs = helperVersion;
     final anotherRelease = ours != null && theirs != null && ours != theirs;
-    if (!nothingRegistered && !anotherRelease) return;
+    // Linux: the helper was installed by another build of the window, moved
+    // or built elsewhere, and would refuse the owner's commands from this
+    // one (`install --window`, task 111).
+    final anotherWindow = !_native.helperKnowsThisWindow;
+    if (!nothingRegistered && !anotherRelease && !anotherWindow) return;
     _registeredUnasked = true;
     unawaited(registerHelper());
   }
@@ -4368,6 +4407,14 @@ final class AppController extends ChangeNotifier {
   });
 
   Future<void> _runRegistrationCycle() async {
+    // Linux: `install` over the running service puts the new program in
+    // place and restarts it, taking nothing away; `uninstall` would take the
+    // hooks, the Telegram token and the MCP entry with it (task 111).
+    if (NativeControl.linux != null) {
+      _helperRegistration = await _native.registerHelper();
+      if (await _waitForHelperToAnswer()) return;
+      throw const HelperDidNotStart();
+    }
     // Two passes, and the reason is a race rather than a superstition.
     // Unregistering returns before the system has actually invalidated the
     // launch record: measured once, the invalidation landed ten seconds later.
@@ -4475,6 +4522,20 @@ final class AppController extends ChangeNotifier {
   Future<bool> unregisterHelper() => _command(() async {
     _helperRegistration = await _native.unregisterHelper();
   });
+
+  /// What the last [unregisterHelper] could not take away, on Linux.
+  /// Linux: what the removal left, with how to take it away; the Telegram
+  /// token's word from [removeIntegrations] when the uninstall had none.
+  HelperLeftovers? get helperLeftovers {
+    final left = _native.helperLeftovers;
+    if (NativeControl.linux == null) return left;
+    final telegram = left?.telegram ?? _telegramLeft;
+    if (left == null && telegram == null) return null;
+    return HelperLeftovers(
+      telegram: telegram,
+      claudeServer: left?.claudeServer ?? false,
+    );
+  }
 
   /// What macOS answers may be its own — approval in Login Items — so the
   /// line is not drawn ahead of it; the button says it is under way instead
@@ -4899,7 +4960,8 @@ final class AppController extends ChangeNotifier {
       // Answered: the row is no longer unseen, or it is gone.
       final unseen = {
         for (final row in snapshot.agentRows)
-          if (row.attention == SessionAttention.unseen) row.id,
+          if (row.attention == SessionAttention.unseen)
+            _seenKey(row.id, _episodeSince(row)),
       };
       _seenAsked.retainWhere(unseen.contains);
     }
@@ -5077,8 +5139,12 @@ final class AppController extends ChangeNotifier {
     final agents = statusAgents;
     if (agents == StatusAgents.none) return null;
     DateTime? since(AgentSession session) => switch (agents) {
+      // A question codex asked mid-turn calls from its asking (task 403).
       StatusAgents.calling || StatusAgents.waiting =>
-        session.waitingSince ?? session.jobHeldSince ?? session.stateSince,
+        session.waitingSince ??
+            session.jobHeldSince ??
+            session.askedMidTurnSince ??
+            session.stateSince,
       _ =>
         session.workingSince ?? session.backgroundSince ?? session.stateSince,
     };
@@ -5130,7 +5196,8 @@ final class AppController extends ChangeNotifier {
         // had stopped calling.
         StatusAgents.calling =>
           (session.isWaitingForOwner ||
-                  session.state == AgentSessionState.backgroundJob) &&
+                  session.state == AgentSessionState.backgroundJob ||
+                  session.askedMidTurnSince != null) &&
               session.attention == SessionAttention.unseen,
         StatusAgents.waiting => session.isWaitingForOwner,
         // The states the panel draws the robot at work for; a job holding a
@@ -5163,6 +5230,10 @@ final class AppController extends ChangeNotifier {
   /// it: the same episode, said again quietly with its kind (the codex
   /// review of task 130, 2026-12-06).
   final Map<String, String?> _episodeFailures = {};
+
+  /// The question each asking episode's banner says: a new question under
+  /// the same episode is said again quietly with its words (task 403).
+  final Map<String, String?> _episodeQuestions = {};
 
   /// The banners a window before this one left in the notification centre,
   /// taken as said by this one: the centre keeps them across launches, and the
@@ -5510,7 +5581,7 @@ final class AppController extends ChangeNotifier {
       final since = session.jobHeldSince;
       if (since == null || !session.jobAsksOutLoud) continue;
       if (session.attention != SessionAttention.unseen) continue;
-      if (_seenAsked.contains(session.id)) continue;
+      if (_seenPressed(session)) continue;
       if (muted.contains(session.id)) continue;
       if (session.startedBy != AgentSessionOrigin.owner) continue;
       calling['${session.id}@${since.toIso8601String()}'] = session;
@@ -5525,12 +5596,31 @@ final class AppController extends ChangeNotifier {
       final since = session.waitingSince;
       if (since == null || !session.isWaitingForOwner) continue;
       if (session.attention != SessionAttention.unseen) continue;
-      if (_seenAsked.contains(session.id)) continue;
+      if (_seenPressed(session)) continue;
       if (muted.contains(session.id)) continue;
       if (session.startedBy != AgentSessionOrigin.owner) continue;
       unseen['${session.id}@${since.toIso8601String()}'] = session;
     }
     return unseen;
+  }
+
+  /// The questions codex asked the owner while its turn goes on that he has
+  /// not seen: a banner each, as for a wait, under the episode's beginning
+  /// (task 403). A second question while the first still calls is the same
+  /// episode, and its words take the banner's place quietly.
+  Map<String, AgentSession> _askingMidTurn(Snapshot snapshot) {
+    final muted = settings.mutedSessions.toSet();
+    final asking = <String, AgentSession>{};
+    for (final session in snapshot.agents) {
+      final since = session.askedMidTurnSince;
+      if (since == null || session.isWaitingForOwner) continue;
+      if (session.attention != SessionAttention.unseen) continue;
+      if (_seenPressed(session)) continue;
+      if (muted.contains(session.id)) continue;
+      if (session.startedBy != AgentSessionOrigin.owner) continue;
+      asking['${session.id}@${since.toIso8601String()}'] = session;
+    }
+    return asking;
   }
 
   /// The banners as the owner's presses leave them: «Видел» and «Не
@@ -5546,9 +5636,13 @@ final class AppController extends ChangeNotifier {
     // The helper confirms waiting before publishing it. Only one engine owns
     // banners; no second delay belongs in this presentation layer.
     if (!speaksToHost || _disposed || !isConnected) return;
-    // Two kinds of episode, one queue of banners: a session is either waiting
-    // or held, so their keys cannot collide.
-    final unseen = {..._unseenWaiting(snapshot), ..._callingJobs(snapshot)};
+    // Three kinds of episode, one queue of banners: a session is waiting,
+    // held or asking mid-turn, one at a time, so their keys cannot collide.
+    final unseen = {
+      ..._unseenWaiting(snapshot),
+      ..._callingJobs(snapshot),
+      ..._askingMidTurn(snapshot),
+    };
     for (final episode in _announcedEpisodes.difference(unseen.keys.toSet())) {
       unawaited(
         _native.withdrawNotification(episode).catchError((Object _) {}),
@@ -5556,16 +5650,25 @@ final class AppController extends ChangeNotifier {
     }
     _announcedEpisodes.retainAll(unseen.keys);
     _episodeFailures.removeWhere((episode, _) => !unseen.containsKey(episode));
+    _episodeQuestions.removeWhere((episode, _) => !unseen.containsKey(episode));
     final words = lookupAppLocalizations(resolvedLocale);
     for (final entry in unseen.entries) {
       final episode = entry.key;
       final session = entry.value;
       final failure = session.isWaitingForOwner ? session.turnFailure : null;
+      // A question's banner says the last question asked: a new one under
+      // the same episode changes its words.
+      final asked = session.isWaitingForOwner || session.jobHeldSince != null
+          ? null
+          : session.askedMidTurnText;
       final told = !_announcedEpisodes.add(episode);
-      if (told && (failure == null || _episodeFailures[episode] == failure)) {
+      if (told &&
+          (failure == null || _episodeFailures[episode] == failure) &&
+          (asked == null || _episodeQuestions[episode] == asked)) {
         continue;
       }
       _episodeFailures[episode] = failure;
+      _episodeQuestions[episode] = asked;
       final toConsole = opensInOwnConsole(session, _consoleTerminals);
       final toTerminal = resumesInOwnTerminal(session, _windowTerminals);
       // Its own words for a job: the panel does not know that the agent is
@@ -5574,6 +5677,12 @@ final class AppController extends ChangeNotifier {
         final since? when !session.isWaitingForOwner => words.agentJobHoldsFor(
           formatDuration(words, snapshot.capturedAt.difference(since)),
         ),
+        // Codex asks while it works on: the question is the banner's words,
+        // the owner's pick (task 403).
+        _
+            when session.askedMidTurnSince != null &&
+                !session.isWaitingForOwner =>
+          words.agentAsksMidTurn(asked ?? ''),
         // A turn an API error ended says what ended it: the owner's move
         // after a limit is not the one after a question. So does one Claude
         // Code or another session cut (task 189).
@@ -5613,6 +5722,7 @@ final class AppController extends ChangeNotifier {
               // A later snapshot can retry if the host refused the banner.
               if (!told) _announcedEpisodes.remove(episode);
               _episodeFailures.remove(episode);
+              _episodeQuestions.remove(episode);
             }),
       );
     }
@@ -5675,6 +5785,9 @@ final class AppController extends ChangeNotifier {
     }
   }
 
+  /// Linux names the file manager where the Mac names the Finder.
+  static bool get _onLinux => PlacesSystem.current == PlacesSystem.linux;
+
   /// Says the menu bar's words in the language the window speaks, once at
   /// start and again on a change of language.
   void _applyMenuWords() {
@@ -5708,7 +5821,9 @@ final class AppController extends ChangeNotifier {
               robots: words.viewRobots,
               cups: words.viewCups,
               openInEditor: words.menuOpenInEditor,
-              revealInFinder: words.menuRevealInFinder,
+              revealInFinder: _onLinux
+                  ? words.menuRevealInFileManager
+                  : words.menuRevealInFinder,
               explorer: words.tabExplorer,
               source: words.tabSourceControl,
               todo: words.tabTodo,
@@ -5718,7 +5833,9 @@ final class AppController extends ChangeNotifier {
               agentVersions: words.menuAgentVersions,
               removeTracker: words.todoTrackerRemove,
               saveLog: words.menuSaveLog,
-              revealLog: words.menuRevealLog,
+              revealLog: _onLinux
+                  ? words.menuRevealLogInFileManager
+                  : words.menuRevealLog,
               logNotSaved: words.menuLogNotSaved,
             ),
             menuBar: MenuBarWords(

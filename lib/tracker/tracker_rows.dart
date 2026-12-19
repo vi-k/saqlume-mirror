@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../core/model/agent_session.dart' show AgentVendor;
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart';
 import '../panel/block_arrangement.dart' show CompactBlockKind;
@@ -1057,7 +1058,9 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
       style: panelMenuStyle(theme),
       menuChildren: [
         Tooltip(
-          message: words.trackerToCurrentSessionHint,
+          message: (keysAreLinux
+              ? words.trackerToCurrentSessionHintLinux
+              : words.trackerToCurrentSessionHint),
           waitDuration: const Duration(milliseconds: 600),
           child: MenuItemButton(
             key: ValueKey('tracker-play-current-${item.number}'),
@@ -1070,7 +1073,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
               ),
               () async {
                 // ⌘ puts it into the prompt to finish, as To Do's ▶.
-                final now = !HardwareKeyboard.instance.isMetaPressed;
+                final now = !primaryHeld();
                 final typed = words.trackerDoTaskPrompt(
                   item.number,
                   item.title,

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../core/model/agent_session.dart';
+import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/worktree_list.dart';
 import '../../project/worktree_watch.dart';
@@ -456,7 +457,9 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
         RowAction.sign(
           key: Key('worktree-reveal-$path'),
           sign: AgentMark(finderSign(theme.brightness), color: inCard),
-          tooltip: words.rowActionRevealInFinder,
+          tooltip: (keysAreLinux
+              ? words.rowActionRevealInFinderLinux
+              : words.rowActionRevealInFinder),
           act: Act(OwnerAction.folderReveal, place: CompactBlockKind.worktrees),
           onPressed: () => reveal(path),
         ),

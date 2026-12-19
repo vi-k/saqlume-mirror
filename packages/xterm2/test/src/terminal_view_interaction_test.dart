@@ -222,7 +222,8 @@ void main() {
       );
 
       // Saqlume: F3 — on macOS a Command-click is the host's wherever it
-      // lands; Control, the link key elsewhere, is still told beside a link.
+      // lands, and so is Saqlume's Control-click on Linux (task 111): the
+      // host opens a path in plain text from onTapUp.
       await tester.sendKeyDownEvent(
         LogicalKeyboardKey.controlLeft,
         platform: 'linux',
@@ -235,8 +236,8 @@ void main() {
       );
 
       expect(links, isEmpty);
-      expect(output.join(), contains('\x1b[<16;9;1M'));
-      expect(output.join(), contains('\x1b[<16;9;1m'));
+      expect(output.join(), isNot(contains('\x1b[<16;9;1M')));
+      expect(output.join(), isNot(contains('\x1b[<16;9;1m')));
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('on a link, in a view that opens no links', (tester) async {

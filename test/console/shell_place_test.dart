@@ -107,6 +107,25 @@ void main() {
     expect(read('${fish.directory}/saqlume.fish'), contains('fish_preexec'));
   });
 
+  /// GNU base64, Linux's, breaks its line every 76 characters, and fish
+  /// splits a substitution by lines into arguments: printf then repeats its
+  /// format, and a command longer than 57 bytes came into the history cut
+  /// short (review of task 111, finding 11). zsh and bash quote theirs, and
+  /// the terminal drops a line break inside an OSC.
+  test("fish's stub hands every base64 on one line", () {
+    final fish = prepareShellPlace(
+      root: root,
+      folder: '/Users/owner/dev/other',
+      kind: ShellKind.fish,
+    );
+    final stub = read('${fish.directory}/saqlume.fish');
+    final calls = RegExp(r'/usr/bin/base64[^)]*\)').allMatches(stub).toList();
+    expect(calls, isNotEmpty);
+    for (final call in calls) {
+      expect(call[0], "/usr/bin/base64 | string join '')");
+    }
+  });
+
   ConsoleSpawnFor spawnOf(
     ShellKind kind, {
     String shell = '/bin/zsh',

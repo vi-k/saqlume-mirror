@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../core/platform/host_commands.dart';
 import 'bottom_terminal.dart';
 import 'claude_prompt.dart';
 import 'console_launch.dart';
@@ -182,7 +183,7 @@ final class ConsoleSession extends ChangeNotifier {
     : _showing = _job,
       _folder = launch?.folder {
     terminal = Terminal(
-      platform: TerminalTargetPlatform.macos,
+      platform: HostCommands.current.terminalPlatform,
       onOutput: _keyed,
       onResize: _resized,
       onTitleChange: _titled,

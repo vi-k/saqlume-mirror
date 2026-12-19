@@ -8,12 +8,13 @@ import Musl
 import Foundation
 
 /// The helper role's commands on Linux (task 110, design §4):
-/// `saqlume-helper install|status [--json]`,
+/// `saqlume-helper install [--window <path>] [--json]`, `status [--json]`,
 /// `uninstall [--data-to-trash] [--json]`, `--version`, `--help`. Without
 /// arguments the program is the helper itself. The words are English, as
 /// `saqlume-run`'s; the window reads `--json` and says its own.
 enum HelperCommand: Equatable {
-    case install(json: Bool)
+    /// [window]: the window's program, an absolute path (task 111).
+    case install(json: Bool, window: String? = nil)
     case status(json: Bool)
     case uninstall(dataToTrash: Bool, json: Bool)
     case version
@@ -30,7 +31,16 @@ enum HelperCommand: Equatable {
         case "--version" where rest.isEmpty: return .success(.version)
         case "--help" where rest.isEmpty, "-h" where rest.isEmpty: return .success(.help)
         case "install":
-            return flags(rest, allowed: ["--json"]).map { .install(json: $0.contains("--json")) }
+            var words = rest
+            var window: String?
+            if let at = words.firstIndex(of: "--window") {
+                guard at + 1 < words.count, words[at + 1].hasPrefix("/"),
+                      !words[at + 1].contains(where: { $0 == "\n" || $0 == "\r" })
+                else { return .failure(UsageError(word: "--window")) }
+                window = words[at + 1]
+                words.removeSubrange(at...(at + 1))
+            }
+            return flags(words, allowed: ["--json"]).map { .install(json: $0.contains("--json"), window: window) }
         case "status":
             return flags(rest, allowed: ["--json"]).map { .status(json: $0.contains("--json")) }
         case "uninstall":
@@ -53,7 +63,10 @@ enum HelperCommand: Equatable {
 
     static let usage = """
         usage: saqlume-helper                       run the helper (the service does)
-               saqlume-helper install   [--json]    install it as your user service and start it
+               saqlume-helper install   [--window <path>] [--json]
+                                                    install it as your user service and start it;
+                                                    <path> is the window's program, the one
+                                                    whose requests the helper takes as yours
                saqlume-helper status    [--json]    say how the service stands
                saqlume-helper uninstall [--data-to-trash] [--json]
                                                     remove the service, its hooks and programs;
@@ -165,6 +178,7 @@ enum HelperCommand: Equatable {
                 object["data"] = .string(places.data.path)
                 object["logs"] = .string(places.logs.path)
                 object["socket"] = .string(places.socketURL.path)
+                if let window = places.window { object["window"] = .string(window) }
             }
             return Said(out: encode(object))
         }
@@ -286,7 +300,7 @@ enum HelperCommand: Equatable {
         switch command {
         case .version: Said(out: "saqlume-helper \(version)\n")
         case .help: Said(out: usage)
-        case let .install(json): said(installer.install(), json: json)
+        case let .install(json, window): said(installer.install(window: window), json: json)
         case let .status(json): said(installer.status(), json: json)
         case let .uninstall(dataToTrash, json):
             said(installer.uninstall(dataToTrash: dataToTrash), json: json,

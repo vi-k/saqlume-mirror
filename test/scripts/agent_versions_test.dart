@@ -115,4 +115,77 @@ void main() {
     expect(Link('${versions()}/2.1.349').existsSync(), isTrue);
     expect(File('${versions()}/2.1.348').existsSync(), isFalse);
   });
+
+  // Its alias and options before it: the guard looked for `codex exec` at
+  // the start alone (review of task 111, finding 10).
+  for (final (form, args) in [
+    ('from the Linux package too (task 111)', 'exec'),
+    ('as e, with options before it', '-m gpt-6.3-astra e'),
+    // Past the 90 characters of the line the report shows (round 2).
+    (
+      'after options longer than the line shown',
+      '-c model_reasoning_effort=high '
+          '-c sandbox_workspace_write.network_access=true '
+          '--add-dir /home/o/.pub-cache exec',
+    ),
+  ]) {
+    test(
+      'an update of the Codex window waits for a codex exec run $form',
+      () async {
+        final bin = Directory('${home.path}/bin')..createSync();
+        void tool(String name, String body) {
+          final file = File('${bin.path}/$name')
+            ..writeAsStringSync('#!/bin/sh\n$body\n');
+          Process.runSync('chmod', ['755', file.path]);
+        }
+
+        tool('codex', 'echo codex-cli 0.199.0');
+        tool('npm', 'echo 0.200.0');
+        final package =
+            '${home.path}/.npm-global/lib/node_modules/@openai/codex/'
+            'node_modules/@openai/codex-linux-x64/vendor/'
+            'x86_64-unknown-linux-musl/bin/codex';
+        final exec = await Process.start('/bin/bash', [
+          '-c',
+          'exec -a "$package $args" sleep 30',
+        ]);
+        addTearDown(exec.kill);
+        // Until the process shows the package's path.
+        for (var turn = 0; turn < 50; turn++) {
+          final found = Process.runSync('pgrep', ['-f', 'codex-linux-x64']);
+          if ('${found.stdout}'.contains('${exec.pid}')) break;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+
+        final result = Process.runSync(
+          '/bin/bash',
+          [
+            '${Directory.current.path}/scripts/agent-versions.sh',
+            '--report',
+            '--lang=en',
+          ],
+          environment: {
+            'HOME': home.path,
+            'PATH': '${bin.path}:/usr/bin:/bin:/usr/sbin:/sbin',
+            'LANG': 'en_US.UTF-8',
+          },
+          includeParentEnvironment: false,
+        );
+
+        final out = '${result.stdout}${result.stderr}';
+        // Another codex exec of this machine may be listed beside it.
+        expect(out, contains(RegExp('PID ${exec.pid} .* codex ')), reason: out);
+        expect(
+          out,
+          contains(
+            RegExp(
+              r'codex exec is running \(PID[ 0-9]* '
+              '${exec.pid}',
+            ),
+          ),
+          reason: out,
+        );
+      },
+    );
+  }
 }

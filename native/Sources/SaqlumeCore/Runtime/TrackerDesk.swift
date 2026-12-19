@@ -3821,11 +3821,7 @@ actor TrackerDesk {
         return current.items.filter { isHeld($0.held, by: caller) && $0.closed == nil }.flatMap { item -> [String] in
             guard let doc = try? readHeader(of: item).doc else { return [] }
             // Their answer to a question is their word too (task 267).
-            return doc.entries.compactMap { entry in
-                entry.author == "owner"
-                    ? TrackerFormat.withoutPictures(Self.unquoted(entry.text))
-                    : TrackerFormat.ownersAnswer(in: entry, of: doc)
-            }
+            return doc.entries.compactMap { Self.ownersWord(in: $0, of: doc) }
         }
     }
 
@@ -5879,7 +5875,7 @@ actor TrackerDesk {
                     throw TrackerRefusal.stageOutcome(number, left, tooLong: false)
                 }
                 let stopped = cycle.stage(stop.stage)?.limits ?? .none
-                given = Self.given(doc, stop, limits: stopped, knowing: answer.knowsTheFix)
+                given = Self.given(doc, stop, limits: stopped, cycle: cycle, knowing: answer.knowsTheFix)
                 counts[stop.stage] = TrackerStageLimits.goOn(
                     counts[stop.stage], over: given, limit: stopped,
                     worked: workedSeconds(number, stage: stop.stage, counts: counts))
@@ -6504,14 +6500,35 @@ actor TrackerDesk {
     /// they gave half an hour by its name, nor on words said before the fix
     /// was theirs to know of ([knowing] false, `StopAnswer.knowsTheFix`):
     /// the next step onto the stage asks them for the round.
+    ///
+    /// So too where the task came back onto the stage from one after it
+    /// since its last result (task 407): a grave defect found there, on the
+    /// check, is one no result names. A call on the stage it never left
+    /// since goes on with the work alone (task 288).
     static func given(
-        _ doc: TrackerDocument, _ stop: TrackerStageOver, limits: TrackerStageLimit, knowing: Bool = true
+        _ doc: TrackerDocument, _ stop: TrackerStageOver, limits: TrackerStageLimit, cycle: TrackerCycle?,
+        knowing: Bool = true
     ) -> TrackerOverReason {
         guard knowing, stop.reason == .stuck, limits.findings, doc.stage == stop.stage,
             !hasARound(doc.stageCounts[stop.stage], limits: limits),
             TrackerFormat.uncheckedFix(in: doc, at: stop.stage) != nil
+                || cycle.map({ cameBack(doc, to: stop.stage, cycle: $0) }) == true
         else { return stop.reason }
         return .rounds
+    }
+
+    /// Whether task [doc] went on from stage [stage] of [cycle] to a stage
+    /// after it since the stage's last result, and so came back to it
+    /// (task 407). False with no result of the stage. A correction of a
+    /// result, the owner's answer on the bar said later, is no new one (the
+    /// first review of task 407, finding 1).
+    static func cameBack(_ doc: TrackerDocument, to stage: String, cycle: TrackerCycle) -> Bool {
+        guard let at = cycle.index(of: stage),
+            let last = doc.entries.lastIndex(where: { entry in
+                TrackerFormat.reviewResult(in: entry).map { $0.stage == stage && !$0.corrected } ?? false
+            })
+        else { return false }
+        return lastPassed(doc, at, cycle: cycle) > last
     }
 
     /// Whether the session wrote the outcome of stage [stage] since the
@@ -6567,7 +6584,7 @@ actor TrackerDesk {
             said = "stopped \(Self.label(item, doc)) at stage \"\(name)\", whose time ran out: stop what "
                 + "runs and wait for their word."
         case .oneMore:
-            let given = Self.given(doc, stop, limits: limits)
+            let given = Self.given(doc, stop, limits: limits, cycle: cycle)
             counts[key] = TrackerStageLimits.goOn(
                 counts[key], over: given, limit: limits,
                 worked: workedSeconds(number, stage: key, counts: counts))

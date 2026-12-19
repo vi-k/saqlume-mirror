@@ -13,6 +13,7 @@ import '../../console/terminal_row.dart';
 import '../../core/model/agent_session.dart';
 import '../../core/model/own_rules.dart';
 import '../../core/model/settings.dart';
+import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
 import '../../launch/launch_login.dart';
 import '../../launch/new_session_rules.dart';
@@ -1023,7 +1024,9 @@ class _AgentsBlockState extends State<AgentsBlock>
         : BlockAction.sign(
             key: const Key('agents-new-session'),
             sign: const AgentMark(AgentSign.plus, size: 12),
-            tooltip: words.agentsNewSession,
+            tooltip: (keysAreLinux
+                ? words.agentsNewSessionLinux
+                : words.agentsNewSession),
             act: Act(OwnerAction.sessionNew, place: CompactBlockKind.agents),
             onPressed: () => onNewSession(const NewSessionAtHome()),
           );
@@ -1033,7 +1036,9 @@ class _AgentsBlockState extends State<AgentsBlock>
         : BlockAction.sign(
             key: const Key('agents-new-terminal'),
             sign: const AgentMark(AgentSign.shell, size: 12),
-            tooltip: words.agentsNewTerminal,
+            tooltip: (keysAreLinux
+                ? words.agentsNewTerminalLinux
+                : words.agentsNewTerminal),
             act: Act(OwnerAction.terminalNew, place: CompactBlockKind.agents),
             onPressed: onNewTerminal,
           );
@@ -1158,7 +1163,9 @@ class _AgentsBlockState extends State<AgentsBlock>
               finderSign(theme.brightness),
               color: theme.colorScheme.onSurfaceVariant,
             ),
-            tooltip: words.rowActionRevealInFinder,
+            tooltip: (keysAreLinux
+                ? words.rowActionRevealInFinderLinux
+                : words.rowActionRevealInFinder),
             act: Act(OwnerAction.folderReveal, row: id),
             onPressed: () => reveal(id),
           ),
@@ -1735,7 +1742,9 @@ class _AgentsBlockState extends State<AgentsBlock>
     Widget revealing(AgentPlace place) => RowAction.sign(
       key: Key('section-reveal-${place.id}'),
       sign: AgentMark(finderSign(theme.brightness), color: inCard),
-      tooltip: words.rowActionRevealInFinder,
+      tooltip: (keysAreLinux
+          ? words.rowActionRevealInFinderLinux
+          : words.rowActionRevealInFinder),
       act: const Act(OwnerAction.folderReveal, what: ActOf.section),
       onPressed: () => widget.onRevealFolder!(place.folder),
     );
@@ -2155,7 +2164,9 @@ class _AgentsBlockState extends State<AgentsBlock>
             BlockAction.sign(
               key: const Key('section-new-terminal'),
               sign: const AgentMark(AgentSign.plus, size: 12),
-              tooltip: words.agentsNewTerminal,
+              tooltip: (keysAreLinux
+                  ? words.agentsNewTerminalLinux
+                  : words.agentsNewTerminal),
               act: const Act(OwnerAction.terminalNew, place: ActOf.section),
               onPressed: onNew,
             ),
@@ -3236,7 +3247,9 @@ List<Widget> _sessionButtons(
           finderSign(theme.brightness),
           color: theme.colorScheme.onSurfaceVariant,
         ),
-        tooltip: words.rowActionRevealSessionFolder,
+        tooltip: (keysAreLinux
+            ? words.rowActionRevealSessionFolderLinux
+            : words.rowActionRevealSessionFolder),
         act: Act(OwnerAction.folderReveal, session: session),
         onPressed: onReveal,
       ),
@@ -3248,8 +3261,14 @@ List<Widget> _sessionButtons(
           color: theme.colorScheme.onSurfaceVariant,
         ),
         tooltip: switch (editorName) {
-          final name? => words.rowActionOpenInEditor(name),
-          null => words.rowActionOpenInCodeEditor,
+          final name? =>
+            (keysAreLinux
+                ? words.rowActionOpenInEditorLinux(name)
+                : words.rowActionOpenInEditor(name)),
+          null =>
+            (keysAreLinux
+                ? words.rowActionOpenInCodeEditorLinux
+                : words.rowActionOpenInCodeEditor),
         },
         act: Act(OwnerAction.folderEdit, session: session),
         onPressed: onOpenInEditor,
@@ -3724,7 +3743,8 @@ bool isHatched(AgentSession session, Set<String>? consoleTerminals) =>
 bool isCalling(AgentSession session, {required Set<String> muted}) =>
     isOwnWork(session, muted: muted) &&
     (session.isWaitingForOwner ||
-        session.state == AgentSessionState.backgroundJob) &&
+        session.state == AgentSessionState.backgroundJob ||
+        session.askedMidTurnSince != null) &&
     session.attention == SessionAttention.unseen;
 
 /// Whether a session is at work as the mark column reads it: the cup, or the

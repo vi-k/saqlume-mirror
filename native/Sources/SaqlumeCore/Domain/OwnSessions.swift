@@ -77,20 +77,28 @@ enum OwnSessionRule {
         session.threadId.flatMap { OwnSessionKey.isThread($0) ? $0 : nil }
     }
 
-    static func own(id: String, byID: [String: AgentSession], keys: Set<OwnSessionKey>) -> Bool {
+    /// [ownIDs]: rows that are his without a key, on Linux the ones the
+    /// window's process is above (`OwnSessionOrigin`); their children are his
+    /// as a keyed session's are.
+    static func own(
+        id: String, byID: [String: AgentSession], keys: Set<OwnSessionKey>, ownIDs: Set<String> = []
+    ) -> Bool {
         var visited: Set<String> = []
         var next: String? = id
         while let current = next, visited.insert(current).inserted, let session = byID[current] {
-            if self.keys(of: session).contains(where: keys.contains) { return true }
+            if ownIDs.contains(current) || self.keys(of: session).contains(where: keys.contains) { return true }
             next = session.parentSessionId
         }
         return false
     }
 
-    /// The rows with `own` said, against the keys on the list.
-    static func marking(_ rows: [AgentSession], keys: Set<OwnSessionKey>) -> [AgentSession] {
+    /// The rows with `own` said, against the keys on the list and the rows
+    /// that are his without one.
+    static func marking(
+        _ rows: [AgentSession], keys: Set<OwnSessionKey>, ownIDs: Set<String> = []
+    ) -> [AgentSession] {
         let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return rows.map { $0.with(own: own(id: $0.id, byID: byID, keys: keys)) }
+        return rows.map { $0.with(own: own(id: $0.id, byID: byID, keys: keys, ownIDs: ownIDs)) }
     }
 
     static func keys(in entries: [OwnSessionEntry]) -> Set<OwnSessionKey> {

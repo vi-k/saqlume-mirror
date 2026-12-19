@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/core/platform/linux_host.dart';
 
 import '../../support/fake_native_host.dart';
 
@@ -190,6 +191,30 @@ void main() {
   });
 
   /// The panel answers when it closes; a cancelled one answers nothing.
+  /// «Make smaller» on Linux: the runner leaves a picture over the limit
+  /// unwritten unless told to write it whole (review of task 111, finding
+  /// 5).
+  test(
+    'asks for the clipboard picture whole, for it to be made smaller',
+    () async {
+      final host = FakeNativeHost()
+        ..reply('clipboardImageToFile', '/home/o/.cache/paste-1.png');
+
+      expect(
+        await const NativeControl().clipboardImageWhole('/home/o/.cache'),
+        '/home/o/.cache/paste-1.png',
+      );
+      expect(host.calls.single.method, 'clipboardImageToFile');
+      expect(host.calls.single.arguments, {
+        'folder': '/home/o/.cache',
+        'whole': 'true',
+      });
+
+      host.reply('clipboardImageToFile', null);
+      expect(await const NativeControl().clipboardImageWhole('/x'), isNull);
+    },
+  );
+
   test('asks the host for a folder and hands back its path', () async {
     final host = FakeNativeHost()..reply('chooseFolder', '/Users/o/p');
 
@@ -502,6 +527,34 @@ void main() {
 
     expect(host.calls.map((call) => call.method), ['setSignStyleMenu']);
     expect(host.calls.single.arguments, {'style': 'cups'});
+  });
+
+  test('the runner is told to open the window maximized or at a size, '
+      'with the bound maximized had (task 111)', () async {
+    final host = FakeNativeHost()..reply('openWindow', null);
+
+    await const NativeControl().openWindow(
+      const WindowOpening(maximized: true),
+    );
+    await const NativeControl().openWindow(
+      const WindowOpening(
+        maximized: false,
+        width: 900,
+        height: 600,
+        bound: (width: 1280, height: 728),
+      ),
+    );
+
+    expect(host.calls.map((call) => call.arguments), [
+      {'maximized': true},
+      {
+        'maximized': false,
+        'width': 900.0,
+        'height': 600.0,
+        'boundWidth': 1280.0,
+        'boundHeight': 728.0,
+      },
+    ]);
   });
 
   test('a host without the signs item does not make the window fail', () async {

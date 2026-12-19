@@ -9,6 +9,7 @@ import '../../app/action_log.dart';
 import '../../app/app_dialog.dart';
 import '../../console/console_link.dart';
 import '../../console/project_history.dart';
+import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/git_watch.dart';
 import '../../todo/todo_book.dart';
@@ -631,7 +632,9 @@ class _TodoBlockState extends State<TodoBlock> {
           const Key('todo-reveal'),
           Act(OwnerAction.fileReveal, file: path),
           () => unawaited(links.revealFile(path)),
-          words.todoRevealInFinder,
+          (keysAreLinux
+              ? words.todoRevealInFinderLinux
+              : words.todoRevealInFinder),
         ),
       ],
       (

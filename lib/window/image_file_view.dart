@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../console/console_link.dart';
 import '../console/console_palette.dart';
 import '../console/terminal_row.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../project/folder_watcher.dart';
 
@@ -365,8 +366,8 @@ class ImageFileViewState extends State<ImageFileView> {
     }
     final view = _view;
     final fit = _fitNow;
-    if (!keyboard.isMetaPressed ||
-        keyboard.isControlPressed ||
+    if (!primaryHeld(keyboard) ||
+        otherHeld(keyboard) ||
         _picture is! _Read ||
         view == null ||
         fit == null) {
@@ -453,7 +454,9 @@ class ImageFileViewState extends State<ImageFileView> {
                     children: [
                       Expanded(
                         child: Text(
-                          words.imageKeys,
+                          (keysAreLinux
+                              ? words.imageKeysLinux
+                              : words.imageKeys),
                           key: const ValueKey('image-file-keys'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

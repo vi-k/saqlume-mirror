@@ -62,7 +62,7 @@
     "_Linked.onPressed: switch (widget.onMessage) { final told? => (unit) => told( widget.star…",
     "_Linked.onPressed: onPressed == null ? null : (_) => onPressed()",
     "GestureDetector.onTap: pressed",
-    "GestureDetector.onTap: pressed == null ? null : () { final meta = HardwareKeyboard.instance.i…"
+    "GestureDetector.onTap: pressed == null ? null : () { final meta = primaryHeld(); if (spent &&…"
   ],
   "lib/console/shell_view.dart": [
     "GestureDetector.onTap: _closeHistory",
@@ -329,6 +329,9 @@
   ],
   "lib/window/image_file_view.dart": [
     "GestureDetector.onTap: _keys.requestFocus"
+  ],
+  "lib/window/linux_menu_bar.dart": [
+    "MenuItemButton.onPressed: node.enabled && command != null ? () => onCommand(command) : null"
   ],
   "lib/window/quit_plaque.dart": [
     "OutlinedButton.onPressed: () => _answer(false)",

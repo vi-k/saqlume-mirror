@@ -107,6 +107,38 @@ final class AgentDeskRouteTests: XCTestCase {
         }
     }
 
+    /// Linux's window starts no command as itself (task 111): a run, a
+    /// question about one and its stop are refused in those words, the
+    /// agent's own session's too, and the window hears nothing.
+    func testRunsAreRefusedWhereTheWindowStartsNone() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[Self.agent, Self.script, Self.stranger]]
+        )
+        fixture.windowStartsRuns = false
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        let window = try await FixtureWindow.open(on: running.daemon, answering: Self.started)
+
+        let routes: [HelperRouteRequest] = [
+            .runInApp(Self.run), .describeRun(runID: "run-1"), .stopRun(runID: "run-1"),
+        ]
+        for context in [RequestContext(callerIdentity: Self.script.identity), .unknown] {
+            for route in routes {
+                let code = await Self.failureCode {
+                    try await running.daemon.handle(route, context: context)
+                }
+                XCTAssertEqual(code, "unsupported_on_this_system", "\(route.kind) \(context)")
+            }
+        }
+
+        let calls = await window.calls
+        XCTAssertEqual(calls, [])
+        await window.close()
+        await running.runtime.shutdown()
+    }
+
     /// Any program of the owner's can open the socket, and a run lends it the
     /// application's permissions. One that stands outside every session — or
     /// that the kernel would not name — is refused before the window hears.

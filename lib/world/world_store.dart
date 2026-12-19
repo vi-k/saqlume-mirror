@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import '../core/platform/places.dart';
+
 /// Where the world is kept between runs. It takes the world as its JSON map
 /// and gives it back as the JSON text, and does not look inside: whoever
 /// reads it decides what a bad one means.
@@ -186,7 +188,5 @@ String worldPath([Map<String, String>? environment]) =>
 String plainWorldPath([Map<String, String>? environment]) =>
     '${_worldDirectory(environment)}/world.json';
 
-String _worldDirectory(Map<String, String>? environment) {
-  final home = (environment ?? Platform.environment)['HOME'] ?? '';
-  return '$home/Library/Application Support/Saqlume/world';
-}
+String _worldDirectory(Map<String, String>? environment) =>
+    Places.of(environment: environment).world;

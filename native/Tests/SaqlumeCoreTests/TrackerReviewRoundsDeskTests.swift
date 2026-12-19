@@ -547,6 +547,125 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
         XCTAssertEqual(value("stage"), "trial")
     }
 
+    // MARK: A grave defect found after the last round (task 407)
+
+    /// Task 1 back on review from [stage] after its last round, clean of
+    /// grave defects: the step back begins no round.
+    private func cameBack(from stage: String) async throws -> TrackerDesk {
+        let desk = try await reviewed(2, [found(.minor)], mode: "auto")
+        for key in ["trial", "verify"] {
+            _ = try await desk.apply(step(key))
+            if key == stage { break }
+        }
+        XCTAssertEqual(value("stage"), stage)
+        _ = try await desk.apply(step("review"))
+        XCTAssertEqual(value("stage"), "review")
+        XCTAssertEqual(value("rounds"), "review 2")
+        XCTAssertNil(value("over"))
+        return desk
+    }
+
+    // The check found a grave defect after the last round, which no result
+    // names: the session came back onto review and called the owner, and
+    // their one «продолжай», in words or with Continue, gives the round the
+    // step onto review begins, not the work alone.
+    func testContinueAtACallAfterComingBackGivesTheRound() async throws {
+        for stage in ["trial", "verify"] {
+            for pressed in [false, true] {
+                let desk = try await cameBack(from: stage)
+                _ = try await desk.apply(call())
+                if pressed {
+                    let since = Int(value("wait") ?? "0") ?? 0
+                    _ = try await desk.apply(
+                        .stageLimit(number: 1, stage: "review", since: since, action: .oneMore, workflow: workflow))
+                    XCTAssertTrue(
+                        notes().contains { $0.hasPrefix("stage review one more round by owner") },
+                        "\(stage): \(notes())")
+                } else {
+                    try await say(desk, "#1 продолжай")
+                }
+                _ = try await desk.apply(step("review"))
+                XCTAssertEqual(value("status"), "working", stage)
+                XCTAssertNil(value("over"), stage)
+                XCTAssertEqual(value("rounds"), "review 3", stage)
+                XCTAssertEqual(value("extra"), "review 1 0", stage)
+                try await review(desk, 3)
+                _ = try await desk.apply(step("trial"))
+                XCTAssertEqual(value("stage"), "trial", stage)
+            }
+        }
+    }
+
+    // The owner's answer on the bar while the task is past review corrects
+    // the last result in the feed: a correction is no new result, and their
+    // «продолжай» at the call gives the round all the same (the first review
+    // of task 407, finding 1).
+    func testACorrectionAfterTheTaskWentOnIsNoNewResult() async throws {
+        let desk = try await reviewed(2, [found(.minor)], mode: "auto")
+        _ = try await desk.apply(step("trial"))
+        _ = try await desk.apply(step("verify"))
+        try await review(desk, 2, findings: [found(.minor), found(.minor)], corrected: true)
+        _ = try await desk.apply(step("review"))
+        _ = try await desk.apply(call())
+        try await say(desk, "#1 продолжай")
+        _ = try await desk.apply(step("review"))
+        XCTAssertNil(value("over"))
+        XCTAssertEqual(value("rounds"), "review 3")
+        XCTAssertEqual(value("extra"), "review 1 0")
+    }
+
+    // So with start_review asked at once, with no step of its own.
+    func testContinueAtACallAfterComingBackBeginsTheRoundOfTheApp() async throws {
+        let desk = try await cameBack(from: "verify")
+        _ = try await desk.apply(call())
+        try await say(desk, "продолжай")
+        let flow = ReviewFlow(desk: desk, by: a, folder: project, workflow: workflow)
+        _ = try await desk.apply(flow.start())
+        XCTAssertEqual(value("rounds"), "review 3")
+        XCTAssertEqual(value("extra"), "review 1 0")
+    }
+
+    // The other way the tracker names: back on review, start_review at once
+    // stops the task at the limit for the owner, and their one word gives
+    // the round.
+    func testStartReviewAfterComingBackAsksTheOwnerOnce() async throws {
+        let desk = try await cameBack(from: "verify")
+        let flow = ReviewFlow(desk: desk, by: a, folder: project, workflow: workflow)
+        let stopped = await refusal(desk, flow.start())
+        XCTAssertEqual(stopped?.routeFailureCode, "tracker_stage_limit")
+        XCTAssertEqual(value("over"), "review rounds")
+        try await say(desk, "#1 продолжай")
+        _ = try await desk.apply(flow.start())
+        XCTAssertEqual(value("rounds"), "review 3")
+        XCTAssertEqual(value("extra"), "review 1 0")
+    }
+
+    // The call of a session that never left review since its last round
+    // (task 288): «продолжай» goes on with the work and begins no round,
+    // and so after a round of the stage handed since the task came back.
+    func testContinueAtACallOnReviewSinceItsLastRoundGivesNone() async throws {
+        for rounds in [2, 3] {
+            let desk: TrackerDesk
+            if rounds == 2 {
+                desk = try await reviewed(2, [found(.minor)], mode: "auto")
+            } else {
+                // A round the owner gave, handed: on review since it.
+                desk = try await cameBack(from: "verify")
+                _ = try await desk.apply(call())
+                try await say(desk, "#1 продолжай")
+                _ = try await desk.apply(step("review"))
+                try await review(desk, 3)
+            }
+            _ = try await desk.apply(call())
+            try await say(desk, "#1 продолжай")
+            _ = try await desk.apply(step("review"))
+            XCTAssertNil(value("over"), "\(rounds)")
+            let refused = await refusal(desk, step("review"))
+            XCTAssertEqual(refused?.routeFailureCode, "tracker_stage_limit", "\(rounds)")
+            XCTAssertEqual(value("rounds"), "review \(rounds)")
+        }
+    }
+
     // With a round left, «продолжай» at a call counts none past the limit.
     func testContinueAtACallWithARoundLeftAddsNone() async throws {
         let desk = try await reviewed(1, [found(.important)])

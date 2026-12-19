@@ -611,6 +611,24 @@ final class TrackerReviewRunDeskTests: XCTestCase {
         XCTAssertEqual(results().last?.round, 1)
     }
 
+    /// The owner who answers the session's question by a press asks the
+    /// third round as their words do (task 412: the third round of task
+    /// 111 stood refused after «Третий круг по дельте»).
+    func testAPressedAnswerAsksTheThirdRoundOfADesign() async throws {
+        let flow = try await design()
+        try await flow.round(files: ["design.md"])
+        try await flow.round(files: ["design.md"], reason: "клон вместо копии")
+        _ = try await flow.desk.apply(
+            .agentAsk(
+                number: 1, by: a,
+                question: TrackerQuestion(
+                    number: 0, title: "Ещё круг?", text: "", by: "", options: ["Третий круг по дельте", "Хватит"]),
+                optional: false))
+        _ = try await flow.desk.apply(.answerQuestion(number: 1, offer: 1, answer: .option(1)))
+        try await flow.round(files: ["design.md"], quote: "Третий круг по дельте")
+        XCTAssertEqual(results().map(\.round), [1, 2, 3])
+    }
+
     /// A design under way when the app began to review: the session was given
     /// both briefs, and its review counts.
     func testADesignReviewedBeforeThisCounts() async throws {

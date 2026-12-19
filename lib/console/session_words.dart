@@ -16,6 +16,7 @@ import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
 import '../core/model/agent_session.dart';
 import '../core/model/picker_questions.dart';
 import '../core/native/native_control.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart';
 import '../markdown/md_glyphs.dart'
@@ -958,8 +959,7 @@ final class WordsSelection {
     final down = HardwareKeyboard.instance;
     if (_text.isEmpty ||
         event.logicalKey != LogicalKeyboardKey.keyC ||
-        !down.isMetaPressed ||
-        down.isControlPressed) {
+        !consoleCommandHeld(down)) {
       return null;
     }
     if (event is KeyDownEvent) {
@@ -2262,7 +2262,7 @@ final class _LinkedState extends State<_Linked> {
   void _point() {
     final at = _hoverAt;
     final unit = at == null ? null : _unitUnder(at);
-    final command = HardwareKeyboard.instance.isMetaPressed;
+    final command = primaryHeld();
     final link = unit == null ? -1 : widget.text.linkOf[unit];
     final pointed = link < 0 ? null : link;
     final over = unit != null;
@@ -2453,7 +2453,7 @@ final class _LinkedState extends State<_Linked> {
           onPointerDown: (event) {
             final keys = HardwareKeyboard.instance;
             final primary = event.buttons == kPrimaryButton;
-            _pressAt = primary && keys.isMetaPressed ? event.position : null;
+            _pressAt = primary && primaryHeld(keys) ? event.position : null;
             _plainAt =
                 primary &&
                     !keys.isMetaPressed &&
@@ -3118,7 +3118,9 @@ final class _SessionSuggestionsState extends State<SessionSuggestions> {
           ? ''
           : draft
           ? words.sessionWordsDraftSuggestionTip
-          : words.sessionWordsSuggestionTip,
+          : (keysAreLinux
+                ? words.sessionWordsSuggestionTipLinux
+                : words.sessionWordsSuggestionTip),
       waitDuration: const Duration(milliseconds: 600),
       child: MouseRegion(
         cursor: pressed == null ? MouseCursor.defer : SystemMouseCursors.click,
@@ -3131,7 +3133,7 @@ final class _SessionSuggestionsState extends State<SessionSuggestions> {
           onTap: pressed == null
               ? null
               : () {
-                  final meta = HardwareKeyboard.instance.isMetaPressed;
+                  final meta = primaryHeld();
                   if (spent && !meta) return;
                   final send = !draft && !meta;
                   pressed(send ? text : '$text\n', send: send);

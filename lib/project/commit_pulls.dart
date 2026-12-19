@@ -6,6 +6,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import '../console/console_launch.dart';
+import '../core/platform/host_commands.dart';
 import 'worktree_list.dart';
 
 /// Where a pull request (a merge request, on GitLab) stands.
@@ -217,7 +218,7 @@ Future<String?> ownerToken(RepoHost host, String hostName) async {
   };
   final path = await AgentLocator(
     home: environment['HOME'] ?? '',
-    shell: environment['SHELL'] ?? '/bin/zsh',
+    shell: HostCommands.current.shell(environment),
     program: program,
   ).find();
   if (path == null) return null;

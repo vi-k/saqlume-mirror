@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../console/console_launch.dart';
 import '../../core/model/settings.dart';
+import '../../core/platform/places.dart';
 import 'consent.dart';
 import 'owner_only.dart';
 import 'run_journal.dart';
@@ -13,10 +14,8 @@ import 'run_log.dart';
 
 /// Where an agent's runs are kept: beside the helper's own directories, in a
 /// folder only the owner can open. The agent does not choose it.
-String runsDirectoryPath({Map<String, String>? environment}) {
-  final home = (environment ?? Platform.environment)['HOME'] ?? '';
-  return '$home/Library/Application Support/Saqlume/runs';
-}
+String runsDirectoryPath({Map<String, String>? environment}) =>
+    Places.of(environment: environment).runs;
 
 /// Starts a process. `Process.start` in the window, a double in the tests.
 typedef RunSpawner = Future<Process> Function(

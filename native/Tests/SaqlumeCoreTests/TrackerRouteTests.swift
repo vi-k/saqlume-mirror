@@ -1928,6 +1928,54 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The step back onto a spent review from a stage after it, where the
+    /// check may have found a grave defect no result names, says the way
+    /// the stage's text gives, the owner's call; one from a stage before it
+    /// says the round more is the owner's by start_review (task 407).
+    func testTheReviewWordAfterComingBackNamesTheCall() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try Self.writeWorkflow(
+            """
+            # Task
+            ## Build {id: build}
+            Build.
+            ## Review {id: review, rounds: 1, findings}
+            Review.
+            ## Verify {id: verify}
+            Check.
+            ## Done {id: done, gate}
+            Hand over.
+            """, into: project)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        let review: [String: JSONValue] = ["task": .number(1), "stage": .string("review")]
+        _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("build")])
+        _ = try await Self.ask(running, .setStage, review)
+        _ = try await Self.ask(running, .startReview, ["task": .number(1), "folder": .string(project)])
+        _ = try await Self.reports(
+            [TrackerFinding(title: "Счёт врёт", verdict: .defect, fate: .fix, severity: .minor)], project, running)
+        func word(from stage: String) async throws -> String {
+            _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string(stage)])
+            let back = try await Self.ask(running, .setStage, review)
+            return try XCTUnwrap(back.payload["review"]?.text)
+        }
+        let before = try await word(from: "build")
+        XCTAssertTrue(before.contains("for a round more, call start_review"), before)
+        XCTAssertFalse(before.contains("set_task review with reason"), before)
+        let after = try await word(from: "verify")
+        for words in [
+            "goes on to the next stage", "found since the last round", "table of the rounds",
+            "set_task review with reason", "gives the round",
+        ] {
+            XCTAssertTrue(after.contains(words), "\(words) in \(after)")
+        }
+        await running.runtime.shutdown()
+    }
+
     /// The step that takes the owner's «continue» at the session's call
     /// begins no round: with one left the word says the work goes on and how
     /// to begin it, not that the rounds are spent (task 332, the review's

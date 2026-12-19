@@ -97,6 +97,31 @@ final class WaitingAttentionWireTests: XCTestCase {
         XCTAssertNil(fromBefore.jobAsksOutLoud)
     }
 
+    /// The question codex asked while its turn goes on rides with the
+    /// session, its moment and its first line, and only while it calls
+    /// (task 403).
+    func testTheQuestionOfAWorkingSessionTravelsWithItAndOnlyWhileItCalls() throws {
+        let since = Date(timeIntervalSince1970: 1_777_000_400)
+        let asking = AgentSession(
+            id: "s", vendor: .codex, state: "working", cwdBasename: "saqlume",
+            startedAt: since.addingTimeInterval(-3_600), pid: 42,
+            askedMidTurnSince: since, askedMidTurnText: "Какой вид взять?"
+        )
+        let payload = try ProtocolCodec.encodeDomain(asking)
+        XCTAssertNotNil(payload["asked_mid_turn_since"])
+        XCTAssertEqual(payload["asked_mid_turn_text"], .string("Какой вид взять?"))
+        let round = try ProtocolCodec.decodeDomain(AgentSession.self, from: payload)
+        XCTAssertEqual(round.askedMidTurnSince, since)
+        XCTAssertEqual(round.askedMidTurnText, "Какой вид взять?")
+
+        let quiet = AgentSession(
+            id: "s", vendor: .codex, state: "working", cwdBasename: "saqlume", startedAt: since, pid: 42
+        )
+        let none = try ProtocolCodec.encodeDomain(quiet)
+        XCTAssertNil(none["asked_mid_turn_since"])
+        XCTAssertNil(none["asked_mid_turn_text"])
+    }
+
     /// The kind of the API error a waiting session's turn ended on rides
     /// with it as the agent spelled it, and a snapshot without it — any
     /// other wait, or a helper before task 130 — reads as none.

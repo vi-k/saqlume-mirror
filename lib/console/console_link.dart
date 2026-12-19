@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 
 import '../app/action_log.dart';
+import '../core/platform/host_commands.dart';
 import '../highlight/code_tones.dart';
 import 'project_files.dart';
 
@@ -530,7 +531,8 @@ final class SystemLinkOpener implements LinkOpener {
     // whole. Neither starts with `-`, so neither is read as an option.
     final name = target.isScheme('file') ? target.toFilePath() : '$target';
     try {
-      final result = await Process.run('/usr/bin/open', [name]);
+      final (program, arguments) = HostCommands.current.open(name);
+      final result = await Process.run(program, arguments);
       return result.exitCode == 0;
     } on ProcessException {
       return false;
@@ -543,7 +545,8 @@ final class SystemLinkOpener implements LinkOpener {
   Future<bool> select(String path) async {
     if (await finder?.call(path) case final selected?) return selected;
     try {
-      final result = await Process.run('/usr/bin/open', ['-R', path]);
+      final (program, arguments) = HostCommands.current.reveal(path);
+      final result = await Process.run(program, arguments);
       return result.exitCode == 0;
     } on ProcessException {
       return false;

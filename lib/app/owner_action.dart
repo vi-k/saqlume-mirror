@@ -580,6 +580,7 @@ enum ActOf {
   type,
   undo,
   uninstall,
+  uninstallLeft,
   untrack,
   up,
   updateCheck,

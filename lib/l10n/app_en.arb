@@ -880,6 +880,15 @@
       }
     }
   },
+  "agentAsksMidTurn": "asks: {question}",
+  "@agentAsksMidTurn": {
+    "description": "Banner body for a codex session that asked the owner a question while its turn goes on (request_user_input_async): the question's first line follows. The owner's pick of the words (task 403).",
+    "placeholders": {
+      "question": {
+        "type": "String"
+      }
+    }
+  },
   "privacyPromptTitle": "macOS asks in saqlume's name for access to {what} for the command:",
   "@privacyPromptTitle": {
     "description": "First line of the plaque Saqlume shows while macOS shows its privacy prompt in Saqlume's name: what the prompt asks for; the command that made macOS ask follows. The prompt names Saqlume because the agent's daemon was started from Saqlume's console.",
@@ -1062,6 +1071,10 @@
   "drawerRevealFolder": "Show the folder in Finder",
   "@drawerRevealFolder": {
     "description": "Item of the menu of the bottom terminal's handle: opens in Finder the folder its shell stands in, as Option-Command-R does."
+  },
+  "drawerRevealFolderLinux": "Show the folder in the file manager",
+  "@drawerRevealFolderLinux": {
+    "description": "On Linux, drawerRevealFolder with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
   },
   "drawerRestartShell": "Restart the shell",
   "@drawerRestartShell": {
@@ -1828,6 +1841,12 @@
   },
   "settingsRemovedIntegrations": "saqlume removed its integrations. Move the application to the Trash to finish — until you do, opening it registers the helper again, without asking.",
   "settingsRemoveHelperStillThere": "The helper is still answering, so saqlume stopped and removed nothing further. Try again in a moment.",
+  "settingsRemoveLeftTelegramLocked": "A Telegram token may still be in your wallet, which is locked. Unlock it and delete «{entry}».",
+  "@settingsRemoveLeftTelegramLocked": {"description": "Linux: after removal the helper could not delete the Telegram token from a locked KWallet.", "placeholders": {"entry": {"type": "String"}}},
+  "settingsRemoveLeftTelegramUnavailable": "Telegram was on, and no secret store answered to remove its token. If one holds it, delete «{entry}».",
+  "@settingsRemoveLeftTelegramUnavailable": {"description": "Linux: after removal no secret store answered, so the Telegram token may remain.", "placeholders": {"entry": {"type": "String"}}},
+  "settingsRemoveLeftClaudeServer": "Claude Code still lists the saqlume MCP server. Remove it with: {command}",
+  "@settingsRemoveLeftClaudeServer": {"description": "Linux: after removal Claude Code still lists the saqlume MCP server.", "placeholders": {"command": {"type": "String"}}},
   "releaseChecksOff": "Update checks are off.",
   "releaseNoFeed": "This build has no release feed to check.",
   "releaseCurrent": "saqlume {version} is the latest release.",
@@ -2225,6 +2244,10 @@
   "@todoRevealInFinder": {
     "description": "Item of the To Do block's ⋯: the folder of the task file, in a Finder window."
   },
+  "todoRevealInFinderLinux": "Show in File Manager",
+  "@todoRevealInFinderLinux": {
+    "description": "On Linux, todoRevealInFinder with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "todoNoTasksHere": "Don't keep tasks in this project",
   "@todoNoTasksHere": {
     "description": "Item of the To Do block's ⋯: the project needs no tasks, as Close in the offer; the block says so and the file is not offered again."
@@ -2331,6 +2354,10 @@
   "@todoSendTask": {
     "description": "Tooltip of the triangle on the tab over a To Do row under the pointer, beside a session's console and in the panel's block: types the task, its words after todoSentTask and its comment below, into the session open in the centre, its console or its codex, and sends it."
   },
+  "todoSendTaskLinux": "Send to the session; Ctrl-click to put into the prompt on a line of its own: gather several and send them at once",
+  "@todoSendTaskLinux": {
+    "description": "On Linux, todoSendTask with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "todoSentTask": "A task from {file}:",
   "@todoSentTask": {
     "description": "What opens a task sent from To Do into the session's console, its words following on the same line and its comment's paragraphs below, so that the agent takes it for a task from the file.",
@@ -2376,6 +2403,10 @@
   "todoMoveTask": "Drag to move the task, or ⌥↑ ⌥↓ while editing it",
   "@todoMoveTask": {
     "description": "Tooltip of the grip, two rows of dots, at the left of the tab over a To Do row under the pointer: the task is carried up and down by it, with its comment and the tasks nested under it, to stand before or after another of its level. In an open words or comment field Option-Up and Option-Down move it one place."
+  },
+  "todoMoveTaskLinux": "Drag to move the task, or Alt+↑ Alt+↓ while editing it",
+  "@todoMoveTaskLinux": {
+    "description": "On Linux, todoMoveTask with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
   },
   "todoSectionNew": "New section",
   "@todoSectionNew": {
@@ -4772,6 +4803,10 @@
   "@sessionWordsSuggestionTip": {
     "description": "Tooltip of a way to go on on the Terminal strip under an agent's console: a message the agent, or the window after an error, suggests the owner might send next."
   },
+  "sessionWordsSuggestionTipLinux": "Click to send; Ctrl-click to put into the prompt on a line of its own: gather several and send them at once",
+  "@sessionWordsSuggestionTipLinux": {
+    "description": "On Linux, sessionWordsSuggestionTip with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "sessionWordsDraftSuggestionTip": "Click to put into the prompt and correct: the agent asks you to edit it before sending",
   "@sessionWordsDraftSuggestionTip": {
     "description": "Tooltip of a way to go on on the Terminal strip that the agent marked as needing the owner's correction; a click never sends it."
@@ -5040,13 +5075,25 @@
   "@bottomStripKey": {
     "description": "The key shown on the right of the terminal's strip: Command-J opens, focuses and hides the terminal. The same in every language."
   },
+  "bottomStripKeyLinux": "Ctrl+Shift+J",
+  "@bottomStripKeyLinux": {
+    "description": "On Linux, bottomStripKey with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "bottomHistoryHint": "This session's history is empty · ⌘↑ for the project's history · ⌥⌘R for Finder",
   "@bottomHistoryHint": {
     "description": "Written faint on the first line of the terminal under an agent's console, above the shell's first prompt, when the up arrow has nothing to give: the session's terminal has kept no command yet, while the project's other terminals have. Command-Up opens the project's history there. The keys are written the same in every language."
   },
+  "bottomHistoryHintLinux": "This session's history is empty · Ctrl+Shift+↑ for the project's history · Ctrl+Alt+Shift+R for the file manager",
+  "@bottomHistoryHintLinux": {
+    "description": "On Linux, bottomHistoryHint with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "bottomHistoryKeptHint": "↑ for the session's history · ⌘↑ for the project's history · ⌥⌘R for Finder",
   "@bottomHistoryKeptHint": {
     "description": "Written faint on the first line of the terminal under an agent's console, above the shell's first prompt, once the session's terminal has kept commands: the up arrow goes through the session's own, Command-Up opens the project's. The keys are written the same in every language."
+  },
+  "bottomHistoryKeptHintLinux": "↑ for the session's history · Ctrl+Shift+↑ for the project's history · Ctrl+Alt+Shift+R for the file manager",
+  "@bottomHistoryKeptHintLinux": {
+    "description": "On Linux, bottomHistoryKeptHint with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
   },
   "historyTitle": "Project history · {project}",
   "@historyTitle": {
@@ -5560,6 +5607,10 @@
   "@agentsNewSession": {
     "description": "The tooltip of «+» in the heading of the agents block: it asks a folder and opens the new session dialog, as ⌘N does."
   },
+  "agentsNewSessionLinux": "New session (Ctrl+Shift+N)",
+  "@agentsNewSessionLinux": {
+    "description": "On Linux, agentsNewSession with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "menuFile": "File",
   "@menuFile": {
     "description": "The File menu of the app's menu bar: menuNewSession and menuNewSessionInFolder."
@@ -5742,6 +5793,10 @@
   "@agentsNewTerminal": {
     "description": "The tooltip of the button beside «+» in the heading of the agents block, and of «+» on the heading of the terminals' section: a terminal with no agent, the owner's login shell in the centre, opened in the home folder, as ⌘T does."
   },
+  "agentsNewTerminalLinux": "New terminal (Ctrl+Shift+T)",
+  "@agentsNewTerminalLinux": {
+    "description": "On Linux, agentsNewTerminal with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "agentsTerminals": "Terminals",
   "@agentsTerminals": {
     "description": "The heading of the section of the agents block that holds the window's terminals with no agent; moved among the folders' sections like them."
@@ -5792,13 +5847,25 @@
   "@terminalRevealHint": {
     "description": "A faint line above the first prompt of a terminal, with no agent or under an agent's console, where there is no project history to name: Option-Command-R shows the folder the shell stands in, in a window of the Finder. The keys are written the same in every language."
   },
+  "terminalRevealHintLinux": "Ctrl+Alt+Shift+R shows this folder in the file manager",
+  "@terminalRevealHintLinux": {
+    "description": "On Linux, terminalRevealHint with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "terminalHistoryHint": "This terminal's history is empty · ⌘↑ for the project's history · ⌥⌘R for Finder",
   "@terminalHistoryHint": {
     "description": "A faint line above the first prompt of a terminal with no agent standing in a project with commands, while the terminal's own history is empty."
   },
+  "terminalHistoryHintLinux": "This terminal's history is empty · Ctrl+Shift+↑ for the project's history · Ctrl+Alt+Shift+R for the file manager",
+  "@terminalHistoryHintLinux": {
+    "description": "On Linux, terminalHistoryHint with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "terminalHistoryKeptHint": "↑ for the terminal's history · ⌘↑ for the project's history · ⌥⌘R for Finder",
   "@terminalHistoryKeptHint": {
     "description": "A faint line above the first prompt of a terminal with no agent standing in a project with commands, once the terminal's own history has some."
+  },
+  "terminalHistoryKeptHintLinux": "↑ for the terminal's history · Ctrl+Shift+↑ for the project's history · Ctrl+Alt+Shift+R for the file manager",
+  "@terminalHistoryKeptHintLinux": {
+    "description": "On Linux, terminalHistoryKeptHint with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
   },
   "terminalCardAsleep": "Not started: the shell starts when you go into the terminal",
   "@terminalCardAsleep": {
@@ -5870,6 +5937,10 @@
   "@rowActionRevealInFinder": {
     "description": "Tooltip of the folder in the card of a terminal with no agent: the folder its shell stands in, in a Finder window."
   },
+  "rowActionRevealInFinderLinux": "Show in File Manager",
+  "@rowActionRevealInFinderLinux": {
+    "description": "On Linux, rowActionRevealInFinder with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "sectionCardSessions": "{count, plural, =1{1 session} other{{count} sessions}}",
   "@sectionCardSessions": {
     "description": "On the card of a section of the agents block: how many sessions stand in it, put away ones too.",
@@ -5893,13 +5964,30 @@
       }
     }
   },
+  "rowActionOpenInEditorLinux": "Open in {editor} (Ctrl+Shift+O)",
+  "@rowActionOpenInEditorLinux": {
+    "description": "On Linux, rowActionOpenInEditor with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view.",
+    "placeholders": {
+      "editor": {
+        "type": "String"
+      }
+    }
+  },
   "rowActionOpenInCodeEditor": "Open in a code editor (⌘O)",
   "@rowActionOpenInCodeEditor": {
     "description": "Tooltip of the </> button in a session's card when saqlume will ask which of several code editors to open its folder with."
   },
+  "rowActionOpenInCodeEditorLinux": "Open in a code editor (Ctrl+Shift+O)",
+  "@rowActionOpenInCodeEditorLinux": {
+    "description": "On Linux, rowActionOpenInCodeEditor with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "rowActionRevealSessionFolder": "Show in Finder (⌥⌘R)",
   "@rowActionRevealSessionFolder": {
     "description": "Tooltip of the folder button in a session's card: the session's folder in a Finder window. ⌥⌘R does the same for the conversation in the console."
+  },
+  "rowActionRevealSessionFolderLinux": "Show in File Manager (Ctrl+Alt+Shift+R)",
+  "@rowActionRevealSessionFolderLinux": {
+    "description": "On Linux, rowActionRevealSessionFolder with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
   },
   "fileSearchLooking": "Looking for {name}…",
   "@fileSearchLooking": {
@@ -5994,6 +6082,10 @@
     "description": "Item of the Help menu: opens the folder of the app's journal of errors in the Finder."
   },
   "menuLogNotSaved": "The log was not saved",
+  "menuRevealInFileManager": "Show in File Manager",
+  "@menuRevealInFileManager": {"description": "Linux: File menu, shows the conversation's folder in the file manager (macOS says Show in Finder)."},
+  "menuRevealLogInFileManager": "Show Log in File Manager",
+  "@menuRevealLogInFileManager": {"description": "Linux: Help menu, shows the journal's folder in the file manager."},
   "@menuLogNotSaved": {
     "description": "Title of the alert shown when the journal of errors could not be written where the user chose; the reason stands under it."
   },
@@ -7686,6 +7778,10 @@
   "@imageKeys": {
     "description": "Line under a picture shown in a tab of the window's centre, at its left, its size in pixels at the right: the keys that zoom it, as Preview names them. Command-0 shows it a pixel of it a pixel of the screen, Command-9 fits the whole of it into the tab, Command with plus and minus zoom in and out. The arrows left and right show the picture before and after it in its folder; Escape closes it and goes back to what was shown before."
   },
+  "imageKeysLinux": "← → Previous, Next · Esc Back · Ctrl+0 Actual Size · Ctrl+9 Zoom to Fit · Ctrl+ Ctrl− Zoom",
+  "@imageKeysLinux": {
+    "description": "On Linux, imageKeys with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "imagePlace": "{at} of {count}",
   "@imagePlace": {
     "description": "In the line under a picture shown in a tab of the window's centre, before how far it is zoomed: where it stands among the pictures of its folder, which the arrows left and right go through.",
@@ -7751,9 +7847,17 @@
   "@markdownFindPrevious": {
     "description": "Tooltip of the up arrow of the find bar, with its key."
   },
+  "markdownFindPreviousLinux": "Previous match Shift+Ctrl+G",
+  "@markdownFindPreviousLinux": {
+    "description": "On Linux, markdownFindPrevious with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  },
   "markdownFindNext": "Next match ⌘G",
   "@markdownFindNext": {
     "description": "Tooltip of the down arrow of the find bar, with its key."
+  },
+  "markdownFindNextLinux": "Next match Ctrl+G",
+  "@markdownFindNextLinux": {
+    "description": "On Linux, markdownFindNext with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
   },
   "markdownFindClose": "Close Esc",
   "@markdownFindClose": {
@@ -8498,6 +8602,10 @@
   "trackerToCurrentSessionHint": "⌘-click to put it into the prompt without Enter",
   "@trackerToCurrentSessionHint": {
     "description": "Tooltip of the item «To the current session» of the play menu of a tracker task: a Command-click only puts the task into the prompt."
+  },
+  "trackerToCurrentSessionHintLinux": "Ctrl-click to put it into the prompt without Enter",
+  "@trackerToCurrentSessionHintLinux": {
+    "description": "On Linux, trackerToCurrentSessionHint with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
   },
   "trackerToNewSession": "To a new session…",
   "@trackerToNewSession": {

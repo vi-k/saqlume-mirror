@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../core/platform/platform_keys.dart';
 import '../markdown/md_copy.dart';
 import 'console_table.dart';
 
@@ -108,7 +109,7 @@ final class ConsoleTableCells implements TerminalPress {
   }
 
   bool _downIn(ConsoleTable table, CellOffset cell, DateTime now) {
-    final command = HardwareKeyboard.instance.isMetaPressed;
+    final command = primaryHeld();
     final row = table.rowAt(cell.y);
     final upright = table.edges.contains(cell.x);
     if (row == null || upright) {

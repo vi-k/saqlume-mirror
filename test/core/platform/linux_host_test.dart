@@ -1,0 +1,395 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/core/platform/linux_host.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/window_memory_file.dart';
+
+/// What the window asks of the host on Linux and Dart answers (task 111,
+/// design §3), on a double of the system's commands and a home of its own.
+void main() {
+  late Directory home;
+  late List<List<String>> ran;
+  late Map<String, ProcessResult Function(List<String>)> answers;
+
+  ProcessResult said(String out, [int code = 0]) =>
+      ProcessResult(1, code, out, '');
+
+  LinuxHost host({String? windowProgram}) {
+    final environment = {
+      'HOME': home.path,
+      'XDG_DATA_HOME': '${home.path}/share',
+      'XDG_DATA_DIRS': '${home.path}/system',
+      'XDG_RUNTIME_DIR': '${home.path}/run',
+    };
+    return LinuxHost(
+      places: Places.of(
+        environment: environment,
+        system: PlacesSystem.linux,
+        placesJson: '',
+      ),
+      environment: environment,
+      memory: WindowMemoryFile('${home.path}/config/window.json'),
+      windowProgram: windowProgram ?? '${home.path}/bundle/saqlume',
+      run: (program, arguments) async {
+        ran.add([program, ...arguments]);
+        final answer = answers[program];
+        return answer == null ? said('', 1) : answer(arguments);
+      },
+    );
+  }
+
+  setUp(() {
+    home = Directory.systemTemp.createTempSync('linux-host');
+    ran = [];
+    answers = {};
+  });
+  tearDown(() => home.deleteSync(recursive: true));
+
+  test('«Make smaller» takes the picture the runner kept, not the '
+      "clipboard's now (task 111)", () async {
+    final folder = Directory('${home.path}/paste')..createSync();
+    final kept = File('${folder.path}/${LinuxHost.tooLarge}')
+      ..writeAsBytesSync([1, 2, 3]);
+    var asked = 0;
+    final linux = LinuxHost(
+      places: Places.of(
+        environment: {'HOME': home.path},
+        system: PlacesSystem.linux,
+        placesJson: '',
+      ),
+      environment: {'HOME': home.path},
+      memory: WindowMemoryFile('${home.path}/config/window.json'),
+      windowProgram: '${home.path}/bundle/saqlume',
+      run: (_, _) async => said('', 1),
+      clipboardImage: (_) async {
+        asked++;
+        return null;
+      },
+    );
+
+    await linux.shrinkPictureToFile(folder.path);
+    expect(asked, 0, reason: 'another picture may be on the clipboard');
+    expect(kept.existsSync(), isFalse, reason: 'taken, and gone with it');
+
+    await linux.shrinkPictureToFile(folder.path);
+    expect(asked, 1, reason: 'none kept: the clipboard, as before');
+  });
+
+  void desktop(String folder, String id, String name) {
+    File('${home.path}/$folder/applications/$id')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        '[Desktop Entry]\nType=Application\nName=$name\n'
+        '[Desktop Action new]\nName=New Window\n',
+      );
+  }
+
+  test(
+    'the code editors are the ones xdg-mime names, by their desktop names',
+    () async {
+      desktop('share', 'code.desktop', 'Visual Studio Code');
+      desktop('system', 'dev.zed.Zed.desktop', 'Zed');
+      answers['xdg-mime'] = (arguments) => switch (arguments.last) {
+        'x-scheme-handler/vscode' => said('code.desktop\n'),
+        'x-scheme-handler/zed' => said('dev.zed.Zed.desktop\n'),
+        'x-scheme-handler/cursor' => said('cursor.desktop\n'),
+        _ => said('', 4),
+      };
+
+      final editors = await host().codeEditors();
+
+      expect(editors, [
+        CodeEditor(
+          id: 'vscode',
+          name: 'Visual Studio Code',
+          app: '${home.path}/share/applications/code.desktop',
+        ),
+        CodeEditor(
+          id: 'zed',
+          name: 'Zed',
+          app: '${home.path}/system/applications/dev.zed.Zed.desktop',
+        ),
+      ], reason: 'cursor names a file that is not there');
+    },
+  );
+
+  test(
+    'an editor opens its address with xdg-open, the browser a file with gio',
+    () async {
+      desktop('share', 'code.desktop', 'Code');
+      desktop('system', 'firefox.desktop', 'Firefox');
+      answers['xdg-mime'] = (arguments) => switch (arguments.last) {
+        'x-scheme-handler/vscode' => said('code.desktop'),
+        'x-scheme-handler/https' => said('firefox.desktop'),
+        _ => said('', 4),
+      };
+      answers['xdg-open'] = (_) => said('');
+      answers['gio'] = (_) => said('');
+
+      expect(
+        await host().openInCodeEditor('vscode', '/p/a.dart', line: 3),
+        isTrue,
+      );
+      expect(ran.last, ['xdg-open', 'vscode://file/p/a.dart:3']);
+      expect(await host().openInCodeEditor('cursor', '/p/a.dart'), isFalse);
+      expect(await host().openInBrowser('/p/page.html'), isTrue);
+      expect(ran.last, [
+        'gio',
+        'launch',
+        '${home.path}/system/applications/firefox.desktop',
+        '/p/page.html',
+      ]);
+    },
+  );
+
+  test('no browser by default opens nothing', () async {
+    answers['xdg-mime'] = (_) => said('', 4);
+    expect(await host().openInBrowser('/p/page.html'), isFalse);
+  });
+
+  test('the monospaced fonts are fontconfig\'s upright faces by weight', () {
+    final fonts = LinuxHost.monospaceFontsIn(
+      'JetBrains Mono\tBold\t200\t0\n'
+      'JetBrains Mono\tRegular\t80\t0\n'
+      'JetBrains Mono\tItalic\t80\t100\n'
+      'JetBrains Mono\tExtraLight\t40\t0\n'
+      'DejaVu Sans Mono\tBook\t80\t0\n'
+      'Odd Mono\tW5\t100\t0\n',
+    );
+    expect(fonts.map((font) => font.family), [
+      'DejaVu Sans Mono',
+      'JetBrains Mono',
+      'Odd Mono',
+    ]);
+    expect(fonts[1].faces, [
+      (weight: 200, name: 'ExtraLight'),
+      (weight: 400, name: 'Regular'),
+      (weight: 700, name: 'Bold'),
+    ]);
+    expect(fonts[2].faces, [(weight: 500, name: 'W5')]);
+  });
+
+  test('text is a head with no zero byte that reads as UTF-8', () {
+    expect(LinuxHost.isTextHead(utf8.encode('main() {}'), cut: false), isTrue);
+    expect(
+      LinuxHost.isTextHead([0x89, 0x50, 0x4e, 0x47, 0], cut: false),
+      isFalse,
+    );
+    final cut = utf8.encode('привет').sublist(0, 11);
+    expect(LinuxHost.isTextHead(cut, cut: true), isTrue);
+    expect(LinuxHost.isTextHead(cut, cut: false), isFalse);
+    final file = File('${home.path}/a.dart')
+      ..writeAsStringSync('void main() {}');
+    expect(host().isTextFile(file.path), isTrue);
+    expect(host().isTextFile(home.path), isFalse);
+  });
+
+  test(
+    'a picture file is copied, a large one refused, another kind passed by',
+    () async {
+      final picture = File('${home.path}/shot.png')
+        ..writeAsBytesSync([1, 2, 3]);
+      final copied = await host().pictureFileToFile(
+        '${home.path}/paste',
+        source: picture.path,
+      );
+      expect(copied, isA<ClipboardImageFile>());
+      final path = (copied! as ClipboardImageFile).path;
+      expect(path, matches(RegExp(r'/paste/paste-[0-9a-f]{32}\.png$')));
+      expect(File(path).readAsBytesSync(), [1, 2, 3]);
+
+      final large = File('${home.path}/large.jpg');
+      final open = large.openSync(mode: FileMode.write)
+        ..setPositionSync(ClipboardImageTooLarge.limit)
+        ..writeByteSync(0);
+      open.closeSync();
+      expect(
+        await host().pictureFileToFile(
+          '${home.path}/paste',
+          source: large.path,
+        ),
+        isA<ClipboardImageTooLarge>(),
+      );
+      expect(
+        await host().pictureFileToFile(
+          '${home.path}/paste',
+          source: '${home.path}/a.pdf',
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test('the root, home and what is no tracker folder are not trashed', () {
+    expect(() => host().trashFile('/'), throwsA(isA<FileSystemException>()));
+    expect(
+      () => host().trashFile(home.path),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(
+      () => host().trashFile('relative'),
+      throwsA(isA<FileSystemException>()),
+    );
+    final tracker = Directory('${home.path}/p/.tracker')
+      ..createSync(recursive: true);
+    expect(
+      () => host().trashTracker('${home.path}/p'),
+      throwsA(isA<FileSystemException>()),
+    );
+    host().trashTracker(tracker.path);
+    expect(tracker.existsSync(), isFalse);
+    expect(
+      Directory('${home.path}/share/Trash/files/.tracker').existsSync(),
+      isTrue,
+    );
+  });
+
+  test('the size the runner tells comes back at the next launch', () async {
+    await host().rememberWindowSize(1311.6, 802.2);
+    expect(host().windowSize(), (width: 1312.0, height: 802.0));
+    expect(
+      host().windowOpening(),
+      const WindowOpening(maximized: false, width: 1312, height: 802),
+    );
+  });
+
+  group('the window opens (task 111, question 12)', () {
+    test('maximized the first time: KWin knows where the panels stand', () {
+      expect(host().windowOpening(), const WindowOpening(maximized: true));
+    });
+
+    test('maximized when left so, its room the bound', () async {
+      await host().rememberWindowSize(900, 600);
+      await host().rememberWindowSize(1280, 728, maximized: true);
+      expect(
+        host().windowOpening(),
+        const WindowOpening(
+          maximized: true,
+          bound: (width: 1280.0, height: 728.0),
+        ),
+      );
+    });
+
+    test('out of maximized, no larger than maximized was', () async {
+      await host().rememberWindowSize(1280, 728, maximized: true);
+      await host().rememberWindowSize(1280, 800);
+      expect(
+        host().windowOpening(),
+        const WindowOpening(
+          maximized: false,
+          width: 1280,
+          height: 728,
+          bound: (width: 1280.0, height: 728.0),
+        ),
+        reason:
+            'a window the height of the screen put its foot under the '
+            'panel of Plasma',
+      );
+      await host().rememberWindowSize(900, 600);
+      expect(
+        host().windowOpening(),
+        const WindowOpening(
+          maximized: false,
+          width: 900,
+          height: 600,
+          bound: (width: 1280.0, height: 728.0),
+        ),
+      );
+    });
+  });
+
+  group('the helper', () {
+    late String installed;
+    late String bundled;
+
+    setUp(() {
+      installed = '${home.path}/share/saqlume/bin/saqlume-helper';
+      bundled = '${home.path}/bundle/lib/saqlume-helper';
+    });
+
+    void lay(String path) => File(path)
+      ..createSync(recursive: true)
+      ..writeAsStringSync('elf');
+
+    test('not installed is not registered, and knows no window', () async {
+      final linux = host();
+      expect(await linux.helperStatus(), NativeServiceStatus.notRegistered);
+      expect(linux.helperKnowsThisWindow, isFalse);
+      expect(ran, isEmpty);
+    });
+
+    test(
+      'its status is asked of the installed copy, and says which window',
+      () async {
+        lay(installed);
+        answers[installed] = (_) => said(
+          jsonEncode({
+            'state': 'running',
+            'window': '${home.path}/bundle/saqlume',
+          }),
+        );
+        final linux = host();
+        expect(await linux.helperStatus(), NativeServiceStatus.enabled);
+        expect(linux.helperKnowsThisWindow, isTrue);
+        expect(ran.single, [installed, 'status', '--json']);
+
+        final moved = host(windowProgram: '/opt/saqlume/saqlume');
+        expect(await moved.helperStatus(), NativeServiceStatus.enabled);
+        expect(moved.helperKnowsThisWindow, isFalse);
+      },
+    );
+
+    test(
+      'it is installed by the program of this build, naming this window',
+      () async {
+        final linux = host();
+        expect(await linux.registerHelper(), NativeServiceStatus.notFound);
+        lay(bundled);
+        answers[bundled] = (_) => said(jsonEncode({'result': 'installed'}));
+        expect(await linux.registerHelper(), NativeServiceStatus.enabled);
+        expect(ran.last, [
+          bundled,
+          'install',
+          '--window',
+          '${home.path}/bundle/saqlume',
+          '--json',
+        ]);
+        answers[bundled] = (_) =>
+            said(jsonEncode({'result': 'failed', 'reason': 'no_session'}), 69);
+        expect(
+          linux.registerHelper(),
+          throwsA(
+            isA<HelperCommandFailed>().having(
+              (e) => e.reason,
+              'reason',
+              'no_session',
+            ),
+          ),
+        );
+      },
+    );
+
+    test('its removal says what it left', () async {
+      lay(installed);
+      answers[installed] = (_) => said(
+        jsonEncode({
+          'result': 'uninstalled',
+          'telegram_left': 'locked',
+          'claude_server_left': true,
+        }),
+      );
+      final linux = host();
+      expect(await linux.unregisterHelper(), NativeServiceStatus.notRegistered);
+      expect(ran.last, [installed, 'uninstall', '--json']);
+      expect(linux.lastLeftovers?.telegram, 'locked');
+      expect(linux.lastLeftovers?.claudeServer, isTrue);
+
+      answers[installed] = (_) => said(jsonEncode({'result': 'uninstalled'}));
+      await linux.unregisterHelper();
+      expect(linux.lastLeftovers, isNull);
+    });
+  });
+}

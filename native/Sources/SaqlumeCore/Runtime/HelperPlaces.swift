@@ -39,6 +39,12 @@ public struct HelperPlaces: Equatable, Sendable {
     public let cache: URL?
     /// Whether these were read off an installed copy's `places.json`.
     public let isInstalled: Bool
+    /// The window's program on Linux, as the window named it installing the
+    /// helper (`install --window`, task 111): the helper lets the owner's
+    /// commands through from that program alone (`passesOwnersLocks`). Nil
+    /// on macOS, where the helper finds the app around itself, and on Linux
+    /// before the window installed it.
+    public let window: String?
 
     public static let socketName = "helper.sock"
     /// The file an installation writes beside `bin`.
@@ -50,13 +56,24 @@ public struct HelperPlaces: Equatable, Sendable {
     public var binURL: URL { data.appendingPathComponent(Self.binName, isDirectory: true) }
     public var placesFileURL: URL { data.appendingPathComponent(Self.placesFileName) }
 
-    public init(data: URL, logs: URL, socketFolder: URL, boxes: URL, cache: URL?, isInstalled: Bool = false) {
+    public init(
+        data: URL, logs: URL, socketFolder: URL, boxes: URL, cache: URL?, isInstalled: Bool = false,
+        window: String? = nil
+    ) {
         self.data = data
         self.logs = logs
         self.socketFolder = socketFolder
         self.boxes = boxes
         self.cache = cache
         self.isInstalled = isInstalled
+        self.window = window
+    }
+
+    /// These places with [window] as the window's program.
+    public func with(window: String?) -> HelperPlaces {
+        HelperPlaces(
+            data: data, logs: logs, socketFolder: socketFolder, boxes: boxes, cache: cache,
+            isInstalled: isInstalled, window: window)
     }
 
     /// Everything under [base], as macOS has it and the suites lay it out:
@@ -130,29 +147,34 @@ public struct HelperPlaces: Equatable, Sendable {
               file.format == PlacesFile.currentFormat,
               [file.logs, file.socketFolder, file.cache].allSatisfy({ $0.hasPrefix("/") })
         else { return nil }
+        let window = file.window.flatMap { $0.hasPrefix("/") ? $0 : nil }
         return HelperPlaces(
             data: data,
             logs: URL(fileURLWithPath: file.logs, isDirectory: true),
             socketFolder: URL(fileURLWithPath: file.socketFolder, isDirectory: true),
             boxes: data.appendingPathComponent("run", isDirectory: true),
             cache: URL(fileURLWithPath: file.cache, isDirectory: true),
-            isInstalled: true)
+            isInstalled: true, window: window)
     }
 
-    /// What `places.json` says: the folders outside the data.
+    /// What `places.json` says: the folders outside the data, and the
+    /// window's program once the window installed the helper. A file
+    /// without `window` reads as it did before task 111.
     struct PlacesFile: Codable, Equatable {
         static let currentFormat = 1
         var format: Int
         var logs: String
         var socketFolder: String
         var cache: String
+        var window: String?
     }
 
     /// The file an installation writes for these places.
     func placesFile() -> PlacesFile {
         PlacesFile(
             format: PlacesFile.currentFormat, logs: logs.path, socketFolder: socketFolder.path,
-            cache: (cache ?? data.appendingPathComponent("cache", isDirectory: true)).path)
+            cache: (cache ?? data.appendingPathComponent("cache", isDirectory: true)).path,
+            window: window)
     }
 
     /// The running program's file, from `/proc/self/exe`, without the

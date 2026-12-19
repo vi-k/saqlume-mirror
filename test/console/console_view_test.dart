@@ -52,6 +52,8 @@ import 'package:saqlume/core/model/conversation.dart'
     show conversationEntriesFromJson;
 import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/platform_keys.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart' show MdLook;
 import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
@@ -392,17 +394,49 @@ final class _Rig {
         Offset((column + 0.5) * size.width, (row + 0.5) * size.height);
   }
 
-  Future<void> click(WidgetTester tester, Offset at, {bool command = false}) =>
-      _clicked(tester, at, command);
+  /// With [command] held, or Control ([control]), Linux's Command-click.
+  Future<void> click(
+    WidgetTester tester,
+    Offset at, {
+    bool command = false,
+    bool control = false,
+  }) => _clicked(tester, at, command, control: control);
 }
 
-Future<void> _clicked(WidgetTester tester, Offset at, bool command) async {
+Future<void> _clicked(
+  WidgetTester tester,
+  Offset at,
+  bool command, {
+  bool control = false,
+}) async {
   if (command) await tester.sendKeyDownEvent(_meta, platform: 'macos');
+  if (control) await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
   await tester.tapAt(at, kind: PointerDeviceKind.mouse);
   // Past the wait for a double click, so the tap is taken as one.
   await tester.pump(const Duration(milliseconds: 500));
   if (command) await tester.sendKeyUpEvent(_meta, platform: 'macos');
+  if (control) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
   await tester.pump();
+}
+
+/// Shift's key typing «Group Next», as xkb's grp:alt_shift_toggle has it
+/// after Alt, going [down] or up in the keyboard's state.
+void _groupNext({required bool down}) {
+  const physical = PhysicalKeyboardKey.shiftLeft;
+  const logical = LogicalKeyboardKey.groupNext;
+  HardwareKeyboard.instance.handleKeyEvent(
+    down
+        ? const KeyDownEvent(
+            physicalKey: physical,
+            logicalKey: logical,
+            timeStamp: Duration.zero,
+          )
+        : const KeyUpEvent(
+            physicalKey: physical,
+            logicalKey: logical,
+            timeStamp: Duration.zero,
+          ),
+  );
 }
 
 /// Claude Code's mouse on, SGR as it asks, on the alternate screen, and a
@@ -817,6 +851,78 @@ void main() {
     expect(rig.opener.opened, [Uri.directory('/Users/owner/work/panel')]);
     expect(pty.written.join(), '');
   }, variant: _macOS);
+
+  testWidgets('on Linux a Control-click opens a path, as in Konsole, and '
+      'Control-Alt-Shift-R the folder (task 111)', (tester) async {
+    final rig = _Rig(
+      FakeConsoleWorld()..folders = {'aaaaaaaa': '/Users/owner/work/panel'},
+    );
+    await rig.pump(tester);
+    final pty = await rig.open(tester, 'aaaaaaaa');
+    pty.say(
+      '\x1b[?1049h\x1b[?1002h\x1b[?1006h'
+      '界 Read docs/handoff.md:12\r\n',
+    );
+    await tester.pump();
+    pty.written.clear();
+
+    await rig.click(tester, rig.cell(tester, 12, 0), command: true);
+    expect(rig.opener.opened, isEmpty, reason: "Super is Plasma's");
+    pty.written.clear();
+    await rig.click(tester, rig.cell(tester, 12, 0), control: true);
+    expect(rig.opener.opened, [
+      Uri.file('/Users/owner/work/panel/docs/handoff.md'),
+    ]);
+    expect(pty.written.join(), '');
+
+    for (final key in [
+      LogicalKeyboardKey.controlLeft,
+      LogicalKeyboardKey.altLeft,
+      LogicalKeyboardKey.shiftLeft,
+    ]) {
+      await tester.sendKeyDownEvent(key);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+    for (final key in [
+      LogicalKeyboardKey.shiftLeft,
+      LogicalKeyboardKey.altLeft,
+      LogicalKeyboardKey.controlLeft,
+    ]) {
+      await tester.sendKeyUpEvent(key);
+    }
+    await tester.pump();
+    expect(rig.opener.opened.last, Uri.directory('/Users/owner/work/panel'));
+    expect(pty.written.join(), '');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('on Linux Control-Alt-Shift-R opens the folder a terminal of '
+      'the list stands in, with Shift typing «Group Next» as a layout '
+      'switched by Alt+Shift has it (task 111)', (tester) async {
+    final rig = _Rig()..folders.add('/Users/owner/work/panel');
+    rig.codex = rig.conductor.openTerminal('/Users/owner/work/panel');
+    await rig.pump(tester);
+    await tester.pump(const Duration(seconds: 1));
+    final shell = rig.world.ptys.last;
+    shell.written.clear();
+
+    // As the stand's Fedora sent it, xkb's grp:alt_shift_toggle: Shift
+    // after Alt types ISO_Next_Group.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    // The test's simulator knows no Group Next on Linux: the keyboard holds
+    // it straight, as the engine would tell it.
+    _groupNext(down: true);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+    _groupNext(down: false);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(rig.opener.opened, [Uri.directory('/Users/owner/work/panel')]);
+    expect(shell.written.join(), '');
+    shell.leave();
+    await tester.pump();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a Command-click off the link tells the program nothing either', (
     tester,
@@ -1682,6 +1788,41 @@ void main() {
 
       expect(pty.written.join(), '\x1b[200~pasted\x1b[201~');
     }, variant: _macOS);
+
+    testWidgets('on Linux is Control-Shift-V, the picture first, and Control-V '
+        'stays the terminal\'s', (tester) async {
+      debugKeysSystem = PlacesSystem.linux;
+      addTearDown(() => debugKeysSystem = null);
+      clipboard(tester, null, picture: (folder) async => '$folder/paste-1.png');
+      final rig = _Rig();
+      await rig.pump(tester);
+      final pty = await rig.open(tester, 'aaaaaaaa');
+      pty.say(claudePrompt);
+      await tester.pump();
+      pty.written.clear();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      await tester.pump();
+      // The picture, as Command-V on the Mac: xterm2's own paste of the
+      // key puts text alone, and there is none.
+      final folder = promptPasteFolder(rig.conductor.promptDrafts);
+      expect(
+        pty.written.join(),
+        '\x1b[200~${pastedPaths(['$folder/paste-1.png'])}\x1b[201~',
+      );
+
+      pty.written.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(pty.written.join(), '\x16');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('is Control-V when the clipboard holds no text', (
       tester,
@@ -4761,6 +4902,26 @@ void main() {
       );
       await quit(rig);
     }, variant: _macOS);
+
+    testWidgets('on Linux the hint names Linux\'s keys and the file '
+        'manager (task 111)', (tester) async {
+      final rig = _Rig()..world.folders['aaaaaaaa'] = _panelFolder;
+      HistoryBook(root: rig.world.shellRoot).record(_panelFolder, 'git status');
+      await rig.pump(tester, size: centre);
+      await rig.open(tester, 'aaaaaaaa');
+      final console = rig.conductor.shown!;
+
+      await tester.tap(_strip);
+      await frames(tester);
+
+      final screen = rig.conductor.bottomOf(console).terminal.buffer;
+      expect(
+        screen.getText().trim(),
+        "This session's history is empty · Ctrl+Shift+↑ for the project's "
+        'history · Ctrl+Alt+Shift+R for the file manager',
+      );
+      await quit(rig);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a shell with a history of its own starts under the hint '
         'naming both', (tester) async {

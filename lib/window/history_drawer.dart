@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
-import 'package:flutter/services.dart'
-    show HardwareKeyboard, KeyDownEvent, LogicalKeyboardKey;
+import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
@@ -30,6 +29,7 @@ import '../console/session_words.dart' show HeldTasks;
 import '../core/model/agent_session.dart';
 import '../core/model/conversation.dart';
 import '../core/model/pending_picker.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import '../panel/block_menu.dart' show panelMenuDivider;
@@ -600,7 +600,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
           // nothing over the menu of files it found (beside the fourth
           // review of task 86): back to the prompt where none took them.
           onPointerUp: (_) {
-            if (!HardwareKeyboard.instance.isMetaPressed) {
+            if (!primaryHeld()) {
               _keysBack();
             } else if (_barHadKeys) {
               _keysBack(lost: true);
@@ -676,8 +676,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   Widget _header(Widget summary) => Listener(
     key: _headerArea,
     behavior: HitTestBehavior.translucent,
-    onPointerUp: (_) =>
-        _keysBack(lost: HardwareKeyboard.instance.isMetaPressed),
+    onPointerUp: (_) => _keysBack(lost: primaryHeld()),
     child: summary,
   );
 

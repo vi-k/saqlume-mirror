@@ -24,6 +24,10 @@ struct AppCallFailure: HelperRouteFailure, DiagnosticallyNameable, Equatable {
     /// is lent to it and the window is not asked.
     static let notAnAgentSession = AppCallFailure(routeFailureCode: "not_an_agent_session")
 
+    /// The window of this system cannot do what was asked: on Linux it starts
+    /// no command as itself (`run_in_app`, `describe_run`, `stop_run`; task 111).
+    static let unsupportedOnThisSystem = AppCallFailure(routeFailureCode: "unsupported_on_this_system")
+
     /// The caller runs in a session the owner has not made Saqlume's, and
     /// Saqlume lends nothing to sessions that are not its own.
     static let foreignSession = AppCallFailure(routeFailureCode: "foreign_session")
@@ -66,6 +70,7 @@ struct AppCallFailure: HelperRouteFailure, DiagnosticallyNameable, Equatable {
         case "foreign_session": "The owner has not made this session one of saqlume's."
         case "run_denied": "The owner did not allow this command."
         case "unknown_run": "There is no such run."
+        case "unsupported_on_this_system": "This is not supported on this system."
         default: "The helper request could not be completed"
         }
     }

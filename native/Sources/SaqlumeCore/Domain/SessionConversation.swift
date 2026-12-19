@@ -62,6 +62,10 @@ struct ConversationEntry: Codable, Equatable, Sendable {
     let kind: ConversationEntryKind
     let text: String
     let at: Date
+    /// Whether a [ConversationEntryKind.message] is codex's question rather
+    /// than its message: `true` or nothing, and written only so — a helper
+    /// or a window built before it passes the field over (task 403).
+    var asks: Bool?
 }
 
 /// Which conversation a session's row is and how long it is now: the
@@ -212,8 +216,11 @@ final class SessionConversationBook: @unchecked Sendable {
 
     /// Adds a message to its session's conversation, its lines as written
     /// (`SessionSummary.answerText`); words that are only space are none.
-    func add(_ kind: ConversationEntryKind, text: String, vendor: AgentVendor, sessionID: String, at moment: Date) {
-        add(kind, text: text, vendor: vendor, sessionID: sessionID, at: moment, unlessSaid: false)
+    func add(
+        _ kind: ConversationEntryKind, text: String, vendor: AgentVendor, sessionID: String, at moment: Date,
+        asks: Bool = false
+    ) {
+        add(kind, text: text, vendor: vendor, sessionID: sessionID, at: moment, unlessSaid: false, asks: asks)
     }
 
     /// Adds what the session says of its work unless the last entry of
@@ -232,7 +239,7 @@ final class SessionConversationBook: @unchecked Sendable {
 
     private func add(
         _ kind: ConversationEntryKind, text: String, vendor: AgentVendor, sessionID: String, at moment: Date,
-        unlessSaid: Bool, sinceAnswer: Bool = false
+        unlessSaid: Bool, sinceAnswer: Bool = false, asks: Bool = false
     ) {
         // The owner's message keeps the marks of a picker's questions, which
         // the window inks (`SessionSummary.questionStart`).
@@ -251,7 +258,7 @@ final class SessionConversationBook: @unchecked Sendable {
                !sinceAnswer || !conversation.entries[(said + 1)...].contains(where: { $0.kind == .answer }) {
                 return
             }
-            let entry = ConversationEntry(kind: kind, text: text, at: moment)
+            let entry = ConversationEntry(kind: kind, text: text, at: moment, asks: asks ? true : nil)
             conversation.entries.append(entry)
             let past = conversation.entries.count - Self.mostEntries
             if past > 0 {
@@ -314,6 +321,31 @@ final class SessionConversationBook: @unchecked Sendable {
                 $0.kind == kind && $0.text == text && floor($0.at.timeIntervalSince1970) == second
             }
         }
+    }
+
+    /// The questions codex asked in the session's conversation that are
+    /// still open, the earliest first: entries of codex's question (`asks`)
+    /// with no answer of the owner's after them — a prompt [isAnswer] says
+    /// is his — and no end of the turn, an answer, an error or a cut (task
+    /// 403). After by the moment, not by the place in the book: an error of
+    /// the turn may be written before a question of the same cycle that was
+    /// asked earlier. In the same second counts as after: the book's file
+    /// keeps whole seconds alone.
+    func openQuestions(
+        vendor: AgentVendor, sessionID: String, isAnswer: (ConversationEntry) -> Bool
+    ) -> [ConversationEntry] {
+        let entries = lock.withLock { kept[Self.key(vendor, sessionID)]?.entries ?? [] }
+        let asked = entries.filter { $0.kind == .message && $0.asks == true }
+        guard !asked.isEmpty else { return [] }
+        let ends = entries.filter {
+            switch $0.kind {
+            case .answer, .failure, .cut: true
+            case .prompt: isAnswer($0)
+            default: false
+            }
+        }.map { floor($0.at.timeIntervalSince1970) }
+        guard let lastEnd = ends.max() else { return asked.sorted { $0.at < $1.at } }
+        return asked.filter { floor($0.at.timeIntervalSince1970) > lastEnd }.sorted { $0.at < $1.at }
     }
 
     /// How many of a conversation's last entries a text read again is looked

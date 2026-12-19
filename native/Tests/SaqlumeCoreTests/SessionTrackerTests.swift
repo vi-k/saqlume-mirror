@@ -7336,3 +7336,154 @@ private struct FixedConfiguredModels: ConfiguredModelReading {
 
     func model(for vendor: AgentVendor) -> String? { models[vendor] }
 }
+
+/// A question codex asked the owner while its turn goes on (task 403).
+extension SessionTrackerTests {
+    /// A world of one codex session at work and the questions its
+    /// conversation holds open: each tick is a cycle, given the questions the
+    /// helper read after the cycle before.
+    private final class QuestionWorld {
+        let tracker: SessionTracker
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let process: ProcessSnapshot
+        var questions: [TimeInterval] = []
+        private var id: String?
+
+        init(tracker: SessionTracker, process: ProcessSnapshot) {
+            self.tracker = tracker
+            self.process = process
+        }
+
+        func at(_ second: TimeInterval) -> Date { base.addingTimeInterval(second) }
+
+        func tick(_ second: TimeInterval, _ event: HookEvent? = nil) throws -> TrackedAgentSession {
+            if let id {
+                tracker.setOpenQuestions(questions.isEmpty ? [:] : [id: questions.map(at)])
+            }
+            let session = try XCTUnwrap(tracker.reconcile(
+                processes: [process], events: event.map { [$0] } ?? [], now: at(second)
+            ).sessions.first)
+            id = session.id
+            return session
+        }
+    }
+
+    private func questionWorld(tty: String? = nil) -> QuestionWorld {
+        QuestionWorld(tracker: makeTracker(), process: agentSnapshot(tty: tty))
+    }
+
+    private func hook(_ world: QuestionWorld, _ name: String, _ second: TimeInterval) -> HookEvent {
+        hookEvent(name: name, sessionID: "s", timestamp: world.at(second))
+    }
+
+    /// The question calls while the turn goes on, «Видел» answers it, and a
+    /// question after one he saw calls again; a second one while the first
+    /// still calls is the same call.
+    func testACodexQuestionMidTurnCallsUntilSeenAndANewOneCallsAgain() throws {
+        let world = questionWorld()
+        XCTAssertNil(try world.tick(0, hook(world, "PreToolUse", 0)).askedMidTurnSince)
+        world.questions = [2]
+        let asked = try world.tick(5, hook(world, "PostToolUse", 4))
+        XCTAssertEqual(asked.state, .working)
+        XCTAssertEqual(asked.askedMidTurnSince, world.at(2))
+        XCTAssertEqual(asked.attention, .unseen)
+
+        world.questions = [2, 7]
+        let second = try world.tick(10)
+        XCTAssertEqual(second.askedMidTurnSince, world.at(2), "the same call: no second ring")
+        XCTAssertEqual(second.attention, .unseen)
+
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: asked.id, since: world.at(2)))
+        XCTAssertEqual(try world.tick(15).attention, .seen)
+        XCTAssertEqual(try world.tick(20).attention, .seen, "seen stays seen")
+
+        world.questions = [2, 7, 22]
+        let third = try world.tick(25)
+        XCTAssertEqual(third.askedMidTurnSince, world.at(22))
+        XCTAssertEqual(third.attention, .unseen, "a question after the one he saw calls again")
+    }
+
+    /// «Видел» on the episode he saw leaves the one that came after it
+    /// calling; without the beginning, as an older window asks, it marks any.
+    func testSeeingAnEpisodeThatHasGoneOnLeavesTheNewOneCalling() throws {
+        let world = questionWorld()
+        _ = try world.tick(0, hook(world, "PreToolUse", 0))
+        world.questions = [2]
+        let asked = try world.tick(5)
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: asked.id, since: world.at(2)))
+        world.questions = [2, 7]
+        XCTAssertEqual(try world.tick(10).askedMidTurnSince, world.at(7))
+        XCTAssertFalse(world.tracker.acknowledgeSession(id: asked.id, since: world.at(2)), "pressed on the old one")
+        XCTAssertEqual(try world.tick(12).attention, .unseen)
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: asked.id))
+        XCTAssertEqual(try world.tick(14).attention, .seen)
+    }
+
+    /// The turn's end ends the question's call, and the wait calls then on
+    /// its own; the owner's answer, which closes the question, ends it too.
+    func testTheTurnsEndHandsTheCallToTheWait() throws {
+        let world = questionWorld()
+        _ = try world.tick(0, hook(world, "PreToolUse", 0))
+        world.questions = [2]
+        XCTAssertNotNil(try world.tick(5).askedMidTurnSince)
+        let stopped = try world.tick(6 + SessionTracker.sentBackPairing, hook(world, "Stop", 6))
+        XCTAssertEqual(stopped.state, .waitingInput)
+        XCTAssertNil(stopped.askedMidTurnSince)
+        XCTAssertEqual(stopped.attention, .unseen)
+        XCTAssertEqual(stopped.waitingSince, world.at(6))
+    }
+
+    /// Ten minutes of a command with no hook take the row off work by the
+    /// hooks' word, and the question stands (the design's first review).
+    func testAQuestionHoldsThroughTenMinutesWithNoHook() throws {
+        let world = questionWorld()
+        _ = try world.tick(0, hook(world, "PreToolUse", 0))
+        world.questions = [2]
+        XCTAssertEqual(try world.tick(5).attention, .unseen)
+        let later = try world.tick(700)
+        XCTAssertEqual(later.stateSource, .process)
+        XCTAssertEqual(later.askedMidTurnSince, world.at(2))
+        XCTAssertEqual(later.attention, .unseen)
+    }
+
+    /// A tracker that has heard no hook of the session yet — a helper
+    /// started again — does not call: it cannot tell a sleeping turn from one
+    /// the owner cut with Esc. The session's first hook tells it.
+    func testAQuestionCallsOnlyOnceTheTrackerHasHeardTheSession() throws {
+        let world = questionWorld()
+        world.questions = [2]
+        _ = try world.tick(5)
+        XCTAssertNil(try world.tick(10).askedMidTurnSince)
+        let heard = try world.tick(15, hook(world, "PostToolUse", 14))
+        XCTAssertEqual(heard.askedMidTurnSince, world.at(2))
+        XCTAssertEqual(heard.attention, .unseen)
+    }
+
+    /// A wait for permission ends the episode, and the question it comes
+    /// back to after it is one he has seen (the design's second review).
+    func testAQuestionSeenBeforeAWaitForPermissionStaysSeenAfterIt() throws {
+        let world = questionWorld()
+        _ = try world.tick(0, hook(world, "PreToolUse", 0))
+        world.questions = [2]
+        let asked = try world.tick(5)
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: asked.id, since: world.at(2)))
+        XCTAssertEqual(try world.tick(6).attention, .seen)
+        _ = try world.tick(8, hook(world, "PermissionRequest", 8))
+        let waiting = try world.tick(8 + SessionTracker.waitingConfirmationDelay + 1)
+        XCTAssertEqual(waiting.state, .waitingPermission)
+        XCTAssertNil(waiting.askedMidTurnSince)
+        let back = try world.tick(30, hook(world, "PostToolUse", 29))
+        XCTAssertEqual(back.askedMidTurnSince, world.at(2))
+        XCTAssertEqual(back.attention, .seen, "the same question does not call twice")
+    }
+
+    /// A question asked while the owner sits in the session's terminal is
+    /// seen as it is asked.
+    func testAQuestionAskedWhileTheOwnerIsThereIsSeen() throws {
+        let world = questionWorld(tty: "ttys041")
+        _ = try world.tick(0, hook(world, "PreToolUse", 0))
+        world.tracker.setOwnerTerminal("ttys041", at: world.at(1))
+        world.questions = [2]
+        XCTAssertEqual(try world.tick(5).attention, .seen)
+    }
+}

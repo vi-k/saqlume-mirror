@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../console/console_launch.dart' show isExecutableFile;
+import '../core/platform/host_commands.dart';
+import '../core/platform/places.dart';
 
 /// Runs git with [arguments] in [folder]. [gitRunner] in the window, a
 /// double in the tests.
@@ -17,10 +19,24 @@ typedef GitRunner = Future<ProcessResult> Function(
 /// stub, and running it puts up the system's offer to install them. The
 /// developer directory is read as `xcode-select -s` writes it, a link, as
 /// `CoreDeviceActions` reads it, rather than by running `xcode-select`.
+///
+/// On Linux `/usr/bin/git` is git itself, first, then `/usr/local` and the
+/// folders of [path] (task 111).
 String? findGit({
   bool Function(String path) isExecutable = _isExecutable,
   String? Function(String link) linkTarget = _linkTarget,
+  HostCommands? host,
+  String? path,
 }) {
+  final commands = host ?? HostCommands.current;
+  if (commands.system == PlacesSystem.linux) {
+    for (final candidate in commands.linuxGitCandidates(
+      path ?? Platform.environment['PATH'] ?? '',
+    )) {
+      if (isExecutable(candidate)) return candidate;
+    }
+    return null;
+  }
   final selected = linkTarget('/var/db/xcode_select_link');
   for (final candidate in [
     '/opt/homebrew/bin/git',

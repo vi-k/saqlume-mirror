@@ -441,10 +441,13 @@ extension LiveHelperDaemon {
         case .describeCaller:
             return try await describeCaller(context: context)
         case let .runInApp(run):
+            try Self.refuseRunsWhereTheWindowStartsNone(onLinux: !dependencies.windowStartsRuns)
             return try await runInApp(run, context: context)
         case let .describeRun(runID):
+            try Self.refuseRunsWhereTheWindowStartsNone(onLinux: !dependencies.windowStartsRuns)
             return try await askAboutRun("describe_run", runID: runID, context: context)
         case let .stopRun(runID):
+            try Self.refuseRunsWhereTheWindowStartsNone(onLinux: !dependencies.windowStartsRuns)
             return try await askAboutRun("stop_run", runID: runID, context: context)
         case let .takeDevice(take):
             return try await takeDevice(take, context: context)
@@ -691,10 +694,10 @@ extension LiveHelperDaemon {
         case .checkForUpdates:
             let releaseChecks = try requireFoundation().releaseChecks
             return try response(type: "release_status", value: try await releaseChecks.check())
-        case let .acknowledgeSession(sessionID):
+        case let .acknowledgeSession(sessionID, since):
             // Not a refusal when nothing was waiting: the owner may have clicked in
             // the second the agent answered. The answer says whether anything moved.
-            let changed = sessions?.acknowledgeSession(id: sessionID) ?? false
+            let changed = sessions?.acknowledgeSession(id: sessionID, since: since) ?? false
             if changed {
                 // Republished now rather than on the next tick: he clicked, and the
                 // row should step down while his hand is still on the mouse.
@@ -1120,5 +1123,22 @@ struct CycleSteps {
         let now = ContinuousClock.now
         durations[step] = now - last
         last = now
+    }
+}
+
+extension LiveHelperDaemon {
+    /// The window on Linux starts no command as itself (task 111): the call
+    /// is refused before any check of the caller, in words that say so
+    /// rather than that the caller is in no session.
+    static func refuseRunsWhereTheWindowStartsNone(onLinux: Bool = isLinux) throws {
+        if onLinux { throw AppCallFailure.unsupportedOnThisSystem }
+    }
+
+    static var isLinux: Bool {
+        #if os(Linux)
+        true
+        #else
+        false
+        #endif
     }
 }

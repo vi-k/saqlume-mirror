@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../console/console_launch.dart';
 import '../core/model/agent_session.dart';
+import '../core/platform/places.dart';
 
 /// One background job from `claude agents --json --all`, as the block of
 /// agents shows it while no helper has said anything at all.
@@ -121,6 +122,18 @@ String? _folderOf(Object? cwd, {required String home}) {
   if (cwd == '~' || cwd.startsWith('~/') || cwd.startsWith('/')) return cwd;
   return null;
 }
+
+/// The stand-in list of [system]: on Linux none (task 111, design §3).
+/// There the helper shows the window its own rows alone (`outward()`), and
+/// `claude agents --all` would bring back the other jobs past it.
+FallbackAgents? fallbackAgentsOn(
+  PlacesSystem system, {
+  required Future<String?> Function() ask,
+  required String home,
+}) => switch (system) {
+  PlacesSystem.linux => null,
+  PlacesSystem.macos => FallbackAgents(ask: ask, home: home),
+};
 
 /// Claude Code's own list of its background jobs, for the block of agents
 /// while the window has no snapshot at all and the helper does not answer: a

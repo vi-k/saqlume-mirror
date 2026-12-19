@@ -4849,6 +4849,134 @@ void main() {
       expect(_withdrawn(host), ['session-1@2026-08-24T08:30:00.000Z']);
     });
 
+    // A question codex asked while its turn goes on is the fourth episode
+    // (task 403): its banner says the question, the owner's pick of the
+    // words, and the row works on.
+    Map<String, Object?> asking({
+      String since = '2026-08-24T08:50:00.000Z',
+      String text = 'Какой вид взять?',
+      String? attention = 'unseen',
+      String? startedBy,
+      String state = 'working',
+    }) => agentSessionJson(
+      id: 'session-1',
+      name: 'codex-a',
+      vendor: 'codex',
+      state: state,
+      askedMidTurnSince: since,
+      askedMidTurnText: text,
+      attention: attention,
+      startedBy: startedBy,
+    );
+
+    waitingTest('a codex question mid-turn calls with its words', (time, _) {
+      helper.publish(snapshotJson(agents: [asking()]));
+      time.flushMicrotasks();
+      final banners = _banners(host);
+      expect(banners, hasLength(1));
+      expect(banners.single['title'], 'codex-a');
+      expect(banners.single['body'], 'asks: Какой вид взять?');
+      expect(banners.single['id'], 'session-1@2026-08-24T08:50:00.000Z');
+    });
+
+    waitingTest('a second question under the call says its words quietly', (
+      time,
+      _,
+    ) {
+      helper.publish(snapshotJson(agents: [asking()]));
+      time.flushMicrotasks();
+      helper.publish(snapshotJson(agents: [asking()]));
+      time.flushMicrotasks();
+      expect(_banners(host), hasLength(1), reason: 'nothing new is said');
+      helper.publish(snapshotJson(agents: [asking(text: 'Куда класть?')]));
+      time.flushMicrotasks();
+      final banners = _banners(host);
+      expect(banners, hasLength(2));
+      expect(banners.last['body'], 'asks: Куда класть?');
+      expect(banners.last['id'], 'session-1@2026-08-24T08:50:00.000Z');
+      expect(banners.last['quiet'], isTrue);
+    });
+
+    waitingTest('the question seen or the turn ended takes its banner back', (
+      time,
+      _,
+    ) {
+      helper.publish(snapshotJson(agents: [asking()]));
+      time.flushMicrotasks();
+      helper.publish(snapshotJson(agents: [asking(attention: 'seen')]));
+      time.flushMicrotasks();
+      expect(_withdrawn(host), ['session-1@2026-08-24T08:50:00.000Z']);
+      helper.publish(
+        snapshotJson(agents: [asking(since: '2026-08-24T08:55:00.000Z')]),
+      );
+      time.flushMicrotasks();
+      expect(_banners(host), hasLength(2), reason: 'a new question calls');
+      // The turn ends: the wait calls with its own words.
+      helper.publish(
+        snapshotJson(
+          agents: [
+            agentSessionJson(
+              id: 'session-1',
+              name: 'codex-a',
+              vendor: 'codex',
+              state: 'waitingInput',
+              waitingSince: '2026-08-24T08:58:00.000Z',
+              attention: 'unseen',
+            ),
+          ],
+        ),
+      );
+      time.flushMicrotasks();
+      expect(_withdrawn(host).last, 'session-1@2026-08-24T08:55:00.000Z');
+      expect(_banners(host).last['body'], 'waits for you');
+    });
+
+    waitingTest('a question a program asked, or a muted one, calls nobody', (
+      time,
+      controller,
+    ) {
+      helper.publish(snapshotJson(agents: [asking(startedBy: 'program')]));
+      time.flushMicrotasks();
+      expect(_banners(host), isEmpty);
+      expect(controller.statusAgents.name, isNot('calling'));
+    });
+
+    waitingTest('«Seen» names the question it saw, and a new one calls', (
+      time,
+      controller,
+    ) {
+      helper.reply('acknowledge_session', {});
+      helper.hold('acknowledge_session');
+      helper.publish(snapshotJson(agents: [asking()]));
+      time.flushMicrotasks();
+      expect(controller.statusAgents.name, 'calling');
+      expect(controller.statusAgentsSession, 'session-1');
+
+      unawaited(controller.acknowledgeSession('session-1'));
+      time.flushMicrotasks();
+      expect(
+        helper.requests
+            .lastWhere((request) => request.type == 'acknowledge_session')
+            .payload,
+        {'session_id': 'session-1', 'since': '2026-08-24T08:50:00.000Z'},
+      );
+      expect(_withdrawn(host), ['session-1@2026-08-24T08:50:00.000Z']);
+      expect(controller.statusAgents.name, 'working');
+      // The helper's snapshot made before the press says nothing new; the
+      // next question, after the one he saw, calls at once.
+      helper.publish(snapshotJson(agents: [asking()]));
+      time.flushMicrotasks();
+      expect(_banners(host), hasLength(1));
+      helper.publish(
+        snapshotJson(agents: [asking(since: '2026-08-24T08:55:00.000Z')]),
+      );
+      time.flushMicrotasks();
+      expect(_banners(host), hasLength(2));
+      expect(controller.statusAgents.name, 'calling');
+      helper.letGo('acknowledge_session');
+      time.flushMicrotasks();
+    });
+
     test('reconnection announces waiting only from a fresh snapshot', () async {
       final time = FakeAsync();
       final controller = time.run((_) {

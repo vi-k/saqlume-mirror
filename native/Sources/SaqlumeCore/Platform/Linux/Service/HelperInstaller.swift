@@ -100,9 +100,14 @@ struct HelperInstaller: Sendable {
 
     // MARK: - install
 
-    func install() -> Result<Installed, Failure> {
+    /// Installs the service, or brings it up to this program. [window], the
+    /// window's program, is written into `places.json` for the helper to
+    /// know the window by (task 111); nil keeps the one there, so that an
+    /// installation from a terminal does not take the window's away.
+    func install(window: String? = nil) -> Result<Installed, Failure> {
         if let unsuitable = unsuitable() { return .failure(.unsuitable(unsuitable)) }
-        let places = located()
+        let found = located()
+        let places = found.with(window: window ?? found.window)
         if Self.socketIsAmongData(places) { return .failure(.unsuitable(.socketAmongData)) }
         let program = places.binURL.appendingPathComponent(ProgramRole.helperName)
         guard !program.path.contains(where: { $0 == "\n" || $0 == "\r" }) else {
@@ -170,7 +175,8 @@ struct HelperInstaller: Sendable {
     static func physical(_ places: HelperPlaces) -> HelperPlaces {
         HelperPlaces(
             data: physical(places.data), logs: physical(places.logs), socketFolder: physical(places.socketFolder),
-            boxes: physical(places.boxes), cache: places.cache.map(physical), isInstalled: places.isInstalled)
+            boxes: physical(places.boxes), cache: places.cache.map(physical), isInstalled: places.isInstalled,
+            window: places.window)
     }
 
     /// [url] with the links of its longest existing part resolved; what does
@@ -194,7 +200,7 @@ struct HelperInstaller: Sendable {
     private func installed(_ places: HelperPlaces) -> HelperPlaces {
         HelperPlaces(
             data: places.data, logs: places.logs, socketFolder: places.socketFolder, boxes: places.boxes,
-            cache: places.cache, isInstalled: true)
+            cache: places.cache, isInstalled: true, window: places.window)
     }
 
     private func installLocked(places: HelperPlaces, program: URL) throws -> Result<Installed, Failure> {

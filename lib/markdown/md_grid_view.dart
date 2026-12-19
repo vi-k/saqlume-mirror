@@ -13,6 +13,7 @@ import '../app/action_log.dart';
 import '../console/console_file_menu.dart';
 import '../console/console_link.dart';
 import '../console/task_files.dart';
+import '../core/platform/platform_keys.dart';
 import '../highlight/tla_symbols.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
@@ -1534,8 +1535,8 @@ class MdGridViewState extends State<MdGridView>
     if (!mounted ||
         !_chosen ||
         event.logicalKey != LogicalKeyboardKey.keyC ||
-        !down.isMetaPressed ||
-        down.isControlPressed) {
+        !primaryHeld(down) ||
+        otherHeld(down)) {
       return null;
     }
     if (event is KeyDownEvent) {
@@ -1691,7 +1692,7 @@ class MdGridViewState extends State<MdGridView>
       _letCellsGo();
       return false;
     }
-    final command = HardwareKeyboard.instance.isMetaPressed;
+    final command = primaryHeld();
     final table = _doc.nodes[place.node].table!;
     final column = place.column;
     // The owner's words of 2026-11-11: a corner or a crossing takes the
@@ -1763,7 +1764,7 @@ class MdGridViewState extends State<MdGridView>
       return;
     }
     if (_pressTable(event)) return;
-    if (HardwareKeyboard.instance.isMetaPressed) _commandAt = event.position;
+    if (primaryHeld()) _commandAt = event.position;
     final caret = _caretAt(event.position);
     if (caret == null) return;
     final near = _clickAt != null && (_clickAt! - event.position).distance < 4;
@@ -2244,7 +2245,7 @@ class MdGridViewState extends State<MdGridView>
   void _point() {
     final at = _hoverAt;
     final pointed = at == null ? null : _linkRangeAt(at);
-    final command = HardwareKeyboard.instance.isMetaPressed;
+    final command = primaryHeld();
     if ((pointed == _pointed && command == _command) || !mounted) return;
     setState(() {
       _pointed = pointed;
@@ -2598,36 +2599,26 @@ class MdGridViewState extends State<MdGridView>
           _scrollBy(down: true, end: true),
       const SingleActivator(LogicalKeyboardKey.home): () =>
           _scrollBy(down: false, end: true),
-      const SingleActivator(LogicalKeyboardKey.arrowDown, meta: true): () =>
+      primaryActivator(LogicalKeyboardKey.arrowDown): () =>
           _scrollBy(down: true, end: true),
-      const SingleActivator(LogicalKeyboardKey.arrowUp, meta: true): () =>
+      primaryActivator(LogicalKeyboardKey.arrowUp): () =>
           _scrollBy(down: false, end: true),
-      const SingleActivator(LogicalKeyboardKey.keyC, meta: true): () =>
-          _copy(markdown: false),
-      const SingleActivator(
-        LogicalKeyboardKey.keyC,
-        meta: true,
-        alt: true,
-      ): () =>
+      primaryActivator(LogicalKeyboardKey.keyC): () => _copy(markdown: false),
+      primaryActivator(LogicalKeyboardKey.keyC, alt: true): () =>
           _copy(markdown: true),
-      const SingleActivator(LogicalKeyboardKey.keyC, meta: true, shift: true):
-          _copyContent,
-      const SingleActivator(LogicalKeyboardKey.keyA, meta: true): _selectAll,
+      primaryActivator(LogicalKeyboardKey.keyC, shift: true): _copyContent,
+      primaryActivator(LogicalKeyboardKey.keyA): _selectAll,
       const SingleActivator(LogicalKeyboardKey.escape): _escape,
       if (widget.findable) ...{
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
+        primaryActivator(LogicalKeyboardKey.keyF): () {
           act(const Act(OwnerAction.searchToggle, by: ActBy.key, on: true));
           _openFind();
         },
-        const SingleActivator(LogicalKeyboardKey.keyG, meta: true): () {
+        primaryActivator(LogicalKeyboardKey.keyG): () {
           act(MdFindBar.steppedByKey(forward: true));
           _findStep(forward: true);
         },
-        const SingleActivator(
-          LogicalKeyboardKey.keyG,
-          meta: true,
-          shift: true,
-        ): () {
+        primaryActivator(LogicalKeyboardKey.keyG, shift: true): () {
           act(MdFindBar.steppedByKey(forward: false));
           _findStep(forward: false);
         },
@@ -2698,10 +2689,7 @@ class MdGridViewState extends State<MdGridView>
           if (some)
             MenuItemButton(
               style: item,
-              shortcut: const SingleActivator(
-                LogicalKeyboardKey.keyC,
-                meta: true,
-              ),
+              shortcut: primaryActivator(LogicalKeyboardKey.keyC),
               onPressed: acted(
                 const Act(OwnerAction.copyPress, what: ActOf.selection),
                 () => _copy(markdown: false),
@@ -2713,11 +2701,7 @@ class MdGridViewState extends State<MdGridView>
           if (cells)
             MenuItemButton(
               style: item,
-              shortcut: const SingleActivator(
-                LogicalKeyboardKey.keyC,
-                meta: true,
-                shift: true,
-              ),
+              shortcut: primaryActivator(LogicalKeyboardKey.keyC, shift: true),
               onPressed: acted(
                 const Act(OwnerAction.copyPress, what: ActOf.cells),
                 _copyContent,
@@ -2727,11 +2711,7 @@ class MdGridViewState extends State<MdGridView>
           if (some)
             MenuItemButton(
               style: item,
-              shortcut: const SingleActivator(
-                LogicalKeyboardKey.keyC,
-                meta: true,
-                alt: true,
-              ),
+              shortcut: primaryActivator(LogicalKeyboardKey.keyC, alt: true),
               onPressed: acted(
                 const Act(OwnerAction.copyPress, what: ActOf.markdown),
                 () => _copy(markdown: true),

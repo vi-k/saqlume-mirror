@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../console/claude_theme.dart' show claudeConfigDir;
+import '../core/platform/host_commands.dart';
 
 /// Claude Code's global file for [environment], the one that keeps which
 /// folders are trusted: `.claude.json` in `CLAUDE_CONFIG_DIR` when that is a
@@ -276,8 +277,10 @@ Future<bool> _writeClaudeTrust(
     // Without the access list it took from the folder it is in: one entry
     // there made to pass on to new files would pass on to the new file too,
     // and the old file's list would come to it on top of that.
-    final cleared = await Process.run('/bin/chmod', ['-N', folderOfOwn.path]);
-    if (cleared.exitCode != 0) return false;
+    if (HostCommands.current.foldersInheritAccessLists) {
+      final cleared = await Process.run('/bin/chmod', ['-N', folderOfOwn.path]);
+      if (cleared.exitCode != 0) return false;
+    }
     final record = File('${folderOfOwn.path}/$_record');
     // Held from the first lock on: waiting for the second ages the first,
     // and is worth only what is left of the hold.

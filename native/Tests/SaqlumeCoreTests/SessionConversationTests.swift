@@ -433,4 +433,39 @@ final class SessionConversationTests: XCTestCase {
         book.drop(vendor: .claude, sessionID: "CCC")
         XCTAssertNil(book.mark(vendor: .claude, ids: ["CCC"]))
     }
+
+    /// A question codex asked while its turn goes on stays open until the
+    /// owner's message or the turn's end comes after it, by the moment and
+    /// not by the place in the book: the window's line answers nothing, and
+    /// an error of the turn may be written before a question asked earlier
+    /// (task 403). The mark of a question outlives the book's file.
+    func testACodexQuestionIsOpenUntilAnAnswerOrTheTurnsEndComesAfterIt() throws {
+        let folder = folder()
+        let book = SessionConversationBook(folder: folder)
+        func open(_ book: SessionConversationBook) -> [String] {
+            book.openQuestions(vendor: .codex, sessionID: "T") { !$0.text.hasPrefix("Saqlume:") }.map(\.text)
+        }
+        book.add(.prompt, text: "сделай", vendor: .codex, sessionID: "T", at: Self.now)
+        book.add(.message, text: "Пишу.", vendor: .codex, sessionID: "T", at: Self.now + 5)
+        book.add(.message, text: "Какой вид?", vendor: .codex, sessionID: "T", at: Self.now + 10, asks: true)
+        XCTAssertEqual(open(book), ["Какой вид?"], "a message is no question")
+        book.add(.prompt, text: "Saqlume: строка окна", vendor: .codex, sessionID: "T", at: Self.now + 20)
+        book.add(.message, text: "Куда класть?", vendor: .codex, sessionID: "T", at: Self.now + 30, asks: true)
+        XCTAssertEqual(open(book), ["Какой вид?", "Куда класть?"], "the window's line answers nothing")
+        XCTAssertEqual(
+            open(SessionConversationBook(folder: folder, now: Self.now + 31)), ["Какой вид?", "Куда класть?"],
+            "read again from its file"
+        )
+        book.add(.prompt, text: "короткий", vendor: .codex, sessionID: "T", at: Self.now + 40)
+        XCTAssertEqual(open(book), [])
+
+        book.add(.message, text: "Ещё вопрос?", vendor: .codex, sessionID: "T", at: Self.now + 50, asks: true)
+        book.add(.answer, text: "Готово.", vendor: .codex, sessionID: "T", at: Self.now + 60)
+        XCTAssertEqual(open(book), [], "the turn's answer ends it")
+
+        // The error is written first, and it came later than the question.
+        book.add(.failure, text: "rate_limit", vendor: .codex, sessionID: "T", at: Self.now + 80)
+        book.add(.message, text: "Поздний?", vendor: .codex, sessionID: "T", at: Self.now + 75, asks: true)
+        XCTAssertEqual(open(book), [])
+    }
 }

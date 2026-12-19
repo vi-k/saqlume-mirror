@@ -29,6 +29,8 @@ import '../console/prompt_rule.dart';
 import '../console/session_words.dart'
     show ClosedTask, HeldKind, HeldStages, HeldTask, heldTaskWords;
 import '../core/native/native_control.dart';
+import '../core/platform/places.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdFrame;
 import '../markdown/md_glyphs.dart' show timeColour;
@@ -771,10 +773,8 @@ const trackerMostFiles = trackerMostPictures;
 
 /// Where a pasted picture waits for its comment: beside the helper's own
 /// folders, not in the task's, which only the helper writes.
-String trackerPasteFolder({Map<String, String>? environment}) {
-  final home = (environment ?? Platform.environment)['HOME'] ?? '';
-  return '$home/Library/Application Support/Saqlume/tracker-paste';
-}
+String trackerPasteFolder({Map<String, String>? environment}) =>
+    Places.of(environment: environment).trackerPaste;
 
 /// The tabs of the window's files follow their tracker folders as the helper
 /// renames them: on each new list, a file under an old folder of its
@@ -2732,11 +2732,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final keys = HardwareKeyboard.instance;
     final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.keyV &&
-        keys.isMetaPressed &&
-        !keys.isShiftPressed &&
-        !keys.isAltPressed &&
-        !keys.isControlPressed) {
+    // Command-V, Control-V on Linux: files and a picture first.
+    if (pastesInField(key, keys)) {
       if (event is KeyDownEvent) {
         // The menu's item writes its own line; the key, taken here, does not
         // reach it.

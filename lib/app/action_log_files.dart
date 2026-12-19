@@ -2,13 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../agents/desk/owner_only.dart';
+import '../core/platform/places.dart';
 
 /// Where the journal of the owner's actions in the window lives: a folder of
 /// its own beside the helper's. What is in it stays on this Mac till the user
 /// sends the file of «Help → Save Log…», which takes it without the owner's
 /// words (`actionLine`).
-String actionLogPath(String home) =>
-    '$home/Library/Application Support/Saqlume/actions';
+String actionLogPath(String home) => Places.forHome(home).actions;
 
 /// The journal on the disk, `actions.jsonl` in [directory] and the older
 /// `actions.jsonl.1` to `.4`, as the helper keeps its own

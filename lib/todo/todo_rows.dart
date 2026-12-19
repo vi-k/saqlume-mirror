@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../app/formatting.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
@@ -693,7 +694,7 @@ class _TodoRowsState extends State<TodoRows> {
   /// [item] taken to the session by [send], and marked as taken to the
   /// session the centre shows. The marks of words no longer in the file go.
   void _send(TodoSend send, AppLocalizations words, TodoItem item) {
-    final now = !HardwareKeyboard.instance.isMetaPressed;
+    final now = !primaryHeld();
     act(Act(OwnerAction.todoPress, what: ActOf.toSession, on: now));
     final typed = _sent(words, item);
     final window = widget.window;
@@ -1955,7 +1956,9 @@ class _TodoRowsState extends State<TodoRows> {
                         size: 10,
                         color: _quiet(theme),
                       ),
-                      tooltip: words.todoSendTask,
+                      tooltip: (keysAreLinux
+                          ? words.todoSendTaskLinux
+                          : words.todoSendTask),
                       act: null,
                       onPressed: () => _send(send, words, item),
                     ),
@@ -2065,7 +2068,9 @@ class _TodoRowsState extends State<TodoRows> {
             held: _carryAnchor(place, event.position),
           ),
           child: Tooltip(
-            message: words.todoMoveTask,
+            message: (keysAreLinux
+                ? words.todoMoveTaskLinux
+                : words.todoMoveTask),
             waitDuration: const Duration(milliseconds: 600),
             child: sign,
           ),

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../core/model/agent_session.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart' show launchedCodexRow, launchedRow;
 import '../markdown/md_glyphs.dart' show timeColour;
@@ -635,11 +636,8 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     }
     final key = event.logicalKey;
     final keys = HardwareKeyboard.instance;
-    if (key == LogicalKeyboardKey.keyV &&
-        keys.isMetaPressed &&
-        !keys.isShiftPressed &&
-        !keys.isAltPressed &&
-        !keys.isControlPressed) {
+    // Command-V, Control-V on Linux: files and a picture first.
+    if (pastesInField(key, keys)) {
       if (event is KeyDownEvent) {
         act(
           Act(

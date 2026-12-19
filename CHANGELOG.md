@@ -10,6 +10,12 @@ and this project uses
 
 ### Added
 
+- **A question codex asks while it works calls you.** When codex asks you
+  something with its ways (`request_user_input_async`) and goes on with the
+  turn, its row calls as a waiting one does, the robot ringing, and a banner
+  says the question: «asks: <question>». **Seen**, a visit to its terminal or
+  your answer stops the call; a later question calls again, and the end of
+  the turn hands the call to the wait.
 - **Pictures from Claude Code's console in the tracker.** A picture sent with
   a message to a session goes into the feeds the words go to, the task's and
   the epic's, as a comment's picture does. Only its mark, `[Image #1]`, stood
@@ -948,6 +954,14 @@ and this project uses
 
 ### Fixed
 
+- **A grave defect the check finds asks your Continue once.** When the full
+  check found a critical or important defect after review's last round, the
+  session went back to review and called you, and your **Continue** only let
+  it go on: it then asked you a second time for the round. Now the first
+  **Continue**, pressed or said, gives the round, and Review and Verify in
+  the standard workflow tell the session this way. A call on review the task
+  never left since its last round goes on with the work alone, as before. The
+  standard workflow is version 37.
 - **No empty heading in Agents.** A folder whose sections you set apart, with
   no session of its own, hung there as a heading with nothing under it. Now it
   is left out, and its sections stand in its place. To take them back inside,

@@ -118,11 +118,13 @@ extension TrackerDesk {
     /// (codex review of task 267, finding 2). An entry of the epic's counts
     /// only when said to the item, or to task [naming]: one whose every
     /// line names other tasks is theirs (task 63; the review of task 204,
-    /// round 1).
+    /// round 1). The owner's answers to the item's questions, pressed or in
+    /// a question's field, are their words too, as `ownersWords` reads them
+    /// (task 412); those to the epic's questions are the epic's.
     func ownersSaid(
         after index: Int?, in item: TrackerItem, _ doc: TrackerDocument, naming: Int? = nil
     ) -> [String] {
-        var said = Self.ownersSaid(in: doc.entries[(index.map { $0 + 1 } ?? 0)...])
+        var said = doc.entries[(index.map { $0 + 1 } ?? 0)...].compactMap { Self.ownersWord(in: $0, of: doc) }
         if let index, let since = TrackerFormat.moment(doc.entries[index].at, zone: zone),
            let epic = item.epic, let lead = try? readHeader(of: self.item(epic)).doc {
             let ours: Set<Int> = naming.map { [item.number, $0] } ?? [item.number]
@@ -139,6 +141,31 @@ extension TrackerDesk {
     /// words and the pictures.
     private static func ownersSaid(in entries: some Sequence<TrackerEntry>) -> [String] {
         entries.filter { $0.author == "owner" }.map { TrackerFormat.withoutPictures(unquoted($0.text)) }
+    }
+
+    /// The owner's word [entry] of feed [doc] carries: an entry of theirs,
+    /// without the quotes of others' words and the pictures, or their
+    /// answer to a question of [doc] (task 267). Nil for any other.
+    static func ownersWord(in entry: TrackerEntry, of doc: TrackerDocument) -> String? {
+        entry.author == "owner"
+            ? TrackerFormat.withoutPictures(unquoted(entry.text))
+            : TrackerFormat.ownersAnswer(in: entry, of: doc)
+    }
+
+    /// The owner's answers to the questions of the live items [holder]
+    /// holds or leads, given at [since] or later: what a session decides
+    /// a periodic task's edit on, whose own feed takes no question (task
+    /// 412, round 1). [process] is the root of the caller's process, when
+    /// known (`heldBy`).
+    func ownersAnswers(heardBy holder: String, process: ProcessIdentity? = nil, since: Date) -> [String] {
+        let caller = TrackerHeld(id: holder, process: process)
+        return current.items.filter { isHeld($0.held, by: caller) && $0.closed == nil }.flatMap { item -> [String] in
+            guard let doc = try? readHeader(of: item).doc else { return [] }
+            return doc.entries.compactMap { entry in
+                guard let at = TrackerFormat.moment(entry.at, zone: zone), at >= since else { return nil }
+                return TrackerFormat.ownersAnswer(in: entry, of: doc)
+            }
+        }
     }
 
     private func requireOpenQuestion(_ offer: Int, of item: TrackerItem, _ doc: TrackerDocument) throws {

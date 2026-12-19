@@ -20,6 +20,12 @@ final class HelperCommandTests: XCTestCase {
         XCTAssertEqual(HelperCommand.parse(["instal"]), .failure(.init(word: "instal")))
         XCTAssertEqual(HelperCommand.parse(["install", "--force"]), .failure(.init(word: "--force")))
         XCTAssertEqual(HelperCommand.parse(["--version", "x"]), .failure(.init(word: "--version")))
+        XCTAssertEqual(
+            HelperCommand.parse(["install", "--window", "/opt/saqlume/saqlume", "--json"]),
+            .success(.install(json: true, window: "/opt/saqlume/saqlume")))
+        XCTAssertEqual(HelperCommand.parse(["install", "--window"]), .failure(.init(word: "--window")))
+        XCTAssertEqual(HelperCommand.parse(["install", "--window", "saqlume"]), .failure(.init(word: "--window")))
+        XCTAssertEqual(HelperCommand.parse(["status", "--window", "/a"]), .failure(.init(word: "--window")))
     }
 
     func testWhatAnInstallationSays() {

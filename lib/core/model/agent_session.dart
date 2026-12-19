@@ -159,6 +159,8 @@ class AgentSession {
     this.jobHeldSince,
     this.stateSince,
     this.askingSince,
+    this.askedMidTurnSince,
+    this.askedMidTurnText,
     this.jobAsksOutLoud = false,
     this.turnFailure,
     this.permissionAsk,
@@ -303,6 +305,15 @@ class AgentSession {
   /// Nothing while there is none, for an agent that keeps no such file
   /// (Claude Code does), and from a helper too old to say.
   final DateTime? askingSince;
+
+  /// Since when codex has asked the owner a question mid-turn that he has not
+  /// answered, while the turn goes on (task 403). Nothing else, and nothing
+  /// from a helper too old to say.
+  final DateTime? askedMidTurnSince;
+
+  /// The first line of the last such question, the banner's words; nothing
+  /// while there is none.
+  final String? askedMidTurnText;
 
   /// Whether that job has held long enough for the helper to call him out loud.
   /// False while it has not, and false from a helper too old to call.
@@ -618,6 +629,8 @@ class AgentSession {
     jobHeldSince: jobHeldSince,
     stateSince: stateSince,
     askingSince: askingSince,
+    askedMidTurnSince: askedMidTurnSince,
+    askedMidTurnText: askedMidTurnText,
     jobAsksOutLoud: jobAsksOutLoud,
     turnFailure: turnFailure,
     permissionAsk: permissionAsk,
@@ -730,6 +743,10 @@ class AgentSession {
     askingSince: json['asking_since'] == null
         ? null
         : requiredDateTime(json, 'asking_since'),
+    askedMidTurnSince: json['asked_mid_turn_since'] == null
+        ? null
+        : requiredDateTime(json, 'asked_mid_turn_since'),
+    askedMidTurnText: optionalString(json, 'asked_mid_turn_text'),
     jobAsksOutLoud: json['job_asks_out_loud'] == true,
     turnFailure: optionalString(json, 'turn_failure'),
     permissionAsk: PermissionAsk.fromJson(json['permission_ask']),
@@ -797,6 +814,8 @@ class AgentSession {
       other.jobHeldSince == jobHeldSince &&
       other.stateSince == stateSince &&
       other.askingSince == askingSince &&
+      other.askedMidTurnSince == askedMidTurnSince &&
+      other.askedMidTurnText == askedMidTurnText &&
       other.jobAsksOutLoud == jobAsksOutLoud &&
       other.turnFailure == turnFailure &&
       other.permissionAsk == permissionAsk &&
@@ -855,6 +874,8 @@ class AgentSession {
     jobHeldSince,
     stateSince,
     askingSince,
+    askedMidTurnSince,
+    askedMidTurnText,
     jobAsksOutLoud,
     turnFailure,
     permissionAsk,

@@ -176,6 +176,13 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// holding a job that has asked for him.
     let attention: String?
 
+    /// Since when codex has asked the owner a question while its turn goes
+    /// on that he has not answered, and its first line, the banner's words
+    /// (`TrackedAgentSession.askedMidTurnSince`, task 403). On the wire only
+    /// while the episode stands; a window built before them calls nothing.
+    let askedMidTurnSince: Date?
+    let askedMidTurnText: String?
+
     /// Which model this session runs, and which of two answers that is —
     /// `reported` when the run named it in its hooks (task 329) or on its own
     /// command line, `configured`
@@ -358,6 +365,8 @@ struct AgentSession: Codable, Equatable, Sendable {
         agentCompactingSince: Date? = nil,
         lastCompaction: CompactionSpan? = nil,
         attention: String? = nil,
+        askedMidTurnSince: Date? = nil,
+        askedMidTurnText: String? = nil,
         model: String? = nil,
         modelSource: String? = nil,
         accountSlot: String? = nil,
@@ -410,6 +419,8 @@ struct AgentSession: Codable, Equatable, Sendable {
         self.agentCompactingSince = agentCompactingSince
         self.lastCompaction = lastCompaction
         self.attention = attention
+        self.askedMidTurnSince = askedMidTurnSince
+        self.askedMidTurnText = askedMidTurnText
         self.model = model
         self.modelSource = modelSource
         self.accountSlot = accountSlot
@@ -537,6 +548,8 @@ struct AgentSession: Codable, Equatable, Sendable {
             agentCompactingSince: agentCompactingSince,
             lastCompaction: lastCompaction,
             attention: attention,
+            askedMidTurnSince: askedMidTurnSince,
+            askedMidTurnText: askedMidTurnText,
             model: reportedModel ?? model,
             modelSource: reportedModel == nil ? modelSource : SessionModelSource.reported.rawValue,
             accountSlot: accountSlot,

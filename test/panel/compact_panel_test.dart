@@ -15658,7 +15658,11 @@ void main() {
       final request = helper.requests.lastWhere(
         (request) => request.type == 'acknowledge_session',
       );
-      expect(request.payload, {'session_id': 'session-1'});
+      // With the beginning of the wait he saw (task 403).
+      expect(request.payload, {
+        'session_id': 'session-1',
+        'since': '2026-08-24T08:48:00.000Z',
+      });
     });
 
     testWidgets('and on a session he stopped watching, to watch again', (
@@ -21014,7 +21018,7 @@ void main() {
           helper.requests
               .lastWhere((request) => request.type == 'acknowledge_session')
               .payload,
-          {'session_id': 'mmm-id'},
+          {'session_id': 'mmm-id', 'since': '2026-08-24T08:48:00.000Z'},
         );
         expect(inCard('row-seen-mmm-id'), findsNothing);
         expect(inCard('row-tracking-mmm-id'), findsOneWidget);

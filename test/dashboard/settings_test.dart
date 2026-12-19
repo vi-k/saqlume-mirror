@@ -12,6 +12,9 @@ import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/core/platform/linux_host.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/window_memory_file.dart';
 import 'package:saqlume/dashboard/desktop_controls.dart';
 import 'package:saqlume/dashboard/settings/settings_page.dart';
 import 'package:saqlume/launch/launch_controller.dart';
@@ -1748,6 +1751,84 @@ void main() {
       find.textContaining('opening it registers the helper again'),
       findsNothing,
     );
+  });
+
+  /// Linux: the token's word comes with remove_integrations; the uninstall
+  /// after it reads the channel already off and says none (review of task
+  /// 111, finding 4).
+  testWidgets('on Linux the removal keeps what remove_integrations said of '
+      'the Telegram token', (tester) async {
+    final home = Directory.systemTemp.createTempSync('settings_linux');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final environment = {'HOME': home.path};
+    NativeControl.linux = LinuxHost(
+      places: Places.of(
+        environment: environment,
+        system: PlacesSystem.linux,
+        placesJson: '',
+        uid: 1000,
+      ),
+      environment: environment,
+      memory: WindowMemoryFile('${home.path}/window.json'),
+      windowProgram: '${home.path}/bundle/saqlume',
+      run: (_, _) async => ProcessResult(1, 0, '{}', ''),
+    );
+    addTearDown(() => NativeControl.linux = null);
+    helper.reply('remove_integrations', {'telegram_left': 'unavailable'});
+    final controller = await openSettings(tester);
+
+    expect(await controller.removeIntegrations(), isTrue);
+    expect(controller.helperLeftovers?.telegram, 'unavailable');
+  });
+
+  /// The window quits once the data is in the Trash: a bar about the token
+  /// went with it unread (review of task 111, round 2, finding 2).
+  testWidgets('on Linux what the removal left waits for a press before the '
+      'data goes', (tester) async {
+    final home = Directory.systemTemp.createTempSync('settings_linux');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final environment = {'HOME': home.path};
+    NativeControl.linux = LinuxHost(
+      places: Places.of(
+        environment: environment,
+        system: PlacesSystem.linux,
+        placesJson: '',
+        uid: 1000,
+      ),
+      environment: environment,
+      memory: WindowMemoryFile('${home.path}/window.json'),
+      windowProgram: '${home.path}/bundle/saqlume',
+      run: (_, _) async => ProcessResult(1, 0, '{}', ''),
+    );
+    addTearDown(() => NativeControl.linux = null);
+    helper.reply('prepare_uninstall', {
+      'integrations': ['telegram'],
+      'data_directory_basename': 'saqlume',
+      'service_management_owned_by_ui': true,
+    });
+    helper.reply('remove_integrations', {'telegram_left': 'unavailable'});
+    final controller = await openSettings(tester);
+    var gone = false;
+    controller.beforeLocalDataGoes(() async => gone = true);
+
+    await reveal(tester, find.textContaining('Remove saqlume from'));
+    await tester.tap(find.textContaining('Remove saqlume from'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move local data to the Trash'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    await helper.breakConnection();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.textContaining('no secret store answered'), findsOneWidget);
+    expect(gone, isFalse, reason: 'the data waits for the press');
+
+    await tester.tap(find.widgetWithText(FilledButton, 'OK'));
+    await tester.pumpAndSettle();
+    expect(gone, isTrue);
   });
 
   // The owner's word of 2026-11-13: «Сделай, чтобы удаление Saqlume убирало

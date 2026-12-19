@@ -1398,11 +1398,21 @@ extension LiveHelperDaemon {
         // for nothing (`DarwinOwnerShellCommands`).
         // Nor does a turn an error ended: its error is read the same way
         // (`takeCodexTurnFailures`, the owner's task 228).
+        // And the questions codex asked the owner while its turn goes on,
+        // which call him (task 403): the next cycle's tracker reads their
+        // moments, and the banner the first line of the last.
+        var openQuestions: [String: [Date]] = [:]
+        var questionWords: [String: String] = [:]
         for session in delta.sessions.prefix(256) where session.vendor == .codex {
             guard let id = writtenConversation(of: session) else { continue }
             takeCodexTurnFailures(threadID: id, cwdBasename: session.cwdBasename)
             takeOwnerCommands(vendor: .codex, sessionID: id)
+            let open = openCodexQuestions(sessionID: id)
+            guard let last = open.last else { continue }
+            openQuestions[session.id] = open.map(\.at)
+            questionWords[session.id] = Self.questionWords(last.text)
         }
+        sessions.setOpenQuestions(openQuestions)
         // Nor does a `/compact` Claude Code refused: its end is read the same
         // way (`takeCompactionEnds`, the review of task 318).
         for session in delta.sessions.prefix(256) where session.vendor == .claude {
@@ -1423,6 +1433,14 @@ extension LiveHelperDaemon {
             },
             now: measured.capturedAt
         )
+        // Linux: a session the window started is his without a mark, and
+        // the window, shown only his rows, would never see it to mark it
+        // (`OwnSessionOrigin`, task 111).
+        let fromWindow = Self.isLinux
+            ? OwnSessionOrigin.fromWindow(
+                roots: delta.sessions.prefix(256).map { (id: $0.id, root: $0.rootIdentity) },
+                processes: processes, shape: delta.treeShape, window: dependencies.windowExecutable)
+            : []
         let agentRows = ownershipMarked(delta.sessions.prefix(256).map {
                 AgentSession(
                     id: $0.id,
@@ -1474,6 +1492,8 @@ extension LiveHelperDaemon {
                     agentCompactingSince: $0.agentCompactingSince,
                     lastCompaction: $0.lastCompaction,
                     attention: $0.attention?.rawValue,
+                    askedMidTurnSince: $0.askedMidTurnSince,
+                    askedMidTurnText: $0.askedMidTurnSince == nil ? nil : questionWords[$0.id],
                     model: $0.model,
                     modelSource: $0.modelSource?.rawValue,
                     accountSlot: Self.login(of: $0, runningJob: delta.jobs[$0.id], in: dependencies.claudeJobs)
@@ -1504,7 +1524,7 @@ extension LiveHelperDaemon {
                     threadId: delta.threads[$0.id]?.id ?? delta.shownThreads[$0.id],
                     previousThreadId: previousThread(of: $0)
                 )
-}, at: measured.capturedAt)
+}, at: measured.capturedAt, fromWindow: fromWindow)
         // Read before the snapshot is built, so nothing awaits between the
         // rows and their publication; in turn with the lease watches, and the
         // turn kept until published (`takeLeaseTurn()`).
@@ -1572,8 +1592,7 @@ extension LiveHelperDaemon {
                     project: project(of: facts.cwd, home: home),
                     jobState: nil,
                     unloadedAt: facts.updatedAt,
-                    own: OwnSessionRule.keys(in: shared.settings().ownSessions)
-                        .contains(.thread($0.thread.id)),
+                    own: ownSessionKeys().contains(.thread($0.thread.id)),
                     conversation: sessionConversations.mark(vendor: .codex, ids: [$0.thread.id])
                 )
             },

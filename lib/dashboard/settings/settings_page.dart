@@ -21,6 +21,8 @@ import '../../core/model/settings.dart';
 import '../../core/model/telegram_channel_state.dart';
 import '../../core/model/uninstall_plan.dart';
 import '../../core/native/native_control.dart';
+import '../../core/platform/linux_host.dart';
+import '../../core/platform/places.dart';
 import '../../l10n/app_localizations.dart';
 import '../../launch/launch_controller.dart';
 import '../../panel/blocks/agent_marks.dart';
@@ -110,6 +112,7 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
     final settings = _controller.settings;
+    final onLinux = NativeControl.linux != null;
     return SectionPage(
       title: words.sectionSettings,
       scrollKey: const PageStorageKey('settings-scroll'),
@@ -375,10 +378,12 @@ class SettingsPage extends StatelessWidget {
               label: words.settingsHelperLabel,
               status: _controller.helperRegistration,
             ),
-            _StatusLine(
-              label: words.settingsOpenAtLogin,
-              status: _controller.loginItemRegistration,
-            ),
+            // Linux: the window is not a login item (task 112).
+            if (!onLinux)
+              _StatusLine(
+                label: words.settingsOpenAtLogin,
+                status: _controller.loginItemRegistration,
+              ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 12,
@@ -421,40 +426,42 @@ class SettingsPage extends StatelessWidget {
                 ),
                 // What macOS answers is its own to say, so the press shows it
                 // is under way rather than the answer it may not give.
-                OutlinedButton(
-                  onPressed: acted(
-                    Act(
-                      OwnerAction.settingChange,
-                      what: ActOf.openAtLogin,
-                      on:
-                          _controller.loginItemRegistration !=
-                          NativeServiceStatus.enabled,
-                    ),
-                    _controller.isChangingLoginItem
-                        ? null
-                        : () => _controller.setLoginItemEnabled(
+                if (!onLinux)
+                  OutlinedButton(
+                    onPressed: acted(
+                      Act(
+                        OwnerAction.settingChange,
+                        what: ActOf.openAtLogin,
+                        on:
                             _controller.loginItemRegistration !=
-                                NativeServiceStatus.enabled,
-                          ),
-                  ),
-                  child: _pressed(
-                    _controller.loginItemRegistration ==
-                            NativeServiceStatus.enabled
-                        ? words.settingsDoNotOpenAtLogin
-                        : words.settingsOpenAtLogin,
-                    going: _controller.isChangingLoginItem,
-                  ),
-                ),
-                TextButton(
-                  onPressed: acted(
-                    const Act(
-                      OwnerAction.settingsPress,
-                      what: ActOf.loginItems,
+                            NativeServiceStatus.enabled,
+                      ),
+                      _controller.isChangingLoginItem
+                          ? null
+                          : () => _controller.setLoginItemEnabled(
+                              _controller.loginItemRegistration !=
+                                  NativeServiceStatus.enabled,
+                            ),
                     ),
-                    _controller.showLoginItemsSettings,
+                    child: _pressed(
+                      _controller.loginItemRegistration ==
+                              NativeServiceStatus.enabled
+                          ? words.settingsDoNotOpenAtLogin
+                          : words.settingsOpenAtLogin,
+                      going: _controller.isChangingLoginItem,
+                    ),
                   ),
-                  child: Text(words.noticeOpenLoginItems),
-                ),
+                if (!onLinux)
+                  TextButton(
+                    onPressed: acted(
+                      const Act(
+                        OwnerAction.settingsPress,
+                        what: ActOf.loginItems,
+                      ),
+                      _controller.showLoginItemsSettings,
+                    ),
+                    child: Text(words.noticeOpenLoginItems),
+                  ),
               ],
             ),
           ],
@@ -807,8 +814,8 @@ class _UninstallDialogState extends State<_UninstallDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '~/Library/Application Support/'
-                '${widget.plan.dataDirectoryBasename}',
+                '${Places.current.shownDataParent(Platform.environment['HOME'] ?? '')}'
+                '/${widget.plan.dataDirectoryBasename}',
               ),
               const SizedBox(height: 4),
               Text(words.uninstallMoveDataQuits),
@@ -1745,6 +1752,45 @@ class _UninstallCardState extends State<_UninstallCard> {
         return;
       }
       if (!await _controller.unregisterHelper()) return;
+      // Linux: what the helper could not take away, with how to (task 111).
+      if (_controller.helperLeftovers case final left?) {
+        final said = [
+          if (left.telegram == 'locked')
+            words.settingsRemoveLeftTelegramLocked(HelperLeftovers.tokenEntry),
+          if (left.telegram == 'unavailable')
+            words.settingsRemoveLeftTelegramUnavailable(
+              HelperLeftovers.tokenEntry,
+            ),
+          if (left.claudeServer)
+            words.settingsRemoveLeftClaudeServer(HelperLeftovers.claudeRemoval),
+        ].join('\n');
+        if (choice.deleteLocalData && mounted) {
+          // The window quits right after: a bar would go with it unread,
+          // and the token stay in the wallet unsaid (review of task 111,
+          // round 2, finding 2). A dialog waits for the press.
+          await showAppDialog<void>(
+            dialog: ActOf.uninstallLeft,
+            context: context,
+            builder: (context) => AlertDialog(
+              content: SelectableText(said),
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(MaterialLocalizations.of(context).okButtonLabel),
+                ),
+              ],
+            ),
+          );
+        } else {
+          messenger.showSnackBar(
+            SnackBar(
+              duration: const Duration(minutes: 1),
+              showCloseIcon: true,
+              content: SelectableText(said),
+            ),
+          );
+        }
+      }
       if (choice.deleteLocalData) {
         // The app quits from here: a word about the removal would be read
         // by nobody.

@@ -37,6 +37,10 @@ import 'core/ipc/unix_socket_transport.dart';
 import 'core/mcp/claude_mcp_registration.dart';
 import 'core/model/settings.dart';
 import 'core/native/native_control.dart';
+import 'core/platform/host_commands.dart';
+import 'core/platform/linux_host.dart';
+import 'core/platform/places.dart';
+import 'core/platform/session_environment.dart';
 import 'highlight/prism.dart' show prismLicense;
 import 'launch/claude_trust.dart';
 import 'launch/launch_controller.dart';
@@ -92,6 +96,20 @@ Future<void> main() async {
     ], PersonMotion.attribution);
     yield const LicenseEntryWithLineBreaks(['prismjs'], prismLicense);
   });
+  // Linux: what the Mac host answers, Dart answers itself; the runner keeps
+  // what only GTK can do (task 111, design §3).
+  if (Platform.isLinux) {
+    final console = errors.log.createChild(name: 'console');
+    NativeControl.linux = LinuxHost.current(
+      note: console.i,
+      clipboardImage: const NativeControl().clipboardImageWhole,
+      helperAnswers: () => helperSocketAnswers(Places.current.socket),
+      saveLog: errors.saveTo,
+    );
+    if (NativeControl.linux?.windowOpening() case final opening?) {
+      unawaited(const NativeControl().openWindow(opening));
+    }
+  }
   const native = NativeControl();
   // Before the first frame: which theme to be in is the helper's to say, and
   // it says so with the first snapshot. A window that opened in the machine's
@@ -105,12 +123,13 @@ Future<void> main() async {
   final window = await WindowController.load(const NativeWindowMemory());
   final claude = AgentLocator(
     home: home,
-    shell: environment['SHELL'] ?? '/bin/zsh',
+    shell: HostCommands.current.shell(environment),
   );
   final codex = AgentLocator(home: home, shell: claude.shell, program: 'codex');
   // The viewer's whole environment, built once: what a terminal of its own
   // would give it, and nothing this process was started with.
   final sshAgent = await launchdSshAgent();
+  final session = await loginSessionEnvironment();
   final consoleVariables = consoleEnvironment(
     home: home,
     user: environment['USER'] ?? '',
@@ -119,13 +138,14 @@ Future<void> main() async {
       WidgetsBinding.instance.platformDispatcher.locale,
     ),
     sshAgent: sshAgent,
+    session: session,
   );
   // The bottom terminals' shell gets what a terminal of the system gives it,
   // and builds the rest from the owner's own files. The helper's
   // saqlume-run is asked for at every shell: the helper lays it out as it
   // starts, and that may come after the window.
-  final ownerShell = environment['SHELL'] ?? '/bin/zsh';
-  final shellRoot = '$home/Library/Application Support/Saqlume';
+  final ownerShell = HostCommands.current.shell(environment);
+  final shellRoot = Places.forHome(home).shellRoot;
   final fishData = '$home/.local/share/fish';
   final shells = ShellRuntime(
     shell: ownerShell,
@@ -140,6 +160,7 @@ Future<void> main() async {
       temporary: environment['TMPDIR'] ?? '/tmp/',
       sshAgent: sshAgent,
       runBin: saqlumeRunBin(home),
+      session: session,
     ),
     children: native.shellChildren,
     standsIn: native.shellFolder,
@@ -271,7 +292,8 @@ Future<void> main() async {
     // its background jobs stands in for the rows.
     fallback: underTests
         ? null
-        : FallbackAgents(
+        : fallbackAgentsOn(
+            Places.current.system,
             home: home,
             ask: () => askClaudeAgents(
               claude: claude.find,
@@ -376,10 +398,7 @@ Future<void> main() async {
   // The bundle's script of the versions of Claude Code and Codex, beside
   // the executable: «Tools» runs it in a terminal, the Health tab asks it
   // what lies unused.
-  final versionsScript = File(
-    '${File(Platform.resolvedExecutable).parent.parent.path}'
-    '/Resources/agent-versions.sh',
-  );
+  final versionsScript = File(Places.current.versionsScript());
   final agentVersions = versionsScript.existsSync()
       ? (AgentVersions(script: versionsScript.path)..start())
       : null;

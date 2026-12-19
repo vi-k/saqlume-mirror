@@ -101,6 +101,26 @@ final class HelperInstallerTests: XCTestCase {
         XCTAssertEqual(systemd.actions, [])
     }
 
+    /// The window names its program installing the helper (task 111): it is
+    /// written beside `bin`, an installation from a terminal keeps it, and a
+    /// window that moved writes its new path and restarts the service, which
+    /// reads it when it starts.
+    func testTheWindowsProgramIsWrittenKeptAndReplaced() throws {
+        let program = environment.binURL.appendingPathComponent("saqlume-helper")
+        _ = try installed(HelperInstaller(system: makeSystem()).install(window: "/opt/saqlume/saqlume"))
+        XCTAssertEqual(HelperPlaces.installed(executable: program.path)?.window, "/opt/saqlume/saqlume")
+        systemd.actions = []
+
+        let fromTerminal = try installed(HelperInstaller(system: makeSystem()).install())
+        XCTAssertEqual(HelperPlaces.installed(executable: program.path)?.window, "/opt/saqlume/saqlume")
+        XCTAssertEqual(fromTerminal.places.window, "/opt/saqlume/saqlume")
+        XCTAssertEqual(systemd.actions, [], "nothing changed")
+
+        _ = try installed(HelperInstaller(system: makeSystem()).install(window: "/home/a/saqlume/saqlume"))
+        XCTAssertEqual(HelperPlaces.installed(executable: program.path)?.window, "/home/a/saqlume/saqlume")
+        XCTAssertEqual(systemd.actions, ["restart"])
+    }
+
     func testANewBuildReplacesTheProgramAndRestartsOnce() throws {
         _ = try installed(HelperInstaller(system: makeSystem()).install())
         systemd.actions = []

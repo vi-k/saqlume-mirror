@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../core/platform/host_commands.dart';
 import 'console_palette.dart';
 import 'console_pty.dart';
 import 'console_session.dart';
@@ -29,11 +30,12 @@ final class ShellRuntime {
 
   static Future<String?> _nowhere(int pid) async => null;
 
-  /// The owner's `$SHELL`, `/bin/zsh` when it is not set.
+  /// The owner's `$SHELL`, the system's default when it is not set
+  /// (`HostCommands.shell`).
   final String shell;
 
-  /// `~/Library/Application Support/Saqlume`: the places live under its
-  /// `shells/`, the jobs' histories under its `jobs/`.
+  /// `Places.shellRoot`: the places live under its `shells/`, the jobs'
+  /// histories under its `jobs/`.
   final String root;
 
   /// The projects' books, which every bottom terminal adds its shell's
@@ -114,7 +116,7 @@ final class BottomTerminal extends ChangeNotifier {
        _own = own ?? jobShellHistory(runtime.shells.root, job) {
     terminal = Terminal(
       maxLines: 10000,
-      platform: TerminalTargetPlatform.macos,
+      platform: HostCommands.current.terminalPlatform,
       onOutput: _send,
       onResize: _resized,
       onColorQuery: _colourQuery,

@@ -368,6 +368,42 @@ final class RoutineEditTrackerTests: XCTestCase {
             RoutineEditOutcome(edit: 1, end: .onWord(by: "app", .accept, quote: "да, бери правку")))
     }
 
+    /// The periodic task's feed takes no question: the session asks of the
+    /// edit in a task it holds, and the owner's press there after the edit
+    /// is their word on it (task 412, round 1).
+    func testAnAnswerInATaskOfTheSessionsIsTheOwnersWordOnTheEdit() async throws {
+        let desk = try await makeDesk()
+        _ = try await desk.apply(.addTask(epic: nil, title: "Разбор", body: nil, after: nil))
+        _ = try await desk.apply(.agentStatus(number: 2, by: agent, status: .working, slug: nil, expecting: nil))
+        func ask() async throws {
+            _ = try await desk.apply(
+                .agentAsk(
+                    number: 2, by: agent,
+                    question: TrackerQuestion(
+                        number: 0, title: "Правка почты", text: "", by: "", options: ["Принять", "Отклонить"]),
+                    optional: false))
+        }
+        try await ask()
+        _ = try await desk.apply(.answerQuestion(number: 2, offer: 1, answer: .option(1)))
+        now = now.addingTimeInterval(5)
+        _ = try await propose(desk, proposal(title: "Почта и чат"))
+        // Answered before the edit: no word on it (review bar, Д9).
+        let before = await refusal {
+            _ = try await desk.apply(
+                .agentSetEdit(number: 1, by: self.agent, edit: 1, decision: .accept, quote: "Правка почты — Принять"))
+        }
+        XCTAssertEqual(before, .editWord(1, 1))
+        now = now.addingTimeInterval(5)
+        try await ask()
+        _ = try await desk.apply(.answerQuestion(number: 2, offer: 2, answer: .option(1)))
+        _ = try await desk.apply(
+            .agentSetEdit(number: 1, by: agent, edit: 1, decision: .accept, quote: "Правка почты — Принять"))
+        XCTAssertEqual(doc.title, "Почта и чат")
+        XCTAssertEqual(
+            doc.entries.compactMap(RoutineEdits.end(in:)).last,
+            RoutineEditOutcome(edit: 1, end: .onWord(by: "app", .accept, quote: "Правка почты — Принять")))
+    }
+
     func testTheOwnersWordsAcceptNoEditOfTheCommand() async throws {
         let desk = try await makeDesk()
         _ = try await propose(desk, proposal(settings: ["command": "tool/other.sh"]))

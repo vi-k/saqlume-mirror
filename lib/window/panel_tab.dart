@@ -1,3 +1,4 @@
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart';
 
@@ -27,13 +28,19 @@ enum PanelTab {
   /// by, under ⌃⌘ so that no slip meets ⌘Q or ⌘W: the owner's word of
   /// 2026-11-06 «клавиши надо поменять. думаю, сделать буквенные», and of
   /// 2026-11-07 «ставь клавиши как рекомендуешь».
-  String get menuKey => switch (this) {
-    explorer => '⌃⌘E',
-    health => '⌃⌘H',
-    source => '⌃⌘G',
-    todo => '⌃⌘T',
-    world => '⌃⌘W',
-  };
+  ///
+  /// On Linux Control-Shift with the F key of the tab's number, as
+  /// `panelTabs` puts the items there: the owner's word of 2026-12-18,
+  /// task 111, question 9 («Ctrl+Shift+F1…F5»).
+  String get menuKey => keysAreLinux
+      ? 'Ctrl+Shift+F${index + 1}'
+      : switch (this) {
+          explorer => '⌃⌘E',
+          health => '⌃⌘H',
+          source => '⌃⌘G',
+          todo => '⌃⌘T',
+          world => '⌃⌘W',
+        };
 
   /// Whether blocks stand in the tab and may be carried onto it. The World
   /// holds none: a tab that goes with the world would have to save its

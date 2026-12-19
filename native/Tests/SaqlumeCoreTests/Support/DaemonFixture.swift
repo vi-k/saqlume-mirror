@@ -179,6 +179,10 @@ final class DaemonFixture: @unchecked Sendable {
     private let slowCycleThreshold: Duration
     private let helperStallThreshold: TimeInterval
     private let lowPowerMode: Bool?
+    /// Whether the window starts commands as itself: the Mac's way, on
+    /// Linux too, for the cases of the run routes; one of Linux's sets it
+    /// false (task 111).
+    var windowStartsRuns = true
     /// Opens once the sampling loop has taken its first pass and parked in its sleep.
     ///
     /// The loop samples before it sleeps, and in a fixture that pass draws from the
@@ -455,7 +459,8 @@ final class DaemonFixture: @unchecked Sendable {
             retentionSleep: retentionSleep,
             slowCycleThreshold: slowCycleThreshold,
             helperStallThreshold: helperStallThreshold,
-            reviewCommands: QuietReviewCommands(root: root.appendingPathComponent("review-runs").path)
+            reviewCommands: QuietReviewCommands(root: root.appendingPathComponent("review-runs").path),
+            windowStartsRuns: windowStartsRuns
         )
         return LiveHelperDaemon(
             baseDirectory: baseDirectory ?? root,
@@ -1412,9 +1417,13 @@ final class FixtureOwnerCommands: OwnerShellCommandReading, @unchecked Sendable 
 
     /// The conversation's file of the session [sessionID] of [vendor] says
     /// [text] of [kind] written at [at].
-    func wrote(_ kind: ConversationSaid.Kind, _ text: String, at: Date, vendor: AgentVendor, sessionID: String) {
+    func wrote(
+        _ kind: ConversationSaid.Kind, _ text: String, at: Date, vendor: AgentVendor, sessionID: String,
+        asks: Bool = false
+    ) {
         lock.withLock {
-            waiting["\(vendor.rawValue):\(sessionID)", default: []].append(.init(kind: kind, text: text, at: at))
+            waiting["\(vendor.rawValue):\(sessionID)", default: []]
+                .append(.init(kind: kind, text: text, at: at, asks: asks))
         }
     }
 

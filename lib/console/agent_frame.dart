@@ -9,6 +9,7 @@ import 'package:xterm2/xterm.dart';
 import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../core/model/agent_session.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show MdFrameInks;
 import '../panel/blocks/agents_block.dart' show callingWords;
@@ -521,9 +522,15 @@ final class _AgentFrameState extends State<AgentFrame> {
         columns: bottom.terminal.viewWidth,
         rows: bottom.terminal.viewHeight,
         hints: (
-          none: words.terminalRevealHint,
-          empty: words.bottomHistoryHint,
-          kept: words.bottomHistoryKeptHint,
+          none: (keysAreLinux
+              ? words.terminalRevealHintLinux
+              : words.terminalRevealHint),
+          empty: (keysAreLinux
+              ? words.bottomHistoryHintLinux
+              : words.bottomHistoryHint),
+          kept: (keysAreLinux
+              ? words.bottomHistoryKeptHintLinux
+              : words.bottomHistoryKeptHint),
         ),
         restored: (kept, {required thisRun}) => thisRun
             ? words.terminalKeptThisRun(formatDayAndTime(words, kept))
@@ -991,7 +998,8 @@ final class _AgentFrameState extends State<AgentFrame> {
                 (
                   key: 'close',
                   icon: Icons.close,
-                  tip: '${words.drawerCloseTerminal} ${words.bottomStripKey}',
+                  tip:
+                      '${words.drawerCloseTerminal} ${(keysAreLinux ? words.bottomStripKeyLinux : words.bottomStripKey)}',
                   onPressed: () => _pressStrip(job),
                 ),
             ],
@@ -1128,18 +1136,16 @@ final class _AgentFrameState extends State<AgentFrame> {
       (
         key: 'toggle',
         label: _isOpen() ? words.drawerCloseTerminal : words.drawerOpenTerminal,
-        shortcut: const SingleActivator(LogicalKeyboardKey.keyJ, meta: true),
+        shortcut: consoleActivator(LogicalKeyboardKey.keyJ),
         on: null,
         onPressed: () => _pressStrip(job),
       ),
       (
         key: 'reveal',
-        label: words.drawerRevealFolder,
-        shortcut: const SingleActivator(
-          LogicalKeyboardKey.keyR,
-          meta: true,
-          alt: true,
-        ),
+        label: (keysAreLinux
+            ? words.drawerRevealFolderLinux
+            : words.drawerRevealFolder),
+        shortcut: consoleActivator(LogicalKeyboardKey.keyR, alt: true),
         on: null,
         onPressed: acted(
           const Act(OwnerAction.folderReveal, place: ActOf.bottomTerminal),

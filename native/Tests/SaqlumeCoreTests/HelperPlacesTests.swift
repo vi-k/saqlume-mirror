@@ -107,6 +107,27 @@ final class HelperPlacesTests: XCTestCase {
                                           boxes: made.boxes, cache: made.cache, isInstalled: true))
     }
 
+    /// The window's program goes into `places.json` and back; a file
+    /// written before task 111 has none, and a relative one is not taken.
+    func testTheWindowsProgramReadsBackAndAnOlderFileHasNone() throws {
+        let data = try temporaryFolder().appendingPathComponent("saqlume", isDirectory: true)
+        let made = HelperPlaces.fromEnvironment(["XDG_DATA_HOME": data.deletingLastPathComponent().path],
+                                                home: home, uid: 42)
+        try FileManager.default.createDirectory(at: made.binURL, withIntermediateDirectories: true)
+        let program = made.binURL.appendingPathComponent("saqlume-helper").path
+
+        try JSONEncoder().encode(made.with(window: "/opt/saqlume/saqlume").placesFile()).write(to: made.placesFileURL)
+        XCTAssertEqual(HelperPlaces.installed(executable: program)?.window, "/opt/saqlume/saqlume")
+
+        try JSONEncoder().encode(made.placesFile()).write(to: made.placesFileURL)
+        XCTAssertFalse(try String(contentsOf: made.placesFileURL, encoding: .utf8).contains("window"))
+        XCTAssertNotNil(HelperPlaces.installed(executable: program))
+        XCTAssertNil(HelperPlaces.installed(executable: program)?.window)
+
+        try JSONEncoder().encode(made.with(window: "saqlume").placesFile()).write(to: made.placesFileURL)
+        XCTAssertNil(HelperPlaces.installed(executable: program)?.window)
+    }
+
     /// `/proc/self/exe` of a file an update renamed over.
     func testTheKernelsDeletedMarkIsDropped() {
         XCTAssertEqual(HelperPlaces.withoutDeletedMark("/a/bin/saqlume-helper (deleted)"), "/a/bin/saqlume-helper")

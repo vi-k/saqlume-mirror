@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import '../core/platform/host_commands.dart';
 import '../shared/fnv.dart';
 import 'codex_draft.dart';
 import 'console_launch.dart';
@@ -310,7 +311,7 @@ else
     end
 end
 function fish_prompt
-    printf '\e]7702;%s;%s\a' $_saqlume_token (printf '%s' $PWD | /usr/bin/base64)
+    printf '\e]7702;%s;%s\a' $_saqlume_token (printf '%s' $PWD | /usr/bin/base64 | string join '')
     printf '\e]133;A\a'
     _saqlume_owner_prompt
     printf '\e]133;B\a'
@@ -318,7 +319,7 @@ end
 function _saqlume_preexec --on-event fish_preexec
     printf '\e]133;C\a'
     if not set -q fish_private_mode; and not string match -q -- ' *' $argv[1]
-        printf '\e]7700;%s;%s;%s\a' $_saqlume_token (printf '%s' $argv[1] | /usr/bin/base64) (printf '%s' $PWD | /usr/bin/base64)
+        printf '\e]7700;%s;%s;%s\a' $_saqlume_token (printf '%s' $argv[1] | /usr/bin/base64 | string join '') (printf '%s' $PWD | /usr/bin/base64 | string join '')
     end
 end
 function _saqlume_postexec --on-event fish_postexec
@@ -354,8 +355,10 @@ end
 
 /// The whole environment of a bottom terminal before its history's variable,
 /// in this order: HOME, USER, LOGNAME, SHELL, PATH, TERM, COLORTERM, LANG,
-/// TMPDIR, SSH_AUTH_SOCK when launchd has an ssh agent ([sshAgent], from
-/// `launchdSshAgent`), and SAQLUME_RUN_BIN when the helper has laid out its
+/// TMPDIR, on Linux the login session's variables ([session], from
+/// `loginSessionEnvironment`: without them `xdg-open` and `systemctl --user`
+/// fail here), SSH_AUTH_SOCK when the session has an ssh agent ([sshAgent],
+/// from `launchdSshAgent`), and SAQLUME_RUN_BIN when the helper has laid out its
 /// `saqlume-run` ([runBin], from `saqlumeRunBin`).
 ///
 /// What a terminal of the system gives its shell, and nothing the app was
@@ -375,6 +378,7 @@ Map<String, String> shellEnvironment({
   required String temporary,
   String? sshAgent,
   String? runBin,
+  Map<String, String> session = const {},
 }) => {
   'HOME': home,
   'USER': user,
@@ -385,6 +389,7 @@ Map<String, String> shellEnvironment({
   'COLORTERM': 'truecolor',
   'LANG': language,
   'TMPDIR': temporary,
+  ...withoutSshAgent(session),
   'SSH_AUTH_SOCK': ?sshAgent,
   saqlumeRunBinVariable: ?runBin,
 };
@@ -585,11 +590,7 @@ void sweepShellPlaces(String root) {
   }
 }
 
-/// `/Volumes/<name>/…` while `/Volumes/<name>` is not there.
-bool onAnAbsentVolume(String folder) {
-  final parts = folder.split('/');
-  if (parts.length < 3 || parts[0].isNotEmpty || parts[1] != 'Volumes') {
-    return false;
-  }
-  return !Directory('/Volumes/${parts[2]}').existsSync();
-}
+/// `/Volumes/<name>/…` while `/Volumes/<name>` is not there; never on
+/// Linux (`HostCommands.onAnAbsentVolume`).
+bool onAnAbsentVolume(String folder) =>
+    HostCommands.current.onAnAbsentVolume(folder);

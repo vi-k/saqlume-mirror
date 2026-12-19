@@ -7,20 +7,21 @@ import 'package:flutter/services.dart';
 import 'package:team_logger/team_logger_io.dart';
 
 import '../core/ipc/helper_client.dart';
+import '../core/platform/places.dart';
 import 'action_log.dart';
 
 /// Where the journal lives: the user's own logs folder, where a person and
 /// Console look for an app's.
-String errorLogPath(String home) => '$home/Library/Logs/Saqlume';
+String errorLogPath(String home) => Places.forHome(home).windowLog;
 
 /// Where the helper keeps its own journal, `saqlume.log` and the older
 /// `saqlume.log.1` to `.4`: one JSON object a line, written by its
 /// `DiagnosticsLogger`.
-String helperLogPath(String home) =>
-    '$home/Library/Application Support/Saqlume/logs';
+String helperLogPath(String home) => Places.forHome(home).helperLogs;
 
-/// Where macOS puts the report of a program of the user's that crashed.
-String crashReportPath(String home) => '$home/Library/Logs/DiagnosticReports';
+/// Where macOS puts the report of a program of the user's that crashed;
+/// null on Linux, which keeps none in files.
+String? crashReportPath(String home) => Places.forHome(home).crashReports;
 
 /// The facts every file of the journal starts with: which build wrote it and
 /// on what. Nothing of the user's: not their name, not their folders.

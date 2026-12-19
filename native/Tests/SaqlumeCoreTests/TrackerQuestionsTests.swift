@@ -296,6 +296,45 @@ final class TrackerQuestionsTests: XCTestCase {
         XCTAssertEqual(words, ["Which look? — Tabs"])
     }
 
+    /// The steps that need the owner's quote take their answer to a
+    /// question too, pressed or in the question's field (task 412): here
+    /// `set_offer`, which reads the words as start_review and set_edit do.
+    func testAnAnswerToAQuestionIsTheOwnersWordForAStepThatQuotes() async throws {
+        let desk = try await desk()
+        let file = try await taskOn("build", desk)
+        _ = try await desk.apply(.agentOffer(number: 1, by: agent, title: "A finding", text: "Text."))
+        try await ask(desk)
+        func decide(_ quote: String) async throws -> TrackerIndex {
+            try await desk.apply(.agentDecideOffer(number: 1, by: self.agent, offer: 1, task: nil, quote: quote))
+        }
+        let unsaid = await refusal { try await decide("Tabs") }
+        XCTAssertEqual(unsaid, .offerWord(1, 1))
+        try await answer(desk, 2, .option(1))
+        _ = try await decide("Tabs")
+        XCTAssertEqual(doc(file).value("offers"), "1=task,2=answered")
+        XCTAssertTrue(notes(file).contains { $0.hasSuffix("Which look? — Tabs") })
+    }
+
+    /// An answer in the question's field counts as the owner's words do,
+    /// and only one given after what wants the word (task 412).
+    func testAnAnswerInWordsCountsAndOnlyAfterWhatWantsTheWord() async throws {
+        let desk = try await desk()
+        let file = try await taskOn("build", desk)
+        try await ask(desk)
+        try await answer(desk, 1, .words("make it a task later"))
+        _ = try await desk.apply(.agentOffer(number: 1, by: agent, title: "A finding", text: "Text."))
+        let before = await refusal {
+            try await desk.apply(
+                .agentDecideOffer(number: 1, by: self.agent, offer: 2, task: nil, quote: "make it a task later"))
+        }
+        XCTAssertEqual(before, .offerWord(1, 2))
+        try await ask(desk)
+        try await answer(desk, 3, .words("yes, the finding: a task for later"))
+        _ = try await desk.apply(
+            .agentDecideOffer(number: 1, by: agent, offer: 2, task: nil, quote: "a task for later"))
+        XCTAssertEqual(doc(file).value("offers"), "1=answered,2=task,3=answered")
+    }
+
     func testDeletingTheQuestionTakesItAway() async throws {
         let desk = try await desk()
         let file = try await taskOn("build", desk)

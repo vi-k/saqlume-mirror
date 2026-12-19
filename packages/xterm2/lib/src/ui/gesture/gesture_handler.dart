@@ -539,8 +539,12 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
     // Saqlume: F3 — on macOS a Command-click is the host's wherever it lands.
     // A mouse report cannot carry Command, so the program would take it for a
     // plain click, and the host opens links it finds in plain text itself
-    // (a path Claude Code prints) from onTapUp.
-    if (defaultTargetPlatform == TargetPlatform.macOS) return true;
+    // (a path Claude Code prints) from onTapUp. Saqlume's Control-click on
+    // Linux is the same (task 111).
+    if (defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.linux) {
+      return true;
+    }
     final cell = renderTerminal.getCellOffset(event.localPosition);
     return widget.terminalView.widget.terminal.hyperlinkAt(cell) != null;
   }

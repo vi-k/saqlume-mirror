@@ -1,8 +1,14 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/core/platform/linux_host.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/window_memory_file.dart';
 
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
@@ -75,7 +81,10 @@ void main() {
       await controller.start();
       await untilRegistered(controller);
 
-      expect(methods(), containsAllInOrder(['unregisterHelper', 'registerHelper']));
+      expect(
+        methods(),
+        containsAllInOrder(['unregisterHelper', 'registerHelper']),
+      );
     });
 
     /// The ordinary launch, which is every launch after the first: nothing is
@@ -121,12 +130,135 @@ void main() {
       await untilRegistered(controller);
 
       expect(controller.helperVersion, '0.1.0');
-      expect(methods(), containsAllInOrder(['unregisterHelper', 'registerHelper']));
+      expect(
+        methods(),
+        containsAllInOrder(['unregisterHelper', 'registerHelper']),
+      );
     });
 
     /// The same release answering is not a reason to touch anything, and
     /// neither is a helper too old to name itself: silence is «cannot tell».
-    test('a helper of this release, or one that cannot say, is left alone', () async {
+    test(
+      'a helper of this release, or one that cannot say, is left alone',
+      () async {
+        helper.reply('hello', {'version': '0.1.0'});
+        final controller = makeController(appVersion: '0.1.0');
+
+        await controller.start();
+        await pumpEventQueue();
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+
+        expect(methods(), isNot(contains('registerHelper')));
+      },
+    );
+  });
+
+  group('on Linux', () {
+    late Directory home;
+    late List<List<String>> ran;
+    late String windowSaid;
+
+    setUp(() {
+      home = Directory.systemTemp.createTempSync('linux-registration');
+      ran = [];
+      windowSaid = '${home.path}/bundle/saqlume';
+      final environment = {
+        'HOME': home.path,
+        'XDG_DATA_HOME': '${home.path}/share',
+      };
+      for (final program in [
+        '${home.path}/share/saqlume/bin/saqlume-helper',
+        '${home.path}/bundle/lib/saqlume-helper',
+      ]) {
+        File(program)
+          ..createSync(recursive: true)
+          ..writeAsStringSync('elf');
+      }
+      NativeControl.linux = LinuxHost(
+        places: Places.of(
+          environment: environment,
+          system: PlacesSystem.linux,
+          placesJson: '',
+          uid: 1000,
+        ),
+        environment: environment,
+        memory: WindowMemoryFile('${home.path}/window.json'),
+        windowProgram: '${home.path}/bundle/saqlume',
+        run: (program, arguments) async {
+          ran.add([program.split('/').last, ...arguments]);
+          final out = switch (arguments.first) {
+            'status' => jsonEncode({'state': 'running', 'window': windowSaid}),
+            'install' => jsonEncode({'result': 'installed'}),
+            _ => jsonEncode({'result': 'uninstalled'}),
+          };
+          return ProcessResult(1, 0, out, '');
+        },
+      );
+    });
+
+    tearDown(() {
+      NativeControl.linux = null;
+      home.deleteSync(recursive: true);
+    });
+
+    /// `uninstall` takes the hooks, the Telegram token and the MCP entry
+    /// with it: a new release goes in by `install` over the running service
+    /// alone, and the helper is not asked to stop (task 111).
+    test(
+      'a new release is installed over the running one, nothing removed',
+      () async {
+        final controller = makeController();
+        await controller.start();
+        await pumpEventQueue();
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+
+        await controller.registerHelper();
+
+        expect(
+          ran.map((command) => command[1]),
+          containsAllInOrder(['status', 'install']),
+        );
+        expect(ran.map((command) => command[1]), isNot(contains('uninstall')));
+        expect(
+          helper.requests.map((request) => request.type),
+          isNot(contains('shutdown')),
+        );
+      },
+    );
+
+    /// The helper was installed by a window built elsewhere: it would refuse
+    /// this window's commands, so this window installs it again.
+    test(
+      'a helper installed by another window is installed again at launch',
+      () async {
+        windowSaid = '/opt/elsewhere/saqlume';
+        helper.reply('hello', {'version': '0.1.0'});
+        final controller = makeController(appVersion: '0.1.0');
+
+        await controller.start();
+        await pumpEventQueue();
+        helper.publish(snapshotJson());
+        await pumpEventQueue();
+        await untilRegistered(controller);
+
+        expect(
+          ran,
+          contains(
+            equals([
+              'saqlume-helper',
+              'install',
+              '--window',
+              '${home.path}/bundle/saqlume',
+              '--json',
+            ]),
+          ),
+        );
+      },
+    );
+
+    test('a helper that knows this window is left alone', () async {
       helper.reply('hello', {'version': '0.1.0'});
       final controller = makeController(appVersion: '0.1.0');
 
@@ -135,7 +267,7 @@ void main() {
       helper.publish(snapshotJson());
       await pumpEventQueue();
 
-      expect(methods(), isNot(contains('registerHelper')));
+      expect(ran.map((command) => command[1]), everyElement('status'));
     });
   });
 
@@ -167,48 +299,59 @@ void main() {
     // one, and this one is about the order of what happens to it.
   });
 
-  test('a helper that left before answering the shutdown did not fail the cycle', () async {
-    final controller = makeController();
-    await controller.start();
-    await pumpEventQueue();
-    helper.publish(snapshotJson());
-    await pumpEventQueue();
-    expect(controller.isConnected, isTrue);
-    // It obeyed and went. The answer never made it back up the socket — and a
-    // helper that left is exactly what this step was asking for.
-    helper.leaveInsteadOfAnswering('shutdown');
+  test(
+    'a helper that left before answering the shutdown did not fail the cycle',
+    () async {
+      final controller = makeController();
+      await controller.start();
+      await pumpEventQueue();
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      expect(controller.isConnected, isTrue);
+      // It obeyed and went. The answer never made it back up the socket — and a
+      // helper that left is exactly what this step was asking for.
+      helper.leaveInsteadOfAnswering('shutdown');
 
-    await controller.registerHelper();
-    await pumpEventQueue();
+      await controller.registerHelper();
+      await pumpEventQueue();
 
-    expect(
-      host.calls.map((call) => call.method),
-      containsAllInOrder(['unregisterHelper', 'registerHelper']),
-    );
-    expect(controller.operationError, isNull);
-  });
+      expect(
+        host.calls.map((call) => call.method),
+        containsAllInOrder(['unregisterHelper', 'registerHelper']),
+      );
+      expect(controller.operationError, isNull);
+    },
+  );
 
   /// Registering says the system took the record, not that it will let the
   /// program run — and «waiting for your approval» is an answer, not a failure.
   /// The cycle used to spend both its passes waiting for a helper that cannot
   /// come up, and end by advising the one thing that does not help: press it
   /// again. What does help is already on the screen in its own words.
-  test('a registration waiting for approval is not tried a second time', () async {
-    final controller = makeController();
-    host.reply('registerHelper', 'requires_approval');
-    helper.acceptsConnections = false;
-    await pumpEventQueue();
+  test(
+    'a registration waiting for approval is not tried a second time',
+    () async {
+      final controller = makeController();
+      host.reply('registerHelper', 'requires_approval');
+      helper.acceptsConnections = false;
+      await pumpEventQueue();
 
-    await controller.registerHelper();
-    await pumpEventQueue();
+      await controller.registerHelper();
+      await pumpEventQueue();
 
-    expect(
-      host.calls.map((call) => call.method).where((m) => m == 'registerHelper'),
-      hasLength(1),
-    );
-    expect(controller.helperRegistration, NativeServiceStatus.requiresApproval);
-    expect(controller.operationError, isNull);
-  });
+      expect(
+        host.calls
+            .map((call) => call.method)
+            .where((m) => m == 'registerHelper'),
+        hasLength(1),
+      );
+      expect(
+        controller.helperRegistration,
+        NativeServiceStatus.requiresApproval,
+      );
+      expect(controller.operationError, isNull);
+    },
+  );
 
   test('a helper that is not answering is not asked to stop', () async {
     final controller = makeController();
@@ -234,22 +377,29 @@ void main() {
 
   /// The cycle exists to replace a helper that is out of date, so it has to
   /// survive one that is too old to know the route it is asked to stop by.
-  test('a helper too old to know the stop route does not block the cycle', () async {
-    final controller = makeController();
-    await controller.start();
-    await pumpEventQueue();
-    helper.publish(snapshotJson());
-    await pumpEventQueue();
-    helper.refuse('shutdown', code: 'unknown_request', message: 'no such route');
+  test(
+    'a helper too old to know the stop route does not block the cycle',
+    () async {
+      final controller = makeController();
+      await controller.start();
+      await pumpEventQueue();
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      helper.refuse(
+        'shutdown',
+        code: 'unknown_request',
+        message: 'no such route',
+      );
 
-    await controller.registerHelper();
-    await pumpEventQueue();
+      await controller.registerHelper();
+      await pumpEventQueue();
 
-    expect(
-      host.calls.map((call) => call.method),
-      containsAllInOrder(['unregisterHelper', 'registerHelper']),
-    );
-  });
+      expect(
+        host.calls.map((call) => call.method),
+        containsAllInOrder(['unregisterHelper', 'registerHelper']),
+      );
+    },
+  );
 
   /// Unregistering returns before the system has invalidated the launch record.
   /// A registration issued in that window reuses the record it was meant to
@@ -277,39 +427,48 @@ void main() {
   /// restores it, and both crossings set refreshes going. With a boolean, the
   /// first refresh to finish declared the panel idle and the button offered
   /// itself again in the middle of the cycle already running it.
-  test('an operation finishing mid-cycle does not call the panel idle', () async {
-    final controller = makeController(deadline: const Duration(seconds: 1));
-    helper.acceptsConnections = false;
-    await pumpEventQueue();
+  test(
+    'an operation finishing mid-cycle does not call the panel idle',
+    () async {
+      final controller = makeController(deadline: const Duration(seconds: 1));
+      helper.acceptsConnections = false;
+      await pumpEventQueue();
 
-    final registering = controller.registerHelper();
-    await pumpEventQueue();
-    // Something else runs to completion while the cycle is still going.
-    await controller.refreshRegistrations();
+      final registering = controller.registerHelper();
+      await pumpEventQueue();
+      // Something else runs to completion while the cycle is still going.
+      await controller.refreshRegistrations();
 
-    expect(controller.isRegisteringHelper, isTrue);
-    expect(controller.isBusy, isTrue, reason: 'the cycle is still running');
+      expect(controller.isRegisteringHelper, isTrue);
+      expect(controller.isBusy, isTrue, reason: 'the cycle is still running');
 
-    await registering;
-    expect(controller.isBusy, isFalse);
-    expect(controller.isRegisteringHelper, isFalse);
-  });
+      await registering;
+      expect(controller.isBusy, isFalse);
+      expect(controller.isRegisteringHelper, isFalse);
+    },
+  );
 
-  test('a registration that cannot be cleared is not registered over', () async {
-    host.fail(
-      'unregisterHelper',
-      PlatformException(code: 'unregistration_failed', message: 'no'),
-    );
-    final controller = makeController();
-    helper.acceptsConnections = false;
-    await pumpEventQueue();
+  test(
+    'a registration that cannot be cleared is not registered over',
+    () async {
+      host.fail(
+        'unregisterHelper',
+        PlatformException(code: 'unregistration_failed', message: 'no'),
+      );
+      final controller = makeController();
+      helper.acceptsConnections = false;
+      await pumpEventQueue();
 
-    await controller.registerHelper();
-    await pumpEventQueue();
+      await controller.registerHelper();
+      await pumpEventQueue();
 
-    // Registering over a record that is still there recreates the very state
-    // this exists to clear, so the cycle stops and says so.
-    expect(host.calls.map((call) => call.method), isNot(contains('registerHelper')));
-    expect(controller.operationError, isNotNull);
-  });
+      // Registering over a record that is still there recreates the very state
+      // this exists to clear, so the cycle stops and says so.
+      expect(
+        host.calls.map((call) => call.method),
+        isNot(contains('registerHelper')),
+      );
+      expect(controller.operationError, isNotNull);
+    },
+  );
 }

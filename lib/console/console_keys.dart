@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../app/action_log.dart';
+import '../core/platform/platform_keys.dart';
 
 /// Where one key of the console goes.
 sealed class ConsoleKeyOutcome {
@@ -145,9 +146,13 @@ BottomStep bottomStep({required bool open, required bool focused}) =>
 /// - Command-Up is the project's history where there is one, [history]; the
 ///   menu bar has no key there. Control-R is the shell's own search.
 /// - Command-V is [PasteClipboard] where the console says [paste]: a
-///   clipboard with no text is Control-V there.
+///   clipboard with no text is Control-V there. On Linux it is
+///   Control-Shift-V ([linuxPaste], the system's when not given).
 /// - Option-Command-R is [RevealFolder] where the terminal says [reveal].
 /// - Command-F is [FindInHistory] where the console says [find].
+/// - On Linux ([linuxKeys], the system's when not given) Control-Shift
+///   stands for Command in Command-Up, -Down and -F, and Control-Alt-Shift-R
+///   for Option-Command-R.
 /// - Control-Tab, with Shift or without, is [TurnCentre]: the window's.
 /// - Option-Left and Option-Right are xterm2's: on macOS its keytab says
 ///   them ESC b and ESC f, a word back and forward, as SwiftTerm did, and
@@ -173,6 +178,8 @@ ConsoleKeyOutcome consoleKey(
   bool reveal = false,
   bool find = false,
   bool commandC = false,
+  bool? linuxPaste,
+  bool? linuxKeys,
 }) {
   final key = event.logicalKey;
   if (key == LogicalKeyboardKey.metaLeft ||
@@ -180,24 +187,23 @@ ConsoleKeyOutcome consoleKey(
     return const LeaveToMenu();
   }
   final down = held ?? HardwareKeyboard.instance.logicalKeysPressed;
+  // The keyboard's own, by the keys' places too on Linux (heldModifiers):
+  // a layout switched by Alt+Shift types «Group Next» for one of them.
+  final placed = held == null ? heldModifiers() : null;
   bool either(LogicalKeyboardKey left, LogicalKeyboardKey right) =>
       down.contains(left) || down.contains(right);
-  final shift = either(
-    LogicalKeyboardKey.shiftLeft,
-    LogicalKeyboardKey.shiftRight,
-  );
-  final control = either(
-    LogicalKeyboardKey.controlLeft,
-    LogicalKeyboardKey.controlRight,
-  );
-  final option = either(
-    LogicalKeyboardKey.altLeft,
-    LogicalKeyboardKey.altRight,
-  );
-  final command = either(
-    LogicalKeyboardKey.metaLeft,
-    LogicalKeyboardKey.metaRight,
-  );
+  final shift =
+      either(LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight) ||
+      (placed?.shift ?? false);
+  final control =
+      either(LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlRight) ||
+      (placed?.control ?? false);
+  final option =
+      either(LogicalKeyboardKey.altLeft, LogicalKeyboardKey.altRight) ||
+      (placed?.alt ?? false);
+  final command =
+      either(LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.metaRight) ||
+      (placed?.meta ?? false);
   SendBytes send(String bytes) => SendBytes(event is KeyUpEvent ? '' : bytes);
 
   final isReturn =
@@ -225,6 +231,23 @@ ConsoleKeyOutcome consoleKey(
     }
     if (_editing.contains(key)) return const LeaveToTerminal();
   }
+  // Linux: the Mac's Command is Control-Shift there, Option Alt (task 111,
+  // design §4); Command-Left and -Right have Home and End.
+  if ((linuxKeys ?? consolePastesWithControlShift) &&
+      control &&
+      shift &&
+      !command) {
+    final up = key == LogicalKeyboardKey.arrowUp;
+    if (!option && history && (up || key == LogicalKeyboardKey.arrowDown)) {
+      return SearchHistory(upward: up);
+    }
+    if (!option && find && key == LogicalKeyboardKey.keyF) {
+      return const FindInHistory();
+    }
+    if (option && reveal && key == LogicalKeyboardKey.keyR) {
+      return const RevealFolder();
+    }
+  }
   if (reveal &&
       command &&
       option &&
@@ -232,6 +255,17 @@ ConsoleKeyOutcome consoleKey(
       !control &&
       key == LogicalKeyboardKey.keyR) {
     return const RevealFolder();
+  }
+  // Linux: Control-Shift-V, as in Konsole, is what Command-V is on the
+  // Mac (task 111, design §4); xterm2's own paste of it, text alone, goes.
+  if (paste &&
+      (linuxPaste ?? consolePastesWithControlShift) &&
+      control &&
+      shift &&
+      !option &&
+      !command &&
+      key == LogicalKeyboardKey.keyV) {
+    return const PasteClipboard();
   }
   if (key == LogicalKeyboardKey.tab && control && !option && !command) {
     return TurnCentre(back: shift);
@@ -305,12 +339,13 @@ final class ConsoleKeyRouter {
   /// Whether [event] is Command-V, [_paste]'s or xterm2's own: the one key
   /// over a console the journal tells of, and nothing of what it put there.
   static bool _pastes(KeyEvent event) {
-    final down = HardwareKeyboard.instance;
-    return event.logicalKey == LogicalKeyboardKey.keyV &&
-        down.isMetaPressed &&
-        !down.isShiftPressed &&
-        !down.isControlPressed &&
-        !down.isAltPressed;
+    final down = heldModifiers();
+    if (event.logicalKey != LogicalKeyboardKey.keyV || down.alt) {
+      return false;
+    }
+    return consolePastesWithControlShift
+        ? down.control && down.shift && !down.meta
+        : down.meta && !down.shift && !down.control;
   }
 
   /// For TerminalView.onKeyEvent.

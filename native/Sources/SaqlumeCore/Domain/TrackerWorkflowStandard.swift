@@ -9,7 +9,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 36
+    static let version = 37
 
     static func text(_ language: AppLanguage.Resolved) -> String {
         switch language {
@@ -265,7 +265,8 @@ order of parsing), not a few lines, brings findings of its own, and no
 round is left to find them.
 
 When the rounds are spent and the fix of a critical or important defect
-is not checked, do not go on: post the table of the rounds into the feed
+is not checked, whether a round found the defect or the check did after
+the last round, do not go on: post the table of the rounds into the feed
 and call the owner with set_task review with reason. Name the options, a
 round past the limit or a change of approach, and the one you advise.
 Their "continue" gives one round past the limit. If the stage's time ran
@@ -294,7 +295,10 @@ Run the project's checks the way its rules say, in full and once, when the
 code no longer changes: whatever could change it (the owner's choice, the
 trial, the review) is behind. The stage ends with all of them green but
 for failures not yours. A failure gets fixed, not explained away; go back to Build if it takes that,
-and go through the stages after it again. A failure in code the task does
+and go through the stages after it again. A critical or important defect
+found here, after the review, is checked by a round of it: go back to
+Review, cover the fix with a test that fails on the old code and go on as
+Review says; a minor one its test closes. A failure in code the task does
 not touch you hold against the main branch: if it fails there the same
 way, it is not yours. Find the work that brought it (the branch's
 history, the tracker's tasks) and tell its task with post_task; if that
@@ -636,6 +640,7 @@ post_task; в архиве или нет её — offer_task с вердикто
 найдёт, уже не будет.
 
 Круги кончились, а правка критичного или важного дефекта не проверена —
+найденного кругом или после последнего круга, например на «Проверке», —
 дальше не иди: напиши в ленту таблицу кругов и позови владельца через
 set_task review с reason. Назови варианты — круг сверх предела или смена
 подхода — и свой совет. Его «продолжай» даёт один круг сверх предела.
@@ -663,7 +668,10 @@ judge: claude opus high, codex
 проба, ревью), уже позади. Итог этапа — все они зелёные, кроме чужих
 падений. Падение чинят,
 а не объясняют; если для этого нужно, вернись к реализации и пройди
-следующие этапы заново. Падение в коде, которого задача не трогает, сверь
+следующие этапы заново. Критичный или важный дефект, найденный здесь,
+после ревью, проверяет круг ревью: вернись на «Ревью», закрой правку
+тестом, падающим на старом коде, и дальше — как велит «Ревью»; мелкий
+закрывает тест. Падение в коде, которого задача не трогает, сверь
 с основной веткой: падает там так же — оно чужое. Найди по истории ветки
 и задачам трекера работу, которая его внесла, и сообщи её задаче через
 post_task; если она в архиве — отдай падение свежему судье, как находку

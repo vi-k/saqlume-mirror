@@ -1,13 +1,14 @@
 import 'dart:io';
 
+import '../core/platform/places.dart';
+
 /// `SAQLUME_RUN_BIN`: the variable that names the helper's `saqlume-run`
 /// to an agent of the window and to a shell of its terminals, so a script of
 /// any project can queue its heavy runs through it.
 const saqlumeRunBinVariable = 'SAQLUME_RUN_BIN';
 
 /// Where the helper lays out its `saqlume-run`, under [home].
-String saqlumeRunBinPath(String home) =>
-    '$home/Library/Application Support/Saqlume/bin/saqlume-run';
+String saqlumeRunBinPath(String home) => Places.forHome(home).runBin;
 
 /// [saqlumeRunBinPath] while it is a regular file its owner may run, through
 /// any links on the way, and null otherwise.

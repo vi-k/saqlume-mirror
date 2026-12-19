@@ -338,9 +338,18 @@ Plasma: `native/.build/linux-static/saqlume-helper install`. Он копируе
 `journalctl --user -u saqlume-helper`, вопросы — `scripts/saqlume-ask.py`
 (сокет он находит по `places.json`). Убирает
 `~/.local/share/saqlume/bin/saqlume-helper uninstall`, данные остаются.
-`install-lid-grant.sh` и `restart-helper.sh` — только Mac. Юнит читает сам
-systemd в случае `ServiceUnitTests` (`systemd-analyze --user verify`); где
-systemd нет, как в контейнере CI, случай пропущен (`allowed-skips.txt`).
+`install-lid-grant.sh` и `restart-helper.sh` — только Mac. Окно на Linux
+собирает `flutter build linux` (Flutter и пакеты GTK для его сборки — на машине
+сборки); раннер в `linux/runner/` — GTK с одним окном, второй запуск отдаёт ему
+фокус и выходит. Запускают окно из сеанса Plasma, на стенде —
+`systemd-run --user --unit=<имя> <бандл>/saqlume`: процесс тогда переживает
+`ssh` и наследует окружение сеанса. Помощь хоста окна на Linux — Dart
+(`lib/core/platform/linux_host.dart`, `NativeControl.linux`), путь окна helper
+узнаёт от `install --window`. Сочетания Linux и их подсказки в тестах включает
+`TargetPlatformVariant.only(TargetPlatform.linux)` или `debugKeysSystem`. Юнит
+читает сам systemd в случае `ServiceUnitTests`
+(`systemd-analyze --user verify`); где systemd нет, как в контейнере CI, случай
+пропущен (`allowed-skips.txt`).
 
 **Время шагов.** Под каждым шагом стоит строка `took …, processor …, N cores`,
 в конце итога — таблица: ожидание места, время по часам и процессор каждого

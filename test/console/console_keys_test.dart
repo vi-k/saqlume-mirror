@@ -225,6 +225,61 @@ void main() {
       );
     });
 
+    test('on Linux Control-Shift stands for Command over the terminal, and '
+        'Control-Alt-Shift-R for Option-Command-R (task 111)', () {
+      ConsoleKeyOutcome linux(
+        LogicalKeyboardKey key,
+        Set<LogicalKeyboardKey> held, {
+        bool linuxKeys = true,
+      }) => consoleKey(
+        KeyDownEvent(
+          physicalKey: PhysicalKeyboardKey.keyA,
+          logicalKey: key,
+          timeStamp: Duration.zero,
+        ),
+        kitty: false,
+        held: held,
+        history: true,
+        reveal: true,
+        find: true,
+        linuxKeys: linuxKeys,
+      );
+
+      expect(
+        linux(LogicalKeyboardKey.arrowUp, {control, shift}),
+        isA<SearchHistory>().having((it) => it.upward, 'upward', isTrue),
+      );
+      expect(
+        linux(LogicalKeyboardKey.arrowDown, {control, shift}),
+        isA<SearchHistory>().having((it) => it.upward, 'upward', isFalse),
+      );
+      expect(
+        linux(LogicalKeyboardKey.keyR, {control, shift, option}),
+        isA<RevealFolder>(),
+      );
+      expect(
+        linux(LogicalKeyboardKey.keyF, {control, shift}),
+        isA<FindInHistory>(),
+      );
+      // The terminal's own: Control alone, and Control-Alt-R.
+      for (final (key, held) in [
+        (LogicalKeyboardKey.arrowUp, {control}),
+        (LogicalKeyboardKey.keyR, {control, option}),
+        (LogicalKeyboardKey.keyF, {control}),
+      ]) {
+        expect(linux(key, held), isA<LeaveToTerminal>(), reason: '$key');
+      }
+      // Linux's keys are no Mac's.
+      expect(
+        linux(LogicalKeyboardKey.keyR, {
+          control,
+          shift,
+          option,
+        }, linuxKeys: false),
+        isA<LeaveToTerminal>(),
+      );
+    });
+
     test(
       'every other Command chord belongs to the menu, with kitty or without',
       () {

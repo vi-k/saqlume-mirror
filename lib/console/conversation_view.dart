@@ -20,8 +20,7 @@ import 'package:flutter/gestures.dart'
         kPrimaryMouseButton;
 import 'package:flutter/rendering.dart' show BoxHitTestResult, RenderProxyBox;
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart'
-    show HardwareKeyboard, KeyEvent, LogicalKeyboardKey;
+import 'package:flutter/services.dart' show HardwareKeyboard, KeyEvent;
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
@@ -32,6 +31,7 @@ import '../core/model/conversation.dart';
 import '../core/model/pending_picker.dart';
 import '../core/model/picker_questions.dart';
 import '../core/native/native_control.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_ansi.dart' show MdAnsiColour, mdAnsiInk;
 import '../markdown/md_doc.dart';
@@ -1267,7 +1267,7 @@ class _ConversationViewState extends State<ConversationView> {
     return _wordsLit(over.global, way.from, way.to);
   }
 
-  static bool get _metaHeld => HardwareKeyboard.instance.isMetaPressed;
+  static bool get _metaHeld => primaryHeld();
 
   /// The way a press at [global] takes, as the keys held now say: a spent
   /// one too with Command held. Over a link or a path in its words too:
@@ -1403,9 +1403,7 @@ class _ConversationViewState extends State<ConversationView> {
   /// it lights up or goes out, as one under a pointer moved there would.
   bool _metaChanged(KeyEvent event) {
     final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.metaLeft ||
-        key == LogicalKeyboardKey.metaRight ||
-        key == LogicalKeyboardKey.meta) {
+    if (isPrimaryKey(key)) {
       if (_hovered case final over?) _overWayAt(over.global, over.local);
     }
     return false;
@@ -1457,7 +1455,7 @@ class _ConversationViewState extends State<ConversationView> {
     final way = under.way;
     final ways = shown[under.entry];
     final draft = _signsOf(ways).drafts.contains(way);
-    final send = !draft && !HardwareKeyboard.instance.isMetaPressed;
+    final send = !draft && !primaryHeld();
     chosenWays.press(
       widget.session.id,
       send ? way : '$way\n',

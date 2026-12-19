@@ -208,9 +208,11 @@ extension TrackerDesk {
             let at = found.doc.entries[index].at
             let since = TrackerFormat.span(at, zone: self.writingZone)?.upperBound ?? .distantFuture
             let typed = heard.filter { $0.at >= since }.map(\.words)
-            guard
-                let quoted = Self.quoted(quote, in: self.ownersSaid(after: index, in: found.item, found.doc) + typed)
-            else { throw TrackerRefusal.editWord(number, edit) }
+            // The session asks of the edit in a task of its own: the
+            // periodic task's feed takes no question (task 412, round 1).
+            let answered = self.ownersAnswers(heardBy: by.holder, process: by.process, since: since)
+            let said = self.ownersSaid(after: index, in: found.item, found.doc) + typed + answered
+            guard let quoted = Self.quoted(quote, in: said) else { throw TrackerRefusal.editWord(number, edit) }
             return .onWord(by: by.name, decision, quote: quoted)
         }
     }

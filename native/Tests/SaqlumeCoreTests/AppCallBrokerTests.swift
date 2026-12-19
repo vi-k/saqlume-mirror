@@ -9,6 +9,22 @@ import XCTest
 /// so what is measured here is what the agent is told when the window is not
 /// there, says nothing, answers late, or answers twice.
 final class AppCallBrokerTests: XCTestCase {
+    /// On Linux the window starts no command as itself (task 111): the run
+    /// routes say so in their own words, not that the caller is in no session.
+    func testRunsAreRefusedAsUnsupportedOnLinuxOnly() {
+        XCTAssertThrowsError(try LiveHelperDaemon.refuseRunsWhereTheWindowStartsNone(onLinux: true)) { error in
+            let failure = error as? AppCallFailure
+            XCTAssertEqual(failure?.routeFailureCode, "unsupported_on_this_system")
+            XCTAssertEqual(failure?.routeFailureMessage, "This is not supported on this system.")
+        }
+        XCTAssertNoThrow(try LiveHelperDaemon.refuseRunsWhereTheWindowStartsNone(onLinux: false))
+        #if os(Linux)
+        XCTAssertTrue(LiveHelperDaemon.isLinux)
+        #else
+        XCTAssertFalse(LiveHelperDaemon.isLinux)
+        #endif
+    }
+
     /// No window subscribed means nobody will ever answer, so the agent is told
     /// at once rather than after the whole wait.
     func testACallWithNoWindowSaysSo() async throws {

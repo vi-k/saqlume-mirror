@@ -203,6 +203,7 @@ final class RuntimeRequestRouterTests: XCTestCase {
             ("set_process_rows", ["rows": .number(7)], .setProcessRows),
             ("set_owner_terminal", ["tty": .string("ttys041")], .setOwnerTerminal),
             ("set_owner_terminal", ["tty": .null], .setOwnerTerminal),
+            ("set_owner_terminal", ["tty": .string("pts/3")], .setOwnerTerminal),
             ("describe_adb", [:], .describeAdb),
             ("describe_ios", [:], .describeIos),
             ("start_adb_server", [:], .startAdbServer),
@@ -389,6 +390,23 @@ final class RuntimeRequestRouterTests: XCTestCase {
         XCTAssertEqual(drafts, ["show it"])
     }
 
+    /// The window's «Видел» names the episode the owner saw by its
+    /// beginning, so a call that has gone on to another keeps it; an older
+    /// window names none (task 403).
+    func testSeeingASessionNamesTheEpisodeItSawWhenTheWindowGivesIt() throws {
+        let with = try HelperRouteRequest.decode(kind: .acknowledgeSession, payload: [
+            "session_id": .string("session-1"), "since": .string("2026-12-18T10:00:02.500Z"),
+        ])
+        guard case let .acknowledgeSession(id, since) = with else { return XCTFail("not seeing: \(with)") }
+        XCTAssertEqual(id, "session-1")
+        XCTAssertEqual(since?.timeIntervalSince1970 ?? 0, 1_797_588_002.5, accuracy: 0.001)
+        let without = try HelperRouteRequest.decode(kind: .acknowledgeSession, payload: [
+            "session_id": .string("session-1"),
+        ])
+        guard case let .acknowledgeSession(_, none) = without else { return XCTFail("not seeing: \(without)") }
+        XCTAssertNil(none)
+    }
+
     func testRejectsMalformedOrOversizedRuntimePayloadsBeforeHandler() async {
         let handler = RecordingHelperRequestHandler()
         let router = RequestRouter(runtimeHandler: handler)
@@ -421,6 +439,7 @@ final class RuntimeRequestRouterTests: XCTestCase {
             ]),
             ("prepare_stop", ["session_id": .string("")]),
             ("acknowledge_session", ["session_id": .string("../etc")]),
+            ("acknowledge_session", ["session_id": .string("s"), "since": .string("yesterday")]),
             ("set_session_tracking", ["session_id": .string("s"), "muted": .string("yes")]),
             ("set_session_tracking", ["session_id": .string("s"), "muted": .bool(true), "extra": .bool(true)]),
             // The name of an AVD or the UDID of a simulator, nothing else.
@@ -435,6 +454,9 @@ final class RuntimeRequestRouterTests: XCTestCase {
             ("set_owner_terminal", [:]),
             ("set_owner_terminal", ["tty": .string("ttys04a")]),
             ("set_owner_terminal", ["tty": .string("/dev/ttys041")]),
+            ("set_owner_terminal", ["tty": .string("pts/")]),
+            ("set_owner_terminal", ["tty": .string("pts/3a")]),
+            ("set_owner_terminal", ["tty": .string("/dev/pts/3")]),
             ("set_owner_terminal", ["tty": .bool(true)]),
             ("set_owner_terminal", ["tty": .string("ttys041"), "extra": .bool(true)]),
             // An address goes back out inside a service name, so anything that

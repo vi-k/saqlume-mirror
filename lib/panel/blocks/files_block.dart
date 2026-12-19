@@ -12,6 +12,7 @@ import '../../console/console_link.dart';
 import '../../console/dragged_files.dart';
 import '../../core/model/agent_session.dart';
 import '../../core/native/native_control.dart';
+import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/file_tree.dart';
 import '../../project/git_watch.dart';
@@ -989,7 +990,7 @@ class _FilesBlockState extends State<FilesBlock> {
   /// VS Code does. True when the press was one of these.
   bool _choose(TreeRow row) {
     final keys = HardwareKeyboard.instance;
-    if (keys.isMetaPressed) {
+    if (primaryHeld(keys)) {
       setState(() {
         if (!_chosen.remove(row.path)) _chosen.add(row.path);
         _anchor = row.path;

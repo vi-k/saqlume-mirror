@@ -28,6 +28,7 @@ import '../console/claude_theme.dart';
 import '../console/console_file_menu.dart';
 import '../console/console_link.dart';
 import '../console/console_palette.dart';
+import '../core/platform/platform_keys.dart';
 import 'md_copy.dart';
 import 'md_doc.dart';
 import 'md_glyphs.dart' show codeToneColour;
@@ -418,7 +419,7 @@ final class _MdRichState extends State<MdRich> {
         return;
       }
     }
-    final command = keys.isMetaPressed;
+    final command = primaryHeld(keys);
     final chosen = !command
         ? {cell}
         : before.contains(cell)
@@ -493,7 +494,7 @@ final class _MdRichState extends State<MdRich> {
     final pointed = run != null && run.ink & MdInk.link != 0
         ? (text: hit!.text, run: hit.run)
         : null;
-    final command = HardwareKeyboard.instance.isMetaPressed;
+    final command = primaryHeld();
     if (pointed == _pointed && command == _command) return;
     setState(() {
       _pointed = pointed;
@@ -845,9 +846,8 @@ final class _MdRichState extends State<MdRich> {
         _point();
       },
       child: Listener(
-        onPointerDown: (event) => _pressAt =
-            event.buttons == kPrimaryButton &&
-                HardwareKeyboard.instance.isMetaPressed
+        onPointerDown: (event) =>
+            _pressAt = event.buttons == kPrimaryButton && primaryHeld()
             ? event.position
             : null,
         onPointerUp: (event) {

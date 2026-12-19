@@ -295,17 +295,24 @@ daemon_active=$(basename "$(readlink "$DAEMON_DIR/current")")
 echo "${H}${B}Codex, $(t окно window)${b} ($(t npm-пакет 'npm package')): ${B}${codex_window:-?}${b}, $(t 'в npm latest' 'npm latest') ${B}${codex_latest:-?}${b}${N}"
 
 exec_running=
-window_procs=$(pgrep -f '@openai/codex-darwin-[^/]*/vendor/.*/bin/codex' | sort -n)
+# Пакет платформы: codex-darwin-arm64 на Mac, codex-linux-x64 на Linux.
+window_procs=$(pgrep -f '@openai/codex-(darwin|linux)-[^/]*/vendor/.*/bin/codex' | sort -n)
 if [ -n "$window_procs" ]; then
   echo "  $(t 'запущено из пакета:' 'running from the package:')"
   for pid in $window_procs; do
     cmd=$(short "$pid")
     bin=$(lsof -a -p "$pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
+    # Linux без lsof: /proc/<pid>/exe удалённого бинаря кончается « (deleted)».
+    [ -n "$bin" ] || bin=$(readlink "/proc/$pid/exe" 2>/dev/null)
     note=
     if [ -n "$bin" ] && [ ! -e "$bin" ]; then
       note="  ${R}[$(t 'бинарь удалён обновлением — перезапустить' 'binary removed by an update — restart')]${N}"
     fi
-    case $cmd in 'codex exec'*) exec_running+=" $pid" ;; esac
+    # exec or its alias e, options before it too: codex -m <model> e … Its
+    # word anywhere after codex, in the whole line: the one shown is cut at
+    # 90 characters. A prompt that holds one only puts the update off.
+    args=$(ps -o command= -p "$pid" 2>/dev/null)
+    case " ${args#*/bin/codex} " in *' exec '* | *' e '*) exec_running+=" $pid" ;; esac
     printf "      PID %-6s $(t с since) %s  %s%s\n" "$pid" \
       "$(ps -o lstart= -p "$pid" | awk '{print $3, $2, substr($4, 1, 5)}')" "$cmd" "$note"
   done

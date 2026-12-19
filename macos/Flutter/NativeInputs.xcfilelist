@@ -49,6 +49,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadBook.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadDeskState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadRunNotices.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadRunWatch.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/OwnSessionOrigin.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/OwnSessions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineBook.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineEdits.swift

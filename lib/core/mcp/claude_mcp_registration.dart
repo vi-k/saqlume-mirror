@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../platform/places.dart';
+
 /// Where the helper publishes `saqlume-mcp`: beside the hook bridge, out of
 /// the bundle, so a configuration naming it survives the app being moved.
-String mcpServerPath({Map<String, String>? environment}) {
-  final home = (environment ?? Platform.environment)['HOME'] ?? '';
-  return '$home/Library/Application Support/Saqlume/bin/saqlume-mcp';
-}
+String mcpServerPath({Map<String, String>? environment}) =>
+    Places.of(environment: environment).mcpServer;
 
 /// Runs a program to its end. `Process.run` in the window, a double in the
 /// tests.

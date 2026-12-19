@@ -316,6 +316,11 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// no reviewer of the machine's.
     let reviewCommands: (any ReviewCommandPort)?
 
+    /// Whether the window starts commands as itself: the Mac's does, Linux's
+    /// does not (task 111). Named here so a case of the run routes checks
+    /// the same on both.
+    let windowStartsRuns: Bool
+
     /// How the devices block reaches the adb server, and how a server is raised
     /// when the owner presses for one. Named here rather than built where they
     /// are used so a case does not talk to whatever adb server the machine
@@ -466,7 +471,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         retentionSleep: @escaping Sleep = LiveHelperDaemonDependencies.defaultSleep,
         slowCycleThreshold: Duration = UnixSocketServer.defaultSlowRouteThreshold,
         helperStallThreshold: TimeInterval = LiveHelperDaemon.longestTurnNotWorthTelling,
-        reviewCommands: (any ReviewCommandPort)? = nil
+        reviewCommands: (any ReviewCommandPort)? = nil,
+        windowStartsRuns: Bool = !LiveHelperDaemon.isLinux
     ) {
         self.databaseRecovery = databaseRecovery
         self.hostSample = hostSample ?? SystemServices.hostSample()
@@ -532,6 +538,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.slowCycleThreshold = slowCycleThreshold
         self.helperStallThreshold = helperStallThreshold
         self.reviewCommands = reviewCommands
+        self.windowStartsRuns = windowStartsRuns
     }
 
     static func defaultSleep(_ seconds: TimeInterval) async throws {
@@ -800,6 +807,14 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// to follow the window to its next thread. See
     /// `handTheLeasesToTheirNewSessions`.
     var codexWindowThreads = CodexWindowThreads()
+    /// On Linux, the threads of codex conversations the window started, kept
+    /// past their processes (`OwnSessionOrigin`); nil until read from their
+    /// file. Always empty on macOS.
+    var ownByOrigin: [OwnSessionEntry]?
+    /// On Linux, the rows the last cycle found the window's process above
+    /// (`OwnSessionOrigin.fromWindow`), for the owner's press to keep them his
+    /// before the next cycle finds them again.
+    var ownFromWindow: Set<String> = []
     /// The last limits of a Claude subscription each login's status line
     /// said, read back from the database at the start and written there on
     /// each change. See `takeRateLimits(_:)`.
@@ -1602,10 +1617,18 @@ public actor LiveHelperDaemon: HelperRequestHandling {
 /// Asked of the kernel rather than of `Bundle.main`: launchd starts the helper
 /// by the relative path `Contents/MacOS/SaqlumeHelper`, and on 2026-10-19 the
 /// main bundle's executable matched no console's parent.
+///
+/// On Linux the helper lies in its own folder, not inside the window's
+/// build: the window names its program installing the helper
+/// (`install --window`), and the helper reads it off `places.json` (task 111).
 func consoleApplicationExecutable() -> String? {
+    #if os(Linux)
+    return HelperPlaces.current.window
+    #else
     guard let (macOS, plist) = consoleApplicationInfo(),
           let name = plist["CFBundleExecutable"] as? String else { return nil }
     return macOS.appendingPathComponent(name).path
+    #endif
 }
 
 /// The bundle identifier of the app the helper ships in, the name macOS asks

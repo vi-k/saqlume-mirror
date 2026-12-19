@@ -31,6 +31,8 @@ import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/platform_keys.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/launch/launching_row.dart';
 import 'package:saqlume/markdown/md_find_bar.dart';
@@ -2269,6 +2271,31 @@ void main() {
         await tester.pump();
         await tester.pump();
       }
+
+      testWidgets('on Linux Control-V puts the picture over the words, and '
+          'Meta-V does not', (tester) async {
+        debugKeysSystem = PlacesSystem.linux;
+        addTearDown(() => debugKeysSystem = null);
+        await show(
+          tester,
+          place: over,
+          consoleKeys: keys,
+          promptDrafts: drafts,
+        );
+        await tester.pump();
+        clipboard(tester);
+        await tester.enterText(field, 'что тут не так?');
+        await commandV(tester);
+        expect(thumb, findsNothing, reason: "Plasma's clipboard history");
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        await tester.pump();
+        expect(thumb, findsOneWidget);
+        expect(written(tester), 'что тут не так?');
+      });
 
       testWidgets('Command-V puts a picture over the words; Enter sends it '
           'before them, a picture alone too', (tester) async {

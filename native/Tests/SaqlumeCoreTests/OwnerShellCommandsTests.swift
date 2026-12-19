@@ -333,14 +333,16 @@ final class OwnerShellCommandsTests: XCTestCase {
     /// `request_user_input_async`), it writes as an event alone, `delivery`
     /// `async`: each is said once, with the ways, and neither the texts
     /// beside it nor the turn's answer is said twice (task 400). The lines
-    /// are codex 0.166.0's and 0.174.0's, their words and ids replaced.
+    /// are codex 0.166.0's and 0.174.0's, their words and ids replaced. The
+    /// question is told from the message by the questions beside its text,
+    /// for it calls the owner (task 403).
     func testWhatCodexSendsTheOwnerMidTurnIsSaidOnce() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Fixtures/codex/rollout-async-messages.jsonl")
         XCTAssertEqual(codexReader(file).newSaid(vendor: .codex, sessionID: thread, after: nil, turn: .answered), [
             ConversationSaid(kind: .between, text: "Читаю правила.", at: moment("2026-11-05T06:09:22.403Z")),
             ConversationSaid(kind: .message, text: "Какой вид взять?\n- Короткий\n- Полный",
-                             at: moment("2026-11-05T06:09:24.344Z")),
+                             at: moment("2026-11-05T06:09:24.344Z"), asks: true),
             ConversationSaid(kind: .message, text: "Первая часть готова, продолжаю.",
                              at: moment("2026-12-07T06:29:32.354Z")),
         ])
@@ -366,6 +368,14 @@ final class OwnerShellCommandsTests: XCTestCase {
                       at: "2026-12-17T10:00:02Z"),
             codexLine(type: "event_msg", payload: event(" \n", phase: "final_answer", async: true),
                       at: "2026-12-17T10:00:03Z"),
+            // A question carries its questions beside the words (task 403);
+            // an empty list is none.
+            codexLine(type: "event_msg", payload: event("Какой?", phase: "final_answer", async: true)
+                .merging(["questions": [["title": "Какой?", "options": ["А", "Б"]]]]) { $1 },
+                      at: "2026-12-17T10:00:03.500Z"),
+            codexLine(type: "event_msg", payload: event("Пусто.", phase: "final_answer", async: true)
+                .merging(["questions": [Any]()]) { $1 },
+                      at: "2026-12-17T10:00:03.700Z"),
             // The owner's words with the mark in them are not codex's.
             codexLine(type: "event_msg", payload: ["type": "user_message", "message": "где", "delivery": "async"],
                       at: "2026-12-17T10:00:04Z"),
@@ -374,7 +384,11 @@ final class OwnerShellCommandsTests: XCTestCase {
         ], to: file)
         XCTAssertEqual(
             codexReader(file).newSaid(vendor: .codex, sessionID: thread, after: nil, turn: .going),
-            [ConversationSaid(kind: .message, text: "Нужен доступ.", at: moment("2026-12-17T10:00:02Z"))]
+            [
+                ConversationSaid(kind: .message, text: "Нужен доступ.", at: moment("2026-12-17T10:00:02Z")),
+                ConversationSaid(kind: .message, text: "Какой?", at: moment("2026-12-17T10:00:03.500Z"), asks: true),
+                ConversationSaid(kind: .message, text: "Пусто.", at: moment("2026-12-17T10:00:03.700Z")),
+            ]
         )
     }
 

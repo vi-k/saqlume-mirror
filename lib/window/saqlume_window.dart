@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Directory, Platform;
+import 'dart:io' show Directory, File, Platform;
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
@@ -8,11 +8,13 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:xterm2/xterm.dart' show TerminalView;
 
 import '../app/action_log.dart';
 import '../app/app_controller.dart';
 import '../app/app_dialog.dart';
 import '../app/dashboard_section.dart';
+import '../app/error_log.dart';
 import '../app/formatting.dart';
 import '../app/localized_app.dart';
 import '../console/bottom_memory.dart';
@@ -46,6 +48,8 @@ import '../core/model/settings.dart';
 import '../core/model/sign_style.dart';
 import '../core/model/snapshot.dart';
 import '../core/native/native_control.dart';
+import '../core/platform/places.dart';
+import '../core/platform/platform_keys.dart' show heldModifiers;
 import '../l10n/app_localizations.dart';
 import '../launch/launch_controller.dart';
 import '../launch/launch_login.dart';
@@ -96,6 +100,8 @@ import 'file_drop.dart';
 import 'file_tabs_bar.dart' show FileTabsBar;
 import 'host_words.dart';
 import 'lease_grant_teller.dart';
+import 'linux_menu_bar.dart';
+import 'menu_model.dart';
 import 'old_versions_strip.dart';
 import 'panel_tab.dart';
 import 'quit_plaque.dart';
@@ -464,6 +470,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   List<String>? _toldTtys = const [];
   String? _toldShown;
   var _toldWindowTerminals = 0;
+
+  /// Linux: whether the window has the keys, as the runner says it.
+  var _focused = false;
   List<String> _toldWindowTtys = const [];
 
   /// The snapshot the consoles were last told of: the controller notifies
@@ -564,6 +573,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         if (mounted) _windowInSight.value = shown;
       }, onError: (Object _) {}),
     );
+    if (NativeControl.linux != null) {
+      unawaited(
+        widget.native.windowFocused().then((focused) {
+          if (!mounted) return;
+          _focused = focused;
+          _tellTerminals();
+        }, onError: (Object _) {}),
+      );
+    }
     HardwareKeyboard.instance.addHandler(_watchKeys);
     FocusManager.instance.addEarlyKeyEventHandler(_keysFirst);
     // The console the centre showed when the window was last closed, before
@@ -1608,6 +1626,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// go on from one. A console, a field or a dialog holding the keys hears
   /// it as before.
   KeyEventResult _keysFirst(KeyEvent event) {
+    if (NativeControl.linux case final linux?) {
+      if (_menuKeys(event, linux.menu) case final taken?) return taken;
+    }
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     if (_switcherShown) {
       switch (event.logicalKey) {
@@ -1639,6 +1660,140 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _turnCentre(back: keyboard.isShiftPressed);
     return KeyEventResult.handled;
   }
+
+  /// Linux: a key of the window's menu bar, its item's, wherever the keys
+  /// are — a console, a page, a field (task 111, design §4). The Mac's menu
+  /// bar takes them before Flutter hears them; here the window does, before
+  /// whoever holds them, and the terminal never gets them. Its repeats and
+  /// its release go nowhere either.
+  KeyEventResult? _menuKeys(KeyEvent event, HostMenuState menu) {
+    if (event is KeyUpEvent) {
+      return _menuTook.remove(event.physicalKey)
+          ? KeyEventResult.handled
+          : null;
+    }
+    if (event is KeyRepeatEvent) {
+      return _menuTook.contains(event.physicalKey)
+          ? KeyEventResult.handled
+          : null;
+    }
+    // F3 and Shift-F3 are a terminal's program's while it has the keys: mc
+    // and htop live on the F keys (review of task 111, finding 6). The
+    // console's find field is no terminal, and finds on with them.
+    if (!heldModifiers().control && _terminalHasKeys) return null;
+    final command = menuCommandFor(
+      linuxMenus(menu, versionsScript: _versionsScript),
+      event,
+      HardwareKeyboard.instance,
+    );
+    if (command == null) return null;
+    _menuTook.add(event.physicalKey);
+    _menuCommand(command);
+    return KeyEventResult.handled;
+  }
+
+  /// The keys whose press [_menuKeys] took, for their release.
+  final _menuTook = <PhysicalKeyboardKey>{};
+
+  /// The script «Tools → Claude and Codex Versions…» runs, when the build
+  /// has it.
+  late final String? _versionsScript = () {
+    final script = Places.current.versionsScript();
+    return File(script).existsSync() ? script : null;
+  }();
+
+  /// An item of the window's menu bar on Linux: what the Mac's host sends
+  /// for it, taken the same way, or what the Mac's host does itself.
+  void _menuCommand(MenuCommand command) {
+    final linux = NativeControl.linux;
+    switch (command.method) {
+      case MenuCommand.quit:
+        unawaited(widget.native.quit());
+      case MenuCommand.about:
+        act(
+          const Act(
+            OwnerAction.menuPress,
+            by: ActBy.menu,
+            what: HostMenuItem.about,
+          ),
+        );
+        showAboutDialog(
+          context: context,
+          applicationName: 'saqlume',
+          children: [
+            for (final line in linux?.menu.about ?? const <String>[])
+              Text(line),
+          ],
+        );
+      case MenuCommand.saveLog:
+        act(
+          const Act(
+            OwnerAction.menuPress,
+            by: ActBy.menu,
+            what: HostMenuItem.saveLog,
+          ),
+        );
+        unawaited(_saveLog());
+      case MenuCommand.revealLog:
+        act(
+          const Act(
+            OwnerAction.menuPress,
+            by: ActBy.menu,
+            what: HostMenuItem.revealLog,
+          ),
+        );
+        unawaited(
+          linux?.openFolder(errorLogPath(Platform.environment['HOME'] ?? '')),
+        );
+      default:
+        unawaited(
+          _answerTheHost(MethodCall(command.method, command.arguments)),
+        );
+    }
+  }
+
+  /// «Help → Save Log…» on Linux: the owner chooses where, the journal is
+  /// written there, and the file manager shows it, as on the Mac.
+  Future<void> _saveLog() async {
+    final linux = NativeControl.linux;
+    final save = linux?.saveLog;
+    if (linux == null || save == null) return;
+    final home = Platform.environment['HOME'] ?? '/';
+    final now = clock.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final name =
+        'saqlume-log-${now.year}-${two(now.month)}-${two(now.day)}-'
+        '${two(now.hour)}${two(now.minute)}.jsonl.gz';
+    final String? path;
+    try {
+      path = await widget.native.chooseNewTodoFile(
+        startingAt: home,
+        name: name,
+      );
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+    if (path == null) return;
+    try {
+      await save(File(path));
+    } on Exception catch (error) {
+      if (!mounted) return;
+      final words = AppLocalizations.of(context)!;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('${words.menuLogNotSaved}: $error')),
+      );
+      return;
+    }
+    await linux.selectInFinder(path);
+  }
+
+  /// Whether a terminal holds the keys: a console's or a shell's.
+  bool get _terminalHasKeys =>
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<TerminalView>() !=
+      null;
 
   /// Whether no one in the window holds the keys: none at all, or only the
   /// scope of the window's route, over everything in it.
@@ -2877,6 +3032,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             final id? => widget.consoles.terminal(id)?.shell.tty,
             null => terminals.shown,
           };
+    _tellOwnerTerminal(shown);
     final told = _toldTtys;
     if (told != null &&
         listEquals(told, terminals.ttys) &&
@@ -2899,6 +3055,19 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           )
           .catchError((Object _) => _toldTtys = null),
     );
+  }
+
+  /// Linux: where the owner looks, said by the window itself, the host
+  /// naming no terminal there (design §5): [shown] while the window has
+  /// the keys. A change goes to the helper as the Mac host's
+  /// `ownerTerminalChanged` does.
+  void _tellOwnerTerminal(String? shown) {
+    final host = NativeControl.linux;
+    if (host == null) return;
+    final looking = _focused ? shown : null;
+    if (looking == host.ownerTerminal) return;
+    host.ownerTerminal = looking;
+    unawaited(widget.controller.reportOwnerTerminal(looking));
   }
 
   /// The terminals codex is in, for their bottom shells: one codex left
@@ -3536,6 +3705,27 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         if (arguments['shown'] case final bool shown) {
           _windowInSight.value = shown;
         }
+      case 'windowResized':
+        // Linux: the runner's word of the size, kept for the next launch;
+        // the Mac keeps its own frame.
+        if ((arguments['width'], arguments['height']) case (
+          final num width,
+          final num height,
+        )) {
+          unawaited(
+            NativeControl.linux?.rememberWindowSize(
+              width.toDouble(),
+              height.toDouble(),
+              maximized: arguments['maximized'] == true,
+            ),
+          );
+        }
+      case 'windowFocus':
+        // Linux: the window took the keys or lost them.
+        if (arguments['focused'] case final bool focused) {
+          _focused = focused;
+          _tellTerminals();
+        }
       case 'ownerTerminalChanged':
         final tty = arguments['tty'];
         await widget.controller.reportOwnerTerminal(tty is String ? tty : null);
@@ -3714,7 +3904,22 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                _scaffold(context, sides),
+                if (NativeControl.linux case final linux?)
+                  Column(
+                    children: [
+                      Theme(
+                        data: sides,
+                        child: LinuxMenuBar(
+                          menu: linux.menu,
+                          onCommand: _menuCommand,
+                          versionsScript: _versionsScript,
+                        ),
+                      ),
+                      Expanded(child: _scaffold(context, sides)),
+                    ],
+                  )
+                else
+                  _scaffold(context, sides),
                 if (_switcherShown)
                   Theme(
                     data: sides,

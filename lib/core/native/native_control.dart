@@ -1,9 +1,13 @@
+import 'dart:async';
+import 'dart:io' show FileSystemException;
+
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:flutter/services.dart';
 
 import '../model/protocol_values.dart';
 import '../model/settings.dart';
 import '../model/sign_style.dart';
+import '../platform/linux_host.dart';
 
 /// A code editor this Mac has: [id] is the scheme of address it answers
 /// (`vscode`), [name] what its application is called in the Finder, [app]
@@ -137,27 +141,50 @@ final class NativeControl {
 
   static const _channel = MethodChannel(channelName);
 
+  /// On Linux, what the window asks of the host and Dart answers itself
+  /// (task 111, design §3): set by `main` as the window starts there. Null
+  /// on macOS and in the tests, which talk to the channel.
+  static LinuxHost? linux;
+
   /// Registration state of the helper LaunchAgent.
-  Future<NativeServiceStatus> helperStatus() => _status('helperStatus');
+  Future<NativeServiceStatus> helperStatus() =>
+      linux?.helperStatus() ?? _status('helperStatus');
 
   /// Registers the helper LaunchAgent and reports the resulting state.
-  Future<NativeServiceStatus> registerHelper() => _status('registerHelper');
+  Future<NativeServiceStatus> registerHelper() =>
+      linux?.registerHelper() ?? _status('registerHelper');
 
   /// Unregisters the helper LaunchAgent and reports the resulting state.
-  Future<NativeServiceStatus> unregisterHelper() => _status('unregisterHelper');
+  Future<NativeServiceStatus> unregisterHelper() =>
+      linux?.unregisterHelper() ?? _status('unregisterHelper');
+
+  /// Whether the helper knows this window as the window: on Linux, whether
+  /// it was installed by this window's program (`install --window`); always
+  /// on macOS, where the helper finds the app around itself. Read after
+  /// [helperStatus].
+  bool get helperKnowsThisWindow => linux?.helperKnowsThisWindow ?? true;
+
+  /// What the last [unregisterHelper] left for the owner to remove, on
+  /// Linux; nothing on macOS, where the app removes all of it itself.
+  HelperLeftovers? get helperLeftovers => linux?.lastLeftovers;
 
   /// Registration state of the main app as a login item.
-  Future<NativeServiceStatus> mainAppLoginStatus() =>
-      _status('mainAppLoginStatus');
+  Future<NativeServiceStatus> mainAppLoginStatus() async => linux != null
+      ? NativeServiceStatus.notFound
+      : _status('mainAppLoginStatus');
 
   /// Turns the main app login item on or off and reports the resulting state.
-  Future<NativeServiceStatus> setMainAppLoginEnabled(bool enabled) =>
-      _status('setMainAppLoginEnabled', {'enabled': enabled});
+  Future<NativeServiceStatus> setMainAppLoginEnabled(bool enabled) async =>
+      linux != null
+      ? NativeServiceStatus.notFound
+      : _status('setMainAppLoginEnabled', {'enabled': enabled});
 
   /// Opens the system Login Items settings pane so the owner can approve a
   /// registration macOS is holding.
-  Future<void> showLoginItemsSettings() =>
-      _channel.invokeMethod<void>('showLoginItemsSettings');
+  Future<void> showLoginItemsSettings() async {
+    if (linux != null) return;
+    await _channel.invokeMethod<void>('showLoginItemsSettings');
+  }
 
   /// Says the menu bar's words in the language the owner chose: ⌘Q's [quit],
   /// the «View» and «File» menus' [view] and the nib's items' [menuBar].
@@ -171,45 +198,52 @@ final class NativeControl {
     required String quit,
     required ViewMenuLabels view,
     MenuBarWords? menuBar,
-  }) => _channel.invokeMethod<void>('setMenuWords', {
-    'quit': quit,
-    'viewOverview': view.overview,
-    'viewAlerts': view.alerts,
-    'viewWorld': view.world,
-    'viewWorldShown': view.worldShown,
-    'viewHealth': view.health,
-    'viewPreferences': view.preferences,
-    'viewFile': view.file,
-    'viewNewSession': view.newSession,
-    'viewNewSessionInFolder': view.newSessionInFolder,
-    'viewTerminal': view.terminal,
-    'viewHistory': view.history,
-    'viewNewTerminal': view.newTerminal,
-    'viewAnimation': view.animation,
-    'viewSigns': view.signs,
-    'viewRobots': view.robots,
-    'viewCups': view.cups,
-    'viewOpenInEditor': view.openInEditor,
-    'viewRevealInFinder': view.revealInFinder,
-    'viewExplorer': view.explorer,
-    'viewSource': view.source,
-    'viewTodo': view.todo,
-    'viewWorldTab': view.worldTab,
-    'viewPanels': view.panels,
-    'viewTools': view.tools,
-    'viewAgentVersions': view.agentVersions,
-    'viewRemoveTracker': view.removeTracker,
-    'viewSaveLog': view.saveLog,
-    'viewRevealLog': view.revealLog,
-    'viewLogNotSaved': view.logNotSaved,
-    'menuBar': ?menuBar?.toMap(),
-  });
+  }) async {
+    if (linux case final host?) {
+      return host.menu.setWords(quit: quit, view: view, bar: menuBar);
+    }
+    await _channel.invokeMethod<void>('setMenuWords', {
+      'quit': quit,
+      'viewOverview': view.overview,
+      'viewAlerts': view.alerts,
+      'viewWorld': view.world,
+      'viewWorldShown': view.worldShown,
+      'viewHealth': view.health,
+      'viewPreferences': view.preferences,
+      'viewFile': view.file,
+      'viewNewSession': view.newSession,
+      'viewNewSessionInFolder': view.newSessionInFolder,
+      'viewTerminal': view.terminal,
+      'viewHistory': view.history,
+      'viewNewTerminal': view.newTerminal,
+      'viewAnimation': view.animation,
+      'viewSigns': view.signs,
+      'viewRobots': view.robots,
+      'viewCups': view.cups,
+      'viewOpenInEditor': view.openInEditor,
+      'viewRevealInFinder': view.revealInFinder,
+      'viewExplorer': view.explorer,
+      'viewSource': view.source,
+      'viewTodo': view.todo,
+      'viewWorldTab': view.worldTab,
+      'viewPanels': view.panels,
+      'viewTools': view.tools,
+      'viewAgentVersions': view.agentVersions,
+      'viewRemoveTracker': view.removeTracker,
+      'viewSaveLog': view.saveLog,
+      'viewRevealLog': view.revealLog,
+      'viewLogNotSaved': view.logNotSaved,
+      'menuBar': ?menuBar?.toMap(),
+    });
+  }
 
   /// Whether the owner has ticked «Made-up charts». Asked at start: the tick
   /// outlives the launch, so a window that assumed it was off would come up
   /// disagreeing with the panel beside it.
   Future<bool> madeUpCharts() async =>
-      await _channel.invokeMethod<bool>('madeUpCharts') ?? false;
+      linux?.madeUpCharts() ??
+      await _channel.invokeMethod<bool>('madeUpCharts') ??
+      false;
 
   /// The theme this window was last in, or nothing when nothing has ever said.
   ///
@@ -219,39 +253,62 @@ final class NativeControl {
   /// owner's a moment later flashes at every launch. Both windows read the one
   /// memory the host keeps, so they cannot come up disagreeing.
   Future<AppTheme?> rememberedTheme() async {
-    final remembered = await _channel.invokeMethod<String>('rememberedTheme');
+    final remembered = linux != null
+        ? linux!.rememberedTheme()
+        : await _channel.invokeMethod<String>('rememberedTheme');
     if (remembered == null) return null;
     return enumFromWireName(remembered, AppTheme.values);
   }
 
   /// Writes down the theme the window settled on, for the frames before the
   /// next launch's first snapshot. See [rememberedTheme].
-  Future<void> rememberTheme(AppTheme theme) =>
-      _channel.invokeMethod<void>('rememberTheme', {'theme': theme.name});
+  Future<void> rememberTheme(AppTheme theme) async {
+    if (linux case final host?) {
+      await host.rememberTheme(theme);
+      // The runner takes the theme for GTK's dark preference.
+      try {
+        await _channel.invokeMethod<void>('rememberTheme', {
+          'theme': theme.name,
+        });
+      } on MissingPluginException {
+        // A runner without it keeps the system's.
+      }
+      return;
+    }
+    await _channel.invokeMethod<void>('rememberTheme', {'theme': theme.name});
+  }
 
   /// The window's layout as it last wrote it, or nothing. The host keeps the
   /// text and does not read it; `WindowLayout.decode` does.
-  Future<String?> windowLayout() =>
-      _channel.invokeMethod<String>('windowLayout');
+  Future<String?> windowLayout() async => linux != null
+      ? linux!.windowLayout()
+      : _channel.invokeMethod<String>('windowLayout');
 
   Future<void> rememberWindowLayout(String layout) =>
+      linux?.rememberWindowLayout(layout) ??
       _channel.invokeMethod<void>('rememberWindowLayout', {'layout': layout});
 
   /// What the app remembers of launches, or nothing. Kept like the layout:
   /// the host holds the text, and `LaunchMemory.decode` reads it.
-  Future<String?> launchMemory() =>
-      _channel.invokeMethod<String>('launchMemory');
+  Future<String?> launchMemory() async => linux != null
+      ? linux!.launchMemory()
+      : _channel.invokeMethod<String>('launchMemory');
 
   Future<void> rememberLaunchMemory(String memory) =>
+      linux?.rememberLaunchMemory(memory) ??
       _channel.invokeMethod<void>('rememberLaunchMemory', {'memory': memory});
 
   /// How the bottom terminals were left, as `BottomMemory` wrote it: the host
   /// holds the text and never reads it.
-  Future<String?> bottomTerminals() =>
-      _channel.invokeMethod<String>('bottomTerminals');
+  Future<String?> bottomTerminals() async => linux != null
+      ? linux!.bottomTerminals()
+      : _channel.invokeMethod<String>('bottomTerminals');
 
-  Future<void> rememberBottomTerminals(String memory) => _channel
-      .invokeMethod<void>('rememberBottomTerminals', {'memory': memory});
+  Future<void> rememberBottomTerminals(String memory) =>
+      linux?.rememberBottomTerminals(memory) ??
+      _channel.invokeMethod<void>('rememberBottomTerminals', {
+        'memory': memory,
+      });
 
   /// A folder the owner picks in `NSOpenPanel`, directories only, one;
   /// [hidden] shows the files whose names start with a dot, and the panel
@@ -298,6 +355,7 @@ final class NativeControl {
   ///
   /// A host older than the item has nothing to show.
   Future<void> setWorldMenu({required bool available}) async {
+    if (linux case final host?) return host.menu.setWorld(available);
     try {
       await _channel.invokeMethod<void>('setWorldMenu', {
         'available': available,
@@ -312,6 +370,7 @@ final class NativeControl {
   ///
   /// A host older than the item has nothing to tick.
   Future<void> setSignMotionMenu(bool on) async {
+    if (linux != null) return;
     try {
       await _channel.invokeMethod<void>('setSignMotionMenu', {'on': on});
     } on MissingPluginException {
@@ -324,6 +383,7 @@ final class NativeControl {
   ///
   /// A host older than the item has nothing to tick.
   Future<void> setSignStyleMenu(SignStyle style) async {
+    if (linux case final host?) return host.menu.setSignStyle(style);
     try {
       await _channel.invokeMethod<void>('setSignStyleMenu', {
         'style': style.name,
@@ -338,6 +398,7 @@ final class NativeControl {
   ///
   /// A host older than the item has nothing to make available.
   Future<void> setTerminalMenuAvailable(bool available) async {
+    if (linux case final host?) return host.menu.setTerminal(available);
     try {
       await _channel.invokeMethod<void>('setTerminalMenuAvailable', {
         'available': available,
@@ -356,6 +417,7 @@ final class NativeControl {
   /// project the window shows; unavailable under its plain words when
   /// [title] is none.
   Future<void> setTrackerMenu(String? title) async {
+    if (linux case final host?) return host.menu.setTracker(title);
     try {
       await _channel.invokeMethod<void>('setTrackerMenu', {'title': title});
     } on MissingPluginException {
@@ -367,6 +429,9 @@ final class NativeControl {
     required bool editor,
     required bool finder,
   }) async {
+    if (linux case final host?) {
+      return host.menu.setFolder(editor: editor, finder: finder);
+    }
     try {
       await _channel.invokeMethod<void>('setFolderMenu', {
         'editor': editor,
@@ -386,6 +451,7 @@ final class NativeControl {
   Future<void> setRecentFolders(
     List<({String path, String title})> folders,
   ) async {
+    if (linux case final host?) return host.menu.setRecent(folders);
     try {
       await _channel.invokeMethod<void>('setRecentFolders', {
         'folders': [
@@ -410,21 +476,50 @@ final class NativeControl {
     String? shown,
     int windowTerminals = 0,
     List<String> windowTtys = const [],
-  }) => _channel.invokeMethod<void>('consoleTerminals', {
-    'ttys': ttys,
-    'shown': shown,
-    if (windowTerminals > 0) 'terminals': windowTerminals,
-    if (windowTtys.isNotEmpty) 'terminal_ttys': windowTtys,
-  });
+  }) async {
+    // The Mac host answers banners and the owner's terminal from these; on
+    // Linux the window does both itself.
+    if (linux != null) return;
+    await _channel.invokeMethod<void>('consoleTerminals', {
+      'ttys': ttys,
+      'shown': shown,
+      if (windowTerminals > 0) 'terminals': windowTerminals,
+      if (windowTtys.isNotEmpty) 'terminal_ttys': windowTtys,
+    });
+  }
 
   /// What the window's title says: what the centre shows.
+  /// Linux: opens the window as [opening] says, before its first frame:
+  /// maximized, or at the size the owner left it with. The runner places
+  /// nothing: Wayland leaves that to KWin. The bound goes along either way:
+  /// the runner keeps a window the owner takes out of maximized inside it.
+  Future<void> openWindow(WindowOpening opening) async {
+    try {
+      await _channel.invokeMethod<void>('openWindow', {
+        'maximized': opening.maximized,
+        if (!opening.maximized) ...{
+          'width': opening.width,
+          'height': opening.height,
+        },
+        if (opening.bound case final bound?) ...{
+          'boundWidth': bound.width,
+          'boundHeight': bound.height,
+        },
+      });
+    } on MissingPluginException {
+      // A runner without it opens at its own size.
+    }
+  }
+
   Future<void> setWindowTitle(String title) =>
       _channel.invokeMethod<void>('setWindowTitle', {'title': title});
 
   /// What the About panel says under the version, a line each: in a debug
   /// build, when it and its helper were made. None leaves AppKit's own panel.
-  Future<void> setAboutLines(List<String> lines) =>
-      _channel.invokeMethod<void>('setAboutLines', {'lines': lines});
+  Future<void> setAboutLines(List<String> lines) async {
+    if (linux case final host?) return host.menu.setAbout(lines);
+    await _channel.invokeMethod<void>('setAboutLines', {'lines': lines});
+  }
 
   /// The narrowest the window may be: every visible area at its minimum. The
   /// host grows the window to it when it is narrower.
@@ -435,6 +530,7 @@ final class NativeControl {
   /// its pid as it names the owner's own: flutter_pty2 does not say. Nothing
   /// when the host cannot tell, or is too old to be asked.
   Future<String?> terminalOf(int pid) async {
+    if (linux case final host?) return host.terminalOf(pid);
     try {
       return await _channel.invokeMethod<String>('terminalOf', {'pid': pid});
     } on PlatformException {
@@ -449,6 +545,7 @@ final class NativeControl {
   /// Nothing when the pid is not the app's child any more, or the host cannot
   /// tell.
   Future<List<String>?> shellChildren(int pid) async {
+    if (linux case final host?) return host.shellChildren(pid);
     final Object? names;
     try {
       names = await _channel.invokeMethod<Object?>('shellChildren', {
@@ -468,6 +565,7 @@ final class NativeControl {
   /// when the pid is not the app's child any more, or the host cannot tell,
   /// or is too old to be asked.
   Future<String?> shellFolder(int pid) async {
+    if (linux case final host?) return host.shellFolder(pid);
     try {
       return await _channel.invokeMethod<String>('shellFolder', {'pid': pid});
     } on PlatformException {
@@ -483,6 +581,7 @@ final class NativeControl {
   /// app's child any more, or the host cannot tell, or is too old to be
   /// asked.
   Future<String?> viewerWord(int pid) async {
+    if (linux case final host?) return host.viewerWord(pid);
     try {
       return await _channel.invokeMethod<String>('viewerWord', {'pid': pid});
     } on PlatformException {
@@ -496,6 +595,7 @@ final class NativeControl {
   /// log under its `console` category. A line the host did not take is lost:
   /// the journal is read afterwards, and nothing waits on it.
   Future<void> consoleNote(String line) async {
+    if (linux case final host?) return host.consoleNote(line);
     try {
       await _channel.invokeMethod<void>('consoleNote', {'line': line});
     } on PlatformException {
@@ -510,6 +610,8 @@ final class NativeControl {
   /// itself, asking Claude Code every five seconds among it, is not done
   /// there. A host too old to be asked is not under them.
   Future<bool> runsUnderTests() async {
+    // No host tests start the window on Linux.
+    if (linux != null) return false;
     try {
       return await _channel.invokeMethod<bool>('runsUnderTests') ?? false;
     } on PlatformException {
@@ -542,6 +644,20 @@ final class NativeControl {
   Future<ClipboardImage?> clipboardImageToFile(String folder) =>
       _picture('clipboardImageToFile', {'folder': folder}, missing: null);
 
+  /// Linux: the picture the clipboard holds written to [folder] whatever
+  /// its size, for [LinuxHost.shrinkPictureToFile] to make smaller; null
+  /// when there is none or it could not be written. [clipboardImageToFile]
+  /// leaves one too large unwritten, and «Make smaller» had nothing to make
+  /// smaller (review of task 111, finding 5).
+  Future<String?> clipboardImageWhole(String folder) async =>
+      switch (await _picture('clipboardImageToFile', {
+        'folder': folder,
+        'whole': 'true',
+      }, missing: null)) {
+        ClipboardImageFile(:final path) => path,
+        _ => null,
+      };
+
   /// The picture file at [source] written to a file of its own in [folder],
   /// as [clipboardImageToFile] writes the one the Finder copied: a TIFF as
   /// PNG, its size counted by the PNG; another copied. Null for a file
@@ -550,10 +666,12 @@ final class NativeControl {
   Future<ClipboardImage?> pictureFileToFile(
     String folder, {
     required String source,
-  }) => _picture('pictureFileToFile', {
-    'folder': folder,
-    'source': source,
-  }, missing: const ClipboardImageUnwritten());
+  }) =>
+      linux?.pictureFileToFile(folder, source: source) ??
+      _picture('pictureFileToFile', {
+        'folder': folder,
+        'source': source,
+      }, missing: const ClipboardImageUnwritten());
 
   Future<ClipboardImage?> _picture(
     String method,
@@ -576,14 +694,30 @@ final class NativeControl {
 
   /// Moves the tracker folder [folder], a `.tracker`, to the Trash. Throws
   /// [PlatformException] when it is no tracker folder or could not be moved.
-  Future<void> trashTracker(String folder) =>
-      _channel.invokeMethod<void>('trashTracker', {'folder': folder});
+  Future<void> trashTracker(String folder) async {
+    if (linux case final host?) {
+      return _refused(() => host.trashTracker(folder));
+    }
+    await _channel.invokeMethod<void>('trashTracker', {'folder': folder});
+  }
 
   /// Moves the file or folder at the whole [path] to the Trash. Throws
   /// [PlatformException] when there is nothing there, it is the disk's root
   /// or the home folder, or it could not be moved.
-  Future<void> trashFile(String path) =>
-      _channel.invokeMethod<void>('trashFile', {'path': path});
+  Future<void> trashFile(String path) async {
+    if (linux case final host?) return _refused(() => host.trashFile(path));
+    await _channel.invokeMethod<void>('trashFile', {'path': path});
+  }
+
+  /// [move], its refusal said as the Mac host says one: a
+  /// [PlatformException], which the callers already read.
+  static Future<void> _refused(FutureOr<void> Function() move) async {
+    try {
+      await move();
+    } on FileSystemException catch (error) {
+      throw PlatformException(code: 'trash_failed', message: error.message);
+    }
+  }
 
   /// A picture too large for the task tracker made smaller and written to
   /// a file of its own in [folder], made if missing: the file at [source],
@@ -592,6 +726,9 @@ final class NativeControl {
   /// Null when there is no picture to make smaller, when it could not be
   /// made small enough, and from a host too old to be asked.
   Future<String?> shrinkPictureToFile(String folder, {String? source}) async {
+    if (linux case final host?) {
+      return host.shrinkPictureToFile(folder, source: source);
+    }
     try {
       return await _channel.invokeMethod<String>('shrinkPictureToFile', {
         'folder': folder,
@@ -629,28 +766,33 @@ final class NativeControl {
   ///
   /// The words are the plaque's, already in the owner's language: the host
   /// holds no copy of them, for the reason the menus' words travel with it.
-  Future<void> setConsentPlaque(ConsentPanelText? plaque) =>
-      _channel.invokeMethod<void>('setConsentPlaque', plaque?.toWire());
+  Future<void> setConsentPlaque(ConsentPanelText? plaque) async {
+    if (linux != null) return;
+    await _channel.invokeMethod<void>('setConsentPlaque', plaque?.toWire());
+  }
 
   /// The topmost window on the screen of [app] — its name or its bundle id,
   /// case aside — whose title has [title] in it: `{id, app, title}`, or null
   /// when there is none. A host without the right to record the screen
   /// throws `screen_recording_needed`: without it macOS tells no titles.
-  Future<Map<Object?, Object?>?> findWindow(String app, String? title) =>
-      _channel.invokeMethod<Map<Object?, Object?>>('findWindow', {
-        'app': app,
-        'title': ?title,
-      });
+  Future<Map<Object?, Object?>?> findWindow(String app, String? title) async =>
+      linux != null
+      ? null
+      : _channel.invokeMethod<Map<Object?, Object?>>('findWindow', {
+          'app': app,
+          'title': ?title,
+        });
 
   /// A PNG of the window numbered [windowId], or of the main display when it
   /// is null, at [scale] (1 or 2) pixels a point, for an agent the owner let
   /// see it. The host hands the bytes over and writes no file; its refusals
   /// (`screen_recording_needed`, `capture_failed`) come as they are.
-  Future<Uint8List?> capturePng(int? windowId, int scale) =>
-      _channel.invokeMethod<Uint8List>('capturePng', {
-        'scale': scale,
-        'window_id': ?windowId,
-      });
+  Future<Uint8List?> capturePng(int? windowId, int scale) async => linux != null
+      ? throw PlatformException(code: 'capture_failed')
+      : _channel.invokeMethod<Uint8List>('capturePng', {
+          'scale': scale,
+          'window_id': ?windowId,
+        });
 
   /// Whether the window is in the owner's sight: some of it on the screen he
   /// is looking at, not in the Dock, the app not hidden. Asked once as the
@@ -663,19 +805,24 @@ final class NativeControl {
   /// the system's own check, which a grant reaches only once Saqlume starts
   /// again.
   Future<bool> screenRecordingAllowed() async =>
-      await _channel.invokeMethod<bool>('screenRecordingAllowed') ?? false;
+      linux != null ||
+      (await _channel.invokeMethod<bool>('screenRecordingAllowed') ?? false);
 
   /// Asks macOS for the right to record the screen, which puts Saqlume in the
   /// list of **Privacy & Security → Screen & System Audio Recording**, and
   /// opens that pane: macOS asks no question of its own, the owner turns the
   /// switch there.
-  Future<void> askForScreenRecording() =>
-      _channel.invokeMethod<void>('askForScreenRecording');
+  Future<void> askForScreenRecording() async {
+    if (linux != null) return;
+    await _channel.invokeMethod<void>('askForScreenRecording');
+  }
 
   /// Moves the saqlume data directory to the Trash. The host refuses while the
   /// helper is still answering, and accepts no path but its own.
-  Future<void> trashLocalData() =>
-      _channel.invokeMethod<void>('trashLocalData');
+  Future<void> trashLocalData() async {
+    if (linux case final host?) return _refused(host.trashLocalData);
+    await _channel.invokeMethod<void>('trashLocalData');
+  }
 
   /// Quits the app, as Cmd-Q does: the host asks the window first, as it
   /// does for Cmd-Q.
@@ -710,40 +857,59 @@ final class NativeControl {
     String? item,
     bool quiet = false,
     List<({String id, String title})> buttons = const [],
-  }) => _channel.invokeMethod<void>('postNotification', {
-    'id': id,
-    'title': title,
-    'body': body,
-    'tty': tty,
-    'job': job,
-    'session': ?session,
-    'section': ?section,
-    'anchor': ?anchor,
-    'item': ?item,
-    if (quiet) 'quiet': true,
-    if (buttons.isNotEmpty)
-      'buttons': [
-        for (final (:id, :title) in buttons) {'id': id, 'title': title},
-      ],
-  });
+  }) async {
+    // Banners on Linux come with task 112.
+    if (linux != null) return;
+    await _channel.invokeMethod<void>('postNotification', {
+      'id': id,
+      'title': title,
+      'body': body,
+      'tty': tty,
+      'job': job,
+      'session': ?session,
+      'section': ?section,
+      'anchor': ?anchor,
+      'item': ?item,
+      if (quiet) 'quiet': true,
+      if (buttons.isNotEmpty)
+        'buttons': [
+          for (final (:id, :title) in buttons) {'id': id, 'title': title},
+        ],
+    });
+  }
 
   /// The ids of the banners the notification centre still holds for this app,
   /// those a window before this one posted among them: the centre keeps them
   /// across launches. Nothing when the host has no answer.
-  Future<List<String>> deliveredNotifications() async =>
-      await _channel.invokeListMethod<String>('deliveredNotifications') ??
-      const [];
+  Future<List<String>> deliveredNotifications() async => linux != null
+      ? const []
+      : await _channel.invokeListMethod<String>('deliveredNotifications') ??
+            const [];
 
   /// Takes a banner back: the episode it announced is over, or was seen another
   /// way. Nothing happens for a banner that was never shown.
-  Future<void> withdrawNotification(String id) =>
-      _channel.invokeMethod<void>('withdrawNotification', {'id': id});
+  Future<void> withdrawNotification(String id) async {
+    if (linux != null) return;
+    await _channel.invokeMethod<void>('withdrawNotification', {'id': id});
+  }
 
   /// The terminal the owner is looking at, as the host last saw it — or nothing:
   /// the terminal is behind other windows, shows no session, or is not one this
   /// build can ask. Asked once at start; changes come from the host on their own.
-  Future<String?> ownerTerminal() =>
-      _channel.invokeMethod<String>('ownerTerminal');
+  ///
+  /// On Linux no other terminal is named (design §5): the window names its
+  /// own console itself, into [LinuxHost.ownerTerminal].
+  Future<String?> ownerTerminal() async => switch (linux) {
+    final host? => host.ownerTerminal,
+    null => _channel.invokeMethod<String>('ownerTerminal'),
+  };
+
+  /// Linux: whether the window is the one the keys go to, asked once as it
+  /// starts; the runner tells every change after that (`windowFocus`). On
+  /// the Mac the host names the owner's terminal itself, and this is never
+  /// asked.
+  Future<bool> windowFocused() async =>
+      await _channel.invokeMethod<bool>('windowFocused') ?? false;
 
   /// Brings the terminal window showing this session forward.
   ///
@@ -754,6 +920,8 @@ final class NativeControl {
   /// something else. It is kept because it is what the host said, and because
   /// a case can then state which of the two happened.
   Future<bool> activateTerminal(String tty) async {
+    // On Linux the window raises no terminal of another program.
+    if (linux != null) return false;
     final outcome = await _channel.invokeMethod<String>('activateTerminal', {
       'tty': tty,
     });
@@ -772,6 +940,7 @@ final class NativeControl {
   /// start it with, `failed` when starting it failed. Nothing when the host
   /// refused the name or is too old to be asked.
   Future<String?> showEmulator(String avd) async {
+    if (linux != null) return null;
     try {
       return await _channel.invokeMethod<String>('showEmulator', {'avd': avd});
     } on PlatformException {
@@ -790,6 +959,7 @@ final class NativeControl {
   /// no Xcode simulator tools, `failed` when booting or opening it failed.
   /// Nothing when the host refused the UDID or is too old to be asked.
   Future<String?> showSimulator(String udid) async {
+    if (linux != null) return null;
     try {
       return await _channel.invokeMethod<String>('showSimulator', {
         'udid': udid,
@@ -805,6 +975,7 @@ final class NativeControl {
   /// when it answered nothing it could read. See
   /// `CodeEditors` in macos/Runner/CodeEditors.swift.
   Future<List<CodeEditor>> codeEditors() async {
+    if (linux case final host?) return host.codeEditors();
     final found = await _channel.invokeListMethod<Object?>('codeEditors');
     return [
       for (final entry in found ?? const <Object?>[])
@@ -822,6 +993,7 @@ final class NativeControl {
   /// None when the host could not answer. See `MonospaceFonts` in
   /// macos/Runner/NativeControlChannel.swift.
   Future<List<MonospaceFont>> monospaceFonts() async {
+    if (linux case final host?) return host.monospaceFonts();
     try {
       final found = await _channel.invokeListMethod<Object?>('monospaceFonts');
       return [
@@ -862,6 +1034,12 @@ final class NativeControl {
     int? line,
     int? column,
   }) async =>
+      await linux?.openInCodeEditor(
+        editor.id,
+        path,
+        line: line,
+        column: column,
+      ) ??
       await _channel.invokeMethod<bool>('openInCodeEditor', {
         'id': editor.id,
         'path': path,
@@ -874,6 +1052,7 @@ final class NativeControl {
   /// host reads its type and its first bytes. A host older than the
   /// question says no: the file opens with the system, as it did.
   Future<bool> isTextFile(String path) async {
+    if (linux case final host?) return host.isTextFile(path);
     try {
       return await _channel.invokeMethod<bool>('isTextFile', {'path': path}) ??
           false;
@@ -887,6 +1066,7 @@ final class NativeControl {
   /// there is no browser, it did not open the file, or the host is older
   /// than the question.
   Future<bool> openInBrowser(String path) async {
+    if (linux case final host?) return host.openInBrowser(path);
     try {
       return await _channel.invokeMethod<bool>('openInBrowser', {
             'path': path,
@@ -904,6 +1084,7 @@ final class NativeControl {
   /// nothing at [path] or the host could not read the call; null when the
   /// host is older than the question.
   Future<bool?> selectInFinder(String path) async {
+    if (linux case final host?) return host.selectInFinder(path);
     try {
       return await _channel.invokeMethod<bool>('selectInFinder', {
             'path': path,

@@ -368,9 +368,31 @@ extension LiveHelperDaemon {
             guard said.kind == .command || !sessionConversations.hasSaid(
                 text, kind: kind, inTheSecondOf: said.at, vendor: vendor, sessionID: sessionID
             ) else { continue }
-            sessionConversations.add(kind, text: text, vendor: vendor, sessionID: sessionID, at: said.at)
+            sessionConversations.add(
+                kind, text: text, vendor: vendor, sessionID: sessionID, at: said.at, asks: said.asks
+            )
         }
     }
+
+    /// The questions codex asked in the conversation [sessionID] that are
+    /// still open (`SessionConversationBook.openQuestions`): the owner's
+    /// message answers one, the window's line does not — Saqlume says it,
+    /// not him (task 403).
+    func openCodexQuestions(sessionID: String) -> [ConversationEntry] {
+        sessionConversations.openQuestions(vendor: .codex, sessionID: sessionID) { !Self.isWindowsLine($0.text) }
+    }
+
+    /// The first line of a question codex asked, for the banner that calls
+    /// the owner to it: its title, the ways under it left out, at most
+    /// [questionWordsLimit] characters (task 403).
+    nonisolated static func questionWords(_ text: String) -> String? {
+        let line = text.split(whereSeparator: \.isNewline).lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        return line.map { String($0.prefix(questionWordsLimit)) }
+    }
+
+    nonisolated static let questionWordsLimit = 200
 
     /// The end of the owner's compaction of Claude Code's session
     /// [sessionID], begun at [since], read from its conversation's file
