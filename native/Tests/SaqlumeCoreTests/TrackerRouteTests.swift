@@ -15990,6 +15990,40 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    /// A new routine under the key of one deleted or forgotten starts with no
+    /// logs of the old one's: its runs count from 1 again, and the old
+    /// `<key>-1.log` would read as its own (the second review of task 426,
+    /// finding 3).
+    func testANewRoutineUnderAKeyGivenAgainStartsWithNoOldLogs() async throws {
+        let (fixture, running) = try await Self.start()
+        defer { fixture.remove() }
+        let project = try Self.project(in: fixture)
+        _ = try await running.daemon.handle(
+            try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller)
+        let base = await running.daemon.baseDirectory
+        let logs = RoutineCommandRunner(root: LiveHelperDaemon.routineLogs(baseDirectory: base), path: TerminalPath())
+        let old = logs.log(project: project, owner: "post", id: "post-1")
+        try FileManager.default.createDirectory(
+            atPath: (old as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try "the old one's run\n".write(toFile: old, atomically: false, encoding: .utf8)
+        let other = logs.log(project: project, owner: "mail", id: "mail-1")
+        try FileManager.default.createDirectory(
+            atPath: (other as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try "another's\n".write(toFile: other, atomically: false, encoding: .utf8)
+
+        _ = try await running.daemon.handle(
+            try Self.change(project, [
+                "kind": .string("add_routine"), "key": .string("post"), "title": .string("Post"),
+                "settings": .object([
+                    "rule": .string("every 30m"), "runner": .string("command"), "command": .string("tool/post.sh"),
+                ]),
+            ]),
+            context: Self.windowCaller)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old), "the old one's log is gone")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other), "another routine's stays")
+        await running.runtime.shutdown()
+    }
+
     /// A routine's change under its kind before task 393 is the same change.
     func testARoutinesChangeOfTheKindBeforeIsTheSame() throws {
         var seen = 0
@@ -16105,6 +16139,12 @@ extension TrackerRouteTests {
         XCTAssertFalse(fm.fileExists(atPath: tracker + "/84-mail"))
         let waiting = await second.daemon.trackerState.routine?.awaitingMove
         XCTAssertEqual(waiting, [])
+        // The map goes before the window read the tracker: a helper that
+        // restarts first moves nothing and knows it no more (the first
+        // review, finding 5).
+        let unread = await second.daemon.trackerEntries.first { $0.project == project }
+        XCTAssertEqual(unread?.movedRoutines, ["84": "mail"], "before the window reads it")
+        XCTAssertNil(unread?.revision, "no revision the window did not ask")
         _ = try await second.daemon.handle(try Self.list(project), context: Self.windowCaller)
         let entries = await second.daemon.trackerEntries
         XCTAssertEqual(entries.first { $0.project == project }?.movedRoutines, ["84": "mail"])

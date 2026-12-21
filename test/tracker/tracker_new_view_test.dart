@@ -382,6 +382,9 @@ void main() {
         routineArchive: const [
           {'key': 'bills', 'title': 'Bills', 'status': 'done'},
         ],
+        // A task of the runs of a routine forgotten since (the second
+        // review of task 426, finding 1).
+        items: [_row(5, 'Found')..['routine_origin'] = 'news'],
       );
       String field(WidgetTester tester) => tester
           .widget<EditableText>(
@@ -421,6 +424,7 @@ void main() {
         ('Mail', 'tracker_routine_key_taken'),
         ('Bills', 'tracker_routine_key_taken'),
         ('Task', 'tracker_routine_key_reserved'),
+        ('News', 'tracker_routine_key_taken'),
       ]) {
         testWidgets('«$title» is said at once, and Create waits', (
           tester,
@@ -440,6 +444,47 @@ void main() {
         await routineTab(tester, title: '7', list: taken);
         expect(field(tester), '');
         expect(problem(tester), isNull);
+        expect(creates(tester), isFalse);
+      });
+
+      // The first review of task 426, finding 12: a key typed goes as typed
+      // or not at all, and an emptied field does not take the title's.
+      for (final typed in [
+        'Check_Mail',
+        'mail--now',
+        'mail-',
+        'a${'b' * 40}',
+      ]) {
+        testWidgets('«$typed» typed is said as no key, not made one: Create '
+            'waits', (tester) async {
+          await routineTab(tester, title: 'Check the mail', list: taken);
+          await tester.enterText(_key('tracker-new-folder'), typed);
+          await tester.pumpAndSettle();
+          // Let go, it stays as typed.
+          await tester.tap(_key('tracker-new-title'));
+          await tester.pumpAndSettle();
+          expect(field(tester), typed);
+          expect(
+            problem(tester),
+            words.trackerRoutineRefused('tracker_routine_bad_key'),
+          );
+          expect(creates(tester), isFalse);
+        });
+      }
+
+      testWidgets('an emptied key stays empty, the title\'s not taken back: '
+          'Create waits', (tester) async {
+        await routineTab(tester, title: 'Check the mail', list: taken);
+        await tester.enterText(_key('tracker-new-folder'), '');
+        await tester.pumpAndSettle();
+        await tester.tap(_key('tracker-new-title'));
+        await tester.pumpAndSettle();
+        expect(field(tester), '');
+        expect(problem(tester), isNull);
+        expect(creates(tester), isFalse);
+        await tester.enterText(_key('tracker-new-title'), 'Check the post');
+        await tester.pumpAndSettle();
+        expect(field(tester), '', reason: 'the owner emptied it');
         expect(creates(tester), isFalse);
       });
 

@@ -1671,7 +1671,9 @@ enum SaqlumeTools {
             + "close with set_question. A finding beyond your task is offer_task; a stop at a stage's limit "
             + "is lifted by the owner's Continue, not by an answer. Give exactly one of task, which "
             + "you hold at work or on review, and epic, which you lead; the answer names the question "
-            + "and all that waits for the owner.",
+            + "and all that waits for the owner. The owner's answer to an epic's question is the word "
+            + "of the tasks its title names, or its words name, for their steps that quote it: name in "
+            + "the title only the tasks it is about.",
         properties: [
             "task": taskNumber,
             "epic": epicNumber,

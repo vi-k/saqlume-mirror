@@ -593,6 +593,7 @@ extension LiveHelperDaemon {
                 heard: heard, script: script),
             number: nil, routine: RoutineKey(key), place: place)
         let made = written.item.routineKey ?? RoutineKey(key)
+        if let made { dropFormerLogs(project: written.index.project, routineKey: made) }
         if settings.runner != .agent, let made {
             await routineDesk()?.awaitAllow(project: written.index.project, routineKey: made)
         }

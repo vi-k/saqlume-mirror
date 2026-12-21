@@ -373,6 +373,16 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: "routine_announced", payload: [:])
     }
 
+    /// The logs a routine forgotten or deleted left under [routineKey] of
+    /// [project] go as a new one takes the key: its runs count from 1 again,
+    /// and its history would show the old one's logs as its own (the second
+    /// review of task 426, finding 3). A key given anew has no run going.
+    func dropFormerLogs(project: String, routineKey: RoutineKey) {
+        let folder = RoutineCommandRunner.folder(
+            in: Self.routineLogs(baseDirectory: baseDirectory), project: project, owner: routineKey.value)
+        try? FileManager.default.removeItem(atPath: folder)
+    }
+
     /// What an owner's change of a periodic task does beside the tracker:
     /// saved settings keep their print, and a closed task's run is stopped
     /// now rather than at the next tick.
@@ -380,6 +390,7 @@ extension LiveHelperDaemon {
         switch change {
         case let .addRoutine(text, _, _, settings):
             guard let key = RoutineKey(text) else { return }
+            dropFormerLogs(project: project, routineKey: key)
             await routineDesk()?.saved(project: project, routineKey: key, settings: settings)
         case let .routine(number, .settings(settings, allowing)):
             await routineDesk()?.saved(project: project, routineKey: number, settings: settings, allowing: allowing)

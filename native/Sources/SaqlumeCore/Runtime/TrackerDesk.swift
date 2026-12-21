@@ -833,7 +833,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case routineBadKey(String)
     /// A key written after `@` in another sense. `tracker_routine_key_reserved`.
     case routineKeyReserved(String)
-    /// A key a live or a closed routine has: a key is given once.
+    /// A key a live or a closed routine has, or a task names: a key is given
+    /// once.
     /// `tracker_routine_key_taken`.
     case routineKeyTaken(RoutineKey)
     /// A routine called by a number: routines go by key (task 426). The
@@ -1381,7 +1382,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .routineKeyReserved(text):
             "@\(text) is written in another sense after @; give the routine another key."
         case let .routineKeyTaken(key):
-            "Routine @\(key) is there already, live or closed: a key is given once. Give another."
+            "Routine @\(key) is there already, live or closed, or its tasks are: a key is given once. Give another."
         case let .routineByKey(key?):
             "Routines go by key, not by number: the run you hold is of @\(key); call it with "
                 + "routine: \"\(key)\"."

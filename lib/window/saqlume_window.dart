@@ -511,8 +511,14 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // The tab of a new tracker item comes back with the draft the quit
     // wrote (task 336); one that waits for none goes, as it went before.
     widget.window.keepNewItemTabs((path) => _tracker.newDraft(path) != null);
-    // A routine the helper moved apart takes its tabs to its key (task 426).
-    _tracker.onRoutinesMoved = widget.window.renameTrackerTabs;
+    // A routine the helper moved apart takes its tabs to its key (task 426),
+    // and the centre that showed its page shows it at its key.
+    _tracker.onRoutinesMoved = (moves) {
+      widget.window.renameTrackerTabs(moves);
+      if (moves[widget.controller.centreItem] case final to?) {
+        widget.controller.showItem(to);
+      }
+    };
     widget.links.editor = _consoleEditor;
     _trackerTabs = TrackerTabsFollower(
       book: _tracker,

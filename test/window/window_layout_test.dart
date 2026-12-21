@@ -3619,6 +3619,29 @@ void main() {
       );
     });
 
+    // The first review of task 426, finding 6.
+    test("a routine's own page goes to its key with its files, and the "
+        'centre that showed it', () {
+      const from = 'tracker:/p#84', to = 'tracker:/p@mail';
+      final page = trackerPageKey(from), onto = trackerPageKey(to);
+      final opened = WindowLayout.initial
+          .withFileOpened(page, a)
+          .withFileOpened(page, b)
+          .withFileShown(page, b)
+          .showing(DashboardSection.overview, item: from);
+      final renamed = opened.withTrackerTabsRenamed({from: to});
+      expect(renamed.fileTabs.containsKey(page), isFalse);
+      expect(renamed.fileTabs[onto]!.files, [a, b]);
+      expect(renamed.fileTabs[onto]!.shown, b);
+      expect(renamed.centreItem, to);
+      // A page at the key already keeps its own.
+      const c = '/p/docs/c.md';
+      final both = opened.withFileOpened(onto, c);
+      final kept = both.withTrackerTabsRenamed({from: to});
+      expect(kept.fileTabs[onto]!.files, [c]);
+      expect(kept.fileTabs.containsKey(page), isFalse);
+    });
+
     test('closing a file not shown keeps what is shown', () {
       final opened = WindowLayout.initial
           .withFileOpened(job, a)

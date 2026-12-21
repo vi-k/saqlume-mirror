@@ -23,8 +23,7 @@ void main() {
   const holder = 'claude r1';
   const order = RoutineSayOrder(
     project: '/Users/me/mail',
-    number: 7,
-    run: '7-3',
+    run: 'check-mail-3',
     holder: holder,
     text: 'Saqlume: go on',
   );

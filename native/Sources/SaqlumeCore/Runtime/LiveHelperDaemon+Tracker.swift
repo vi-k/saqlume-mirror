@@ -2786,15 +2786,20 @@ extension LiveHelperDaemon {
         }
     }
 
-    /// The trackers as the snapshot carries them, by project.
+    /// The trackers as the snapshot carries them, by project: each the
+    /// window asked about with its revision, and each whose routines this
+    /// helper moved apart with its map, asked about or not (task 426): the
+    /// map is this process's alone, and the window's drafts of a project it
+    /// has not opened yet move by it too.
     var trackerEntries: [SnapshotTracker] {
-        trackerState.revisions.sorted { $0.key < $1.key }
-            .map { entry in
-                let moved = trackerState.movedRoutines[entry.key] ?? [:]
-                return SnapshotTracker(
-                    project: entry.key, revision: entry.value,
-                    movedRoutines: moved.isEmpty
-                        ? nil : Dictionary(uniqueKeysWithValues: moved.map { (String($0.key), $0.value.value) }))
+        let moved = trackerState.movedRoutines.filter { !$0.value.isEmpty }
+        return Set(trackerState.revisions.keys).union(moved.keys).sorted()
+            .map { project in
+                SnapshotTracker(
+                    project: project, revision: trackerState.revisions[project],
+                    movedRoutines: moved[project].map { routines in
+                        Dictionary(uniqueKeysWithValues: routines.map { (String($0.key), $0.value.value) })
+                    })
             }
     }
 

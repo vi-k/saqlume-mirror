@@ -1824,7 +1824,16 @@ extension TrackerDesk {
         let text = try read(file)
         var doc = TrackerFormat.parse(text)
         guard !doc.headerBroken else { throw TrackerRefusal.headerBroken(row.number) }
-        if row.kind == .task { doc.set("status", TrackerStatus.open.rawValue) }
+        if row.kind == .task {
+            doc.set("status", TrackerStatus.open.rawValue)
+            // The routine whose run added it by the row's key: the move of
+            // routines apart rewrote the row, and the snapshot keeps the
+            // number of before (task 426).
+            if let key = row.routine {
+                doc.set("routine", key.value)
+                doc.set("periodic", nil)
+            }
+        }
         if row.kind == .routine {
             // Open again with no run going, its next run by the rule from
             // now, as Resume counts it: one due while it lay in the archive

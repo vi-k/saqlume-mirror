@@ -122,12 +122,13 @@ void main() {
   });
 
   group('a periodic run (task 84)', () {
+    // As the helper names a routine since task 426: by its key.
     const launch = {
       'project': '/Users/me/mail',
-      'number': 7,
-      'run': '7-3',
+      'routine': 'check-mail',
+      'run': 'check-mail-3',
       'agent': 'codex',
-      'prompt': 'Run 7-3 of routine 7',
+      'prompt': 'Run check-mail-3 of routine check-mail',
       'login': null,
       'model': 'gpt-6-luna',
     };
@@ -138,11 +139,23 @@ void main() {
       deskWith(routine: window);
       expect(await helper.callTheWindow('routine_launch', launch), {});
       final order = window.launches.single;
-      expect(order.run, '7-3');
+      expect(order.run, 'check-mail-3');
       expect(order.agent.name, 'codex');
       expect(order.model, 'gpt-6-luna');
       expect(order.login, isNull);
-      expect(order.name, 'mail#7·3');
+      expect(order.name, 'mail@check-mail·3');
+
+      // A run begun before the move apart, by a helper of before it.
+      expect(
+        await helper.callTheWindow('routine_launch', {
+          for (final MapEntry(:key, :value) in launch.entries)
+            if (key != 'routine' && key != 'run') key: value,
+          'number': 7,
+          'run': '7-3',
+        }),
+        {},
+      );
+      expect(window.launches.last.name, 'mail#7·3');
 
       window.refusal = 'folder_not_trusted';
       expect(await helper.callTheWindow('routine_launch', launch), {
@@ -157,8 +170,8 @@ void main() {
         deskWith(routine: window);
         final end = {
           'project': '/Users/me/mail',
-          'number': 7,
-          'run': '7-3',
+          'routine': 'check-mail',
+          'run': 'check-mail-3',
           'holder': 'claude abc',
           'idle': true,
           'process': {'pid': 42, 'start_time': 1000},
@@ -179,8 +192,8 @@ void main() {
       deskWith(routine: window);
       final say = {
         'project': '/Users/me/mail',
-        'number': 7,
-        'run': '7-3',
+        'routine': 'check-mail',
+        'run': 'check-mail-3',
         'holder': 'claude abc',
         'text': 'Saqlume: go on',
         'process': {'pid': 42, 'start_time': 1000},

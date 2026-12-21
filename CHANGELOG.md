@@ -14,41 +14,32 @@ and this project uses
   something with its ways (`request_user_input_async`) and goes on with the
   turn, its row calls as a waiting one does, the robot ringing, and a banner
   says the question: «asks: <question>». **Seen**, a visit to its terminal or
-  your answer stops the call; a later question calls again, and the end of
-  the turn hands the call to the wait.
-- **Pictures from Claude Code's console in the tracker.** A picture sent with
-  a message to a session goes into the feeds the words go to, the task's and
-  the epic's, as a comment's picture does. Only its mark, `[Image #1]`, stood
-  there before. It takes Claude Code 2.1.348 or later; a picture that cannot
-  be copied is left out, and the words stay.
-- **Routines, and a routine of one run.** Periodic tasks are called routines
-  now: the **Routines** block, **New routine**, and the same words in the
-  tools sessions use. A routine can also run once, on the date and at the time
-  you pick: one that found nothing is done and goes into the archive, one that
-  found something or failed waits for you, and **New time** gives it another
-  run. A routine that repeats wears two arrows in a circle, one of one run an
-  alarm clock. What a build before wrote or set under the old name goes on
-  working: `periodic.md` is renamed `routine.md` in one commit of the
-  tracker, a command gets its variables under both names, and
-  `saqlume-run-periodic` stays beside `saqlume-run-routine`.
+  your answer stops the call; a later question calls again, and the end of the
+  turn hands the call to the wait.
+- **Pictures from Claude Code's console in the tracker.** A picture sent with a
+  message to a session goes into the feeds the words go to, the task's and the
+  epic's, as a comment's picture does. Only its mark, `[Image #1]`, stood there
+  before. It takes Claude Code 2.1.348 or later; a picture that cannot be
+  copied is left out, and the words stay.
 - **The tracker writes the reviewer's brief.** A session no longer writes the
   task for its reviewer: it takes the brief from the tracker with
-  `review_brief`, on Design and on Review, and gives the reviewer one line
-  that says where to read it. The brief holds the request, your words in the
-  task and its epic, your answers, the documents you accepted at the gates
-  and the range of commits; a round after the first is on the delta from the
-  last round's brief. Briefs lie numbered in the task's folder, the feed says
-  who got each, and a round's result names the brief it reviewed by; a result
+  `review_brief`, on Design and on Review, and gives the reviewer one line that
+  says where to read it. The brief holds the request, your words in the task
+  and its epic, your answers, the documents you accepted at the gates and the
+  range of commits; a round after the first is on the delta from the last
+  round's brief. Briefs lie numbered in the task's folder, the feed says who
+  got each, and a round's result names the brief it reviewed by; a result
   without one, and a design handed over without one, are marked. A workflow's
   stage may add to the brief under `### Reviewer's brief {brief}`.
 - **And the judge's.** The judge of a review's findings gets the reviewer's
   report as it came, not the session's words about it. The session puts the
   report into the task and takes the judge's brief with `judge_brief`, which
-  holds the report, the reviewer's whole brief, the summary of the task and
-  the tracker's tasks by number and title. The judge's report ends with a
-  table of its verdicts. A round's result names the judge's brief too; a
-  result without one, and a design handed over without one, are marked. A workflow's stage may add to it under `### Judge's brief {judge}`,
-  the place to name your bar. The standard workflow is version 35.
+  holds the report, the reviewer's whole brief, the summary of the task and the
+  tracker's tasks by number and title. The judge's report ends with a table of
+  its verdicts. A round's result names the judge's brief too; a result without
+  one, and a design handed over without one, are marked. A workflow's stage may
+  add to it under `### Judge's brief {judge}`, the place to name your bar. The
+  standard workflow is version 35.
 - **The app runs the review.** A session no longer runs its reviewer and judge,
   nor writes the round's result: it commits its work, calls `start_review` and
   ends its turn. The app runs a reviewer and then a judge unseen, each a fresh
@@ -68,35 +59,33 @@ and this project uses
   advised, the advice and the reason stand under the finding. Work you
   **Return** is reviewed again: a review from before the return does not let
   the session skip a round. A design is reviewed the same way. Who reviews and
-  judges a stage's
-  `### Who reviews {agents}` section says; the standard has
-  `reviewer: codex, claude opus high` and `judge: claude opus high, codex`.
-  The standard workflow is version 36.
-- **Commands in suggestions.** A session can suggest a command for you to
-  run, written `! command`: a click runs it in the agent's console as if you
-  had typed it there. In Codex too: before, the window did not know its
-  prompt in shell mode and gave the click up after a minute and a half. A
-  command that cannot be undone the session leaves as a draft, for you to
-  look at and run yourself.
-- **Runs of a closed periodic task.** A periodic task closed into the archive
-  shows the same **Runs** list over its conversation as it did while open,
-  read only: when each run ended, how long it took, its end and report. A
-  press opens the run's log while saqlume still keeps it; a run whose log is
-  gone says **log deleted**. Tasks closed before this update show their runs
-  too.
+  judges a stage's `### Who reviews {agents}` section says; the standard has
+  `reviewer: codex, claude opus high` and `judge: claude opus high, codex`. The
+  standard workflow is version 36.
+- **Commands in suggestions.** A session can suggest a command for you to run,
+  written `! command`: a click runs it in the agent's console as if you had
+  typed it there. In Codex too: before, the window did not know its prompt in
+  shell mode and gave the click up after a minute and a half. A command that
+  cannot be undone the session leaves as a draft, for you to look at and run
+  yourself.
+- **Runs of a closed routine.** A routine closed into the archive shows the
+  same **Runs** list over its conversation as it did while open, read only:
+  when each run ended, how long it took, its end and report. A press opens the
+  run's log while saqlume still keeps it; a run whose log is gone says **log
+  deleted**. Routines closed before this update show their runs too.
 
-- **A turn Claude Code cut, in the Conversation.** When Claude Code cuts a
-  turn itself, on a refused permission or for a reason of its own, the
-  Conversation keeps a red entry where it broke off, saying why, as it does
-  for an API error, with **continue** and **try again** under it. It stays
-  after your next prompt and across restarts, and it speaks the window's
-  language, the earlier ones too when you change it. Your own Esc and another
-  session's stop leave no entry, as before.
-- **Saving the tracker.** A tracker with a remote is saved from the status
-  bar: an item left of your Claude limits shows when it was last saved, turns
-  amber when something new has waited more than a day, and a press sends the
-  history. saqlume only sends: changes it has not seen are left alone and
-  named in red. The README says how to restore a tracker from its repository.
+- **A turn Claude Code cut, in the Conversation.** When Claude Code cuts a turn
+  itself, on a refused permission or for a reason of its own, the Conversation
+  keeps a red entry where it broke off, saying why, as it does for an API
+  error, with **continue** and **try again** under it. It stays after your next
+  prompt and across restarts, and it speaks the window's language, the earlier
+  ones too when you change it. Your own Esc and another session's stop leave no
+  entry, as before.
+- **Saving the tracker.** A tracker with a remote is saved from the status bar:
+  an item left of your Claude limits shows when it was last saved, turns amber
+  when something new has waited more than a day, and a press sends the history.
+  saqlume only sends: changes it has not seen are left alone and named in red.
+  The README says how to restore a tracker from its repository.
 - **Heavy runs take turns.** Two sessions that each start a full test suite or
   a full build no longer fight over the Mac: the helper keeps a queue of heavy
   runs with two places, for the sessions of every project saqlume runs. A run
@@ -105,33 +94,32 @@ and this project uses
   Code and Codex, are told to start their heavy runs this way, see the queue
   with `describe_load`, and find the wrapper in `SAQLUME_RUN_BIN`; your own
   runs from a terminal go at once. The new **Runs** block shows who holds the
-  places, who waits and how many cores each run uses, holds the queue and
-  stops a run. The cores of a Gradle or Kotlin daemon left from an earlier
-  build count as the cores of the command it works for. A heavy run of a
-  session that went past the queue stands there under **outside the queue**
-  with its reason, and the session is told once.
-- **Runs for when you're away.** A periodic task with **Only when you're away
-  from the Mac** ticked waits until you leave: the screen is locked, the lid is
+  places, who waits and how many cores each run uses, holds the queue and stops
+  a run. The cores of a Gradle or Kotlin daemon left from an earlier build
+  count as the cores of the command it works for. A heavy run of a session that
+  went past the queue stands there under **outside the queue** with its reason,
+  and the session is told once.
+- **Runs for when you're away.** A routine with **Only when you're away from
+  the Mac** ticked waits until you leave: the screen is locked, the lid is
   closed with no external display, or there has been no input for the Mac's own
   idle time. Its heavy steps that run through `saqlume-run` wait behind every
   other run and give their place to them. What it does when you come back is
-  yours to choose in **Settings**, and for one task in its own settings: lower
-  its priority, which it does until you choose, go on, pause or ask you.
+  yours to choose in **Settings**, and for one routine in its own settings:
+  lower its priority, which it does until you choose, go on, pause or ask you.
   `saqlume-run --class idle` puts any run in this class.
-- **Pausing a run.** An idle run and a periodic task's command can be paused
-  from the **Runs** block, and a task's run from its tab: its processes are
-  frozen, its place goes to the next run, and **Go on** takes it up where it
-  stood. Instead of being stopped, a run meant for your absence is paused on
-  battery and when the Mac is hot, and an idle run when another run needs its
-  place. A daemon that lives apart from the run, such as Gradle's or Kotlin's,
-  is not frozen and finishes the build it began.
-- **The whole turn in the Conversation.** A text the agent wrote before
-  calling a tool no longer disappears: it stands in the Conversation in quiet
-  ink, with its time. The turn's last text is white, and so is the one right
-  before it when that one is longer: an answer written before a last call no
-  longer hides behind a short closing line. The answers counted in the
-  Conversation's header count turns, and a turn the stop guard sent back is
-  one answer.
+- **Pausing a run.** An idle run and a routine's command can be paused from the
+  **Runs** block, and a task's run from its tab: its processes are frozen, its
+  place goes to the next run, and **Go on** takes it up where it stood. Instead
+  of being stopped, a run meant for your absence is paused on battery and when
+  the Mac is hot, and an idle run when another run needs its place. A daemon
+  that lives apart from the run, such as Gradle's or Kotlin's, is not frozen
+  and finishes the build it began.
+- **The whole turn in the Conversation.** A text the agent wrote before calling
+  a tool no longer disappears: it stands in the Conversation in quiet ink, with
+  its time. The turn's last text is white, and so is the one right before it
+  when that one is longer: an answer written before a last call no longer hides
+  behind a short closing line. The answers counted in the Conversation's header
+  count turns, and a turn the stop guard sent back is one answer.
 - **A log of what you do in the window.** Buttons, menu items, keys, switches
   of tab and session, drags and sent prompts go into a file on this Mac,
   `~/Library/Application Support/Saqlume/actions/actions.jsonl`: when, what,
@@ -142,34 +130,49 @@ and this project uses
   and the session's name. The log takes 5 MB at most. **Help → Save Log…**
   takes it without those texts and names, and **Settings → Action log** turns
   it off.
-- **How long a send from a Conversation waits.** A prompt, a picker's answer
-  or a decision on an offer sent from a Conversation waits before it goes, and
-  Esc takes it back meanwhile, the first Esc in the open offers too, before it
-  folds them. **Settings → Conversation** chooses how long:
-  **At once**, 1, 2 or 3 seconds, 3 until you choose. At once sends with
-  nothing to take back, but for a prompt sent while you compact the session,
-  which still waits for the compaction to end.
-- **Periodic tasks.** A tracker task can run on a schedule and never close by
-  itself: a look at the mail for new issues every half hour, the models run at
-  night. The **+** of the new **Periodic** block makes one: it runs every so
-  many minutes, hours or days, at a time of day on the days of the week you
-  mark, or once a month on the day you pick, the last day of a month that lacks
-  it, and runs a command, an agent's session, or a command and then a session
-  with what the command found, stopped past its limit, 2 hours unless you pick
-  another; a Codex turn is interrupted with its subagents, the window open or
-  not, and its conversation stays. The block lists each task with its rule, its
-  next and last run and a pill such as **RUNNING**, **WAITING FOR YOU** or
-  **OVERDUE**; a task's tab holds **Run now**, **Pause**, **Resume** and
-  **Close**, and **Runs** with each run's report and log. saqlume's helper
+- **How long a send from a Conversation waits.** A prompt, a picker's answer or
+  a decision on an offer sent from a Conversation waits before it goes, and Esc
+  takes it back meanwhile, the first Esc in the open offers too, before it
+  folds them. **Settings → Conversation** chooses how long: **At once**, 1, 2
+  or 3 seconds, 3 until you choose. At once sends with nothing to take back,
+  but for a prompt sent while you compact the session, which still waits for
+  the compaction to end.
+- **Routines.** A routine is work on a schedule that never closes by itself: a
+  look at the mail for new issues every half hour, the models run at night. The
+  **+** of the new **Routines** block makes one under its key, filled from its
+  title: `@check-mail` is its address and names its folder,
+  `.tracker/routines/check-mail/`. It runs every so many minutes, hours or
+  days, at a time of day on the days of the week you mark, once a month on the
+  day you pick, the last day of a month that lacks it, or once, on the date and
+  at the time you pick, and runs a command, an agent's session, or a command
+  and then a session with what the command found, stopped past its limit, 2
+  hours unless you pick another; a Codex turn is interrupted with its
+  subagents, the window open or not, and its conversation stays. The block puts
+  each routine's key first on its rule's line, with its next and last run and a
+  pill such as **RUNNING**, **WAITING FOR YOU** or **OVERDUE**, and folds the
+  closed ones under **Closed · N**; a routine's tab holds **Run now**,
+  **Pause**, **Resume** and **Close**, and **Runs** with each run's report and
+  log. A closed routine goes into the routines' own archive. A routine of one
+  run that found nothing is done and goes there, one that found something or
+  failed waits for you, and **New time** gives it another run. saqlume's helper
   keeps the schedule, so commands run while the window is closed, and runs
   missed while the Mac slept make one **missed** line and one run that catches
   up. A command a session set waits for your **Allow**. A session with no login
-  picked for its task starts under the one the project's sessions use, or, when
-  they use different ones, the one you last started Claude Code with there; one
-  that cannot sign in fails its run, which says so. A run that found something,
-  met its condition or failed says so in a banner. A session ends a run with
-  `finish_run` and asks for one with `run_periodic`. A periodic task wears a
-  violet alarm clock wherever a task wears its kind.
+  picked for its routine starts under the one the project's sessions use, or,
+  when they use different ones, the one you last started Claude Code with
+  there; one that cannot sign in fails its run, which says so. A run that found
+  something, met its condition or failed says so in a banner. A session ends a
+  run with `finish_run` and asks for one with `run_routine`; the tasks its runs
+  add name the routine by its key, and `@check-mail` in a feed or a
+  conversation is a link to its tab. A command gets `SAQLUME_ROUTINE_KEY` and
+  is started by `saqlume-run-routine <key>`. A routine that repeats wears two
+  arrows in a circle, one of one run an alarm clock. What a build before wrote,
+  when routines were periodic tasks with a number among the tasks', goes on
+  working: as it starts, the helper renames `periodic.md` to `routine.md` and
+  moves each routine apart from the tasks in one commit of the tracker, a run
+  going on goes on, a command gets its variables under the old names too,
+  `saqlume-run-periodic` stays beside `saqlume-run-routine`, and the window
+  moves the tabs and drafts of a routine to its key.
 - **The session's model as the session names it.** A session's card shows the
   model its hooks last named, marked reported: Claude Code 2.1.345 and later
   names it on its tool calls and the end of a turn, codex on nearly every
@@ -566,18 +569,6 @@ and this project uses
 
 ### Changed
 
-- **A routine is named by its key, not a number.** A routine no longer takes a
-  number from the tasks' count: its address is its key, `@check-mail`, which
-  names its folder, `.tracker/routines/check-mail/`, and a closed one goes
-  into the routines' own archive. The form of a new routine fills the key from
-  the title and says at once a key that does not do or is taken; the
-  **Routines** block puts the key first on the rule's line and folds the
-  closed ones under **Closed · N**. `@check-mail` in a feed or a conversation
-  is a link to its tab, tasks its runs add name it by its key, and a command
-  gets `SAQLUME_ROUTINE_KEY` and is started by `saqlume-run-routine <key>`.
-  The helper moves a project's routines apart from its tasks in one commit of
-  the tracker as it starts; a run going on goes on, and the window moves the
-  tabs and drafts of a routine to its key.
 - **One Esc brings back everything still waiting in a Conversation.**
   Decide an offer and the next tab opens immediately. Answer a picker and
   its card disappears. Each pending decision, picker answer and prompt
@@ -1012,11 +1003,11 @@ and this project uses
   no longer lost when its first turn is a short one.
 
 - **A new task you have not created survives a quit.** A new task, epic or
-  periodic task written in its tab and not created yet was lost at Command-Q,
-  and with no console or terminal in the window nothing even asked about it.
-  Now it waits on the disk: after the start its tab stands where it was, with
-  all you typed, and the question of quitting no longer names it. Created or
-  thrown away, it is gone for good.
+  routine written in its tab and not created yet was lost at Command-Q, and
+  with no console or terminal in the window nothing even asked about it. Now it
+  waits on the disk: after the start its tab stands where it was, with all you
+  typed, and the question of quitting no longer names it. Created or thrown
+  away, it is gone for good.
 
 - **A Codex in a terminal of the window stops calling while you are in it.**
   With that terminal in the centre, a Codex that finished its turn called you
@@ -1058,9 +1049,9 @@ and this project uses
   writes into a feed is said in Russian in a Russian window and in plain
   English in an English one, the entries of old files too: a task closed,
   dropped or reopened, a move between epics, releases and an acceptance taken
-  back, the limits of a stage, the end of a periodic task's run and its next
-  run set once. Some of them showed as the files keep them, such as `stage
-  design time limit 4h reached`. When a press in the tracker does not go
+  back, the limits of a stage, the end of a routine's run and its next run set
+  once. Some of them showed as the files keep them, such as
+  `stage design time limit 4h reached`. When a press in the tracker does not go
   through, the window now says what did not come out and what to do about it,
   where it used to show the helper's English sentence; a task that cannot be
   waited on is named, with the reason.
@@ -1081,13 +1072,13 @@ and this project uses
   Conversation's field with its pictures and says the session is waiting for
   an answer in the terminal.
 
-- **Words copied from a card keep their lines.** Several words chosen in a
-  card of the panel, a session's card, the limits' card or a dialog were
-  copied run together, «Stages on the card#24 · 24-taskREVIEW»; they are
-  copied as they stand on the screen, the words of a row a space apart and
-  each row on a line of its own. A command wrapped by the card's width is
-  still copied as one line. The command and the script in the dialog that
-  allows a periodic task are copied with the rest of it: they were left out.
+- **Words copied from a card keep their lines.** Several words chosen in a card
+  of the panel, a session's card, the limits' card or a dialog were copied run
+  together, «Stages on the card#24 · 24-taskREVIEW»; they are copied as they
+  stand on the screen, the words of a row a space apart and each row on a line
+  of its own. A command wrapped by the card's width is still copied as one
+  line. The command and the script in the dialog that allows a routine are
+  copied with the rest of it: they were left out.
 
 - **«Not sent» goes once a picture without words is sent again.** It stayed
   over the empty field after the second, successful send, and after the

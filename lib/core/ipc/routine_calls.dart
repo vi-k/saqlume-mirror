@@ -4,13 +4,16 @@ import '../model/agent_session.dart';
 // 84): start its session without a dialog, type into it, and end it. See «Запуск сессией
 // агента» of `docs/records/2026-12-13-periodic-tasks-design.md`.
 
-/// `app_call routine_launch`: run [run] of periodic task [number] of
-/// [project] starts its session of [agent] in the project's folder, with
-/// [prompt] as its first words.
+/// `app_call routine_launch`: run [run] of a routine of [project] starts its
+/// session of [agent] in the project's folder, with [prompt] as its first
+/// words.
+///
+/// The helper names the routine by its key (`routine`, task 426), as it
+/// named it by its number before; the window needs neither: [run] says
+/// whose it is.
 final class RoutineLaunchOrder {
   const RoutineLaunchOrder({
     required this.project,
-    required this.number,
     required this.run,
     required this.agent,
     required this.prompt,
@@ -27,7 +30,6 @@ final class RoutineLaunchOrder {
     };
     return RoutineLaunchOrder(
       project: _text(arguments, 'project'),
-      number: _number(arguments),
       run: _text(arguments, 'run'),
       agent: agent,
       prompt: _text(arguments, 'prompt'),
@@ -38,9 +40,9 @@ final class RoutineLaunchOrder {
 
   /// The project's folder, from the root.
   final String project;
-  final int number;
 
-  /// `<number>-<count>`.
+  /// `<key>-<count>`, or `<number>-<count>` for a run begun before the move
+  /// apart (task 426).
   final String run;
   final AgentVendor agent;
   final String prompt;
@@ -52,14 +54,20 @@ final class RoutineLaunchOrder {
   /// The model; null for the agent's own.
   final String? model;
 
-  /// The session's name: `<project>#<number>·<count>`, the run's count after
-  /// the dash.
+  /// The session's name, as `RoutineLaunch.sessionName` of the helper
+  /// gives it (task 426): `<project>@<key>·<count>`, the run's count after
+  /// its last dash; `<project>#<number>·<count>` for a run begun before the
+  /// move apart.
   String get name {
     final folder = project
         .split('/')
         .lastWhere((part) => part.isNotEmpty, orElse: () => project);
     final dash = run.lastIndexOf('-');
-    return '$folder#$number·${dash < 0 ? run : run.substring(dash + 1)}';
+    final base = dash < 0 ? run : run.substring(0, dash);
+    final count = dash < 0 ? run : run.substring(dash + 1);
+    return int.tryParse(base) == null
+        ? '$folder@$base·$count'
+        : '$folder#$base·$count';
   }
 }
 
@@ -69,7 +77,6 @@ final class RoutineLaunchOrder {
 final class RoutineEndOrder {
   const RoutineEndOrder({
     required this.project,
-    required this.number,
     required this.run,
     required this.holder,
     required this.idle,
@@ -80,7 +87,6 @@ final class RoutineEndOrder {
   factory RoutineEndOrder.fromCall(Map<String, Object?> arguments) =>
       RoutineEndOrder(
         project: _text(arguments, 'project'),
-        number: _number(arguments),
         run: _text(arguments, 'run'),
         holder: _text(arguments, 'holder'),
         idle: arguments['idle'] == true,
@@ -88,7 +94,6 @@ final class RoutineEndOrder {
       );
 
   final String project;
-  final int number;
   final String run;
 
   /// `claude <id>` or `codex <thread>`.
@@ -105,7 +110,6 @@ final class RoutineEndOrder {
 final class RoutineSayOrder {
   const RoutineSayOrder({
     required this.project,
-    required this.number,
     required this.run,
     required this.holder,
     required this.text,
@@ -116,7 +120,6 @@ final class RoutineSayOrder {
   factory RoutineSayOrder.fromCall(Map<String, Object?> arguments) =>
       RoutineSayOrder(
         project: _text(arguments, 'project'),
-        number: _number(arguments),
         run: _text(arguments, 'run'),
         holder: _text(arguments, 'holder'),
         text: _text(arguments, 'text'),
@@ -124,7 +127,6 @@ final class RoutineSayOrder {
       );
 
   final String project;
-  final int number;
   final String run;
 
   /// `claude <id>` or `codex <thread>`.
@@ -172,9 +174,3 @@ String? _optional(Map<String, Object?> arguments, String key) =>
       final String text when text.trim().isNotEmpty => text.trim(),
       _ => null,
     };
-
-int _number(Map<String, Object?> arguments) => switch (arguments['number']) {
-  final num number when number > 0 && number == number.truncate() =>
-    number.toInt(),
-  _ => throw const FormatException('A periodic call names no task.'),
-};

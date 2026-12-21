@@ -120,7 +120,8 @@ extension TrackerDesk {
     /// line names other tasks is theirs (task 63; the review of task 204,
     /// round 1). The owner's answers to the item's questions, pressed or in
     /// a question's field, are their words too, as `ownersWords` reads them
-    /// (task 412); those to the epic's questions are the epic's.
+    /// (task 412); an answer to a question of the epic's, only to the tasks
+    /// it is said to (`answeredTo`, task 414).
     func ownersSaid(
         after index: Int?, in item: TrackerItem, _ doc: TrackerDocument, naming: Int? = nil
     ) -> [String] {
@@ -128,19 +129,41 @@ extension TrackerDesk {
         if let index, let since = TrackerFormat.moment(doc.entries[index].at, zone: zone),
            let epic = item.epic, let lead = try? readHeader(of: self.item(epic)).doc {
             let ours: Set<Int> = naming.map { [item.number, $0] } ?? [item.number]
-            said += Self.ownersSaid(
-                in: lead.entries.filter {
-                    (TrackerFormat.moment($0.at, zone: zone) ?? .distantPast) > since
-                        && !Self.saidTo($0.text, addressee: item.number).isDisjoint(with: ours)
-                })
+            for entry in lead.entries where (TrackerFormat.moment(entry.at, zone: zone) ?? .distantPast) > since {
+                if entry.author == "owner" {
+                    guard !Self.saidTo(entry.text, addressee: item.number).isDisjoint(with: ours) else { continue }
+                    said.append(TrackerFormat.withoutPictures(Self.unquoted(entry.text)))
+                } else if let answer = TrackerFormat.ownersAnswer(in: entry, of: lead),
+                          !Self.answeredTo(entry, of: lead).isDisjoint(with: ours) {
+                    said.append(answer)
+                }
+            }
         }
         return said
     }
 
-    /// The owner's own words of [entries], without the quotes of others'
-    /// words and the pictures.
-    private static func ownersSaid(in entries: some Sequence<TrackerEntry>) -> [String] {
-        entries.filter { $0.author == "owner" }.map { TrackerFormat.withoutPictures(unquoted($0.text)) }
+    /// The tasks the owner's answer [entry] to a question of epic feed [epic]
+    /// is said to (task 414): the ones its lines name, and those the
+    /// question's title names when a line of it names none, as `saidTo`
+    /// reads the owner's entry with the title for its addressee. A pressed
+    /// option is its one line. The question's text below the title names
+    /// nobody: it is where other tasks are cited. None for an answer the
+    /// owner did not give themselves, such as one a session closed on their
+    /// word, which is an entry of theirs already.
+    static func answeredTo(_ entry: TrackerEntry, of epic: TrackerDocument) -> Set<Int> {
+        guard let outcome = TrackerFormat.questionEnd(in: entry) else { return [] }
+        let words: String
+        switch outcome.end {
+        case .option(_, let option): words = option
+        case .words(let typed): words = typed
+        case .onWord, .withdrawn, .lapsed: return []
+        }
+        let title = TrackerFormat.questions(in: epic).first { $0.number == outcome.question }?.title ?? ""
+        let addressees = ownersLines(title).reduce(into: Set<Int>()) { $0.formUnion($1.named) }
+        var tasks = ownersLines(TrackerFormat.withoutPictures(unquoted(words)))
+            .reduce(into: Set<Int>()) { $0.formUnion($1.named) }
+        if !everyLineNamesATask(words) { tasks.formUnion(addressees) }
+        return tasks
     }
 
     /// The owner's word [entry] of feed [doc] carries: an entry of theirs,

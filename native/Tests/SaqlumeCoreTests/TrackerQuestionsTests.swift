@@ -234,6 +234,127 @@ final class TrackerQuestionsTests: XCTestCase {
         XCTAssertEqual(doc(file).value("offers"), "1=answered")
     }
 
+    /// Task 2 of epic 1 at work with a question of its session's, and the
+    /// epic led by `lead`, who asks the owner [title] with [options]; the
+    /// owner answers it with [answer]. The epic's feed, for `answeredTo`.
+    private func epicAnswered(
+        _ title: String, text: String = "", options: [String] = ["Tabs", "One list"],
+        _ answer: TrackerOwnersAnswer = .option(1)
+    ) async throws -> (desk: TrackerDesk, task: String, epic: String) {
+        let desk = try await desk()
+        let index = try await desk.apply(.addEpic(title: "Payments", after: nil))
+        let epic = try XCTUnwrap(index.items.first { $0.isEpic }?.folder) + "/epic.md"
+        let file = try await task(desk, epic: 1, "status: working\nsession: claude A\nstage: build\nentered: build\n")
+        _ = try await desk.apply(.agentStatus(number: 1, by: lead, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentAsk(
+                number: 2, by: agent, question: TrackerQuestion(number: 0, title: "Which?", text: "", by: ""),
+                optional: false))
+        _ = try await desk.apply(
+            .agentAsk(
+                number: 1, by: lead,
+                question: TrackerQuestion(
+                    number: 0, title: title, text: text, by: "", options: options, recommended: 1, reason: "r"),
+                optional: false))
+        _ = try await desk.apply(.answerQuestion(number: 1, offer: 1, answer: answer))
+        return (desk, file, epic)
+    }
+
+    private func endOnWord(_ desk: TrackerDesk, _ quote: String) async -> TrackerRefusal? {
+        await refusal {
+            try await desk.apply(
+                .agentEndQuestion(number: 2, by: self.agent, offer: 1, end: .answer("One", quote: quote)))
+        }
+    }
+
+    /// The owner's press on a question of the epic's whose title names the
+    /// task is that task's word (task 414): they answer what they were asked.
+    func testAPressOnTheEpicsQuestionNamingTheTaskIsItsWord() async throws {
+        let (desk, file, _) = try await epicAnswered("#2: which look?")
+        let refused = await endOnWord(desk, "Tabs")
+        XCTAssertNil(refused)
+        XCTAssertEqual(doc(file).value("offers"), "1=answered")
+    }
+
+    func testWordsWithoutANumberToTheEpicsQuestionNamingTheTaskAreItsWord() async throws {
+        let (desk, file, _) = try await epicAnswered("#2: which look?", .words("one list, I think"))
+        let refused = await endOnWord(desk, "one list")
+        XCTAssertNil(refused)
+        XCTAssertEqual(doc(file).value("offers"), "1=answered")
+    }
+
+    /// Words of the answer whose every line names another task are theirs,
+    /// whatever the title names.
+    func testAnAnswerNamingAnotherTaskIsTheirsAlone() async throws {
+        let (desk, file, epic) = try await epicAnswered("#2: which look?", .words("no, this is for #3"))
+        let refused = await endOnWord(desk, "this is for #3")
+        XCTAssertEqual(refused, .ownerAnswer(2, 1))
+        XCTAssertEqual(doc(file).value("offers"), "1=ask")
+        let answer = try XCTUnwrap(doc(epic).entries.last)
+        XCTAssertEqual(TrackerDesk.answeredTo(answer, of: doc(epic)), [3])
+    }
+
+    /// A question of the epic's that names no task is the epic's alone: its
+    /// answer is no task's word (the judge of task 412, offer 2).
+    func testAnAnswerToTheEpicsQuestionNamingNoTaskIsNoTasksWord() async throws {
+        let (desk, file, _) = try await epicAnswered("Which look?")
+        let refused = await endOnWord(desk, "Tabs")
+        XCTAssertEqual(refused, .ownerAnswer(2, 1))
+        XCTAssertEqual(doc(file).value("offers"), "1=ask")
+    }
+
+    /// The question's text below the title is where other tasks are cited:
+    /// a number there names nobody.
+    func testANumberInTheEpicsQuestionsTextNamesNoTask() async throws {
+        let (desk, _, epic) = try await epicAnswered("Which look?", text: "As in #2.")
+        let refused = await endOnWord(desk, "Tabs")
+        XCTAssertEqual(refused, .ownerAnswer(2, 1))
+        let answer = try XCTUnwrap(doc(epic).entries.last)
+        XCTAssertEqual(TrackerDesk.answeredTo(answer, of: doc(epic)), [])
+    }
+
+    func testAPressIsTheWordOfEveryTaskTheTitleNames() async throws {
+        let (desk, _, epic) = try await epicAnswered("#2 and #3: one look?")
+        let answer = try XCTUnwrap(doc(epic).entries.last)
+        XCTAssertEqual(TrackerDesk.answeredTo(answer, of: doc(epic)), [2, 3])
+        let refused = await endOnWord(desk, "Tabs")
+        XCTAssertNil(refused)
+    }
+
+    /// An option that names a task itself goes to that task, as a line of
+    /// the owner's words naming one does.
+    func testAnOptionNamingATaskIsThatTasksWord() async throws {
+        let (desk, _, epic) = try await epicAnswered("#2: which look?", options: ["#3 — tabs", "One list"])
+        let answer = try XCTUnwrap(doc(epic).entries.last)
+        XCTAssertEqual(TrackerDesk.answeredTo(answer, of: doc(epic)), [3])
+        let refused = await endOnWord(desk, "#3 — tabs")
+        XCTAssertEqual(refused, .ownerAnswer(2, 1))
+    }
+
+    /// An answer to the epic's question given before the task's question
+    /// was asked answers nothing of it.
+    func testAnEpicsAnswerBeforeTheTasksQuestionAnswersNothing() async throws {
+        let desk = try await desk()
+        _ = try await desk.apply(.addEpic(title: "Payments", after: nil))
+        let file = try await task(desk, epic: 1, "status: working\nsession: claude A\nstage: build\nentered: build\n")
+        _ = try await desk.apply(.agentStatus(number: 1, by: lead, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(
+            .agentAsk(
+                number: 1, by: lead,
+                question: TrackerQuestion(
+                    number: 0, title: "#2: which look?", text: "", by: "", options: ["Tabs", "One list"],
+                    recommended: 1, reason: "r"),
+                optional: false))
+        _ = try await desk.apply(.answerQuestion(number: 1, offer: 1, answer: .option(1)))
+        _ = try await desk.apply(
+            .agentAsk(
+                number: 2, by: agent, question: TrackerQuestion(number: 0, title: "Which?", text: "", by: ""),
+                optional: false))
+        let refused = await endOnWord(desk, "Tabs")
+        XCTAssertEqual(refused, .ownerAnswer(2, 1))
+        XCTAssertEqual(doc(file).value("offers"), "1=ask")
+    }
+
     /// Words in the epic's feed that name another task answer nothing
     /// here (the review of task 204, round 1).
     func testTheEpicsWordsToAnotherTaskAnswerNothing() async throws {

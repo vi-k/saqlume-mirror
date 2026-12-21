@@ -492,7 +492,9 @@ struct TrackerOwed: Codable, Equatable, Sendable {
 /// revision: it grows with every write and with every edit read from disk.
 struct SnapshotTracker: Codable, Equatable, Sendable {
     let project: String
-    let revision: Int
+    /// Nil for a tracker the window did not ask about, which the snapshot
+    /// carries for [movedRoutines] alone (task 426).
+    let revision: Int?
     /// The routines of a number this helper moved apart (task 426), each
     /// number as text to its key: the window moves its tabs and drafts of
     /// them to the key. Kept by this helper's process alone; left out while

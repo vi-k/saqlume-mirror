@@ -649,6 +649,28 @@ void main() {
       expect(moves, hasLength(1), reason: 'a move told again moves nothing');
     });
 
+    // The first review of task 426, finding 7: the old draft goes only once
+    // the new one is written.
+    test('a draft the move could not write at the key stays at its number', () {
+      final store = TrackerDrafts(dir.path);
+      const project = '/Users/owner/dev/mail';
+      store.keep(project, TrackerNumber(84), const TrackerDraft(text: 'half'));
+      final at = store.of(project, TrackerNumber(84));
+      expect(at?.text, 'half');
+      // Where the draft at the key would go stands a folder with a file in
+      // it: no rename lands there, as on a full disk.
+      final name = dir.listSync().single.uri.pathSegments.last.replaceFirst(
+        '-84.json',
+        '-@mail.json',
+      );
+      Directory('${dir.path}/$name').createSync();
+      File('${dir.path}/$name/in').writeAsStringSync('x');
+
+      store.move(project, TrackerNumber(84), const TrackerRoutineKey('mail'));
+      expect(store.of(project, TrackerNumber(84))?.text, 'half');
+      expect(store.of(project, const TrackerRoutineKey('mail')), isNull);
+    });
+
     test('the file names the project, and holds it: a draft read is its '
         'own', () {
       final store = TrackerDrafts(dir.path);

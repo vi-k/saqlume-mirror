@@ -1840,12 +1840,27 @@ final class WindowLayout {
   /// The tracker's tabs at the paths [moves] names, each from its old path
   /// to its new, in every row it is open in: a routine's from its number to
   /// its key (task 426). A tab at the new path already keeps its own.
+  ///
+  /// So does the item's own page, with the files open on it, and the centre
+  /// that showed it (the first review of task 426, finding 6): a page at the
+  /// old path would be one of an item gone, and close with its files.
   WindowLayout withTrackerTabsRenamed(Map<String, String> moves) {
     var next = this;
     for (final key in fileTabs.keys) {
       for (final MapEntry(key: from, value: to) in moves.entries) {
         next = next.withFileRenamed(key, from, to);
       }
+    }
+    for (final MapEntry(key: from, value: to) in moves.entries) {
+      if (trackerTabOf(from) == null || trackerTabOf(to) == null) continue;
+      final page = trackerPageKey(from), onto = trackerPageKey(to);
+      if (next.fileTabs[page] case final tabs?) {
+        next = next._withFileTabs(page, null);
+        if (!next.fileTabs.containsKey(onto)) {
+          next = next._withFileTabs(onto, tabs);
+        }
+      }
+      if (next.centreItem == from) next = next.showing(next.centre, item: to);
     }
     return next;
   }

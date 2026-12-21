@@ -194,7 +194,9 @@ extension TrackerDesk {
     }
 
     /// [text] as a new routine's key: one by the rules (`RoutineKey`) no
-    /// live or closed routine has (task 426).
+    /// live or closed routine has (task 426), nor a task, open or closed,
+    /// names as the routine whose run added it: one forgotten leaves its
+    /// tasks, and they would read as the new one's (Т2).
     func freshRoutineKey(_ text: String) throws -> RoutineKey {
         switch RoutineKey.problem(text) {
         case .bad: throw TrackerRefusal.routineBadKey(text)
@@ -204,6 +206,8 @@ extension TrackerDesk {
         let key = RoutineKey(text)!
         if current.routine(key) != nil || current.routineArchive?.row(key) != nil
             || exists(absolute(RoutineScan.folder(of: key)))
+            || current.items.contains(where: { $0.routineOrigin == key })
+            || current.archive?.rows.contains(where: { $0.routine == key }) == true
         {
             throw TrackerRefusal.routineKeyTaken(key)
         }

@@ -296,6 +296,31 @@ final class RoutineTrackerTests: XCTestCase {
         XCTAssertTrue(read("1-task/task.md")?.contains("routine: mail\n") == true)
     }
 
+    /// A task of a run from before the move apart comes back from the
+    /// archive by its row's key, not the number its old snapshot keeps: the
+    /// move rewrote the row alone (task 426, the first review, finding 3).
+    func testATaskBackFromTheArchiveTakesItsRowsKeyNotItsOldNumber() async throws {
+        let desk = try await deskWithRoutine()
+        write("1-task/task.md", (read("1-task/task.md") ?? "").replacingOccurrences(
+            of: "status: open\n", with: "status: done\nroutine: 7\n"))
+        await desk.rescan()
+        await desk.ready()
+        // The row as the move leaves it: the key, the snapshot's number kept.
+        let written = try XCTUnwrap(read("archive.jsonl"))
+        XCTAssertFalse(written.contains("\"routine\""), written)
+        write("archive.jsonl", written.replacingOccurrences(
+            of: "\"path\":\"1-task\"", with: "\"path\":\"1-task\",\"routine\":\"mail\""))
+        await desk.rescan()
+        await desk.ready()
+        let moved = await desk.index().archive?.row(1)
+        XCTAssertEqual(moved?.routine, mail)
+        let back = try await desk.apply(.reopen(number: 1))
+        XCTAssertEqual(back.item(1)?.routineOrigin, mail)
+        let text = try XCTUnwrap(read("1-task/task.md"))
+        XCTAssertTrue(text.contains("routine: mail\n"), text)
+        XCTAssertFalse(text.contains("routine: 7\n"), text)
+    }
+
     func testAnArchiveRowReadsAsBefore() {
         let commit = String(repeating: "a", count: 40)
         func row(_ extra: String) -> TrackerArchiveRow? {
@@ -400,6 +425,39 @@ final class RoutineTrackerTests: XCTestCase {
         let closed = await added("mail")
         XCTAssertEqual(closed, .routineKeyTaken(mail), "a closed one's key too")
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: tracker + "/routines").sorted(), ["archive.jsonl"])
+    }
+
+    /// The key of a routine forgotten is given again only once no task names
+    /// it, open or closed: a task of its runs would read as the new one's
+    /// (Т2; the first review of task 426, finding 11).
+    func testAForgottenRoutinesKeyIsTakenWhileATaskNamesIt() async throws {
+        let desk = try await deskWithAdded()
+        _ = try await desk.apply(.addTask(epic: nil, title: "Found", body: nil, after: nil))
+        let items = await desk.index().items
+        let task = try XCTUnwrap(items.first { $0.title == "Found" })
+        let file = tracker + "/" + task.folder + "/task.md"
+        let text = try String(contentsOfFile: file, encoding: .utf8)
+        try text.replacingOccurrences(of: "status: open\n", with: "status: open\nroutine: mail\n")
+            .write(toFile: file, atomically: true, encoding: .utf8)
+        await desk.rescan()
+        await desk.ready()
+        _ = try await change(desk, .close(.done))
+        _ = try await desk.apply(.forgetRoutine(key: mail))
+        func added() async -> TrackerRefusal? {
+            await refusal { _ = try await desk.apply(.addRoutine(key: "mail", title: "P", body: nil, settings: self.settings)) }
+        }
+        let open = await added()
+        XCTAssertEqual(open, .routineKeyTaken(mail), "an open task names it")
+        // Closed by its file, as a rescan archives it.
+        let open2 = try String(contentsOfFile: file, encoding: .utf8)
+        try open2.replacingOccurrences(of: "status: open\n", with: "status: done\n")
+            .write(toFile: file, atomically: true, encoding: .utf8)
+        await desk.rescan()
+        await desk.ready()
+        let archived = await desk.index().archive?.row(task.number)
+        XCTAssertEqual(archived?.routine, mail)
+        let closed = await added()
+        XCTAssertEqual(closed, .routineKeyTaken(mail), "a closed task too")
     }
 
     func testSettingsARoutineTaskDoesNotTakeAreRefused() async throws {

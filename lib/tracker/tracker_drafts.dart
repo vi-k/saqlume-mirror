@@ -496,14 +496,17 @@ final class TrackerDrafts {
 
   /// Keeps [draft] as [ref]'s of [project]; an empty one drops it. Written
   /// whole to a file beside it, then put in its place: a window that falls
-  /// meanwhile leaves the draft before.
-  void keep(
+  /// meanwhile leaves the draft before. False when it was not written.
+  bool keep(
     String project,
     TrackerRef ref,
     TrackerDraft draft, {
     DateTime? now,
   }) {
-    if (draft.isEmpty) return drop(project, ref);
+    if (draft.isEmpty) {
+      drop(project, ref);
+      return true;
+    }
     final file = _file(project, ref);
     try {
       Directory(directory).createSync(recursive: true);
@@ -514,8 +517,10 @@ final class TrackerDrafts {
       );
       next.renameSync(file.path);
       if (_swept.add(directory)) _sweep(now ?? DateTime.now());
+      return true;
     } on FileSystemException {
       // Not kept: the draft is lost with the window, as it was before.
+      return false;
     }
   }
 
@@ -548,11 +553,13 @@ final class TrackerDrafts {
   /// The draft kept for [from] of [project] kept for [to] instead: its
   /// routine moved apart from the tasks, its number now its key (task
   /// 426). A draft [to] has already stays, and [from]'s goes; none for
-  /// [from] changes nothing, so a move told again does nothing more.
+  /// [from] changes nothing, so a move told again does nothing more. One
+  /// not written at [to] stays at [from]: the owner's words are not lost
+  /// with a full disk.
   void move(String project, TrackerRef from, TrackerRef to) {
     final draft = of(project, from);
     if (draft == null) return;
-    if (!_file(project, to).existsSync()) keep(project, to, draft);
+    if (!_file(project, to).existsSync() && !keep(project, to, draft)) return;
     drop(project, from);
   }
 

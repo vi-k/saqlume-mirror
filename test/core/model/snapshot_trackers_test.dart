@@ -50,12 +50,18 @@ void main() {
             'moved_routines': {'319': 'whats-new', 'x': 'junk', '0': 'zero'},
           },
           {'project': '/b', 'revision': 2},
+          // A project the window has not asked about: its map alone.
+          {
+            'project': '/c',
+            'moved_routines': {'84': 'mail'},
+          },
         ],
     );
 
     expect(snapshot.trackers, {'/a': 4, '/b': 2});
     expect(snapshot.movedRoutines, {
       '/a': {319: 'whats-new'},
+      '/c': {84: 'mail'},
     });
     expect(Snapshot.fromJson(snapshotJson()).movedRoutines, isEmpty);
   });

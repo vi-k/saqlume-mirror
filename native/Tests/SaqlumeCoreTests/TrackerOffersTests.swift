@@ -758,6 +758,32 @@ final class TrackerOffersTests: XCTestCase {
         XCTAssertEqual(TrackerFormat.parse(read(sibling)).offers, [1: .task, 2: .task])
     }
 
+    /// The owner's press on the epic's question about a task's offer is the
+    /// word of the task the title names, not of its sibling (task 414).
+    func testThePressOnTheEpicsQuestionDecidesTheOfferOfTheTaskItNames() async throws {
+        let desk = try await desk()
+        try await epic(desk, "Payments", ledBy: lead)
+        try await task(desk, "Login", epic: 1, "status: working\nsession: claude A\n")
+        let sibling = try await task(desk, "Export", epic: 1, "status: working\nsession: claude B\n")
+        try await offer(desk, 2)
+        try await offer(desk, 3, by: other)
+        let after = ISO8601DateFormatter().date(from: "2026-12-06T05:01:00Z")!
+        let later = TrackerDesk(project: project, clock: { after }, zone: zone, isLive: { _ in true })
+        _ = try await later.apply(
+            .agentAsk(
+                number: 1, by: lead,
+                question: TrackerQuestion(
+                    number: 0, title: "#2, предложение 1: завести задачу?", text: "Как у #3.", by: "",
+                    options: ["Завести", "Снять"], recommended: 1, reason: "r"),
+                optional: false))
+        _ = try await later.apply(.answerQuestion(number: 1, offer: 1, answer: .option(1)))
+
+        let theirs = await refusal { try await self.setOffer(later, 3, 1, quote: "Завести", by: self.other) }
+        XCTAssertEqual(theirs, .offerWord(3, 1))
+        XCTAssertEqual(TrackerFormat.parse(read(sibling)).offers[1], .open)
+        _ = try await setOffer(later, 2, 1, quote: "Завести")
+    }
+
     /// DecisionStands: a decided offer is not decided again; an offer that
     /// is not there is a stale press.
     func testADecisionStands() async throws {

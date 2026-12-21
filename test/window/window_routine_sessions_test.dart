@@ -45,10 +45,9 @@ void main() {
     String? model,
   }) => RoutineLaunchOrder(
     project: folder,
-    number: 7,
-    run: '7-3',
+    run: 'check-mail-3',
     agent: agent,
-    prompt: 'Run 7-3 of routine 7',
+    prompt: 'Run check-mail-3 of routine check-mail',
     login: login,
     model: model,
   );
@@ -100,11 +99,11 @@ void main() {
     final spawn = opened.consoles.world.spawns.single;
     expect(spawn.arguments, [
       '--bg',
-      '--name=mail#7·3',
+      '--name=mail@check-mail·3',
       '--model',
       'opus',
       '--',
-      'Run 7-3 of routine 7',
+      'Run check-mail-3 of routine check-mail',
     ]);
     expect(spawn.workingDirectory, project);
     expect(
@@ -163,8 +162,11 @@ void main() {
 
     final terminal = opened.consoles.conductor.shellTerminals.single;
     expect(terminal.forCodex, isTrue);
-    expect(terminal.launching?.name, 'mail#7·3');
-    expect(terminal.launching?.prompt, 'Run 7-3 of routine 7');
+    expect(terminal.launching?.name, 'mail@check-mail·3');
+    expect(
+      terminal.launching?.prompt,
+      'Run check-mail-3 of routine check-mail',
+    );
     expect(opened.controller.centreTerminal, isNull);
     expect(find.byKey(DashboardSection.overview.key), findsOneWidget);
     final pty = opened.consoles.world.ptys.single;
@@ -208,8 +210,7 @@ void main() {
           .say(
             const RoutineSayOrder(
               project: project,
-              number: 7,
-              run: '7-3',
+              run: 'check-mail-3',
               holder: 'claude conv-r',
               text: 'Saqlume: go on',
             ),

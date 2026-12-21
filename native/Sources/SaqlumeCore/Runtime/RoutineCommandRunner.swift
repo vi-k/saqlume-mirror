@@ -74,7 +74,7 @@ final class RoutineCommandRunner: Sendable {
         Self.folder(in: root, project: project, owner: owner)
     }
 
-    private static func folder(in root: String, project: String, owner: String) -> String {
+    static func folder(in root: String, project: String, owner: String) -> String {
         let digest = SHA256.hash(data: Data(project.utf8)).map { String(format: "%02x", $0) }.joined()
         return root + "/" + digest.prefix(16) + "/\(owner)"
     }

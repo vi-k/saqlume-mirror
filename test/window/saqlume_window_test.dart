@@ -11346,6 +11346,40 @@ void main() {
     await terminals.releaseAll();
   });
 
+  /// The page of a routine the centre showed by its number goes on showing
+  /// it by its key once the helper moved it apart, with the files open on it
+  /// (task 426, the first review, finding 6).
+  testWidgets('a routine moved apart stays on its page in the centre, at its '
+      'key', (tester) async {
+    const project = '/p';
+    const from = 'tracker:/p#84', to = 'tracker:/p@mail';
+    const file = '/p/docs/a.md';
+    final opened = await openWindow(
+      tester,
+      helper,
+      layout: WindowLayout.initial
+          .withFileOpened(trackerPageKey(from), file)
+          .showing(DashboardSection.overview, item: from),
+    );
+    expect(opened.controller.centreItem, from);
+
+    helper.publish(
+      snapshotJson()
+        ..['trackers'] = [
+          {
+            'project': project,
+            'moved_routines': {'84': 'mail'},
+          },
+        ],
+    );
+    await tester.pumpAndSettle();
+
+    expect(opened.controller.centreItem, to);
+    expect(opened.window.layout.centreItem, to);
+    expect(opened.window.layout.fileTabs[trackerPageKey(to)]?.files, [file]);
+    expect(opened.window.layout.fileTabs[trackerPageKey(from)], isNull);
+  });
+
   /// A banner of a codex thread no window shows hands the window its row:
   /// what a press on it does, asking first when it is foreign.
   testWidgets('a banner of a codex thread no window shows asks, then resumes '

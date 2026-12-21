@@ -250,15 +250,20 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   /// What the owner typed in the folder's name: their own, unless it is
   /// emptied or is the title's. The field tells it after its listeners,
   /// [_typed] among them: the draft is kept again.
+  ///
+  /// A routine's key emptied stays the owner's, empty: Create waits for one
+  /// (the first review of task 426, finding 12).
   void _folderTyped(String text) {
-    _follows = text.isEmpty || text == _stem(_title.text);
+    _follows = (text.isEmpty && !_made.routine) || text == _stem(_title.text);
     _typed();
   }
 
   /// The folder's name let go stands as the slug the helper would make of
-  /// it; with nothing left of it, the title's again.
+  /// it; with nothing left of it, the title's again. A routine's key stays
+  /// as typed: one not of the grammar is said so, not made one ([_keyRefusal],
+  /// task 426).
   void _settleFolder() {
-    if (_follows) return;
+    if (_follows || _made.routine) return;
     final slug = trackerSlug(_folder.text);
     _follows = slug.isEmpty || slug == _stem(_title.text);
     _folder.text = _follows ? _stem(_title.text) : slug;
@@ -269,9 +274,10 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   String _stem(String title) =>
       _made.routine ? routineKeyStem(title) : trackerSlug(title);
 
-  /// The routine's key the field holds: the title's while it follows it.
+  /// The routine's key the field holds: the title's while it follows it,
+  /// else as the owner typed it.
   String get _routineKey =>
-      _follows ? routineKeyStem(_title.text) : trackerSlug(_folder.text);
+      _follows ? routineKeyStem(_title.text) : _folder.text.trim();
 
   /// What is wrong with the routine's key, as the helper's refusal names
   /// it: not a key, a word saqlume keeps, or one a routine of the list has,
@@ -280,6 +286,8 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   String? get _keyRefusal {
     if (_routine == null) return null;
     final key = _routineKey;
+    // None yet is not said: Create waits for one ([_canCreate]).
+    if (key.isEmpty) return null;
     switch (routineKeyProblem(key)) {
       case RoutineKeyProblem.bad:
         return 'tracker_routine_bad_key';
@@ -287,10 +295,18 @@ class _TrackerNewViewState extends State<TrackerNewView> {
         return 'tracker_routine_key_reserved';
       case null:
     }
+    // A key the tasks of a routine forgotten still name is taken too: they
+    // would read as the new one's (Т2): the open tasks and the closed ones
+    // read so far; the helper asks of them all.
     final list = widget.book.list(_made.project);
     final taken =
         list != null &&
-        (list.routine(key) != null || list.closedRoutine(key) != null);
+        (list.routine(key) != null ||
+            list.closedRoutine(key) != null ||
+            list.tasksOfRoutine(key).isNotEmpty ||
+            (widget.book.archive(_made.project)?.rows ?? const []).any(
+              (row) => row.routineOrigin == key,
+            ));
     return taken ? 'tracker_routine_key_taken' : null;
   }
 
@@ -385,7 +401,10 @@ class _TrackerNewViewState extends State<TrackerNewView> {
   bool get _sending => widget.book.sendingDraftOf(widget.path);
 
   bool get _canCreate =>
-      !_sending && _title.text.trim().isNotEmpty && _keyRefusal == null;
+      !_sending &&
+      _title.text.trim().isNotEmpty &&
+      (_routine == null || _routineKey.isNotEmpty) &&
+      _keyRefusal == null;
 
   Future<void> _create() async {
     if (!_canCreate) return;
