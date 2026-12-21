@@ -484,6 +484,76 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertTrue(run.lines.contains("saqlume-run: paused: \(HostWords.current.theMachine) is too hot"), "\(run.lines)")
     }
 
+    /// A paused run whose helper went quiet comes back parked and stands on:
+    /// the double tells it so, as the real desk does, even where the case
+    /// grants every take (task 418: a grant there locked the file again).
+    func testAPausedRunThatComesBackParkedStandsOnItsLockLetGo() throws {
+        takesAndCounts()
+        let run = start(counting)
+        kill(try commandPID(), SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        helper.close(connection: 0)
+
+        XCTAssertTrue(helper.wait { helper.requests("take_load_place").count == 2 })
+        XCTAssertNotNil(helper.requests("take_load_place").last?.payload["parked"])
+        XCTAssertFalse(helper.wait(0.5) { self.isLocked(place: 1) }, "the run took back the place it let go")
+        XCTAssertFalse(run.lines.contains { $0.contains("went on") }, "\(run.lines)")
+        helper.send(event: Self.granted(place: 1), to: 1)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_locked").count == 2 })
+        kill(try commandPID(), SIGCONT)
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
+    }
+
+    /// The helper's thread stood past the wrapper's patience, as under load:
+    /// the run came back parked on a connection of its own, and what the
+    /// case tells it still reaches it (task 418, review: the grant went to
+    /// the connection it had left and was lost).
+    func testWhatIsToldToARunThatCameBackReachesIt() throws {
+        helper.reply { request in
+            switch request.type {
+            case "take_load_place": return .payload(Self.granted(place: 1))
+            case "load_place_paused": return .silence
+            default: return .payload(["counted": .bool(true)])
+            }
+        }
+        let run = start(counting)
+        let pid = try commandPID()
+        kill(pid, SIGSTOP)
+        helper.send(event: Self.pause("owner"), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("take_load_place").count == 2 })
+        XCTAssertNotNil(helper.requests("take_load_place").last?.payload["parked"])
+        helper.send(event: Self.pause("yield"), to: 0)
+        helper.send(event: Self.granted(place: 2), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_locked").count == 2 }, "\(run.lines)")
+        XCTAssertTrue(isLocked(place: 2))
+        kill(pid, SIGCONT)
+        endCounting()
+        XCTAssertEqual(run.finish(), 0)
+    }
+
+    /// A periodic command's pause is silent, and a run of one that comes back
+    /// parked is told so again: the wrapper keeps from waking it once the
+    /// helper is gone (task 418, review).
+    func testARoutineCommandThatCameBackParkedStaysSilent() throws {
+        takesAndCounts()
+        let run = start(counting)
+        let pid = try commandPID()
+        kill(pid, SIGSTOP)
+        helper.send(event: Self.pause("hot", silent: true), to: 0)
+        XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })
+        helper.close(connection: 0)
+        XCTAssertTrue(helper.wait { helper.requests("take_load_place").count == 2 })
+        // The answer to that take is read before the helper goes.
+        Thread.sleep(forTimeInterval: 0.3)
+        helper.shutdown()
+        XCTAssertFalse(moves())
+        XCTAssertEqual(run.lines.all.count, 1, "\(run.lines)")
+        kill(pid, SIGKILL)
+        XCTAssertEqual(run.finish(), 128 + SIGKILL)
+    }
+
     func testAWaiterToldToStopNeverStartsItsCommand() throws {
         let started = work.appendingPathComponent("started")
         helper.reply { _ in .payload(Self.queued(position: 1)) }

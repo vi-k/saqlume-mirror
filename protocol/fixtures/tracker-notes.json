@@ -178,8 +178,8 @@
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: exit 2"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: signal 9"},
   {"note": "run", "on": "periodic", "text": "run 84-3 failed: 2 письма (timeout)"},
-  {"note": "run", "on": "periodic", "text": "macOS refused the command something: a command of the helper has no local network and no protected folders"},
+  {"note": "run", "on": "periodic", "text": "macOS refused the command something: a command of the helper has no local network and no protected folders", "text_linux": "the system refused the command something: «Operation not permitted» is in its output"},
   {"note": "run", "on": "periodic", "text": "the next run the command asked for had passed; the rule counts from the end"},
   {"note": "run", "on": "periodic", "text": "the Codex turn is not stopped: stop it in its thread's console"},
-  {"note": "run", "on": "periodic", "text": "run 84-3 failed: строка\nвторая (timeout)\nmacOS refused the command something: a command of the helper has no local network and no protected folders\nthe next run the command asked for had passed; the rule counts from the end\nthe Codex turn is not stopped: stop it in its thread's console"}
+  {"note": "run", "on": "periodic", "text": "run 84-3 failed: строка\nвторая (timeout)\nmacOS refused the command something: a command of the helper has no local network and no protected folders\nthe next run the command asked for had passed; the rule counts from the end\nthe Codex turn is not stopped: stop it in its thread's console", "text_linux": "run 84-3 failed: строка\nвторая (timeout)\nthe system refused the command something: «Operation not permitted» is in its output\nthe next run the command asked for had passed; the rule counts from the end\nthe Codex turn is not stopped: stop it in its thread's console"}
 ]

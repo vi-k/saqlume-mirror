@@ -1525,6 +1525,33 @@ void main() {
     expect(pty.written.join(), startsWith('\x1b[<2;2;2M'));
   }, variant: _macOS);
 
+  // Linux has no Finder: the menu of a path says the file manager, as the
+  // window's own menu does (task 421).
+  testWidgets('on Linux the menu of a path shows it in the file manager', (
+    tester,
+  ) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    final rig = _Rig(
+      FakeConsoleWorld()..folders = {'aaaaaaaa': '/Users/owner/work/panel'},
+    );
+    await rig.pump(tester);
+    final pty = await rig.open(tester, 'aaaaaaaa');
+    pty.say('\x1b[?1049h\x1b[?1002h\x1b[?1006hRead docs/handoff.md:12\r\n');
+    await tester.pump();
+
+    await tester.tapAt(
+      rig.cell(tester, 9, 0),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Show in Finder'), findsNothing);
+    await tester.tap(find.text('Show in File Manager'));
+    await tester.pumpAndSettle();
+    expect(rig.opener.selected, ['/Users/owner/work/panel/docs/handoff.md']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   // The owner's question of 2026-11-11, «в файлах документации файлы часто
   // записаны без пути. мы может искать такие файлы в проекте и предлагать
   // открыть их?», and «надо и там, и там … искать только при нажатии.

@@ -8,7 +8,7 @@ import '../markdown/md_text.dart' show mdColumns;
 import 'tracker_model.dart';
 import 'tracker_offers.dart' show trackerOfferPressGap;
 import 'tracker_page.dart' show TrackerRequestLine, TrackerRequestLineFate;
-import 'tracker_routine_words.dart' show routineRuleWords;
+import 'tracker_routine_words.dart' show routineOnlyAwayWords, routineRuleWords;
 
 /// One value an edit changes: the task's before and the edit's, none for
 /// no value.
@@ -354,7 +354,7 @@ String trackerEditValue(AppLocalizations words, String key, String? said) =>
       ('runner', final runner?) => words.trackerRoutineRunnerChoice(runner),
       // As the task's bar says them (the trial of task 334).
       ('rule', final rule?) => routineRuleWords(words, rule),
-      ('when', 'away') => words.trackerRoutineOnlyAway,
+      ('when', 'away') => routineOnlyAwayWords(words),
       ('on_return', final way?) => words.awayReturnName(way),
       ('limit', final limit?) => switch (int.tryParse(limit)) {
         final seconds? when seconds > 0 => formatDuration(

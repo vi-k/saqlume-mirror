@@ -63,7 +63,7 @@ final class HelperInstallerTests: XCTestCase {
         XCTAssertEqual(HelperPlaces.installed(executable: program.path)?.socketFolder, environment.socketFolder)
         XCTAssertEqual(
             try String(contentsOf: environment.data.appendingPathComponent(ServiceUnit.name), encoding: .utf8),
-            try ServiceUnit.text(program: program.path))
+            try ServiceUnit.text(program: program.path, off: environment.serviceOffURL.path))
         XCTAssertEqual(systemd.actions, [
             "enable \(environment.data.path)/saqlume-helper.service", "daemon-reload", "restart",
         ])
@@ -235,7 +235,7 @@ final class HelperInstallerTests: XCTestCase {
         let done = try uninstalled(HelperInstaller(system: makeSystem()).uninstall(dataToTrash: false))
 
         XCTAssertEqual(hands.calls, ["helper", "claude-state"])
-        XCTAssertEqual(systemd.actions, ["disable --now", "daemon-reload"])
+        XCTAssertEqual(systemd.actions, ["stop", "disable", "daemon-reload"])
         for gone in [environment.binURL, environment.placesFileURL, environment.socketFolder,
                      environment.data.appendingPathComponent(ServiceUnit.name)] {
             XCTAssertFalse(exists(gone), gone.path)
@@ -279,7 +279,7 @@ final class HelperInstallerTests: XCTestCase {
 
         _ = try uninstalled(HelperInstaller(system: makeSystem()).uninstall(dataToTrash: false))
 
-        XCTAssertEqual(systemd.actions, ["disable --now", "daemon-reload", "reset-failed"])
+        XCTAssertEqual(systemd.actions, ["stop", "disable", "daemon-reload", "reset-failed"])
     }
 
     func testClaudesServerIsRemovedOnlyWhenOursAndJudgedByTheFile() throws {
@@ -328,6 +328,100 @@ final class HelperInstallerTests: XCTestCase {
             HelperInstaller(system: { var system = makeSystem(); system.uid = 0; return system }())
                 .uninstall(dataToTrash: false),
             .failure(.unsuitable(.root)))
+    }
+
+    // MARK: - Unregistering (task 415)
+
+    /// Only the service: it stops and is marked off; the unit stays enabled,
+    /// and no hand touches the hooks, the token or Claude's server.
+    func testUnregisteringStopsTheServiceAndLeavesEverythingElse() throws {
+        _ = try installed(HelperInstaller(system: makeSystem()).install())
+        systemd.actions = []
+
+        let done = try unregistered(HelperInstaller(system: makeSystem()).unregister())
+
+        XCTAssertTrue(done.wasInstalled)
+        XCTAssertEqual(systemd.actions, ["stop"])
+        XCTAssertEqual(hands.calls, [])
+        XCTAssertTrue(exists(environment.serviceOffURL))
+        for kept in [environment.binURL.appendingPathComponent("saqlume-helper"), environment.placesFileURL,
+                     environment.data.appendingPathComponent(ServiceUnit.name)] {
+            XCTAssertTrue(exists(kept), kept.path)
+        }
+        XCTAssertNotNil(systemd.enabledPath, "the unit stays enabled")
+        XCTAssertEqual(HelperInstaller(system: makeSystem()).status().state, .unregistered)
+
+        // The condition keeps it down at the next start.
+        try systemd.restart(ServiceUnit.name)
+        XCTAssertEqual(HelperInstaller(system: makeSystem()).status().state, .unregistered)
+    }
+
+    /// Registered again, the mark goes and the service is back from the same
+    /// installation, whatever the environment of the one registering it.
+    func testInstallingAfterUnregisteringBringsTheSameInstallationBack() throws {
+        _ = try installed(HelperInstaller(system: makeSystem()).install())
+        _ = try unregistered(HelperInstaller(system: makeSystem()).unregister())
+        let elsewhere = HelperPlaces.fromEnvironment(
+            ["XDG_DATA_HOME": root.appendingPathComponent("other/share").path,
+             "XDG_RUNTIME_DIR": root.appendingPathComponent("run").path],
+            home: root, uid: 1000)
+        var system = makeSystem()
+        system.environmentPlaces = elsewhere
+
+        let again = try installed(HelperInstaller(system: system).install())
+
+        XCTAssertEqual(again.places.data.path, environment.data.path)
+        XCTAssertFalse(exists(elsewhere.data), "no second installation")
+        XCTAssertFalse(exists(environment.serviceOffURL))
+        XCTAssertEqual(HelperInstaller(system: makeSystem()).status().state, .running)
+        XCTAssertEqual(hands.calls, [])
+    }
+
+    /// A unit an older build laid has no condition: it is written anew,
+    /// and read again, before the mark.
+    func testAnOldUnitGetsItsConditionBeforeTheMark() throws {
+        _ = try installed(HelperInstaller(system: makeSystem()).install())
+        let unit = environment.data.appendingPathComponent(ServiceUnit.name)
+        let program = environment.binURL.appendingPathComponent("saqlume-helper").path
+        let old = try String(contentsOf: unit, encoding: .utf8)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.hasPrefix("ConditionPathExists=") }.joined(separator: "\n")
+        try Data(old.utf8).write(to: unit)
+        systemd.actions = []
+
+        _ = try unregistered(HelperInstaller(system: makeSystem()).unregister())
+
+        XCTAssertEqual(systemd.actions, ["daemon-reload", "stop"])
+        XCTAssertEqual(
+            try String(contentsOf: unit, encoding: .utf8),
+            try ServiceUnit.text(program: program, off: environment.serviceOffURL.path))
+    }
+
+    func testUnregisteringNothingChangesNothing() throws {
+        let done = try unregistered(HelperInstaller(system: makeSystem()).unregister())
+
+        XCTAssertFalse(done.wasInstalled)
+        XCTAssertEqual(systemd.actions, [])
+        XCTAssertFalse(exists(environment.serviceOffURL))
+        XCTAssertEqual(
+            HelperInstaller(system: { var system = makeSystem(); system.uid = 0; return system }()).unregister(),
+            .failure(.unsuitable(.root)))
+        systemd.present = false
+        XCTAssertEqual(HelperInstaller(system: makeSystem()).unregister(), .failure(.unsuitable(.noSystemctl)))
+    }
+
+    /// The removal after it takes the mark with the unit, and the
+    /// integrations without a helper.
+    func testUninstallingAfterUnregisteringTakesTheMarkToo() throws {
+        _ = try installed(HelperInstaller(system: makeSystem()).install())
+        _ = try unregistered(HelperInstaller(system: makeSystem()).unregister())
+
+        let done = try uninstalled(HelperInstaller(system: makeSystem()).uninstall(dataToTrash: false))
+
+        XCTAssertTrue(done.wasInstalled)
+        XCTAssertEqual(hands.calls.first, "self", "no helper answers")
+        XCTAssertFalse(exists(environment.serviceOffURL))
+        XCTAssertFalse(exists(environment.binURL))
     }
 
     func testTheDataGoesToTheTrashOnTheWord() throws {
@@ -426,6 +520,18 @@ final class HelperInstallerTests: XCTestCase {
         }
     }
 
+    private func unregistered(
+        _ result: Result<HelperInstaller.Unregistered, HelperInstaller.UninstallFailure>,
+        file: StaticString = #filePath, line: UInt = #line
+    ) throws -> HelperInstaller.Unregistered {
+        switch result {
+        case let .success(done): return done
+        case let .failure(failure):
+            XCTFail("not unregistered: \(failure)", file: file, line: line)
+            throw failure
+        }
+    }
+
     private var environment: HelperPlaces {
         HelperPlaces.fromEnvironment(
             ["XDG_DATA_HOME": root.appendingPathComponent("share").path,
@@ -518,16 +624,30 @@ private final class FakeSystemd: SystemdUser, @unchecked Sendable {
         enabledPath = path
     }
 
-    func disableNow(_ unit: String) throws {
-        try act("disable --now")
-        enabledPath = nil
+    func stop(_ unit: String) throws {
+        // A unit the manager let go of cannot be stopped (task 114).
+        if enabledPath == nil {
+            throw SystemctlFailure(arguments: ["stop", unit], code: 5, said: "Unit \(unit) not loaded.")
+        }
+        try act("stop")
         active = "inactive"
         mainPID = 0
+    }
+
+    func disable(_ unit: String) throws {
+        try act("disable")
+        enabledPath = nil
     }
 
     func restart(_ unit: String) throws {
         try act("restart")
         guard let enabledPath, let program = program(of: enabledPath) else { return }
+        // The unit's condition, as systemd keeps it: the start is skipped.
+        if let off = condition(of: enabledPath), FileManager.default.fileExists(atPath: off) {
+            active = "inactive"
+            mainPID = 0
+            return
+        }
         if let code = failsOnStart {
             active = "failed"
             exitStatus = code
@@ -550,6 +670,14 @@ private final class FakeSystemd: SystemdUser, @unchecked Sendable {
             throw SystemctlFailure(arguments: [refuse], code: 1, said: "refused")
         }
         actions.append(action)
+    }
+
+    /// The file whose presence the unit's condition refuses.
+    private func condition(of unit: String) -> String? {
+        guard let text = try? String(contentsOfFile: unit, encoding: .utf8),
+              let line = text.split(separator: "\n").first(where: { $0.hasPrefix("ConditionPathExists=!") })
+        else { return nil }
+        return String(line.dropFirst("ConditionPathExists=!".count)).replacingOccurrences(of: "%%", with: "%")
     }
 
     /// The program the unit file's `ExecStart` names.

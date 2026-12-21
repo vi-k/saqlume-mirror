@@ -8,6 +8,8 @@ import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/rule_catalogue.dart';
 import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/platform_keys.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/shared/rules/rule_copy.dart';
 
@@ -27,6 +29,30 @@ Map<String, Object?> _catalogue({String sensitivity = 'medium'}) => {
     },
   ],
 };
+
+/// A catalogue of [ids], each rule as the helper describes it.
+Map<String, Object?> _catalogueOf(List<String> ids) => {
+  'rules': [
+    for (final id in ids)
+      {
+        'id': id,
+        'sensitivities': ['off', 'low', 'medium', 'high'],
+        'sensitivity': 'medium',
+        'hold_seconds': 0,
+        'cooldown_seconds': 900,
+      },
+  ],
+};
+
+/// The rules of what the helper does not watch on Linux yet (task 421): the
+/// lid's, the network's and low power mode's.
+const _notOnLinux = [
+  'lid_hold_ending',
+  'lid_hold_broken',
+  'lid_hold_at_risk',
+  'network_gone',
+  'low_power_mode',
+];
 
 void main() {
   final en = lookupAppLocalizations(const Locale('en'));
@@ -378,6 +404,56 @@ void main() {
       (update.payload['rule_sensitivities'] as Map)['identical_descendants'],
       'off',
     );
+  });
+
+  /// Opens Settings over a helper that describes [ids].
+  Future<void> openRules(WidgetTester tester, List<String> ids) async {
+    tester.view.physicalSize = const Size(1400, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final helper = FakeHelper();
+    FakeNativeHost()
+      ..reply('helperStatus', 'enabled')
+      ..reply('mainAppLoginStatus', 'not_registered')
+      ..reply('setMenuWords', null);
+    helper.reply('describe_rules', _catalogueOf(ids));
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => DateTime.parse(fixedCapturedAt),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(CentreApp(controller: controller));
+    await tester.pumpAndSettle();
+    helper.publish(snapshotJson());
+    await tester.pumpAndSettle();
+    controller.openSection(DashboardSection.settings);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('on the Mac the alerts section shows the rules of the lid, the '
+      'network and low power mode', (tester) async {
+    await openRules(tester, [..._notOnLinux, 'identical_descendants']);
+
+    for (final id in [..._notOnLinux, 'identical_descendants']) {
+      expect(find.text(ruleCopy(en)[id]!.title), findsOneWidget, reason: id);
+    }
+  });
+
+  /// Task 421: on Linux the helper holds no lid, reads no low power mode and
+  /// no name servers yet, so their rules would never speak; the rest stand.
+  testWidgets('on Linux the alerts section shows no rule of the lid, the '
+      'network or low power mode', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    await openRules(tester, [..._notOnLinux, 'identical_descendants']);
+
+    for (final id in _notOnLinux) {
+      expect(find.text(ruleCopy(en)[id]!.title), findsNothing, reason: id);
+    }
+    expect(find.text('Repeated processes'), findsOneWidget);
   });
 
   /// The owner's word of 2026-10-30: «сразу делать то, что ожидаем. и только

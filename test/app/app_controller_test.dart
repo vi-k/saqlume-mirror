@@ -4957,6 +4957,58 @@ void main() {
       expect(banners.single['id'], 'session-1@2026-08-24T08:50:00.000Z');
     });
 
+    // Claude Code ended its turn on a question with a subagent out (task
+    // 434): the same episode, and the same banner.
+    Map<String, Object?> claudeAsking({String? text = 'Какой ответ взять?'}) =>
+        agentSessionJson(
+          id: 'session-1',
+          name: 'saqlume#422',
+          vendor: 'claude',
+          state: 'runningSubagents',
+          askedMidTurnSince: '2026-08-24T08:50:00.000Z',
+          askedMidTurnText: text,
+          attention: 'unseen',
+        );
+
+    waitingTest('a question at the turn\'s end with work out calls with its '
+        'words, and one with none as a wait does', (time, _) {
+      helper.publish(snapshotJson(agents: [claudeAsking()]));
+      time.flushMicrotasks();
+      expect(_banners(host).single['body'], 'asks: Какой ответ взять?');
+      expect(
+        _banners(host).single['id'],
+        'session-1@2026-08-24T08:50:00.000Z',
+      );
+      helper.publish(
+        snapshotJson(agents: [claudeAsking(text: null)..['id'] = 'session-2']),
+      );
+      time.flushMicrotasks();
+      expect(_banners(host).last['body'], 'waits for you');
+    });
+
+    waitingTest('the work gone, the wait the question began rings nothing '
+        'new', (time, _) {
+      helper.publish(snapshotJson(agents: [claudeAsking()]));
+      time.flushMicrotasks();
+      helper.publish(
+        snapshotJson(
+          agents: [
+            agentSessionJson(
+              id: 'session-1',
+              name: 'saqlume#422',
+              vendor: 'claude',
+              state: 'waitingInput',
+              waitingSince: '2026-08-24T08:50:00.000Z',
+              attention: 'unseen',
+            ),
+          ],
+        ),
+      );
+      time.flushMicrotasks();
+      expect(_banners(host), hasLength(1), reason: 'the same episode');
+      expect(_withdrawn(host), isEmpty);
+    });
+
     waitingTest('a second question under the call says its words quietly', (
       time,
       _,

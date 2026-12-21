@@ -20,9 +20,17 @@ void main() {
   setUpAll(initializeDateFormatting);
   final en = lookupAppLocalizations(const Locale('en'));
   final ru = lookupAppLocalizations(const Locale('ru'));
-  final samples = (jsonDecode(
+  final written = (jsonDecode(
     File('protocol/fixtures/tracker-notes.json').readAsStringSync(),
   ) as List<Object?>).cast<Map<String, Object?>>();
+  // What Linux writes instead stands beside the sample as its own (task 421).
+  final samples = [
+    for (final sample in written) ...[
+      sample,
+      if (sample['text_linux'] case final String linux)
+        {...sample, 'text': linux},
+    ],
+  ];
 
   String said(
     AppLocalizations words,
@@ -43,10 +51,11 @@ void main() {
               : null,
         );
 
-  // Names the window says in either language, a file's name, and an exit code
-  // as it came.
+  // Names the window says in either language, a file's name, an exit code as
+  // it came, and the system's own word quoted (task 421).
   final names = RegExp(
     r'saqlume|9\.png|macOS|Mac|Codex|Claude Code|helper|\((?:exit|signal) \d+\)'
+    r'|«Operation not permitted»'
     r'|: (?:exit|signal) \d+$',
   );
   final latin = RegExp(r'[A-Za-z]{2,}');
@@ -386,6 +395,12 @@ void main() {
             'время следующего запуска, о котором просила команда, уже прошло: '
             'срок посчитан по правилу\n'
             'ход Codex не остановлен: останови его в консоли его беседы',
+      ),
+      // On Linux the system's word, not macOS's (task 421).
+      (
+        'the system refused the command something: «Operation not permitted» '
+            'is in its output',
+        'система не пустила команду: в её выводе «Operation not permitted»',
       ),
       // A run of a routine of one run that asked to run again (the review
       // of task 393).

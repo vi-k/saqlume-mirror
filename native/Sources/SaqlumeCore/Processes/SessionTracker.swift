@@ -182,9 +182,12 @@ struct TrackedAgentSession: Codable, Equatable, Sendable {
     /// waiting. See `SessionAttention`.
     let attention: SessionAttention?
 
-    /// Since when codex has asked the owner a question while its turn goes on
-    /// (`request_user_input_async`) that he has not answered: the episode's
-    /// beginning, its first question, or the first after the last he saw.
+    /// Since when the agent has asked the owner a question while its work
+    /// goes on that he has not answered — codex mid-turn
+    /// (`request_user_input_async`, task 403), or Claude Code at its turn's
+    /// end with a subagent or a shell out (`blocked`, task 434): the
+    /// episode's beginning, its first question, or the first after the last
+    /// he saw.
     /// Nothing while there is none, while the session waits for him — the
     /// wait calls then — and before this tracker has heard a hook of the
     /// session (task 403).
@@ -647,6 +650,14 @@ final class SessionTracker: @unchecked Sendable {
         /// window's unwritten thread came in is on its own (task 308).
         var promptedAt: Date? = nil
 
+        /// When the main agent said `Stop` with subagents out, which leaves it
+        /// `runningSubagents`, until the hooks say anything but bookkeeping
+        /// that leaves it so. [stopAt] keeps a stop for the guard's pairing
+        /// only; this one is the turn's end for as long as the subagents run,
+        /// for a job file that names the owner's move after it (task 434,
+        /// the design's review, round 1, finding 1).
+        var subagentStopAt: Date? = nil
+
         /// The same binding with no failure.
         var withoutFailure: HookBinding {
             var binding = self
@@ -778,6 +789,15 @@ final class SessionTracker: @unchecked Sendable {
         /// call (task 403, the design's second review). In memory, as every
         /// episode's attention is.
         var questionSeenThrough: Date?
+        /// Whether this cycle's row was the job's word after the hooks'
+        /// stop (`jobAfterTheStop`): the stop stays current under it, as a
+        /// wait shown does, however long the hooks are silent (task 434).
+        var stopHeldByTheJob = false
+        /// The moment of the question the job's `blocked` asked at the stop
+        /// this cycle (`jobAfterTheStop`): the wait that follows the work
+        /// keeps it as its beginning (task 434, the design's review, round 1,
+        /// finding 2).
+        var questionAtTheStopSince: Date?
     }
 
     /// How much earlier than the hook's own time the agent's word may be stamped
@@ -2294,7 +2314,12 @@ final class SessionTracker: @unchecked Sendable {
             }
 
             let currentReportedState = hookBinding.flatMap { binding in
-                isCurrent(binding: binding, previous: previousEntry?.session, now: now) && binding.reportedState != .ended
+                isCurrent(
+                    binding: binding,
+                    previous: previousEntry?.session,
+                    heldByTheJob: previousEntry?.stopHeldByTheJob == true,
+                    now: now
+                ) && binding.reportedState != .ended
                     ? binding.reportedState
                     : nil
             }
@@ -2334,16 +2359,44 @@ final class SessionTracker: @unchecked Sendable {
             // панель». The row said «Фоновая задача» for the ten minutes until
             // he asked why: «почему у твоей сессии сейчас значок в панели -
             // работа в фоне?». A job that names no work is waiting on no work.
-            let jobAfterTheStop: AgentSessionState? = {
-                guard currentReportedState == .waitingInput, !jobBehindTheStop,
-                      let id = published?.jobID, let job = jobs.job(id: id),
-                      job.state == "working", !job.nothingOut,
-                      let wordAt = job.updatedAt,
-                      let stopAt = hookBinding?.saidAt,
-                      wordAt >= stopAt.addingTimeInterval(-Self.stopWriteTolerance) else { return nil }
-                return !job.inFlight.isEmpty && job.inFlight.allSatisfy { $0 == "local_agent" }
-                    ? .runningSubagents : .backgroundJob
+            //
+            // And `blocked` with work it names out (task 434): the turn ended
+            // on a question to the owner while a subagent or a shell goes on.
+            // `saqlume#422` on 2026-12-21 asked «Какой из ответов записать
+            // в планку?» with a subagent out, and its row said «ждёт ввода»
+            // over the work: «в saqlume#422 выполняется фоновая задача, но
+            // статус - ожидает ввода». Both are so, and the row says both:
+            // the work, and the question calls beside it as a question codex
+            // asks mid-turn does (task 403). Its moment is the stop's — a
+            // stop the hooks read with subagents out is one too — and its
+            // words the job's own line.
+            let jobAfterTheStop: (state: AgentSessionState, question: OpenQuestion?)? = {
+                guard !jobBehindTheStop, let id = published?.jobID, let job = jobs.job(id: id),
+                      let wordAt = job.updatedAt else { return nil }
+                func written(after stop: Date?) -> Bool {
+                    stop.map { wordAt >= $0.addingTimeInterval(-Self.stopWriteTolerance) } ?? false
+                }
+                let shown: AgentSessionState = !job.inFlight.isEmpty
+                    && job.inFlight.allSatisfy { $0 == "local_agent" } ? .runningSubagents : .backgroundJob
+                switch job.state {
+                case "working":
+                    guard currentReportedState == .waitingInput, !job.nothingOut,
+                          written(after: hookBinding?.saidAt) else { return nil }
+                    return (shown, nil)
+                case "blocked":
+                    let stop: Date? = switch currentReportedState {
+                    case .waitingInput: written(after: hookBinding?.saidAt)
+                        ? hookBinding?.waitingSince ?? hookBinding?.saidAt : nil
+                    case .runningSubagents: hookBinding?.subagentStopAt.flatMap { written(after: $0) ? $0 : nil }
+                    default: nil
+                    }
+                    guard job.workOut, let stop else { return nil }
+                    return (shown, (at: stop, words: job.detail))
+                default:
+                    return nil
+                }
             }()
+            let questionAtTheStop = jobAfterTheStop?.question
             // The mirror of it, for the stop that never arrived. An event can
             // be lost — the hook writes into a socket with a tenth of a second
             // to spare and says nothing when it fails — and then the newest
@@ -2398,7 +2451,7 @@ final class SessionTracker: @unchecked Sendable {
                 state = currentReportedState
                 stateSource = .hook
             } else if let jobAfterTheStop {
-                state = jobAfterTheStop
+                state = jobAfterTheStop.state
                 stateSource = .agentFile
             } else if questionLeft, let word = published?.reportedState {
                 state = word == .backgroundJob ? .waitingInput : word
@@ -2514,7 +2567,14 @@ final class SessionTracker: @unchecked Sendable {
                 // second codex review of 2026-12-03).
                 let hookStart = stateSource == .hook ? hookBinding?.waitingSince : nil
                 let saidInThisBatch = hookBinding?.waitingSince != previousEntry?.hookBinding?.waitingSince
-                let began = hookStart.flatMap { $0 > previous.lastSeenAt || saidInThisBatch ? $0 : nil } ?? now
+                // So does a stop the job held with a question: the wait after
+                // the work is the question's, and begins with it (task 434).
+                // A stop under `working`, or one the session file overrode,
+                // has no question and begins now.
+                let questionsStop = hookStart != nil && hookStart == previousEntry?.questionAtTheStopSince
+                let began = hookStart.flatMap {
+                    $0 > previous.lastSeenAt || saidInThisBatch || questionsStop ? $0 : nil
+                } ?? now
                 let pending = interrupted ? nil : previousEntry?.pendingWaitingSince
                 let since = pending ?? began
                 let byTheGuard = vendor != .agy && state == .waitingInput && stateSource == .hook
@@ -2605,15 +2665,20 @@ final class SessionTracker: @unchecked Sendable {
             // the answer it already has, and walking into its terminal answers
             // it: seen stays seen until the job lets the session go. The owner's
             // word of 2026-10-28: «пусть больше не зовёт через 10 минут».
-            let jobAsksForHim = backgroundSince.map {
+            //
+            // Not while the job's question calls: one call to a row, and the
+            // question's — a job asks nothing of him he has not been asked
+            // already, and one he has seen does not call again (task 434).
+            let jobCalls = holdsJob && questionAtTheStop == nil
+            let jobAsksForHim = jobCalls && backgroundSince.map {
                 now.timeIntervalSince($0) >= backgroundJobPatience
             } ?? false
             // The job's own age, on its own clock. His coming restarts the one
             // above and leaves this one alone, because the two answer different
             // questions — «how long has he been away from it» and «how long has
             // it been held» — and the call he asked for is about the second.
-            let jobHeldContinues = previous?.jobHeldSince != nil && holdsJob
-            let jobHeldSince: Date? = switch (holdsJob, jobHeldContinues) {
+            let jobHeldContinues = previous?.jobHeldSince != nil && jobCalls
+            let jobHeldSince: Date? = switch (jobCalls, jobHeldContinues) {
             case (false, _): nil
             case (true, true): previous?.jobHeldSince
             case (true, false): now
@@ -2686,9 +2751,18 @@ final class SessionTracker: @unchecked Sendable {
             // again cannot tell a sleeping turn from one the owner cut with
             // Esc, which writes no end of the turn into the conversation, and
             // the session's first hook tells it (the design's second review).
-            let questions: [OpenQuestion] = vendor == .codex && hookBinding != nil && !holdsJob
-                && !state.isWaitingForOwner && state != .ended
-                ? openQuestions[stableSessionID(vendor: vendor, identity: process.identity)] ?? [] : []
+            //
+            // The fifth: Claude Code ended the turn on a question while its
+            // work goes on (task 434). The same episode, its one question
+            // the job's, asked at the stop.
+            let questions: [OpenQuestion] = if let questionAtTheStop {
+                [questionAtTheStop]
+            } else if vendor == .codex && hookBinding != nil && !holdsJob
+                && !state.isWaitingForOwner && state != .ended {
+                openQuestions[stableSessionID(vendor: vendor, identity: process.identity)] ?? []
+            } else {
+                []
+            }
             let asked = questions.map(\.at)
             let lastAsked = asked.last
             // What he saw in the last cycle's episode counts as seen, though
@@ -2730,7 +2804,13 @@ final class SessionTracker: @unchecked Sendable {
             }
             case (true, true): restsLeftShown.contains(process.identity) || ownerIsHere
                 ? .seen : previous?.attention ?? .unseen
-            case (true, false): ownerHasSeenItStop ? .seen : .unseen
+            // A wait that begins with a question he saw — the job's, asked
+            // at the stop the wait is — is seen too (task 434). A question
+            // codex asked before the turn's end is older than the wait and
+            // leaves it alone.
+            case (true, false): ownerHasSeenItStop
+                || (questionSeenThrough.flatMap { seen in newWaitBegan.map { seen >= $0 } } ?? false)
+                ? .seen : .unseen
             }
             // Read once and carried: the command line of a running process cannot
             // change, and this cycle comes round every five seconds. A session
@@ -2881,7 +2961,9 @@ final class SessionTracker: @unchecked Sendable {
                 sessionsKeptElsewhere: sessionsKeptElsewhere,
                 otherTabs: otherTabs,
                 lastQuestionAt: lastAsked,
-                questionSeenThrough: questionSeenThrough
+                questionSeenThrough: questionSeenThrough,
+                stopHeldByTheJob: jobAfterTheStop != nil,
+                questionAtTheStopSince: questionAtTheStop?.at
             )
             if hookBinding?.reportedState != .ended {
                 let previousWasEnded = previousEntry?.hookBinding?.reportedState == .ended
@@ -3323,12 +3405,19 @@ final class SessionTracker: @unchecked Sendable {
             // permission, so the main agent launched it with the tool that
             // asks, not after the owner's answer (the sixth codex review of
             // 2026-12-03).
+            //
+            // And after the main agent's stop with subagents out: it has
+            // ended its turn, its subagents' tools are theirs, and the stop —
+            // with the question its job may name after it — stands until the
+            // last of them comes back (task 434, the review of the code,
+            // round 1, finding 1).
             let subagentAside = binding.map { current in
                 current.sessionID == candidate.event.sessionID
                     && !(candidate.event.subagentID ?? "").isEmpty
                     && (current.reportedState.isWaitingForOwner
                         ? candidate.event.subagentID != current.waitSaidBy
-                        : current.reportedState == .working && name != "subagentstart")
+                        : current.reportedState == .working ? name != "subagentstart"
+                        : current.reportedState == .runningSubagents && current.subagentStopAt != nil)
                     && !state.isWaitingForOwner && state != .ended
                     && name != "subagentstop"
             } ?? false
@@ -3485,7 +3574,10 @@ final class SessionTracker: @unchecked Sendable {
                 lastCompaction: lastCompaction,
                 promptedAt: name == "userpromptsubmit"
                     ? candidate.event.timestamp
-                    : sameSessionBinding?.promptedAt
+                    : sameSessionBinding?.promptedAt,
+                subagentStopAt: state != .runningSubagents ? nil
+                    : name == "stop" ? candidate.event.timestamp
+                    : isBookkeeping ? sameSessionBinding?.subagentStopAt : nil
             )
             binding = accepted
             if candidate.state == .ended {
@@ -3560,7 +3652,12 @@ final class SessionTracker: @unchecked Sendable {
         return (answers, broken)
     }
 
-    private func isCurrent(binding: HookBinding, previous: TrackedAgentSession?, now: Date) -> Bool {
+    private func isCurrent(
+        binding: HookBinding,
+        previous: TrackedAgentSession?,
+        heldByTheJob: Bool = false,
+        now: Date
+    ) -> Bool {
         let age = now.timeIntervalSince(binding.lastAcceptedAt)
         // Silence cannot retract a confirmed request for the owner. A stop
         // overridden by the agent's own work is no longer such a request and
@@ -3568,7 +3665,15 @@ final class SessionTracker: @unchecked Sendable {
         let continuingWait = binding.reportedState.isWaitingForOwner
             && previous?.state.isWaitingForOwner == true && previous?.stateSource == .hook
             && previous?.agentSessionID == binding.sessionID
-        return age >= 0 && (continuingWait || age <= reportedStateFreshness)
+        // Nor can it retract a stop the job's own word after it holds: the
+        // job says what the row shows, and the stop is what it is said
+        // against. Ten minutes of a shell with no hook took it, and the row
+        // fell back on the session file's word from before the stop —
+        // «Работает», with the question gone (task 434).
+        let continuingStop = heldByTheJob && previous?.agentSessionID == binding.sessionID
+            && (binding.reportedState == .waitingInput
+                || (binding.reportedState == .runningSubagents && binding.subagentStopAt != nil))
+        return age >= 0 && (continuingWait || continuingStop || age <= reportedStateFreshness)
     }
 
     private func expireReportedStateIfNeeded(entry: inout Entry, now: Date) {

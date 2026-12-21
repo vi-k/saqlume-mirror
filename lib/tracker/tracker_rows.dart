@@ -2871,12 +2871,9 @@ class _TrackerRowsState extends State<TrackerRows>
             : 'tracker-group-fold-${group.name}-${epic.folder}',
       ),
       behavior: HitTestBehavior.opaque,
-      // Shown or hidden, the rows change the block's height: the side lets
-      // go, as for the paused group (task 339).
       onTap: acted(
         Act(OwnerAction.blockFold, what: group, item: epic.number, on: open),
         () {
-          SideLetGo.of(context);
           widget.window.setTrackerGroupFolded(
             _groupBlock(list.project),
             group,
@@ -3175,7 +3172,6 @@ class _TrackerRowsState extends State<TrackerRows>
                               on: !folded,
                             ),
                             onPressed: () {
-                              SideLetGo.of(context);
                               widget.window.setTrackerFolded(
                                 _block(project),
                                 epic.number,

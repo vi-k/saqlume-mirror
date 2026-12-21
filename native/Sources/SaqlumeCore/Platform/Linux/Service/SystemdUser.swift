@@ -55,7 +55,13 @@ protocol SystemdUser: Sendable {
     func daemonReload() throws
     /// Enables the unit file at [path], by its full path.
     func enable(path: String) throws
-    func disableNow(_ unit: String) throws
+    /// Stops [unit]; a unit already inactive stops without a word.
+    func stop(_ unit: String) throws
+    /// Takes [unit]'s links away. Not `disable --now`: its stop comes after
+    /// the reload that takes the links away, and a manager that lets the
+    /// unit go on that reload refuses the stop, "Unit … not loaded" (task
+    /// 114, seen on Plasma after the window moved folder).
+    func disable(_ unit: String) throws
     func restart(_ unit: String) throws
     func resetFailed(_ unit: String) throws
 }
@@ -104,7 +110,8 @@ struct LiveSystemdUser: SystemdUser {
 
     func daemonReload() throws { _ = try run(["daemon-reload"]) }
     func enable(path: String) throws { _ = try run(["enable", path]) }
-    func disableNow(_ unit: String) throws { _ = try run(["disable", "--now", unit]) }
+    func stop(_ unit: String) throws { _ = try run(["stop", unit]) }
+    func disable(_ unit: String) throws { _ = try run(["disable", unit]) }
     func restart(_ unit: String) throws { _ = try run(["restart", unit]) }
     func resetFailed(_ unit: String) throws { _ = try run(["reset-failed", unit]) }
 

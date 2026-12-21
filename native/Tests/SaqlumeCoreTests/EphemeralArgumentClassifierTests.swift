@@ -411,6 +411,41 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
         XCTAssertFalse(read(["codex", "--listener"]).namesListen, "compared whole")
     }
 
+    /// A codex run of one turn is read past the options before its
+    /// subcommand, off the bytes the kernel hands back, and the session it
+    /// makes is a program's: `codex -m <model> exec` called the owner as his
+    /// own (task 417). A line that cannot be read for sure stays his.
+    func testACodexRunOfOneTurnIsReadPastItsOptions() {
+        func origin(_ arguments: [String]) -> AgentSessionOrigin {
+            AgentSessionOrigin.origin(of: .codex, arguments: DarwinEphemeralArgumentReader.arguments(in: procargs(
+                path: codexPath, arguments: ["codex"] + arguments, environment: ["PATH=/usr/bin"]
+            )))
+        }
+
+        for line in [
+            ["exec", "x"], ["e", "x"], ["review"], ["-m", "gpt-5.6-luna", "exec", "x"],
+            ["-m", "gpt-5.6-luna", "e", "x"], ["--model=gpt-5.6-luna", "exec"], ["-mgpt-5.6-luna", "exec"],
+            ["-c", "model_reasoning_effort=high", "-s", "read-only", "--no-daemon", "exec", "x"],
+            ["--config=a=b", "-C", "/tmp", "--add-dir", "/tmp", "review"],
+            ["-p", "work", "--dangerously-bypass-approvals-and-sandbox", "-a", "never", "exec", "-"],
+            // As codex 0.179.0 reads them (review of task 417).
+            ["--yolo", "exec", "x"], ["--image=a.png", "exec"], ["--image=a.png,b.png", "exec"],
+            ["-ia.png", "exec"], ["-i", "a.png", "-m", "gpt-5", "exec"],
+            ["--image", "a.png", "b.png", "--no-daemon", "exec"],
+        ] {
+            XCTAssertEqual(origin(line), .program, "\(line)")
+        }
+        for line in [
+            [], ["resume"], ["-m", "gpt-5.6-luna"], ["-m", "gpt-5.6-luna", "resume", "--last"],
+            ["the prompt"], ["-m", "exec"], ["--unknown-flag", "exec"], ["-i", "a.png", "exec"],
+            ["--", "exec"], ["-m"],
+            // The words after `-i` are its pictures, `exec` too.
+            ["--image", "a.png", "exec"], ["-i", "a.png", "b.png", "exec"], ["-i"],
+        ] {
+            XCTAssertEqual(origin(line), .owner, "\(line)")
+        }
+    }
+
     /// `--bg` and `--background` are read wherever they stand: the window's
     /// launch puts `--name` after `--bg`, and the owner may type it first.
     func testABackgroundFlagIsReadWhereverItStands() {

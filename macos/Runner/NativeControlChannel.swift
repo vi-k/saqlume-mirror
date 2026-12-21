@@ -528,11 +528,90 @@ final class NativeControlChannel {
     }
   }
 
+  /// The clipboard's picture `folder` refused as too large, kept for «Make
+  /// smaller», and its path: the data written whole to a file of its own
+  /// there, a picture file the Finder copied left where it is. The refusal
+  /// carries it to the window, which names it back as the source of «Make
+  /// smaller», each field its own: so that one is made smaller, not
+  /// whatever the clipboard holds by then (task 416) nor the picture
+  /// another comment refused since (review of task 416). Nil when it could
+  /// not be written: the refusal is then one of a picture not written, and
+  /// no «Make smaller» reads the clipboard changed since (review of task
+  /// 416, round 2). The field lets it go once the offer goes
+  /// (`letGoRefusals` in `picture_intake.dart`); one left, as the window
+  /// quits, the folder's sweep takes, as a picture no draft names.
+  static func keep(refused picture: ClipboardPicture, in folder: String) -> String? {
+    switch picture {
+    case let .file(url, _):
+      return url.path
+    case let .data(data, ext):
+      do {
+        try FileManager.default.createDirectory(
+          atPath: folder, withIntermediateDirectories: true)
+        let file = URL(fileURLWithPath: folder)
+          .appendingPathComponent("\(refusedPrefix)\(UUID().uuidString.lowercased()).\(ext)")
+        try data.write(to: file, options: .atomic)
+        return file.path
+      } catch {
+        log.error(
+          "A refused picture could not be kept: \(error.localizedDescription, privacy: .public)")
+        return nil
+      }
+    }
+  }
+
+  /// How a picture `keep(refused:in:)` wrote is named.
+  static let refusedPrefix = "refused-"
+
+  /// Whether `path` is a picture `keep(refused:in:)` wrote into `folder`:
+  /// made smaller, it goes. A file of the owner's never is one.
+  static func isKeptRefusal(_ path: String, in folder: String) -> Bool {
+    let file = URL(fileURLWithPath: path).standardizedFileURL
+    return file.deletingLastPathComponent().path
+      == URL(fileURLWithPath: folder).standardizedFileURL.path
+      && file.lastPathComponent.hasPrefix(refusedPrefix)
+  }
+
+  /// `clipboardImageToFile`: the picture `pasteboard` holds written into
+  /// `folder`; one too large kept for «Make smaller» when `keepRefused`, as
+  /// the window asks where it offers it. Nil for none.
+  static func pasteClipboardPicture(
+    from pasteboard: NSPasteboard, into folder: String, keepRefused: Bool,
+    _ result: @escaping FlutterResult
+  ) {
+    guard let picture = clipboardPicture(of: pasteboard) else { return result(nil) }
+    answer(writing: picture, into: folder, keepRefused: keepRefused, result)
+  }
+
+  /// What «Make smaller» makes smaller: the file at `source`, a refusal kept
+  /// or the owner's own, else the picture `pasteboard` holds now.
+  static func pictureToShrink(source: String?, pasteboard: NSPasteboard) -> ClipboardPicture? {
+    if let source { return .file(URL(fileURLWithPath: source), ext: "") }
+    return clipboardPicture(of: pasteboard)
+  }
+
+  /// `picture` made smaller into `folder` (`shrink`), and its path; nil when
+  /// it could not be. A refusal kept there goes once it is made smaller.
+  static func shrunk(_ picture: ClipboardPicture, source: String?, into folder: String) -> String? {
+    do {
+      let path = try shrink(picture, into: folder)
+      if let source, isKeptRefusal(source, in: folder) {
+        try? FileManager.default.removeItem(atPath: source)
+      }
+      return path
+    } catch {
+      log.error(
+        "A picture could not be made smaller: \(String(describing: error), privacy: .public)")
+      return nil
+    }
+  }
+
   /// Answers `result` with the path `picture` is written to in `folder`, or
   /// with the refusal of one too large or not written; written on a queue
-  /// of its own, answered on the main thread.
+  /// of its own, answered on the main thread. One too large is kept when
+  /// `keepRefused`, its path the refusal's details (`keep(refused:in:)`).
   static func answer(
-    writing picture: ClipboardPicture, into folder: String,
+    writing picture: ClipboardPicture, into folder: String, keepRefused: Bool = false,
     _ result: @escaping FlutterResult
   ) {
     DispatchQueue.global(qos: .userInitiated).async {
@@ -540,9 +619,15 @@ final class NativeControlChannel {
       do {
         answer = try write(picture, into: folder)
       } catch is PictureTooLarge {
-        answer = FlutterError(
-          code: "image_too_large",
-          message: "The picture is larger than the tracker takes.", details: nil)
+        let kept = keepRefused ? keep(refused: picture, in: folder) : nil
+        answer =
+          keepRefused && kept == nil
+          ? FlutterError(
+            code: "paste_failed",
+            message: "The picture refused could not be kept in \(folder).", details: nil)
+          : FlutterError(
+            code: "image_too_large",
+            message: "The picture is larger than the tracker takes.", details: kept)
       } catch {
         log.error(
           "A pasted picture could not be written: \(error.localizedDescription, privacy: .public)")
@@ -843,10 +928,9 @@ final class NativeControlChannel {
       guard let folder = call.arguments(named: "folder") as String? else {
         return result(Self.badArguments)
       }
-      guard let picture = Self.clipboardPicture(of: NSPasteboard.general) else {
-        return result(nil)
-      }
-      Self.answer(writing: picture, into: folder, result)
+      Self.pasteClipboardPicture(
+        from: NSPasteboard.general, into: folder,
+        keepRefused: call.arguments(named: "keep") as String? == "true", result)
     case "pictureFileToFile":
       // A picture file dropped or copied in the Finder, written where the
       // window says as a picture pasted is: a TIFF as PNG, another copied.
@@ -860,26 +944,16 @@ final class NativeControlChannel {
       Self.answer(writing: .file(url, ext: ext), into: folder, result)
     case "shrinkPictureToFile":
       // A picture the tracker refused as too large, made smaller: the file
-      // the window names, or the one the clipboard holds.
+      // the window names — the refusal kept, or the owner's own — or the
+      // one the clipboard holds.
       guard let folder = call.arguments(named: "folder") as String? else {
         return result(Self.badArguments)
       }
-      let picture: ClipboardPicture? =
-        if let path = call.arguments(named: "source") as String? {
-          .file(URL(fileURLWithPath: path), ext: "")
-        } else {
-          Self.clipboardPicture(of: NSPasteboard.general)
-        }
-      guard let picture else { return result(nil) }
+      let source = call.arguments(named: "source") as String?
+      guard let picture = Self.pictureToShrink(source: source, pasteboard: NSPasteboard.general)
+      else { return result(nil) }
       DispatchQueue.global(qos: .userInitiated).async {
-        let answer: Any?
-        do {
-          answer = try Self.shrink(picture, into: folder)
-        } catch {
-          Self.log.error(
-            "A picture could not be made smaller: \(String(describing: error), privacy: .public)")
-          answer = nil
-        }
+        let answer = Self.shrunk(picture, source: source, into: folder)
         DispatchQueue.main.async { result(answer) }
       }
     case "rememberedTheme":

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/core/platform/linux_host.dart';
 import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/platform_keys.dart';
 import 'package:saqlume/core/platform/window_memory_file.dart';
 import 'package:saqlume/dashboard/desktop_controls.dart';
 import 'package:saqlume/dashboard/settings/settings_page.dart';
@@ -326,6 +328,21 @@ void main() {
       find.byKey(const Key('setting-lid-hold')),
     );
     expect(tile.onChanged, isNull);
+  });
+
+  /// Task 421: the helper holds no lid on Linux yet, so neither the switch
+  /// nor its limit stands there — not even for a hold a setting brought from
+  /// the Mac asks for. The modes of sleep stay.
+  testWidgets('on Linux Settings offer no closed-lid hold, even one brought '
+      'from the Mac', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    await openSettings(tester, settings: settingsJson(lidHoldEnabled: true));
+
+    expect(find.byKey(const Key('setting-lid-hold')), findsNothing);
+    expect(find.byKey(const Key('setting-lid-hold-limit')), findsNothing);
+    expect(find.text('Keep awake'), findsOneWidget);
+    expect(find.text('Sleep allowed'), findsOneWidget);
   });
 
   /// The choice has to reach the helper, because the helper is what writes the
@@ -1753,6 +1770,121 @@ void main() {
     );
   });
 
+  /// Task 421: the Mac keeps its words — launchd, the Keychain, the Mac and
+  /// the Trash for the app — while Linux has its own (the case below).
+  testWidgets('on the Mac the page and the removal name the Mac and launchd', (
+    tester,
+  ) async {
+    helper.reply('prepare_uninstall', {
+      'integrations': ['telegram'],
+      'data_directory_basename': 'saqlume',
+      'service_management_owned_by_ui': true,
+    });
+    await openSettings(tester);
+    expect(
+      find.textContaining('Registration says what launchd knows.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('kept in the Keychain'), findsOneWidget);
+
+    await reveal(tester, find.text('Remove saqlume from this Mac'));
+    await tester.tap(find.text('Remove saqlume from this Mac'));
+    await tester.pumpAndSettle();
+    expect(find.text('Remove saqlume from this Mac?'), findsOneWidget);
+    expect(
+      find.textContaining('Move the application to the Trash then'),
+      findsOneWidget,
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  /// Task 421: on Linux the page says what Linux has — systemd, KWallet, this
+  /// computer — and the removal ends with the folder the window's program
+  /// lies in, which no Trash takes away: started again, it sets the helper
+  /// up again.
+  testWidgets('on Linux the page names systemd, KWallet and the computer, '
+      'and the removal the program\'s folder', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    final home = Directory.systemTemp.createTempSync('settings_linux');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final environment = {'HOME': home.path};
+    final window = '${home.path}/Applications/saqlume/saqlume';
+    NativeControl.linux = LinuxHost(
+      places: Places.of(
+        environment: environment,
+        system: PlacesSystem.linux,
+        placesJson: '',
+        uid: 1000,
+      ),
+      environment: environment,
+      memory: WindowMemoryFile('${home.path}/window.json'),
+      windowProgram: window,
+      run: (program, arguments) async {
+        final answer = switch (arguments.first) {
+          'status' => {'state': 'running', 'window': window},
+          'uninstall' => {'result': 'uninstalled'},
+          _ => <String, Object?>{},
+        };
+        return ProcessResult(1, 0, jsonEncode(answer), '');
+      },
+    );
+    addTearDown(() => NativeControl.linux = null);
+    final installed = NativeControl.linux!.installedHelper;
+    for (final program in [installed, NativeControl.linux!.bundledHelper]) {
+      File(program)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('elf');
+    }
+    helper.reply('prepare_uninstall', {
+      'integrations': ['telegram'],
+      'data_directory_basename': 'saqlume',
+      'service_management_owned_by_ui': true,
+    });
+    helper.reply('remove_integrations', <String, Object?>{});
+    await openSettings(tester);
+    expect(
+      find.textContaining(
+        "Registration says what systemd knows of the helper's service.",
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining("in the system's secret store (KWallet)"),
+      findsOneWidget,
+    );
+    expect(find.textContaining('launchd'), findsNothing);
+    expect(find.textContaining('Keychain'), findsNothing);
+    expect(find.textContaining('this Mac'), findsNothing);
+
+    await reveal(tester, find.text('Remove saqlume from this computer'));
+    await tester.tap(find.text('Remove saqlume from this computer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Remove saqlume from this computer?'), findsOneWidget);
+    expect(
+      find.textContaining(
+        "Then delete the program's folder ~/Applications/saqlume yourself",
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Move the application'), findsNothing);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    await helper.breakConnection();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'saqlume removed its integrations. Delete the program\'s folder '
+        '~/Applications/saqlume to finish — until you do, starting saqlume '
+        'from it sets up the helper again, without asking.',
+      ),
+      findsOneWidget,
+    );
+  });
+
   /// Linux: the token's word comes with remove_integrations; the uninstall
   /// after it reads the channel already off and says none (review of task
   /// 111, finding 4).
@@ -1810,10 +1942,16 @@ void main() {
   });
 
   testWidgets('on Linux what the removal left waits for a press before the '
-      'data goes, and the autostart entry goes with it', (tester) async {
+      'data goes, and the autostart and menu entries go with it', (
+    tester,
+  ) async {
     final home = Directory.systemTemp.createTempSync('settings_linux');
     addTearDown(() => home.deleteSync(recursive: true));
     final environment = {'HOME': home.path};
+    final window = '${home.path}/bundle/saqlume';
+    // Task 415: the removal takes the helper away with its hooks, by the
+    // installed program's `uninstall`, not the button's `unregister`.
+    final ran = <List<String>>[];
     NativeControl.linux = LinuxHost(
       places: Places.of(
         environment: environment,
@@ -1823,9 +1961,24 @@ void main() {
       ),
       environment: environment,
       memory: WindowMemoryFile('${home.path}/window.json'),
-      windowProgram: '${home.path}/bundle/saqlume',
-      run: (_, _) async => ProcessResult(1, 0, '{}', ''),
+      windowProgram: window,
+      run: (program, arguments) async {
+        ran.add([program, ...arguments]);
+        final answer = switch (arguments.first) {
+          'status' => {'state': 'running', 'window': window},
+          'uninstall' => {'result': 'uninstalled'},
+          'unregister' => {'result': 'unregistered'},
+          _ => <String, Object?>{},
+        };
+        return ProcessResult(1, 0, jsonEncode(answer), '');
+      },
     );
+    final installed = NativeControl.linux!.installedHelper;
+    for (final program in [installed, NativeControl.linux!.bundledHelper]) {
+      File(program)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('elf');
+    }
     addTearDown(() => NativeControl.linux = null);
     helper.reply('prepare_uninstall', {
       'integrations': ['telegram'],
@@ -1836,6 +1989,13 @@ void main() {
     // Task 112: the window opened at login; the removal takes the entry away.
     final linux = NativeControl.linux!;
     await linux.setOpenAtLogin(true);
+    // Task 114: the window put itself into the menu; the removal takes it.
+    File(linux.bundledIcon)
+      ..createSync(recursive: true)
+      ..writeAsStringSync('<svg/>');
+    linux.placeInMenu();
+    expect(File(linux.menuEntryPath).existsSync(), isTrue);
+    expect(File(linux.menuIconPath).existsSync(), isTrue);
     final controller = await openSettings(tester);
     expect(find.text('Open Autostart'), findsOneWidget);
     var gone = false;
@@ -1860,6 +2020,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(gone, isTrue);
     expect(File(linux.autostartPath).existsSync(), isFalse);
+    expect(File(linux.menuEntryPath).existsSync(), isFalse);
+    expect(File(linux.menuIconPath).existsSync(), isFalse);
+    expect(ran, anyElement(equals([installed, 'uninstall', '--json'])));
+    expect(ran.map((command) => command[1]), isNot(contains('unregister')));
   });
 
   // The owner's word of 2026-11-13: «Сделай, чтобы удаление Saqlume убирало

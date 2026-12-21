@@ -100,15 +100,16 @@ final class PictureIntake {
   Future<PicturesTaken?> clipboard() async {
     final files = await native.clipboardFiles();
     if (files != null && files.isNotEmpty) return this.files(files);
-    switch (await native.clipboardImageToFile(folder)) {
+    switch (await native.clipboardImageToFile(folder, keepRefused: true)) {
       case ClipboardImageFile(:final path):
         if (room <= 0) {
           deletePicture(path);
           return const PicturesTaken(tooMany: 1);
         }
         return _sized(path, source: null);
-      case ClipboardImageTooLarge():
-        return const PicturesTaken(tooLarge: [null]);
+      case ClipboardImageTooLarge(:final kept):
+        // Made smaller by the copy the host kept, if it kept one.
+        return PicturesTaken(tooLarge: [kept]);
       case ClipboardImageUnwritten():
         return const PicturesTaken(unwritten: true);
       case null:
@@ -208,6 +209,28 @@ final class PictureIntake {
 }
 
 /// Deletes the copy of a picture at [path]; one gone already is fine.
+/// How the Mac host names the copy it keeps of a picture it refused
+/// ([ClipboardImageTooLarge.kept]).
+const refusedPicturePrefix = 'refused-';
+
+/// The copies among [sources] the Mac host kept in [folder] of pictures it
+/// refused, deleted: their field offers no «Make smaller» of them any more.
+/// Each was a picture of 20 MB and more, and the folder's sweep takes them
+/// only a month on (review of task 416, round 2). A file of the owner's,
+/// dropped from elsewhere, is never one.
+void letGoRefusals(Iterable<String?> sources, String folder) {
+  final trimmed = folder.endsWith('/') && folder.length > 1
+      ? folder.substring(0, folder.length - 1)
+      : folder;
+  for (final source in sources) {
+    if (source == null) continue;
+    final cut = source.lastIndexOf('/');
+    if (cut < 0 || source.substring(0, cut) != trimmed) continue;
+    if (!source.substring(cut + 1).startsWith(refusedPicturePrefix)) continue;
+    deletePicture(source);
+  }
+}
+
 void deletePicture(String path) {
   try {
     File(path).deleteSync();

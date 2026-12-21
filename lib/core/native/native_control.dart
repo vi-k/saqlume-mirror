@@ -49,7 +49,13 @@ final class ClipboardImageFile extends ClipboardImage {
 /// A picture larger than [limit], left unwritten: the task tracker takes
 /// none larger.
 final class ClipboardImageTooLarge extends ClipboardImage {
-  const ClipboardImageTooLarge();
+  const ClipboardImageTooLarge({this.kept});
+
+  /// Where the Mac host kept the picture refused, when asked to, for
+  /// [NativeControl.shrinkPictureToFile] to make smaller by its path: this
+  /// one, not whatever the clipboard holds by then nor the picture another
+  /// field refused since (task 416). Null where none was kept.
+  final String? kept;
 
   /// The error code the host answers it with.
   static const code = 'image_too_large';
@@ -155,8 +161,15 @@ final class NativeControl {
       linux?.registerHelper() ?? _status('registerHelper');
 
   /// Unregisters the helper LaunchAgent and reports the resulting state.
+  /// Linux: only the service; the hooks and the rest stay (task 415).
   Future<NativeServiceStatus> unregisterHelper() =>
       linux?.unregisterHelper() ?? _status('unregisterHelper');
+
+  /// Takes the helper away with Saqlume. Linux: the service with the hooks,
+  /// the MCP entry and the Telegram token; macOS: the unregistration, the app
+  /// removing the rest itself.
+  Future<NativeServiceStatus> removeHelper() =>
+      linux?.removeHelper() ?? _status('unregisterHelper');
 
   /// Whether the helper knows this window as the window: on Linux, whether
   /// it was installed by this window's program (`install --window`); always
@@ -164,7 +177,7 @@ final class NativeControl {
   /// [helperStatus].
   bool get helperKnowsThisWindow => linux?.helperKnowsThisWindow ?? true;
 
-  /// What the last [unregisterHelper] left for the owner to remove, on
+  /// What the last [removeHelper] left for the owner to remove, on
   /// Linux; nothing on macOS, where the app removes all of it itself.
   HelperLeftovers? get helperLeftovers => linux?.lastLeftovers;
 
@@ -643,9 +656,15 @@ final class NativeControl {
   /// than [ClipboardImageTooLarge.limit] is not written; one the disk
   /// refused is [ClipboardImageUnwritten]. Null when the clipboard holds no
   /// picture — text, or a file of another kind — and from a host too old to
-  /// be asked.
-  Future<ClipboardImage?> clipboardImageToFile(String folder) =>
-      _picture('clipboardImageToFile', {'folder': folder}, missing: null);
+  /// be asked. [keepRefused] where the field offers to make one too large
+  /// smaller: the Mac host keeps it ([ClipboardImageTooLarge.kept]).
+  Future<ClipboardImage?> clipboardImageToFile(
+    String folder, {
+    bool keepRefused = false,
+  }) => _picture('clipboardImageToFile', {
+    'folder': folder,
+    if (keepRefused) 'keep': 'true',
+  }, missing: null);
 
   /// Linux: the picture the clipboard holds written to [folder] whatever
   /// its size, for [LinuxHost.shrinkPictureToFile] to make smaller; null
@@ -686,7 +705,9 @@ final class NativeControl {
       return path == null ? null : ClipboardImageFile(path);
     } on PlatformException catch (error) {
       return switch (error.code) {
-        ClipboardImageTooLarge.code => const ClipboardImageTooLarge(),
+        ClipboardImageTooLarge.code => ClipboardImageTooLarge(
+          kept: error.details is String ? error.details as String : null,
+        ),
         ClipboardImageUnwritten.code => const ClipboardImageUnwritten(),
         _ => null,
       };

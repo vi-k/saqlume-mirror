@@ -4,6 +4,8 @@ import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/platform_keys.dart';
 import 'package:saqlume/dashboard/desktop_controls.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -237,6 +239,71 @@ void main() {
     expect(
       rows[1].charts,
       const CompactChartChoice(left: 'processor', right: 'memory'),
+    );
+  });
+
+  /// The default layout puts the lid's chart left of the third row and the
+  /// network's left of the second: on the Mac both are offered and named.
+  testWidgets('on the Mac the chart choices offer the lid and the network', (
+    tester,
+  ) async {
+    await openSettings(tester);
+    final dropdown = find.byKey(const Key('chart-choice-charts3-left'));
+    await reveal(tester, dropdown);
+
+    expect(
+      find.descendant(of: dropdown, matching: find.text('Lid and screen')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('chart-choice-charts2-left')),
+        matching: find.text('Network'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    expect(find.text('Lid and screen'), findsWidgets);
+    expect(find.text('Network'), findsWidgets);
+  });
+
+  /// Task 421: on Linux the window draws neither chart, so the choices
+  /// offer neither; the layout keeps them, and a row that names one reads
+  /// as none, without the error of a value no item carries.
+  testWidgets('on Linux the chart choices offer no lid and no network, and '
+      'the default layout reads as none there', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    final opened = await openSettings(tester);
+    final dropdown = find.byKey(const Key('chart-choice-charts3-left'));
+    await reveal(tester, dropdown);
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.descendant(
+        of: dropdown,
+        matching: find.text(words.compactChartNone),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('chart-choice-charts2-left')),
+        matching: find.text(words.compactChartNone),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Lid and screen'), findsNothing);
+    expect(find.text('Network'), findsNothing);
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    expect(find.text('Lid and screen'), findsNothing);
+    expect(find.text('Network'), findsNothing);
+    expect(find.text('Heat'), findsWidgets);
+    expect(
+      chartRow(opened.window, 'charts3').charts,
+      const CompactChartChoice(left: 'lid', right: 'thermal'),
     );
   });
 

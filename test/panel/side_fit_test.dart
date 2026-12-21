@@ -120,8 +120,6 @@ void main() {
       WidgetTester tester,
       List<(String, int, FitSlot)> blocks, {
       double height = 400,
-      bool frozen = false,
-      FitSlot? holding,
     }) => tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -132,8 +130,6 @@ void main() {
               height: height,
               child: SideFit(
                 slots: [for (final (_, _, slot) in blocks) slot],
-                frozen: frozen,
-                holding: holding,
                 floorRows: 2 * oneRowHeight,
                 children: [
                   for (final (title, rows, slot) in blocks)
@@ -200,75 +196,75 @@ void main() {
       );
     });
 
+    Finder named(String title) => find.byKey(ValueKey(title));
+
+    /// How tall [title] shows.
+    double shows(WidgetTester tester, String title) =>
+        tester.getSize(named(title)).height;
+
+    /// Every block in the side: «все блоки должно быть видно» (the owner,
+    /// 2026-11-29).
+    void allInSide(WidgetTester tester, List<String> titles) {
+      var sum = 0.0;
+      for (final title in titles) {
+        sum += shows(tester, title);
+      }
+      expect(sum, lessThanOrEqualTo(400.5), reason: 'the blocks fit the side');
+      final last = titles.last;
+      expect(
+        tester.getTopLeft(named(last)).dy + shows(tester, last),
+        lessThanOrEqualTo(400.5),
+        reason: '$last in the side',
+      );
+    }
+
     // The owner on 2026-11-29: «файлы, когда их много, выходят за рамки
     // панели - если добавить другой блок, его не видно. правило на все
-    // панели такое: все блоки должно быть видно».
-    testWidgets('the block under the pointer grows into the air and no '
-        'further: rows past it scroll, the blocks under it in sight', (
-      tester,
-    ) async {
-      final slots = [FitSlot(FitRole.shared), FitSlot(FitRole.shared)];
-      await side(tester, [('First', 3, slots[0]), ('Second', 3, slots[1])]);
-      await tester.pumpAndSettle();
-      final second = tester.getTopLeft(find.byKey(const ValueKey('Second')));
-
-      for (final rows in [3, 40, 60]) {
-        await side(
+    // панели такое: все блоки должно быть видно». And 2026-12-19: «блок
+    // растёт за счёт блоков ниже, последний блок ждёт ухода указателя»
+    // (task 427).
+    // The owner on 2026-11-29: «файлы, когда их много, выходят за рамки
+    // панели - если добавить другой блок, его не видно. правило на все
+    // панели такое: все блоки должно быть видно». And 2026-12-21, task 427:
+    // «полная перестройка заново при любом изменении размера - и верхние,
+    // и нижние. не ждать ухода указателя».
+    for (final at in [0, 1, 2]) {
+      for (final rows in [40, 1]) {
+        testWidgets('block $at grown or shrunk to $rows rows lays the side '
+            'out as a side laid out from nothing, every block in it', (
           tester,
-          [('First', rows, slots[0]), ('Second', 3, slots[1])],
-          frozen: true,
-          holding: slots[0],
-        );
-        await tester.pumpAndSettle();
+        ) async {
+          const titles = ['Zeroth', 'First', 'Second'];
+          List<(String, int, FitSlot)> blocks(
+            List<FitSlot> slots,
+            List<int> counts,
+          ) => [for (var i = 0; i < 3; i++) (titles[i], counts[i], slots[i])];
+          final counts = [3, 8, 30];
+          final changed = [...counts]..[at] = rows;
+          final slots = [for (var i = 0; i < 3; i++) FitSlot(FitRole.shared)];
+          await side(tester, blocks(slots, counts));
+          await tester.pumpAndSettle();
+          await side(tester, blocks(slots, changed));
+          await tester.pump();
+          final laid = [
+            for (final title in titles) tester.getRect(named(title)),
+          ];
+          allInSide(tester, titles);
+
+          await tester.pumpWidget(const SizedBox());
+          final fresh = [for (var i = 0; i < 3; i++) FitSlot(FitRole.shared)];
+          await side(tester, blocks(fresh, changed));
+          await tester.pumpAndSettle();
+          expect(
+            [for (final title in titles) tester.getRect(named(title))],
+            [
+              for (final rect in laid)
+                rectMoreOrLessEquals(rect, epsilon: 0.01),
+            ],
+          );
+        });
       }
-      expect(
-        tester.getBottomLeft(find.byKey(const ValueKey('Second'))).dy,
-        lessThanOrEqualTo(400),
-      );
-      // Down into the air under it, the rest of First's rows scrolling.
-      expect(
-        tester.getTopLeft(find.byKey(const ValueKey('Second'))).dy,
-        greaterThan(second.dy),
-      );
-      final rows = find.descendant(
-        of: find.byKey(const ValueKey('First')),
-        matching: find.byKey(const ValueKey('block-rows')),
-      );
-      final scroll = tester.state<ScrollableState>(
-        find.descendant(of: rows, matching: find.byType(Scrollable)),
-      );
-      expect(scroll.position.maxScrollExtent, greaterThan(0));
-    });
-
-    testWidgets('a held side keeps every block where it stands, rows coming '
-        'or going', (tester) async {
-      final slots = [FitSlot(FitRole.shared), FitSlot(FitRole.shared)];
-      await side(tester, [('First', 3, slots[0]), ('Second', 3, slots[1])]);
-      await tester.pumpAndSettle();
-      final second = tester.getTopLeft(find.byKey(const ValueKey('Second')));
-
-      await side(tester, [
-        ('First', 3, slots[0]),
-        ('Second', 3, slots[1]),
-      ], frozen: true);
-      await side(tester, [
-        ('First', 9, slots[0]),
-        ('Second', 3, slots[1]),
-      ], frozen: true);
-      await tester.pumpAndSettle();
-      expect(tester.getTopLeft(find.byKey(const ValueKey('Second'))), second);
-      await side(tester, [
-        ('First', 1, slots[0]),
-        ('Second', 3, slots[1]),
-      ], frozen: true);
-      await tester.pumpAndSettle();
-      expect(tester.getTopLeft(find.byKey(const ValueKey('Second'))), second);
-
-      // Let go, the first stands as tall as it is again.
-      await side(tester, [('First', 9, slots[0]), ('Second', 3, slots[1])]);
-      await tester.pumpAndSettle();
-      expect(find.text('First 8').hitTestable(), findsOneWidget);
-    });
+    }
 
     // The owner, 2026-12-01: «при скролле в трекере на самый верх
     // происходит отскок от верхнего края. чем больше скорость скролли, тем
@@ -351,7 +347,6 @@ void main() {
                 height: 400,
                 child: SideFit(
                   slots: slots,
-                  frozen: false,
                   floorRows: 2 * oneRowHeight,
                   children: [
                     BlockFit(
@@ -454,7 +449,6 @@ void main() {
                 height: 400,
                 child: SideFit(
                   slots: slots,
-                  frozen: false,
                   floorRows: 2 * oneRowHeight,
                   children: blocks,
                 ),
@@ -474,6 +468,106 @@ void main() {
           )
           .evaluate()
           .length;
+
+      // Task 427: the length of lazy rows is an estimate, and it moves as
+      // they scroll; the side lays itself out anew as a block grows, and a
+      // scroll is no growth: «длинные ленивые списки трекера уточняют свою
+      // длину по ходу прокрутки, и от этого блоки не прыгают».
+      for (final others in [6, 40]) {
+        testWidgets('lazy rows scrolled, of heights unlike, move no block '
+            'beside $others rows', (tester) async {
+          final slots = [FitSlot(FitRole.shared), FitSlot(FitRole.shared)];
+          Widget uneven() => BlockFit(
+            key: const ValueKey('Lazy'),
+            slot: slots[0],
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 20, child: Text('Lazy')),
+                FitRows.slivers(
+                  slot: slots[0],
+                  slivers: [
+                    SliverList.builder(
+                      itemCount: 400,
+                      // Short rows first, tall ones further on: the estimate
+                      // of the rows not built grows as they come into view.
+                      itemBuilder: (context, at) => SizedBox(
+                        key: ValueKey('Lazy-$at'),
+                        height: at < 40 ? 20 : 80,
+                        child: Text('Lazy $at'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+          Future<void> pump() => tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    width: 280,
+                    height: 400,
+                    child: SideFit(
+                      slots: slots,
+                      floorRows: 2 * oneRowHeight,
+                      children: [
+                        uneven(),
+                        BlockFit(
+                          key: const ValueKey('Other'),
+                          slot: slots[1],
+                          child: CompactBlock(
+                            title: 'Other',
+                            empty: '',
+                            rows: [
+                              for (var i = 0; i < others; i++)
+                                CompactRow(
+                                  key: ValueKey('Other-$i'),
+                                  label: 'Other $i',
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await pump();
+          await tester.pumpAndSettle();
+          final lazy = tester.getRect(find.byKey(const ValueKey('Lazy')));
+          final other = tester.getRect(find.byKey(const ValueKey('Other')));
+          final scroll = tester.state<ScrollableState>(
+            find.descendant(
+              of: find.byKey(const ValueKey('Lazy')),
+              matching: find.byType(Scrollable),
+            ),
+          );
+          final estimated = scroll.position.maxScrollExtent;
+
+          for (final to in [300.0, 900.0, 2000.0, 600.0]) {
+            scroll.position.jumpTo(to);
+            await tester.pump();
+            await tester.pump();
+            expect(
+              tester.getRect(find.byKey(const ValueKey('Lazy'))),
+              lazy,
+              reason: 'scrolled to $to, it did not grow',
+            );
+            expect(tester.getRect(find.byKey(const ValueKey('Other'))), other);
+          }
+          expect(
+            scroll.position.maxScrollExtent,
+            isNot(closeTo(estimated, 1)),
+            reason: 'the estimate moved as the rows scrolled',
+          );
+        });
+      }
 
       testWidgets('lazy rows shorter than the room are drawn whole and tell '
           'their height', (tester) async {

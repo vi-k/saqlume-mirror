@@ -182,10 +182,10 @@ class TrackerRoutineBar extends StatelessWidget {
         trackerBarSeparator(look.quiet),
         TrackerBarButton(
           key: const ValueKey('tracker-periodic-away'),
-          tip: tip(words.trackerRoutineOnlyAway),
+          tip: tip(routineOnlyAwayWords(words)),
           quiet: look.quiet,
           onTap: onSettings,
-          children: [value(words.trackerRoutineOnlyAway)],
+          children: [value(routineOnlyAwayWords(words))],
         ),
       ],
       if (runNote case final note?) ...[
@@ -1059,7 +1059,7 @@ class RoutineSettingsFields extends StatelessWidget {
                   value: form.away,
                   onChanged: enabled ? (on) => form.setAway(on ?? false) : null,
                 ),
-                Flexible(child: Text(words.trackerRoutineOnlyAway)),
+                Flexible(child: Text(routineOnlyAwayWords(words))),
               ],
             ),
           ),

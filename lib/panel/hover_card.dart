@@ -19,6 +19,7 @@ import '../core/model/ios_facts.dart';
 import '../core/model/load_desk.dart';
 import '../core/model/load_pause.dart';
 import '../core/model/snapshot.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
@@ -1282,7 +1283,12 @@ class ConsumerHoverCard extends StatelessWidget {
         // has room for, and the card is where the owner asks what it is.
         if (_lead.orphaned) ...[
           const SizedBox(height: _factGap),
-          Text(words.processOrphanedFact, style: quiet),
+          Text(
+            keysAreLinux
+                ? words.processOrphanedFactLinux
+                : words.processOrphanedFact,
+            style: quiet,
+          ),
         ],
         // The numbers are their own group, the way they are in the card of a
         // session: what the process is, where it came from and what it is doing
@@ -2780,9 +2786,13 @@ class LoadRunHoverCard extends StatelessWidget {
         if (routine?.away == true)
           line(
             lowered
-                ? words.loadCardLowered
+                ? (keysAreLinux
+                      ? words.loadCardLoweredLinux
+                      : words.loadCardLowered)
                 : awayReturn == AwayReturn.pause && !stands
-                ? words.loadCardIdleAway
+                ? (keysAreLinux
+                      ? words.loadCardIdleAwayLinux
+                      : words.loadCardIdleAway)
                 : words.loadCardAwayReturn(awayReturn.wire),
             style: quiet,
           ),
@@ -2864,7 +2874,9 @@ class LoadRunHoverCard extends StatelessWidget {
             ) =>
               [
                 line(
-                  words.loadCardStands(
+                  (keysAreLinux
+                      ? words.loadCardStandsLinux
+                      : words.loadCardStands)(
                     (by.firstOrNull?.name) ?? 'place',
                     formatDuration(words, now.difference(stoodAt)),
                     formatClockTime(words, stoodAt),
@@ -2884,7 +2896,12 @@ class LoadRunHoverCard extends StatelessWidget {
                           ),
                   ),
                   gap,
-                  line(words.loadCardStandsTill(_standsTill(by)), style: quiet),
+                  line(
+                    (keysAreLinux
+                        ? words.loadCardStandsTillLinux
+                        : words.loadCardStandsTill)(_standsTill(by)),
+                    style: quiet,
+                  ),
                   if (run.routine != null)
                     line(words.loadCardStandsLimit, style: quiet),
                 ],

@@ -39,7 +39,7 @@ final class ClaudeJobReaderTests: XCTestCase {
         XCTAssertEqual(job.detail, "the line under the name")
         XCTAssertEqual(
             Mirror(reflecting: job).children.compactMap(\.label),
-            ["id", "name", "cwd", "state", "updatedAt", "sessionID", "login", "createdAt", "inFlight", "nothingOut", "cliVersion", "detail"]
+            ["id", "name", "cwd", "state", "updatedAt", "sessionID", "login", "createdAt", "inFlight", "nothingOut", "workOut", "cliVersion", "detail"]
         )
     }
 
@@ -130,6 +130,29 @@ final class ClaudeJobReaderTests: XCTestCase {
         XCTAssertFalse(try nothingOut(["inFlight": ["tasks": "0", "queued": 0, "kinds": []]]))
         XCTAssertFalse(try nothingOut(["inFlight": ["tasks": 0, "queued": 0]]), "no kinds is no word")
         XCTAssertFalse(try nothingOut([:]), "no inFlight is no word")
+    }
+
+    /// `saqlume#422` on 2026-12-21, 2.1.353: `blocked` with a subagent out.
+    /// Work out is work named outright — a kind, or a count above nought —
+    /// and nothing else: `blocked` is the owner's move unless the job names
+    /// the work it also waits on (task 434).
+    func testItTellsAJobThatNamesWorkOut() throws {
+        func workOut(_ extra: [String: Any]) throws -> Bool {
+            try XCTUnwrap(DarwinClaudeJobReader.job(id: "b70469f2", in: payload(state: "blocked", extra: extra)))
+                .workOut
+        }
+        XCTAssertTrue(try workOut([
+            "inFlight": ["tasks": 1, "queued": 0, "kinds": ["local_agent"], "drainableMonitors": 0],
+        ]))
+        XCTAssertTrue(
+            try workOut(["inFlight": ["tasks": 0, "queued": 0, "kinds": [], "drainableMonitors": 1]]),
+            "a monitor named by its count alone"
+        )
+        XCTAssertFalse(try workOut([
+            "inFlight": ["tasks": 0, "queued": 0, "kinds": [], "drainableMonitors": 0],
+        ]))
+        XCTAssertFalse(try workOut(["inFlight": ["tasks": "1", "kinds": []]]), "a count that is no number names nothing")
+        XCTAssertFalse(try workOut([:]), "no inFlight names no work")
     }
 
     /// `sprint_57 plan` on the owner's machine 2026-10-17: started from a `c1`

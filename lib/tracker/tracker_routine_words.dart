@@ -3,6 +3,7 @@ import 'package:clock/clock.dart';
 import '../app/formatting.dart';
 import '../core/model/load_pause.dart';
 import '../core/model/routine_task.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import 'routine_rule_choice.dart'
     show
@@ -99,9 +100,12 @@ String routineRuleLine(
   if (routineRunNote(words, task) case final note?) return '$rule · $note';
   if (task.whenAway) rule = '$rule · ${words.trackerRoutineWhenAway}';
   if (task.awaitingAway) {
+    final said = keysAreLinux
+        ? words.trackerRoutineHoldLinux
+        : words.trackerRoutineHold;
     final hold = switch (awayHold) {
-      'on battery' => words.trackerRoutineHold('onBattery'),
-      'hot' => words.trackerRoutineHold('hot'),
+      'on battery' => said('onBattery'),
+      'hot' => said('hot'),
       _ => null,
     };
     if (hold != null) return '$rule · $hold';
@@ -130,8 +134,16 @@ String? routineRunNote(AppLocalizations words, RoutineTaskSummary task) {
   final why = paused.by.firstOrNull;
   return why == LoadPauseBy.owner
       ? null
-      : words.trackerRoutineStands(why?.name ?? 'place');
+      : (keysAreLinux
+            ? words.trackerRoutineStandsLinux
+            : words.trackerRoutineStands)(why?.name ?? 'place');
 }
+
+/// A routine's condition «only while the owner is away», by the computer's
+/// name on Linux (task 421).
+String routineOnlyAwayWords(AppLocalizations words) => keysAreLinux
+    ? words.trackerRoutineOnlyAwayLinux
+    : words.trackerRoutineOnlyAway;
 
 /// [next] beside a periodic task's rule: «след.» while it is ahead, «срок
 /// был» once it has passed and no run went (the trial of task 84).
@@ -174,7 +186,10 @@ String routineWhyWords(AppLocalizations words, String why) {
     'hot' => 'hot',
     _ => null,
   };
-  return code == null ? why : words.trackerRoutineWhy(code);
+  if (code == null) return why;
+  return keysAreLinux
+      ? words.trackerRoutineWhyLinux(code)
+      : words.trackerRoutineWhy(code);
 }
 
 /// The line of [run]: when it ended and what it found, or why it failed.

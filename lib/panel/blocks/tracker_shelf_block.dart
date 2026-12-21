@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/action_log.dart';
 import '../../console/console_link.dart';
+import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/search_field.dart';
 import '../../todo/todo_book.dart';
@@ -366,7 +367,11 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
                 (!tracker.connected
                     ? TodoNote(words.todoTrackerNeedsHelper)
                     : list?.git == TrackerGitState.missing
-                    ? TodoNote(words.trackerGitMissing)
+                    ? TodoNote(
+                        keysAreLinux
+                            ? words.trackerGitMissingLinux
+                            : words.trackerGitMissing,
+                      )
                     : list?.git == TrackerGitState.inProjectGit
                     ? TodoNote(words.trackerInProjectGit)
                     : TrackerRows(

@@ -1142,6 +1142,9 @@ String? _runNoted(AppLocalizations words, String said) {
       'macOS refused the command something: a command of the helper has no '
           'local network and no protected folders' =>
         words.trackerNoteRunDenied,
+      'the system refused the command something: «Operation not permitted» '
+          'is in its output' =>
+        words.trackerNoteRunDeniedLinux,
       'the next run the command asked for had passed; the rule counts from '
           'the end' =>
         words.trackerNoteRunLapsed,

@@ -1,5 +1,6 @@
 import '../app/dashboard_section.dart';
 import '../core/model/settings.dart';
+import '../core/platform/system_parts.dart';
 import '../l10n/app_localizations.dart';
 import 'blocks/agent_marks.dart';
 
@@ -21,6 +22,21 @@ enum PanelChartKind {
     }
     return null;
   }
+
+  /// Whether the window draws it on the system it answers: on Linux the
+  /// helper reads neither the lid nor the name servers yet (task 421). A
+  /// layout keeps a hidden chart; it is drawn as none.
+  bool get shown => switch (this) {
+    lid => lidShown,
+    network => networkShown,
+    processor || memory || swap || thermal => true,
+  };
+
+  /// The chart [id] names, if the window draws it here.
+  static PanelChartKind? shownNamed(String? id) => switch (named(id)) {
+    final kind? when kind.shown => kind,
+    _ => null,
+  };
 
   String label(AppLocalizations words) => switch (this) {
     PanelChartKind.processor => words.blockProcessor,

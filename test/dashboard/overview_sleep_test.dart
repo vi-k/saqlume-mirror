@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/platform_keys.dart';
 
 import '../support/centre_app.dart';
 import '../support/fake_helper.dart';
@@ -39,6 +41,33 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// The four state charts stand on the Mac, the lid's and the network's
+  /// among them.
+  testWidgets('on the Mac the overview draws the lid and the network charts', (
+    tester,
+  ) async {
+    await open(tester, snapshotJson());
+
+    for (final chart in ['network', 'swap', 'lid', 'thermal']) {
+      expect(find.byKey(Key('$chart-chart')), findsOneWidget, reason: chart);
+    }
+  });
+
+  /// Task 421: on Linux the helper reads neither the lid nor the name
+  /// servers yet, and a chart of them would stay a gap; the others stand.
+  testWidgets('on Linux the overview draws no lid and no network chart', (
+    tester,
+  ) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    await open(tester, snapshotJson());
+
+    expect(find.byKey(const Key('lid-chart')), findsNothing);
+    expect(find.byKey(const Key('network-chart')), findsNothing);
+    expect(find.byKey(const Key('swap-chart')), findsOneWidget);
+    expect(find.byKey(const Key('thermal-chart')), findsOneWidget);
+  });
+
   testWidgets('a Mac nothing is being done to is free to sleep', (tester) async {
     await open(tester, snapshotJson());
 
@@ -69,6 +98,53 @@ void main() {
     );
 
     expect(find.text('Held awake, lid included'), findsOneWidget);
+  });
+
+  /// Task 421: no lid on Linux yet. A hold a setting brought from the Mac
+  /// asks for, and a snapshot that says the lid is held, say nothing of a
+  /// lid: the tile says what the system's hold is, and the footnote what it
+  /// says when nothing of the lid stands.
+  testWidgets('on Linux a lid hold brought from the Mac is not said', (
+    tester,
+  ) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    await open(
+      tester,
+      snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        sleep: sleepStateJson(
+          isPreventingSystemSleep: true,
+          isHoldingLid: true,
+          lidRefusal: null,
+          lidHoldFirmness: 'fragile_no_grant',
+        ),
+      ),
+    );
+
+    expect(find.text('Held awake'), findsOneWidget);
+    expect(find.text('Held awake, lid included'), findsNothing);
+    expect(find.text('Fragile: no grant'), findsNothing);
+    expect(find.text('Monitoring on'), findsOneWidget);
+  });
+
+  testWidgets('on Linux a lid let go is not said', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    await open(
+      tester,
+      snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        sleep: sleepStateJson(
+          isPreventingSystemSleep: true,
+          lidRefusal: 'thermal',
+        ),
+      ),
+    );
+
+    expect(find.text('Lid let go: too hot'), findsNothing);
+    expect(find.text('Held awake'), findsOneWidget);
+    expect(find.text('Monitoring on'), findsOneWidget);
   });
 
   /// The three refusals worth a line of their own: the owner asked for the lid

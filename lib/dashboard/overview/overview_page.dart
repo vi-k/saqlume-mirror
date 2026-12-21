@@ -8,6 +8,8 @@ import '../../app/formatting.dart';
 import '../../core/model/agent_session.dart';
 import '../../core/model/sleep_state.dart';
 import '../../core/model/snapshot.dart';
+import '../../core/platform/platform_keys.dart';
+import '../../core/platform/system_parts.dart';
 import '../../l10n/app_localizations.dart';
 import '../../panel/blocks/agent_marks.dart';
 import '../../shared/charts/chart_cursor.dart';
@@ -147,7 +149,8 @@ class _OverviewPageState extends State<OverviewPage> {
               MetricTile(
                 title: words.tileSleep,
                 value: switch (snapshot.sleep) {
-                  final sleep when sleep.isHoldingLid => words.sleepHeldWithLid,
+                  final sleep when lidShown && sleep.isHoldingLid =>
+                    words.sleepHeldWithLid,
                   final sleep when sleep.isPreventingSystemSleep =>
                     words.sleepHeldAwake,
                   _ => words.sleepFreeToSleep,
@@ -184,7 +187,9 @@ class _OverviewPageState extends State<OverviewPage> {
               formatSpan(words, MetricChart.span(series, host.capturedAt)),
             ),
             legend: words.memoryChartLegend,
-            explanation: words.memoryChartExplanation,
+            explanation: keysAreLinux
+                ? words.memoryChartExplanationLinux
+                : words.memoryChartExplanation,
             chart: MetricChart.memory(
               series: series,
               now: host.capturedAt,
@@ -199,7 +204,7 @@ class _OverviewPageState extends State<OverviewPage> {
             MachineChartKind.swap,
             MachineChartKind.lid,
             MachineChartKind.thermal,
-          ]) ...[
+          ].where((kind) => kind.shown)) ...[
             _ChartCard(
               key:
                   _places[switch (kind) {
@@ -277,7 +282,9 @@ String _sleepFootnote(AppLocalizations words, Snapshot snapshot) {
   // heat or a low battery it is something he can act on: the privileged grant is
   // installed by hand, once. The command itself is in the README rather than
   // here — a footnote is no place for a path.
-  if (snapshot.settings.lidHoldEnabled && snapshot.sleep.isHoldingLid) {
+  // No lid on Linux yet (task 421; #113 brings it).
+  final lid = lidShown && snapshot.settings.lidHoldEnabled;
+  if (lid && snapshot.sleep.isHoldingLid) {
     final fragile = switch (snapshot.sleep.lidHoldFirmness) {
       LidHoldFirmness.fragileNoGrant => words.sleepLidFragileNoGrant,
       LidHoldFirmness.fragileFailed => words.sleepLidFragileFailed,
@@ -285,7 +292,7 @@ String _sleepFootnote(AppLocalizations words, Snapshot snapshot) {
     };
     if (fragile != null) return fragile;
   }
-  if (snapshot.settings.lidHoldEnabled && !snapshot.sleep.isHoldingLid) {
+  if (lid && !snapshot.sleep.isHoldingLid) {
     final named = switch (snapshot.sleep.lidRefusal) {
       LidRefusal.thermal => words.sleepLidTooHot,
       LidRefusal.battery => words.sleepLidLowBattery,

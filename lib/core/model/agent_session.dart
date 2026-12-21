@@ -306,9 +306,10 @@ class AgentSession {
   /// (Claude Code does), and from a helper too old to say.
   final DateTime? askingSince;
 
-  /// Since when codex has asked the owner a question mid-turn that he has not
-  /// answered, while the turn goes on (task 403). Nothing else, and nothing
-  /// from a helper too old to say.
+  /// Since when the agent has asked the owner a question he has not
+  /// answered while its work goes on: codex mid-turn (task 403), or Claude
+  /// Code at its turn's end with a subagent or a shell out (task 434).
+  /// Nothing else, and nothing from a helper too old to say.
   final DateTime? askedMidTurnSince;
 
   /// The first line of the last such question, the banner's words; nothing

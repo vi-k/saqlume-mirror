@@ -336,7 +336,9 @@ Plasma: `native/.build/linux-static/saqlume-helper install`. Он копируе
 в `~/.local/share/saqlume/bin` и перезапускает службу, если сборка новая;
 `status` говорит, как она стоит, журнал —
 `journalctl --user -u saqlume-helper`, вопросы — `scripts/saqlume-ask.py`
-(сокет он находит по `places.json`). Убирает
+(сокет он находит по `places.json`). Снимает одну службу, оставляя хуки,
+`~/.local/share/saqlume/bin/saqlume-helper unregister`, возвращает её
+`install`; убирает всё
 `~/.local/share/saqlume/bin/saqlume-helper uninstall`, данные остаются.
 `install-lid-grant.sh` и `restart-helper.sh` — только Mac. Окно на Linux
 собирает `flutter build linux` (Flutter и пакеты GTK для его сборки — на машине
@@ -664,6 +666,34 @@ HOME=$H CFFIXED_USER_HOME=$H \
 **Регистрация helper из ad-hoc подписанной сборки пробована только на той
 машине, где она собрана.** Если macOS откажет в фоновом элементе на чужом Mac,
 причина в этом, и чинится это Developer ID, а не чем-то в приложении.
+
+### Linux
+
+Архив для Linux собирают на Linux x86_64: Flutter собирает Linux только там.
+Одна команда из чистого дерева собирает статический helper, окно в release
+и архив:
+
+```bash
+SAQLUME_STATIC_CACHE=~/.cache/saqlume-static scripts/package_linux.sh
+```
+
+Архив ложится в `build/Saqlume-<версия>-linux-x86_64.tar.gz`, версия —
+из `pubspec.yaml`, и номер, как на Mac, второй раз не используется. Скрипт
+отказывает, если бандл отладочный, если в нём нет статического helper, если
+окно или его библиотеки просят glibc новее 2.34, и если версии окна, helper,
+имени архива и строк версии всех четырёх README расходятся. Внутри — одна
+папка `saqlume/` без версии: новый выпуск, распакованный на то же место, стоит
+по тому же пути. Получивший читает `README.linux.md`.
+
+`--bundle <бандл>` проверяет и пакует бандл, уже собранный, без сборки: так
+проверяют отказы скрипта на испорченной копии.
+
+**Собранный release запускают под отдельной учётной записью**, а не под чужим
+`HOME`, как на Mac. Служба helper — одна на учётную запись systemd
+пользователя, и окно из release, увидев helper, поставленный другой копией,
+перевесило бы рабочий helper разработчика на себя (`install --window`).
+Отдельная учётная запись с автовходом SDDM — так проверяли поставку
+задачи 114.
 
 ## Что было бы с сертификатом
 

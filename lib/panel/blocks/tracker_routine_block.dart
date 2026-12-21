@@ -218,10 +218,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
         act: Act(OwnerAction.trackerView, what: ActOf.paused, on: !open),
         onPressed: window == null
             ? null
-            : () {
-                SideLetGo.of(context);
-                window.setTrackerRoutinePausedShown(project, !open);
-              },
+            : () => window.setTrackerRoutinePausedShown(project, !open),
         child: Row(
           children: [
             Expanded(

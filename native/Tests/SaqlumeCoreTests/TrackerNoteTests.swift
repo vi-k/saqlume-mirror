@@ -17,12 +17,30 @@ final class TrackerNoteTests: XCTestCase {
         /// Whose entry it is, when not the helper's own.
         let by: String?
         let text: String
+        /// What Linux writes instead, when it writes another word (task 421).
+        let textLinux: String?
+
+        enum CodingKeys: String, CodingKey {
+            case note, on, by, text
+            case textLinux = "text_linux"
+        }
 
         init(_ note: TrackerNote, on item: String = "task") {
             self.note = note.kind.rawValue
             on = item
             by = note.author == "note" ? nil : note.author
             text = note.text
+            textLinux = nil
+        }
+
+        /// A run's note, as each system writes it, whichever runs the case.
+        init(run: RoutineRunNote) {
+            note = TrackerNote.Kind.run.rawValue
+            on = "periodic"
+            by = nil
+            text = run.text(onLinux: false)
+            let linux = run.text(onLinux: true)
+            textLinux = linux == text ? nil : linux
         }
     }
 
@@ -183,7 +201,7 @@ final class TrackerNoteTests: XCTestCase {
                                 reviewer: "первая", effort: "вовсю", judge: "вторая", author: "третья"),
                             bar: ["Д1"], findings: findings, corrected: corrected))))
         }
-        func run(_ note: RoutineRunNote) -> Sample { Sample(.run(note), on: "periodic") }
+        func run(_ note: RoutineRunNote) -> Sample { Sample(run: note) }
         samples += [RoutineOutcome.found, .stopped, .failed].map {
             run(RoutineRunNote(end: .init(id: "84-3", outcome: $0, report: "2 письма")))
         }
@@ -211,6 +229,20 @@ final class TrackerNoteTests: XCTestCase {
         for kind in TrackerNote.Kind.allCases where !sampled.contains(kind.rawValue) {
             XCTFail("No sample of the note «\(kind.rawValue)»: add one here and to tracker-notes.json")
         }
+    }
+
+    /// On Linux the service has no sandbox: a refused command is the
+    /// system's word, not macOS's (task 421).
+    func testARefusedCommandIsSaidInTheWordsOfItsSystem() {
+        let refused = RoutineRunNote(denied: true)
+        XCTAssertEqual(refused.text(onLinux: true), RoutineRunNote.deniedOnLinux)
+        XCTAssertFalse(refused.text(onLinux: true).contains("macOS"))
+        XCTAssertEqual(refused.text(onLinux: false), RoutineRunNote.deniedOnMac)
+        #if os(Linux)
+        XCTAssertEqual(refused.text, RoutineRunNote.deniedOnLinux)
+        #else
+        XCTAssertEqual(refused.text, RoutineRunNote.deniedOnMac)
+        #endif
     }
 
     func testTheFixtureHoldsWhatTheCodeWrites() throws {

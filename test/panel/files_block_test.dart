@@ -168,7 +168,6 @@ void main() {
               height: height,
               child: SideFit(
                 slots: slots,
-                frozen: false,
                 floorRows: 2 * oneRowHeight,
                 children: [
                   for (final (i, main) in kinds.indexed)
@@ -290,6 +289,71 @@ void main() {
     expect(inBlock(false, row('saqlume')), findsOneWidget);
     expect(inBlock(false, row('main')), findsOneWidget);
     expect(inBlock(false, row('pubspec.yaml')), findsOneWidget);
+  }, variant: _macOS);
+
+  // Task 427: the owner, 2026-12-19, «блок выпуска не расширяется, когда
+  // увеличивается его содержимое, если простанство панели занято другими
+  // блоками», and 2026-12-21, «полная перестройка заново при любом
+  // изменении размера». A folder opened the first time is read after the
+  // press, and the side lays itself out anew once it is.
+  testWidgets('a folder opened under the pointer shows its files at once, '
+      'the block under it giving the room', (tester) async {
+    book.showProject(project, folder: near);
+    final slots = [FitSlot(FitRole.shared), FitSlot(FitRole.shared)];
+    Future<void> pump() => tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Material(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 300,
+              height: 300,
+              child: SideFit(
+                slots: slots,
+                floorRows: 2 * oneRowHeight,
+                children: [
+                  BlockFit(
+                    key: const ValueKey('here-fit'),
+                    slot: slots.first,
+                    child: filesBlock(),
+                  ),
+                  BlockFit(
+                    key: const ValueKey('other'),
+                    slot: slots.last,
+                    child: CompactBlock(
+                      title: 'Other',
+                      empty: '',
+                      rows: [
+                        for (var i = 0; i < 40; i++)
+                          CompactRow(key: ValueKey('other-$i'), label: 'o$i'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await pump();
+    await tester.pumpAndSettle();
+    final here = tester.getRect(find.byKey(const ValueKey('here-fit')));
+
+    await tester.tap(row('lib'));
+    await tester.pumpAndSettle();
+
+    expect(row('a.dart').hitTestable(), findsOneWidget);
+    expect(row('b.dart').hitTestable(), findsOneWidget);
+    expect(row('README.md').hitTestable(), findsOneWidget, reason: 'in sight');
+    final grown = tester.getRect(find.byKey(const ValueKey('here-fit')));
+    expect(grown.top, here.top, reason: 'its top stands still');
+    expect(grown.height, greaterThan(here.height));
+    final other = find.byKey(const ValueKey('other'));
+    expect(tester.getRect(other).bottom, lessThanOrEqualTo(300.5));
   }, variant: _macOS);
 
   testWidgets('a folder pressed opens, is remembered, and pressed again '

@@ -24,6 +24,7 @@ import '../console/drawer_line.dart'
         DrawerMenuBuilder,
         drawerLineColours;
 import '../console/drawer_menu.dart' show drawerMenuOf, drawerPaint;
+import '../core/platform/platform_keys.dart';
 import '../highlight/code_tones.dart' show codeLanguageOfPath;
 import '../highlight/tla_symbols.dart' show codeHasSymbols;
 import '../l10n/app_localizations.dart';
@@ -1037,7 +1038,11 @@ class _FileTabState extends State<_FileTab> {
               tabAct(OwnerAction.fileReveal, path, place: ActOf.tab),
               widget.onReveal,
             ),
-            child: Text(words.menuRevealInFinder),
+            child: Text(
+              keysAreLinux
+                  ? words.menuRevealInFileManager
+                  : words.menuRevealInFinder,
+            ),
           ),
         ],
         // A task's tab has no file whose path it could give.

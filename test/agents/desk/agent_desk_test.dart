@@ -630,7 +630,7 @@ void main() {
       steps.clear();
       expect(
         await helper.callTheWindow('capture', {
-          ...screenCall(app: 'app.saqlume.Saqlume'),
+          ...screenCall(app: 'App.Saqlume'),
           'scale': 2,
         }),
         contains('path'),

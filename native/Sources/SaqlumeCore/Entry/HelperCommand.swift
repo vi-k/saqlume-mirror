@@ -9,13 +9,15 @@ import Foundation
 
 /// The helper role's commands on Linux (task 110, design §4):
 /// `saqlume-helper install [--window <path>] [--json]`, `status [--json]`,
-/// `uninstall [--data-to-trash] [--json]`, `--version`, `--help`. Without
+/// `unregister [--json]` (task 415), `uninstall [--data-to-trash] [--json]`,
+/// `--version`, `--help`. Without
 /// arguments the program is the helper itself. The words are English, as
 /// `saqlume-run`'s; the window reads `--json` and says its own.
 enum HelperCommand: Equatable {
     /// [window]: the window's program, an absolute path (task 111).
     case install(json: Bool, window: String? = nil)
     case status(json: Bool)
+    case unregister(json: Bool)
     case uninstall(dataToTrash: Bool, json: Bool)
     case version
     case help
@@ -43,6 +45,8 @@ enum HelperCommand: Equatable {
             return flags(words, allowed: ["--json"]).map { .install(json: $0.contains("--json"), window: window) }
         case "status":
             return flags(rest, allowed: ["--json"]).map { .status(json: $0.contains("--json")) }
+        case "unregister":
+            return flags(rest, allowed: ["--json"]).map { .unregister(json: $0.contains("--json")) }
         case "uninstall":
             return flags(rest, allowed: ["--json", "--data-to-trash"]).map {
                 .uninstall(dataToTrash: $0.contains("--data-to-trash"), json: $0.contains("--json"))
@@ -68,6 +72,9 @@ enum HelperCommand: Equatable {
                                                     <path> is the window's program, the one
                                                     whose requests the helper takes as yours
                saqlume-helper status    [--json]    say how the service stands
+               saqlume-helper unregister [--json]   stop the service and keep it from starting;
+                                                    the hooks, programs and token stay,
+                                                    and install brings it back
                saqlume-helper uninstall [--data-to-trash] [--json]
                                                     remove the service, its hooks and programs;
                                                     the data stays, or goes to the Trash
@@ -195,12 +202,38 @@ enum HelperCommand: Equatable {
                 + (status.reason == "no_answer" ? ", but does not answer.\n" : ".\n")
         case .stopped:
             out = "Saqlume helper\(version) is installed and stopped.\n"
+        case .unregistered:
+            out = "Saqlume helper\(version) is unregistered: it does not start.\n"
+                + "saqlume-helper install registers it again.\n"
         case .failed:
             let code = status.reason.map { $0.replacingOccurrences(of: "exit_", with: "") } ?? "?"
             out = "Saqlume helper\(version) has failed: it exits with code \(code).\nIts log: \(journal)\n"
         }
         if let places = status.places { out += "Data: \(places.data.path)\n" }
         return Said(out: out)
+    }
+
+    static func said(
+        unregistered result: Result<HelperInstaller.Unregistered, HelperInstaller.UninstallFailure>, json: Bool
+    ) -> Said {
+        switch result {
+        case let .success(done):
+            if json {
+                return Said(out: encode([
+                    "result": .string(done.wasInstalled ? "unregistered" : "not_installed"),
+                    "data": .string(done.places.data.path),
+                ]))
+            }
+            return Said(out: done.wasInstalled
+                ? "Saqlume helper is unregistered: it is stopped and does not start.\n"
+                    + "Its hooks, programs and token stay. saqlume-helper install registers it again.\n"
+                : "Saqlume helper is not installed.\n")
+        case let .failure(failure):
+            let said = said(Result<HelperInstaller.Uninstalled, HelperInstaller.UninstallFailure>.failure(failure),
+                            json: json, home: URL(fileURLWithPath: "/"))
+            return json ? said : Said(
+                err: said.err.replacingOccurrences(of: "Not removed:", with: "Not unregistered:"), code: said.code)
+        }
     }
 
     /// The token's entry in the secret store, as `LinuxKeychainClient` labels it.
@@ -302,6 +335,7 @@ enum HelperCommand: Equatable {
         case .help: Said(out: usage)
         case let .install(json, window): said(installer.install(window: window), json: json)
         case let .status(json): said(installer.status(), json: json)
+        case let .unregister(json): said(unregistered: installer.unregister(), json: json)
         case let .uninstall(dataToTrash, json):
             said(installer.uninstall(dataToTrash: dataToTrash), json: json,
                  home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))

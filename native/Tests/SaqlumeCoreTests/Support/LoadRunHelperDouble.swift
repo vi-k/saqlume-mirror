@@ -36,6 +36,9 @@ final class LoadRunHelperDouble: @unchecked Sendable {
     private var ended: Set<Int> = []
     private var recorded: [Request] = []
     private var nextConnection = 0
+    /// Whether the last pause told was silent: what a run that comes back
+    /// parked is told again (`standingTake`).
+    private var silentPause = false
     private var replying: @Sendable (Request) -> Reply = { _ in .silence }
 
     init(socketPath: String) throws {
@@ -80,13 +83,23 @@ final class LoadRunHelperDouble: @unchecked Sendable {
     /// Whether the client has closed connection `number`, or the double did.
     func isClosed(_ number: Int) -> Bool { lock.withLock { ended.contains(number) } }
 
-    /// Writes an event of the desk into connection `number`.
+    /// Writes an event of the desk into connection `number`. A connection
+    /// the run has left since is the run's still: the event goes to the
+    /// connection of its last take, as the real desk tells a run wherever it
+    /// stands now (task 418: a reconnect under load lost the grant).
     func send(event payload: [String: JSONValue], to number: Int) {
         let object: JSONValue = .object([
             "protocol_version": .number(1), "request_id": .null, "type": .string("load_place"),
             "payload": .object(payload),
         ])
-        write(object, to: number)
+        let target: Int = lock.withLock {
+            if payload["outcome"] == .string("pause") { silentPause = payload["silent"] == .bool(true) }
+            guard connections[number] == nil,
+                  let last = recorded.last(where: { $0.type == "take_load_place" })?.connection,
+                  connections[last] != nil else { return number }
+            return last
+        }
+        write(object, to: target)
     }
 
     func close(connection number: Int) {
@@ -180,7 +193,7 @@ final class LoadRunHelperDouble: @unchecked Sendable {
                     recorded.append(recordedRequest)
                     return replying
                 }
-                switch answer(recordedRequest) {
+                switch standingTake(recordedRequest) ?? answer(recordedRequest) {
                 case let .payload(payload):
                     write(.object([
                         "protocol_version": .number(1), "request_id": .string(request.requestID),
@@ -200,6 +213,19 @@ final class LoadRunHelperDouble: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// A run that stands and came back (`parked`) is told to stand on, its
+    /// token and reason kept and as silent as the last pause told, as the
+    /// real desk tells it (`LoadDesk.take`), whatever the case answers a take
+    /// with: a reply that granted it a place would lock a file the run let
+    /// go, and one that broke the silence would let it wake its command
+    /// (task 418).
+    private func standingTake(_ request: Request) -> Reply? {
+        guard request.type == "take_load_place", case let .object(parked)? = request.payload["parked"],
+              let token = parked["token"], let by = parked["by"] else { return nil }
+        let silent = lock.withLock { silentPause }
+        return .payload(["outcome": .string("pause"), "token": token, "by": by, "silent": .bool(silent)])
     }
 
     private func write(_ object: JSONValue, to number: Int) {

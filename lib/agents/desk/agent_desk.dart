@@ -118,7 +118,7 @@ final class AgentDesk {
 
   /// The names an agent may call this window by on Linux: the program's,
   /// and the application id the desktop knows it by.
-  static const _ownNames = {'saqlume', 'app.saqlume.saqlume'};
+  static const _ownNames = {'saqlume', 'app.saqlume'};
 
   static RoutineCalls? _noRoutine() => null;
 

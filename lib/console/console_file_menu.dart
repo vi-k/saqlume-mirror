@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
 import 'console_link.dart';
@@ -738,7 +739,9 @@ List<Widget> consoleFileMenuItems(
         OwnerAction.fileReveal,
         () => unawaited(links.revealFile(file.path)),
       ),
-      child: Text(words.menuRevealInFinder),
+      child: Text(
+        keysAreLinux ? words.menuRevealInFileManager : words.menuRevealInFinder,
+      ),
     ),
     MenuItemButton(
       style: item,

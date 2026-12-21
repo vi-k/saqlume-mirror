@@ -4,6 +4,7 @@ import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../console/session_words.dart' show recommendedSign;
 import '../core/ipc/helper_client.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_text.dart' show mdColumns;
 import '../panel/blocks/section_colours.dart' show SectionHue, sectionHueColour;
@@ -440,10 +441,10 @@ String trackerRefusalSaid(
       when words != null && trackerRefusals.contains(code) =>
     switch (_refusalDetail(code, message)) {
       final detail? => words.trackerRefusedWith(
-        words.trackerRefused(code),
+        _refusedWords(words, code),
         detail,
       ),
-      null => words.trackerRefused(code),
+      null => _refusedWords(words, code),
     },
   // The home folder or the root of the disk shown as a project: the helper
   // gives it the code of a request it cannot read, and says so.
@@ -488,6 +489,15 @@ final class TrackerSeveralRefusals implements Exception {
 
   final List<Object> errors;
 }
+
+/// The window's sentence for the refusal [code]. On Linux git comes from the
+/// system's packages, not from the Command Line Tools or Homebrew: that one
+/// code has a sentence of its own there rather than a second copy of the
+/// whole `trackerRefused` (task 421).
+String _refusedWords(AppLocalizations words, String code) =>
+    keysAreLinux && code == 'tracker_no_git'
+    ? words.trackerNoGitLinux
+    : words.trackerRefused(code);
 
 /// What the helper's sentence [message] names that the owner needs to act:
 /// the tasks a release still has, the place in .tracker something is in the

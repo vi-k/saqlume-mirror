@@ -2407,11 +2407,14 @@ final class SessionTrackerTests: XCTestCase {
         XCTAssertEqual(shells?.state, .backgroundJob, "work out that is not a subagent is a job")
         XCTAssertNil(shells?.waitingSince)
 
+        // A question to the owner with the work still out: the work, and the
+        // question calls beside it (task 434).
         job("blocked", at: 50, out: ["local_agent"])
         _ = state(after: [], at: 51)
         let asks = state(after: [], at: 80)
-        XCTAssertEqual(asks?.state, .waitingInput, "blocked is the owner's move")
-        XCTAssertEqual(asks?.stateSource, .hook)
+        XCTAssertEqual(asks?.state, .runningSubagents, "blocked with a subagent out is work and a question")
+        XCTAssertEqual(asks?.stateSource, .agentFile)
+        XCTAssertEqual(asks?.askedMidTurnSince, base, "the question is the stop's")
     }
 
     /// The owner's own session `saqlume`, 2.1.316, 2026-11-01: the turn ended
@@ -5452,7 +5455,8 @@ final class SessionTrackerTests: XCTestCase {
         files: any AgentSessionMetadataReading,
         viewers: (any ClaudeViewerReading)? = nil,
         arguments: (any EphemeralArgumentReading)? = nil,
-        consoleApplication: String? = nil
+        consoleApplication: String? = nil,
+        jobs: any ClaudeJobReading = NoClaudeJobReader()
     ) -> SessionTracker {
         makeTracker(
             argumentClassifier: InvocationPerProcess(invocations: [
@@ -5462,7 +5466,8 @@ final class SessionTrackerTests: XCTestCase {
             metadataReader: files,
             arguments: arguments,
             viewers: viewers ?? ViewerTraces(records: [trace()], workers: roster()),
-            consoleApplication: consoleApplication
+            consoleApplication: consoleApplication,
+            jobs: jobs
         )
     }
 
@@ -7518,5 +7523,265 @@ extension SessionTrackerTests {
         XCTAssertEqual(asked.askedMidTurnSince, base.addingTimeInterval(8), "the one after the visit begins it")
         XCTAssertEqual(asked.attention, .unseen)
         XCTAssertEqual(asked.askedMidTurnText, "q8.0")
+    }
+}
+
+/// A turn Claude Code ended on a question to the owner while its work goes on
+/// (task 434): `saqlume#422` on 2026-12-21 ended its turn asking «Какой из
+/// ответов записать в планку?» with a subagent out, its job said `blocked`,
+/// and the row said «ждёт ввода» over the work. The row says the work and
+/// calls with the question, as a question codex asks mid-turn does (task 403).
+extension SessionTrackerTests {
+    /// One session whose job file the case writes between cycles.
+    private final class BlockedWorld {
+        let tracker: SessionTracker
+        let jobs: FixtureClaudeJobReader
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let process: ProcessSnapshot
+
+        init(tracker: SessionTracker, jobs: FixtureClaudeJobReader, process: ProcessSnapshot) {
+            self.tracker = tracker
+            self.jobs = jobs
+            self.process = process
+        }
+
+        func at(_ second: TimeInterval) -> Date { base.addingTimeInterval(second) }
+
+        func job(
+            _ word: String,
+            at second: TimeInterval,
+            out kinds: [String],
+            detail: String? = "Какой из ответов записать в планку?",
+            workOut: Bool? = nil
+        ) {
+            jobs.set([ClaudeJob(
+                id: "19826431",
+                name: "saqlume#422",
+                cwd: "/Users/example/project",
+                state: word,
+                updatedAt: at(second),
+                sessionID: "s",
+                inFlight: kinds,
+                nothingOut: kinds.isEmpty && workOut == false,
+                detail: detail,
+                workOut: workOut
+            )])
+        }
+
+        func event(_ name: String, _ second: TimeInterval, subagent: String? = nil) -> HookEvent {
+            HookEvent(
+                vendor: .codex,
+                event: name,
+                sessionID: "s",
+                cwdBasename: "project",
+                timestamp: at(second),
+                subagentID: subagent
+            )
+        }
+
+        func tick(_ second: TimeInterval, _ events: [HookEvent] = []) throws -> TrackedAgentSession {
+            try XCTUnwrap(tracker.reconcile(processes: [process], events: events, now: at(second)).sessions.first)
+        }
+    }
+
+    private func blockedWorld(tty: String? = nil) -> BlockedWorld {
+        let reader = ScriptedSessionMetadataReader()
+        let jobs = FixtureClaudeJobReader()
+        // The session file of a job in the background is not written again
+        // once the job runs: its last word is the turn before.
+        reader.metadata = AgentSessionMetadata(
+            name: "saqlume#422",
+            reportedState: .working,
+            stateReportedAt: Date(timeIntervalSince1970: 1_777_000_400 - 6_000),
+            sessionIDs: [],
+            jobID: "19826431"
+        )
+        return BlockedWorld(
+            tracker: makeTracker(metadataReader: reader, jobs: jobs),
+            jobs: jobs,
+            process: agentSnapshot(tty: tty)
+        )
+    }
+
+    /// A subagent out: «Работают субагенты», the question calls from the
+    /// stop with the job's words, «Видел» answers it, and the session at work
+    /// again ends it.
+    func testABlockedJobWithASubagentOutWorksAndCallsWithItsQuestion() throws {
+        let world = blockedWorld()
+        _ = try world.tick(0, [world.event("PreToolUse", 0)])
+        world.job("blocked", at: 10.02, out: ["local_agent"])
+        let asked = try world.tick(12, [world.event("Stop", 10)])
+        XCTAssertEqual(asked.state, .runningSubagents)
+        XCTAssertEqual(asked.stateSource, .agentFile)
+        XCTAssertNil(asked.waitingSince, "the row is at work")
+        XCTAssertEqual(asked.askedMidTurnSince, world.at(10), "the question is the stop's")
+        XCTAssertEqual(asked.askedMidTurnText, "Какой из ответов записать в планку?")
+        XCTAssertEqual(asked.attention, .unseen)
+
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: asked.id, since: world.at(10)))
+        XCTAssertEqual(try world.tick(17).attention, .seen)
+
+        world.job("working", at: 40, out: [])
+        let back = try world.tick(42, [world.event("UserPromptSubmit", 40)])
+        XCTAssertEqual(back.state, .working)
+        XCTAssertNil(back.askedMidTurnSince, "at work again, it asks nothing")
+        XCTAssertNil(back.attention)
+    }
+
+    /// A shell out: «Фоновая задача» with the question, and the job's own
+    /// call stays silent — past ten minutes with no hook and past the half
+    /// hour, one call stands.
+    func testABlockedJobWithAShellOutCallsOnceThroughAnHourWithNoHook() throws {
+        let world = blockedWorld()
+        _ = try world.tick(0, [world.event("PreToolUse", 0)])
+        world.job("blocked", at: 10.02, out: ["local_bash"])
+        let asked = try world.tick(12, [world.event("Stop", 10)])
+        XCTAssertEqual(asked.state, .backgroundJob)
+        XCTAssertEqual(asked.askedMidTurnSince, world.at(10))
+        XCTAssertNil(asked.jobHeldSince, "the question calls, not the job")
+        XCTAssertEqual(asked.attention, .unseen)
+        for second in [300.0, 700, 1_900, 3_600] {
+            let later = try world.tick(second)
+            XCTAssertEqual(later.state, .backgroundJob, "at \(second) s")
+            XCTAssertEqual(later.askedMidTurnSince, world.at(10), "at \(second) s")
+            XCTAssertNil(later.jobHeldSince, "at \(second) s")
+            XCTAssertFalse(later.jobAsksOutLoud, "at \(second) s")
+            XCTAssertEqual(later.attention, .unseen, "at \(second) s")
+        }
+    }
+
+    /// The same silence under a job that works with no question: the stop
+    /// does not go stale under it, and the row does not fall back on the
+    /// session file's word from before the stop.
+    func testAJobWorkingAfterTheStopHoldsThroughTenMinutesWithNoHook() throws {
+        let world = blockedWorld()
+        _ = try world.tick(0, [world.event("PreToolUse", 0)])
+        world.job("working", at: 10.02, out: ["local_bash"])
+        XCTAssertEqual(try world.tick(12, [world.event("Stop", 10)]).state, .backgroundJob)
+        let later = try world.tick(700)
+        XCTAssertEqual(later.state, .backgroundJob)
+        XCTAssertEqual(later.stateSource, .agentFile)
+        XCTAssertNil(later.askedMidTurnSince)
+    }
+
+    /// `blocked` with no work it names, or written before the stop, is the
+    /// owner's move as before.
+    func testABlockedJobWithNoWorkOrFromBeforeTheStopWaits() throws {
+        for (kinds, written, why) in [
+            ([String](), 10.02, "no work out"),
+            (["local_agent"], -30, "the turn before the stop"),
+        ] {
+            let world = blockedWorld()
+            _ = try world.tick(0, [world.event("PreToolUse", 0)])
+            world.job("blocked", at: written, out: kinds)
+            let waiting = try world.tick(12, [world.event("Stop", 10)])
+            XCTAssertEqual(waiting.state, .waitingInput, why)
+            XCTAssertNil(waiting.askedMidTurnSince, why)
+        }
+        let world = blockedWorld()
+        _ = try world.tick(0, [world.event("PreToolUse", 0)])
+        world.job("blocked", at: 10.02, out: [], workOut: nil)
+        XCTAssertEqual(
+            try world.tick(12, [world.event("Stop", 10)]).state, .waitingInput,
+            "a file with no `inFlight` names no work"
+        )
+    }
+
+    /// The owner in the window that shows the background session at its
+    /// stop saw the question.
+    func testABlockedJobsQuestionAskedWhileTheOwnerIsThereIsSeen() throws {
+        let parked = Date(timeIntervalSince1970: 1_777_000_400)
+        let now = parked.addingTimeInterval(86_400)
+        let files = MutableMetadataPerProcess(byPID: backgroundFiles(
+            parkedAt: parked, job: .working, jobSaidAt: parked.addingTimeInterval(86_390)
+        ))
+        let jobs = FixtureClaudeJobReader()
+        let tracker = backgroundTracker(files: files, jobs: jobs)
+        func row(_ second: TimeInterval, _ events: [String: TimeInterval] = [:]) throws -> TrackedAgentSession {
+            try XCTUnwrap(tracker.reconcile(
+                processes: backgroundMachine(),
+                events: events.map { name, at in
+                    HookEvent(
+                        vendor: .claude, event: name, sessionID: "job-session", cwdBasename: "enarche",
+                        timestamp: now.addingTimeInterval(at)
+                    )
+                },
+                now: now.addingTimeInterval(second)
+            ).sessions.first { $0.rootIdentity.pid == 72 })
+        }
+        _ = try row(0, ["PreToolUse": 0])
+        tracker.setOwnerTerminal("ttys004", at: now.addingTimeInterval(1))
+        jobs.set([ClaudeJob(
+            id: "975e0f1b", name: "enarche", cwd: "/Users/example/enarche", state: "blocked",
+            updatedAt: now.addingTimeInterval(10.02), sessionID: "job-session",
+            inFlight: ["local_agent"], detail: "Какой из ответов записать в планку?"
+        )])
+        let asked = try row(12, ["Stop": 10])
+        XCTAssertEqual(asked.state, .runningSubagents)
+        XCTAssertEqual(asked.askedMidTurnSince, now.addingTimeInterval(10))
+        XCTAssertEqual(asked.attention, .seen)
+    }
+
+    /// A stop the hooks read with subagents out is a stop all the same:
+    /// subagents alone say «Работают субагенты», a shell beside them
+    /// «Фоновая задача», and the last subagent back ends the question (the
+    /// design's review, round 1, finding 1).
+    func testAStopWithSubagentsTheHooksSawOutTakesTheJobsQuestion() throws {
+        for (kinds, shown) in [
+            (["local_agent"], AgentSessionState.runningSubagents),
+            (["local_agent", "local_bash"], .backgroundJob),
+        ] {
+            let world = blockedWorld()
+            _ = try world.tick(0, [world.event("PreToolUse", 0), world.event("SubagentStart", 5, subagent: "a")])
+            world.job("blocked", at: 10.02, out: kinds)
+            let asked = try world.tick(12, [world.event("Stop", 10)])
+            XCTAssertEqual(asked.state, shown, "\(kinds)")
+            XCTAssertEqual(asked.askedMidTurnSince, world.at(10), "\(kinds)")
+            XCTAssertEqual(asked.attention, .unseen, "\(kinds)")
+            // The subagent works on with its tools: its words are its own,
+            // and the main agent's stop and question stand (the review of
+            // the code, round 1, finding 1).
+            let tooling = try world.tick(22, [
+                world.event("PreToolUse", 15, subagent: "a"),
+                world.event("PostToolUse", 20, subagent: "a"),
+            ])
+            XCTAssertEqual(tooling.state, shown, "\(kinds)")
+            XCTAssertEqual(tooling.askedMidTurnSince, world.at(10), "\(kinds)")
+            XCTAssertEqual(tooling.attention, .unseen, "\(kinds)")
+            let back = try world.tick(32, [world.event("SubagentStop", 30, subagent: "a")])
+            XCTAssertEqual(back.state, .working, "\(kinds)")
+            XCTAssertNil(back.askedMidTurnSince, "\(kinds)")
+        }
+    }
+
+    /// The work gone and the question still open: the wait begins at the
+    /// stop, as the question did, so its banner is the question's; seen, it
+    /// stays seen (the design's review, round 1, finding 2). A job that
+    /// worked with no question begins its wait at the cycle, as before.
+    func testTheWaitAfterTheWorkKeepsTheQuestionsStopAndItsSeenMark() throws {
+        for seen in [false, true] {
+            let world = blockedWorld()
+            _ = try world.tick(0, [world.event("PreToolUse", 0)])
+            world.job("blocked", at: 10.02, out: ["local_bash"])
+            let asked = try world.tick(12, [world.event("Stop", 10)])
+            if seen {
+                XCTAssertTrue(world.tracker.acknowledgeSession(id: asked.id, since: world.at(10)))
+                XCTAssertEqual(try world.tick(17).attention, .seen)
+            }
+            world.job("blocked", at: 60, out: [], workOut: false)
+            let waiting = try world.tick(62)
+            XCTAssertEqual(waiting.state, .waitingInput)
+            XCTAssertEqual(waiting.waitingSince, world.at(10), "seen: \(seen)")
+            XCTAssertNil(waiting.askedMidTurnSince)
+            XCTAssertEqual(waiting.attention, seen ? .seen : .unseen)
+        }
+        let world = blockedWorld()
+        _ = try world.tick(0, [world.event("PreToolUse", 0)])
+        world.job("working", at: 10.02, out: ["local_bash"])
+        XCTAssertEqual(try world.tick(12, [world.event("Stop", 10)]).state, .backgroundJob)
+        world.job("done", at: 60, out: [], workOut: false)
+        let waiting = try world.tick(62)
+        XCTAssertEqual(waiting.state, .waitingInput)
+        XCTAssertEqual(waiting.waitingSince, world.at(62), "no question: the wait begins when it is shown")
     }
 }

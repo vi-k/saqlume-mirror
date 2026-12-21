@@ -339,6 +339,13 @@ struct EphemeralArguments: Sendable {
     /// is agy's and no flag of Claude Code's, which starts no session with it.
     let namesClaudePrint: Bool
 
+    /// Whether codex was started with a subcommand that runs one turn and
+    /// exits (`AgentSessionOrigin.codexRunsWithoutATerminal`), its options
+    /// before it passed over: `codex -m <model> exec` is one too (task 417).
+    /// A derived answer like `namesPrint`, and a spelling only codex gives a
+    /// meaning; the command line goes no further than the read.
+    let namesCodexRunOnce: Bool
+
     /// Which of Claude Code's credential stores this run signs in with, as the
     /// environment the process was started with says: the two variables that
     /// pick it, and the rest of the environment goes no further than the read.
@@ -398,6 +405,7 @@ struct EphemeralArguments: Sendable {
         model: String? = nil,
         namesPrint: Bool = false,
         namesClaudePrint: Bool = false,
+        namesCodexRunOnce: Bool = false,
         namesListen: Bool = false,
         namesBackground: Bool = false,
         login: ClaudeLogin = .unnamed,
@@ -414,6 +422,7 @@ struct EphemeralArguments: Sendable {
         self.model = model
         self.namesPrint = namesPrint
         self.namesClaudePrint = namesClaudePrint
+        self.namesCodexRunOnce = namesCodexRunOnce
         self.namesListen = namesListen
         self.namesBackground = namesBackground
         self.login = login
@@ -944,6 +953,8 @@ struct DarwinEphemeralArgumentReader: EphemeralArgumentReading {
             model: model(inArguments: all),
             namesPrint: namesPrint(inArguments: all),
             namesClaudePrint: namesClaudePrint(inArguments: all),
+            namesCodexRunOnce: codexSubcommand(inArguments: all)
+                .map(AgentSessionOrigin.codexRunsWithoutATerminal.contains) ?? false,
             namesListen: namesListen(inArguments: all),
             namesBackground: namesBackground(inArguments: all),
             login: ClaudeLogin(environment: environment),
@@ -1080,6 +1091,63 @@ struct DarwinEphemeralArgumentReader: EphemeralArgumentReading {
 
     static func namesClaudePrint(inArguments arguments: [String]) -> Bool {
         arguments.dropFirst().contains(where: claudePrintFlags.contains)
+    }
+
+    /// The options `codex --help` gives a value of one word after them
+    /// (0.179.0), long and short: passed over with their value.
+    static let codexValueOptions: Set<String> = [
+        "-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env", "--env",
+        "-m", "--model", "--local-provider", "-p", "--profile", "-s", "--sandbox", "-C", "--cd",
+        "--add-dir", "-a", "--ask-for-approval",
+    ]
+
+    /// The options `codex --help` gives no value (0.179.0): passed over alone.
+    static let codexBareOptions: Set<String> = [
+        "--strict-config", "--cloud", "--oss", "--approve-for-me",
+        "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "--worktree",
+        "--search", "--no-alt-screen", "--no-daemon",
+        // Hidden from `codex --help`, taken all the same (review of task 417).
+        "--yolo",
+    ]
+
+    /// The options of pictures, whose words after them, up to the next
+    /// option, are all pictures: `codex -i a.png exec` is codex's own run
+    /// with `exec` a picture, and `codex -i a.png -m gpt-5 exec` its `exec`
+    /// (0.179.0). Joined on, `--image=a.png` and `-ia.png`, they take one
+    /// word.
+    static let codexPictureOptions: Set<String> = ["-i", "--image"]
+
+    /// The subcommand codex was started with: its first word that is no
+    /// option, the options before it passed over as `codex --help` gives
+    /// them. Nothing where the line cannot be read for sure — an option it
+    /// does not know, `--` — so a run read wrong stays the owner's: a call
+    /// too many beats a wait that went quiet (task 417).
+    static func codexSubcommand(inArguments arguments: [String]) -> String? {
+        var index = 1
+        while index < arguments.count {
+            let argument = arguments[index]
+            guard argument.hasPrefix("-") else { return argument }
+            if argument.hasPrefix("--"), argument.contains("="),
+               codexValueOptions.union(codexPictureOptions)
+                   .contains(String(argument.prefix { $0 != "=" })) {
+                index += 1
+            } else if codexPictureOptions.contains(argument) {
+                index += 1
+                while index < arguments.count, !arguments[index].hasPrefix("-") { index += 1 }
+            } else if codexValueOptions.contains(argument) {
+                index += 2
+            } else if codexBareOptions.contains(argument) {
+                index += 1
+            } else if argument.count > 2, !argument.hasPrefix("--"),
+                      codexValueOptions.union(codexPictureOptions)
+                          .contains(String(argument.prefix(2))) {
+                // `-mgpt-5`, `-ia.png`: a short option with its value joined on.
+                index += 1
+            } else {
+                return nil
+            }
+        }
+        return nil
     }
 
     /// A value is a model's name or it is nothing. Absent beats wrong here: the

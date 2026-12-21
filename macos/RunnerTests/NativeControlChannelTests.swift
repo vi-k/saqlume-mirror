@@ -1357,6 +1357,76 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertNil(world.consentPlaques.last!)
   }
 
+  /// A picture refused as too large is kept for «Make smaller», each
+  /// refusal in a file of its own that its field names back, so a picture
+  /// copied since or refused in another comment is not the one made smaller
+  /// (task 416 and its review); made smaller, the kept one goes. The owner's
+  /// own file is never taken for one. A pasteboard of the case's own, so the
+  /// owner's is never touched.
+  func testARefusedPictureIsKeptForMakeSmallerInAFileOfItsOwn() throws {
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("refused-\(UUID().uuidString)").path
+    addTeardownBlock { try? FileManager.default.removeItem(atPath: folder) }
+    func refuse(_ data: Data, keep: Bool = true) -> String? {
+      let answered = expectation(description: "the refusal")
+      var kept: String?
+      NativeControlChannel.answer(writing: .data(data, ext: "png"), into: folder, keepRefused: keep)
+      { answer in
+        let refusal = answer as? FlutterError
+        XCTAssertEqual(refusal?.code, "image_too_large")
+        kept = refusal?.details as? String
+        answered.fulfill()
+      }
+      wait(for: [answered], timeout: 5)
+      return kept
+    }
+    let large = NativeControlChannel.largestPicture + 1
+    let first = try XCTUnwrap(refuse(Data(repeating: 1, count: large)), "the refusal names its copy")
+    let second = try XCTUnwrap(refuse(Data(repeating: 2, count: large)))
+    XCTAssertNotEqual(first, second)
+    XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: first)).first, 1, "the first stays the first's")
+    XCTAssertTrue(NativeControlChannel.isKeptRefusal(first, in: folder))
+    XCTAssertNil(refuse(Data(count: large), keep: false), "kept only where it is offered smaller")
+
+    // Not kept, it is a picture not written: no «Make smaller» reads the
+    // clipboard changed since (review of task 416, round 2).
+    let blocked = URL(fileURLWithPath: folder).appendingPathComponent("a-file").path
+    try Data().write(to: URL(fileURLWithPath: blocked))
+    let unkept = expectation(description: "the refusal not kept")
+    NativeControlChannel.answer(
+      writing: .data(Data(count: large), ext: "png"), into: blocked, keepRefused: true
+    ) { answer in
+      XCTAssertEqual((answer as? FlutterError)?.code, "paste_failed")
+      unkept.fulfill()
+    }
+    wait(for: [unkept], timeout: 5)
+
+    // The field names its own back, whatever the clipboard holds by then.
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("saqlume-test-\(UUID().uuidString)"))
+    addTeardownBlock { pasteboard.releaseGlobally() }
+    pasteboard.clearContents()
+    pasteboard.setData(Data([1, 2, 3]), forType: .png)
+    guard case let .file(url, _)? = NativeControlChannel.pictureToShrink(source: first, pasteboard: pasteboard)
+    else { return XCTFail("the file named") }
+    XCTAssertEqual(url.path, first)
+
+    // Made smaller, a kept one goes; the owner's own file stays.
+    let picture = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 300, pixelsHigh: 300, bitsPerSample: 8,
+      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0)!.representation(using: .png, properties: [:])!
+    let kept = URL(fileURLWithPath: folder).appendingPathComponent("refused-small.png")
+    let owners = URL(fileURLWithPath: folder).appendingPathComponent("owners.png")
+    try picture.write(to: kept)
+    try picture.write(to: owners)
+    for source in [kept, owners] {
+      XCTAssertNotNil(
+        NativeControlChannel.shrunk(.file(source, ext: ""), source: source.path, into: folder))
+    }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path), "the refusal kept went")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: owners.path), "the owner's file stays")
+  }
+
   func testAnUnknownMethodIsNotSilentlyAccepted() {
     let world = World()
 

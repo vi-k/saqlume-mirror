@@ -882,7 +882,7 @@
   },
   "agentAsksMidTurn": "asks: {question}",
   "@agentAsksMidTurn": {
-    "description": "Banner body for a codex session that asked the owner a question while its turn goes on (request_user_input_async): the question's first line follows. The owner's pick of the words (task 403).",
+    "description": "Banner body for a session that asked the owner a question while its work goes on: codex mid-turn (request_user_input_async, task 403), or Claude Code at its turn's end with a subagent or a shell out (task 434). The question's first line follows. The owner's pick of the words (task 403).",
     "placeholders": {
       "question": {
         "type": "String"
@@ -1343,6 +1343,10 @@
   "chartExplanation": "This is the total load across all CPU cores: 100% means all cores are fully occupied. A single busy core on a many-core machine therefore uses only part of this scale. Process percentages in the process list use a different scale: 100% there means one core.\n\nMeasurements are grouped into time intervals. The line shows their average; the pale band reaches the highest measurement in each interval. A brief burst can appear in the band even when the average stays low. A gap means no measurements were recorded.\n\nGreen is below the lower load rule threshold, orange is between the thresholds, and red is above the upper one. The upper threshold opens an incident; the lower one helps keep it open until the load has fallen sufficiently. An incident also depends on the rule conditions, so colour alone does not mean one is open.",
   "memoryChartLegend": "Main line: memory in use. Blue line: compressed memory. Colour shows memory pressure.",
   "memoryChartExplanation": "The main line shows physical memory in use, in gigabytes. The blue line shows the space occupied by compressed memory: macOS compresses some data in RAM to free room for other work. Compressed memory is already included in the main line; do not add the two values together.\n\nEach point summarises a time interval. The main line is the average and the pale band reaches the peak. The compressed-memory line shows its average. A gap means no measurements were recorded.\n\nThe main line changes colour with the memory pressure reported by macOS: green for normal, orange for warning, red for critical. This describes how hard the system is working to meet memory demand. A high amount in use does not by itself mean a problem. The worst reported pressure within an interval determines its colour.",
+  "memoryChartExplanationLinux": "The main line shows physical memory in use, in gigabytes: what the kernel does not count as available. Linux keeps no separate count of compressed memory (zram and zswap hide it inside swap), so the blue line stays at zero.\n\nEach point summarises a time interval. The main line is the average and the pale band reaches the peak. The compressed-memory line shows its average. A gap means no measurements were recorded.\n\nThe main line changes colour with memory pressure as the kernel reports it (pressure stall information): green when tasks hardly wait for memory, orange when some task waited for it a tenth of the last ten seconds, red when every task did. A high amount in use does not by itself mean a problem. The worst pressure within an interval determines its colour.",
+  "@memoryChartExplanationLinux": {
+    "description": "Linux: memoryChartExplanation by the kernel's figures: memory the kernel does not count as available, no compressed memory, and the pressure of PSI (task 421)."
+  },
   "machineChartTitle": "Machine states, {span}",
   "@machineChartTitle": {
     "placeholders": {
@@ -1412,6 +1416,15 @@
       }
     }
   },
+  "stopProcessChildrenLinux": "It has {count} child processes. They keep running, and the system takes them in.",
+  "@stopProcessChildrenLinux": {
+    "description": "Linux: stopProcessChildren without launchd: the system's first process takes the orphans in (task 421).",
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
   "stopProcessUnsafe": "saqlume must not send this process a signal.",
   "stopRowTitle": "Stop {program} ×{count}?",
   "@stopRowTitle": {
@@ -1428,6 +1441,15 @@
   "stopRowBody": "saqlume will send each of these processes a signal to end. These, and nothing else.",
   "stopRowChildren": "They have {count} child processes between them. Those keep running, and launchd inherits them.",
   "@stopRowChildren": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "stopRowChildrenLinux": "They have {count} child processes between them. Those keep running, and the system takes them in.",
+  "@stopRowChildrenLinux": {
+    "description": "Linux: stopRowChildren without launchd (task 421).",
     "placeholders": {
       "count": {
         "type": "String"
@@ -1643,6 +1665,10 @@
   "settingsGroupInstallation": "This copy",
   "settingsSleepTitle": "Stay awake",
   "settingsSleepDescription": "saqlume holds a power assertion while it should keep the Mac awake. It never wakes a sleeping Mac.",
+  "settingsSleepDescriptionLinux": "saqlume asks KDE's power management not to put the computer to sleep while it should stay awake. It never wakes a sleeping computer.",
+  "@settingsSleepDescriptionLinux": {
+    "description": "Linux: settingsSleepDescription: the helper holds an inhibition at KDE's power management (PowerDevil), not a power assertion (task 421)."
+  },
   "settingsSleepAgents": "Awake while agents work",
   "settingsSleepAlways": "Keep awake",
   "settingsSleepNever": "Sleep allowed",
@@ -1654,6 +1680,10 @@
   "settingsMonitoringDescription": "Turning monitoring off stops sampling and rules. The helper keeps running.",
   "settingsLanguageTitle": "Language",
   "settingsLanguageDescription": "What language saqlume writes in — notifications, the bot and this panel alike. System follows this Mac.",
+  "settingsLanguageDescriptionLinux": "What language saqlume writes in — notifications, the bot and this panel alike. System follows the language of this computer.",
+  "@settingsLanguageDescriptionLinux": {
+    "description": "Linux: settingsLanguageDescription with «this computer» for «this Mac» (task 421)."
+  },
   "settingsLanguageSystem": "System",
   "settingsLanguageEnglish": "English",
   "settingsPanelChartsTitle": "Chart rows",
@@ -1721,6 +1751,10 @@
   "settingsRulesUnavailable": "This helper cannot say what its rules are, so they cannot be configured from here.",
   "settingsHelperTitle": "Helper service",
   "settingsHelperDescription": "Registration says what launchd knows. Whether the helper is answering is a separate question, and the dashboard above answers it. Quitting saqlume stops neither: monitoring belongs to the helper, and the helper outlives the app.",
+  "settingsHelperDescriptionLinux": "Registration says what systemd knows of the helper's service. Whether the helper is answering is a separate question, and the dashboard above answers it. Quitting saqlume stops neither: monitoring belongs to the helper, and the helper outlives the app.",
+  "@settingsHelperDescriptionLinux": {
+    "description": "Linux: settingsHelperDescription: the helper is a service of the user's systemd, not of launchd (task 421)."
+  },
   "settingsHelperLabel": "Helper",
   "settingsOpenAtLogin": "Open at login",
   "settingsRegistering": "Registering…",
@@ -1731,6 +1765,10 @@
   "settingsHooksDescription": "On a new installation, Codex and Claude hooks are connected automatically. Updates and later launches do not reconnect hooks you remove. A hook is the agent's own word about what it is doing, and the first of three sources of state. Nothing breaks without one: sessions are still seen, sleep is still held, and the state is read from the agent's own session file. Codex keeps no such file, so without the hook its state is only a guess from load. Below is what stands in each agent's configuration now.",
   "settingsHookAbsent": "Not installed",
   "settingsHookAgentMissing": "Not found on this Mac: its hooks work once it is installed",
+  "settingsHookAgentMissingLinux": "Not found on this computer: its hooks work once it is installed",
+  "@settingsHookAgentMissingLinux": {
+    "description": "Linux: settingsHookAgentMissing with «this computer» for «this Mac» (task 421)."
+  },
   "settingsHookReady": "Installed",
   "settingsMcpInstalled": "MCP server installed",
   "settingsMcpMissing": "MCP server not installed",
@@ -1784,6 +1822,10 @@
   "settingsRemove": "Remove",
   "settingsTelegramTitle": "Telegram",
   "settingsTelegramDescription": "The only notification channel. The token is kept in the Keychain by the helper and never leaves this Mac except to Telegram itself.",
+  "settingsTelegramDescriptionLinux": "The only notification channel. The helper keeps the token in the system's secret store (KWallet), and it never leaves this computer except to Telegram itself.",
+  "@settingsTelegramDescriptionLinux": {
+    "description": "Linux: settingsTelegramDescription: the token is in KWallet, not in the Keychain (task 421)."
+  },
   "settingsTelegramRepeat": "How often to repeat while it holds",
   "@settingsTelegramRepeat": {
     "description": "Label for the control that sets how often Telegram repeats an update for a condition that is still true."
@@ -1828,7 +1870,15 @@
   "settingsPreviewExport": "Preview export",
   "settingsRemoveTitle": "Remove saqlume",
   "settingsRemoveDescription": "Removes what saqlume put on this Mac. The application itself stays where you put it.",
+  "settingsRemoveDescriptionLinux": "Removes what saqlume put on this computer. The application itself stays where you put it.",
+  "@settingsRemoveDescriptionLinux": {
+    "description": "Linux: settingsRemoveDescription with «this computer» for «this Mac» (task 421)."
+  },
   "settingsRemoveButton": "Remove saqlume from this Mac",
+  "settingsRemoveButtonLinux": "Remove saqlume from this computer",
+  "@settingsRemoveButtonLinux": {
+    "description": "Linux: settingsRemoveButton with «this computer» for «this Mac» (task 421)."
+  },
   "settingsWroteFile": "Wrote {file} to {folder}",
   "@settingsWroteFile": {
     "placeholders": {
@@ -1841,6 +1891,15 @@
     }
   },
   "settingsRemovedIntegrations": "saqlume removed its integrations. Move the application to the Trash to finish — until you do, opening it registers the helper again, without asking.",
+  "settingsRemovedIntegrationsLinux": "saqlume removed its integrations. Delete the program's folder {folder} to finish — until you do, starting saqlume from it sets up the helper again, without asking.",
+  "@settingsRemovedIntegrationsLinux": {
+    "description": "Linux: settingsRemovedIntegrations: saqlume is a folder unpacked from an archive, not an app to move to the Trash; {folder} is the folder of the window's program, the home folder written ~ (task 421).",
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
   "settingsRemoveHelperStillThere": "The helper is still answering, so saqlume stopped and removed nothing further. Try again in a moment.",
   "settingsRemoveLeftTelegramLocked": "A Telegram token may still be in your wallet, which is locked. Unlock it and delete «{entry}».",
   "@settingsRemoveLeftTelegramLocked": {"description": "Linux: after removal the helper could not delete the Telegram token from a locked KWallet.", "placeholders": {"entry": {"type": "String"}}},
@@ -1870,6 +1929,10 @@
     }
   },
   "uninstallTitle": "Remove saqlume from this Mac?",
+  "uninstallTitleLinux": "Remove saqlume from this computer?",
+  "@uninstallTitleLinux": {
+    "description": "Linux: uninstallTitle with «this computer» for «this Mac» (task 421)."
+  },
   "uninstallWillRemove": "saqlume will remove:",
   "uninstallClaudeTheme": "· its Claude Code theme: {files}",
   "@uninstallClaudeTheme": {
@@ -1901,6 +1964,15 @@
   "uninstallMoveDataQuits": "Open terminals close first, and saqlume quits once its data is in the Trash. Move the application to the Trash then: opening it registers the helper again, without asking.",
   "@uninstallMoveDataQuits": {
     "description": "Under «Move local data to the Trash» in the removal dialog, below the folder: what ticking it does besides. The app quits, so the sentence said after a removal without the data (settingsRemovedIntegrations) is said here instead."
+  },
+  "uninstallMoveDataQuitsLinux": "Open terminals close first, and saqlume quits once its data is in the Trash. Then delete the program's folder {folder} yourself: while it is there, starting saqlume from it sets up the helper again, without asking.",
+  "@uninstallMoveDataQuitsLinux": {
+    "description": "Linux: uninstallMoveDataQuits: saqlume is a folder unpacked from an archive, not an app to move to the Trash; {folder} is the folder of the window's program, the home folder written ~ (task 421).",
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
   },
   "uninstallCancel": "Cancel",
   "uninstallRemove": "Remove",
@@ -2760,6 +2832,15 @@
   "@trackerRoutineWhenAway": {"description": "The condition of a routine beside its rule (task 152): it runs only while the owner is not at the Mac."},
   "trackerRoutineHold": "{hold, select, onBattery{Mac on battery} hot{Mac is hot} other{}}",
   "@trackerRoutineHold": {"description": "Why a routine waiting for the owner to be away does not run though he is: the Mac is on battery or hot. Said instead of its due time.", "placeholders": {"hold": {"type": "String"}}},
+  "trackerRoutineHoldLinux": "{hold, select, onBattery{the computer is on battery} hot{the computer is hot} other{}}",
+  "@trackerRoutineHoldLinux": {
+    "description": "Linux: trackerRoutineHold with «the computer» for «Mac» (task 421).",
+    "placeholders": {
+      "hold": {
+        "type": "String"
+      }
+    }
+  },
   "trackerRoutineStoppedByOwner": "you stopped it",
   "@trackerRoutineStoppedByOwner": {"description": "A routine run's line: the owner pressed Stop on it."},
   "trackerRoutineInterrupted": "interrupted: {why}",
@@ -2768,6 +2849,10 @@
   "@trackerRoutineInterruptedTimes": {"description": "A routine's run was interrupted, why, and how many runs in a row were.", "placeholders": {"why": {"type": "String"}, "count": {"type": "int"}}},
   "trackerRoutineOnlyAway": "Only when you're away from the Mac",
   "@trackerRoutineOnlyAway": {"description": "A routine's condition in its tab and its settings: it runs only while the owner is not at the Mac, on the wall and cool."},
+  "trackerRoutineOnlyAwayLinux": "Only when you're away from the computer",
+  "@trackerRoutineOnlyAwayLinux": {
+    "description": "Linux: trackerRoutineOnlyAway with «the computer» for «the Mac» (task 421)."
+  },
   "trackerRoutineOnReturnLabel": "When I'm back:",
   "@trackerRoutineOnReturnLabel": {"description": "Before the choice in a routine's settings of what its run does once the owner is back at the Mac (task 152)."},
   "trackerRoutineOnReturnAsSettings": "As in Settings ({way, select, go_on{go on} lower{lower the priority} pause{pause} ask{ask} other{lower the priority}})",
@@ -2792,9 +2877,27 @@
   "@trackerRoutineLowered": {"description": "After a routine's rule: its run goes at a lowered priority while the owner is at the Mac (task 152)."},
   "trackerRoutineStands": "{why, select, hot{the Mac is hot} onBattery{on battery} ownerBack{you're back} place{waits for a place} other{}}",
   "@trackerRoutineStands": {"description": "After a routine's rule: why its run stands (task 152).", "placeholders": {"why": {"type": "String"}}},
+  "trackerRoutineStandsLinux": "{why, select, hot{the computer is hot} onBattery{on battery} ownerBack{you're back} place{waits for a place} other{}}",
+  "@trackerRoutineStandsLinux": {
+    "description": "Linux: trackerRoutineStands with «the computer» for «the Mac» (task 421).",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
   "settingsAwayReturnDescription": "What to do with a routine's run that is going. A new one doesn't start while you're here.",
   "trackerRoutineWhy": "{why, select, timeout{the time limit ran out} sessionGone{its session went away} sessionNotStarted{its session did not start} runNotTaken{its session did not take the run} asleep{the Mac was asleep} windowClosed{the window was closed} helperDown{the helper was not running} helperRestarted{the helper restarted} macRestarted{the Mac restarted} commandGone{its command was killed from outside} commandChanged{the command was changed outside the window} closedByOwner{the routine was closed} stoppedByOwner{you stopped it} agentLimit{the agent hit its limit} loginFailed{its session could not sign in; check the login in the routine's settings} turnFailed{the agent's turn failed} badResult{its result file did not read} ownerBack{you came back} yielded{it made room} onBattery{the Mac went on battery} hot{the Mac got hot} other{?}}",
   "@trackerRoutineWhy": {"description": "Why a routine's run failed or was missed, by the helper's code; an exit code or a signal is said as it is.", "placeholders": {"why": {"type": "String"}}},
+  "trackerRoutineWhyLinux": "{why, select, timeout{the time limit ran out} sessionGone{its session went away} sessionNotStarted{its session did not start} runNotTaken{its session did not take the run} asleep{the computer was asleep} windowClosed{the window was closed} helperDown{the helper was not running} helperRestarted{the helper restarted} macRestarted{the computer restarted} commandGone{its command was killed from outside} commandChanged{the command was changed outside the window} closedByOwner{the routine was closed} stoppedByOwner{you stopped it} agentLimit{the agent hit its limit} loginFailed{its session could not sign in; check the login in the routine's settings} turnFailed{the agent's turn failed} badResult{its result file did not read} ownerBack{you came back} yielded{it made room} onBattery{the computer went on battery} hot{the computer got hot} other{?}}",
+  "@trackerRoutineWhyLinux": {
+    "description": "Linux: trackerRoutineWhy with «the computer» for «the Mac»; the helper's code macRestarted stays its name (task 421).",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
   "trackerRoutineSaid": "{outcome}: {report}",
   "@trackerRoutineSaid": {"description": "A line of a routine's runs: how the run ended, then what its report says.", "placeholders": {"outcome": {"type": "String"}, "report": {"type": "String"}}},
   "trackerRoutineDue": "due {time}",
@@ -3003,6 +3106,10 @@
   "trackerGitMissing": "The tracker needs git. Install Apple's developer tools (xcode-select --install) or git from Homebrew.",
   "@trackerGitMissing": {
     "description": "Instead of the tracker block's rows when the Mac has no git: every change of the tracker is a commit of its own history."
+  },
+  "trackerGitMissingLinux": "The tracker needs git. Install the git package of your system.",
+  "@trackerGitMissingLinux": {
+    "description": "Linux: trackerGitMissing: git comes from the system's packages, not from Apple's tools or Homebrew (task 421)."
   },
   "trackerInProjectGit": "The .tracker folder is tracked by the project's git, and the tracker keeps its own history. Untrack it in the project's git.",
   "@trackerInProjectGit": {
@@ -3775,6 +3882,10 @@
   "@processOrphanedFact": {
     "description": "A line in the card of an orphaned process, saying what standing under the line 'Orphans' means."
   },
+  "processOrphanedFactLinux": "its parent has ended and the system took it in: nothing waits for it",
+  "@processOrphanedFactLinux": {
+    "description": "Linux: processOrphanedFact without launchd: an orphan's parent is the system's first process (task 421)."
+  },
   "cardPinnedNotRunning": "Pinned, not running right now",
   "@cardPinnedNotRunning": {
     "description": "Said in the card of a pinned program that has no process running, under its name; the card's button unpins it."
@@ -4203,6 +4314,10 @@
   "ruleLidHoldAtRiskWatches": "Whether the charger has gone in while the lid is shut. macOS then spends about seventy seconds on a chime it cannot show, and when that time is up it clears the kernel flag saqlume holds the lid with — the Mac sleeps in the same millisecond, and nothing can stop it. The seventy seconds are enough to open the lid, so this warns once, the moment the charger goes in. Pulling the charger out is safe.",
   "reasonLidHoldAtRiskFromCharger": "The charger went in with the lid shut — about a minute from now macOS may put the Mac to sleep. Open the lid to keep the agents running",
   "ruleNetworkGoneWatches": "Whether the machine can still turn a name into an address while agents are working. It cannot tell you while it is happening — the message would travel the network that is missing — so it says so once the network is back, with how long it lasted and whether the shut lid was the cause.",
+  "ruleNetworkGoneWatchesLinux": "Whether the computer can still turn a name into an address while agents are working. It cannot tell you while it is happening — the message would travel the network that is missing — so it says so once the network is back, with how long it lasted.",
+  "@ruleNetworkGoneWatchesLinux": {
+    "description": "Linux: ruleNetworkGoneWatches without whether the shut lid was the cause: the lid is not read on Linux (task 421)."
+  },
   "subjectBatteryCharge": "{value} of battery",
   "@subjectBatteryCharge": {
     "placeholders": {
@@ -4245,6 +4360,10 @@
   },
   "ruleHelperStalledTitle": "Helper stood still",
   "ruleHelperStalledWatches": "Whether saqlume's own helper stopped answering. When the battery runs low, macOS cuts the processor's power, and the helper can fall minutes behind: the window gets no answers and agents' hooks are turned away. Nothing can say so while it lasts — the helper is the one standing still — so this speaks once, when it answers again: how long it stood and, if the Mac was on battery, the charge.",
+  "ruleHelperStalledWatchesLinux": "Whether saqlume's own helper stopped answering. When the computer is overloaded or short of power, the helper can fall minutes behind: the window gets no answers and agents' hooks are turned away. Nothing can say so while it lasts — the helper is the one standing still — so this speaks once, when it answers again: how long it stood and, if the computer was on battery, the charge.",
+  "@ruleHelperStalledWatchesLinux": {
+    "description": "Linux: ruleHelperStalledWatches without macOS cutting the processor's power on a low battery (task 421)."
+  },
   "reasonHelperStalled": "The helper did not answer for {value}",
   "@reasonHelperStalled": {
     "placeholders": {
@@ -4299,6 +4418,10 @@
   },
   "ruleBatteryLowTitle": "Battery running low",
   "ruleBatteryLowWatches": "The charge while the Mac runs on its battery. Warns when it gets low, raises the alarm when it is nearly gone, and closes when the charger goes in. Quiet while the lid is shut: the lid hold speaks about the charge then.",
+  "ruleBatteryLowWatchesLinux": "The charge while the computer runs on its battery. Warns when it gets low, raises the alarm when it is nearly gone, and closes when the charger goes in.",
+  "@ruleBatteryLowWatchesLinux": {
+    "description": "Linux: ruleBatteryLowWatches without the sentence of the shut lid: the lid is not read on Linux (task 421)."
+  },
   "reasonBatteryLow": "On battery with {charge} left",
   "@reasonBatteryLow": {
     "placeholders": {
@@ -4307,8 +4430,26 @@
       }
     }
   },
+  "reasonBatteryLowLinux": "On battery with {charge} left",
+  "@reasonBatteryLowLinux": {
+    "description": "Linux: reasonBatteryLow; the Russian says «the computer» for «Mac» (task 421).",
+    "placeholders": {
+      "charge": {
+        "type": "String"
+      }
+    }
+  },
   "reasonBatteryLowPast": "Ran on battery with {charge} left",
   "@reasonBatteryLowPast": {
+    "placeholders": {
+      "charge": {
+        "type": "String"
+      }
+    }
+  },
+  "reasonBatteryLowPastLinux": "Ran on battery with {charge} left",
+  "@reasonBatteryLowPastLinux": {
+    "description": "Linux: reasonBatteryLowPast; the Russian says «the computer» for «Mac» (task 421).",
     "placeholders": {
       "charge": {
         "type": "String"
@@ -4328,6 +4469,15 @@
       }
     }
   },
+  "reasonBatteryOnChargerLinux": "On the charger again at {charge}",
+  "@reasonBatteryOnChargerLinux": {
+    "description": "Linux: reasonBatteryOnCharger; the Russian says «the computer» for «Mac» (task 421).",
+    "placeholders": {
+      "charge": {
+        "type": "String"
+      }
+    }
+  },
   "machineRowNetwork": "Network",
   "machineRowSwap": "Swap",
   "machineRowNetworkMeans": "DNS configuration: 0 absent in red; 1 available in green.",
@@ -4335,9 +4485,17 @@
   "stateChartTitle": "{name}, {span}",
   "@stateChartTitle": {"placeholders": {"name": {"type": "String"}, "span": {"type": "String"}}},
   "machineRowThermalExplanation": "This is the thermal state reported by macOS, not a temperature in degrees or a reading from one particular sensor. It applies to both laptops and desktop Macs.\n\n0, green: nominal, the normal thermal state. 1, yellow: fair, an elevated thermal state. 2, orange: serious. 3, red: critical. The higher the step, the more severe the thermal state reported by the system.\n\nThe chart uses the highest level observed within each time interval, so a short rise remains visible. Horizontal lines mark the four possible levels; they do not represent equal temperature increments. A gap means no measurements were recorded.",
+  "machineRowThermalExplanationLinux": "This is the thermal state of the hottest of the kernel's thermal zones, measured against the trip points their drivers set — not a temperature in degrees.\n\n0, green: nominal, below every trip point. 1, yellow: fair, the kernel has started slowing the processor. 2, orange: serious, a zone is hot. 3, red: critical, the kernel is about to shut the computer down. The higher the step, the more severe the thermal state.\n\nThe chart uses the highest level observed within each time interval, so a short rise remains visible. Horizontal lines mark the four possible levels; they do not represent equal temperature increments. A gap means no measurements were recorded; a computer whose zones name no trip points has no reading here.",
+  "@machineRowThermalExplanationLinux": {
+    "description": "Linux: machineRowThermalExplanation by the kernel's thermal zones and their trip points: passive is fair, hot is serious, critical is critical (task 421)."
+  },
   "machineRowLidExplanation": "The upper line shows the physical laptop lid: lower means closed, higher means open. The lower line shows the built-in screen: lower means off, higher means on. External monitors are not included. A desktop without a built-in laptop screen has no screen reading here.\n\nBoth lines are green except when the lid is closed and the built-in screen is on; then both turn red. Screen state is reported by macOS, independently of system sleep or sleep prevention.\n\nReadings are taken about every 5 seconds. Shorter changes can be missed. Each chart interval shows an observed pair: a closed lid with the screen on takes priority, then a closed lid with the screen off. This avoids combining states from different moments into a false alarm. Old history and unavailable screen readings leave a gap in the screen line.",
   "machineRowNetworkExplanation": "DNS translates names such as website addresses into network addresses. This chart reads whether macOS has DNS servers in its current system network configuration. It works with both Wi-Fi and wired connections and sends no test requests.\n\n0, red: no DNS servers are configured. 1, green: DNS servers are configured. Green does not guarantee that a server responds, that a website opens, or that an agent can reach its service. The chart measures neither connection speed nor signal strength.\n\nAny observed absence within a time interval lowers that interval to 0. A gap means the state was unknown or not recorded, including history from before network recording was added.",
   "machineRowSwapExplanation": "Swap is disk space macOS uses to hold data moved out of RAM. This chart shows the severity of saqlume swap-growth incidents, rather than the amount of swap currently occupied. The rule considers swap-out activity over the last five minutes together with memory pressure; its thresholds depend on the selected sensitivity.\n\n0, green: no active swap-growth incident. 1, orange: warning. 2, red: critical. Level 0 does not mean that swap usage is zero.\n\nTransitions follow the recorded incident opening and closing times. If incidents overlap, the highest severity is shown. Horizontal lines mark the three possible levels. A gap means no host measurements were recorded.",
+  "machineRowSwapExplanationLinux": "Swap is disk space the system uses to hold data moved out of RAM. This chart shows the severity of saqlume swap-growth incidents, rather than the amount of swap currently occupied. The rule considers swap-out activity over the last five minutes together with memory pressure; its thresholds depend on the selected sensitivity.\n\n0, green: no active swap-growth incident. 1, orange: warning. 2, red: critical. Level 0 does not mean that swap usage is zero.\n\nTransitions follow the recorded incident opening and closing times. If incidents overlap, the highest severity is shown. Horizontal lines mark the three possible levels. A gap means no host measurements were recorded.",
+  "@machineRowSwapExplanationLinux": {
+    "description": "Linux: machineRowSwapExplanation with «the system» for «macOS» (task 421)."
+  },
   "chartHoverNoData": "No data",
   "chartHoverAverage": "Average: {value}",
   "chartHoverPeak": "Peak: {value}",
@@ -4674,10 +4832,18 @@
   "failureAdbAddressUnknown": "The phone has no Wi-Fi address to connect back to",
   "failureAdbPhoneUnreachable": "Nothing on the network holds that address: the phone is away or on another network. The cable will give its new address",
   "failureAdbAnotherNetwork": "The Mac and the phone are on different networks, so the phone cannot be reached over Wi-Fi from here. Join the Mac to the phone's Wi-Fi",
+  "failureAdbAnotherNetworkLinux": "This computer and the phone are on different networks, so the phone cannot be reached over Wi-Fi from here. Join the computer to the phone's Wi-Fi",
+  "@failureAdbAnotherNetworkLinux": {
+    "description": "Linux: failureAdbAnotherNetwork with «the computer» for «the Mac» (task 421)."
+  },
   "failureAdbWifiSilent": "The phone is on the cable but does not answer at its Wi-Fi address: the network keeps devices apart. Use another Wi-Fi or stay on the cable",
   "failureAdbPortClosed": "The phone is on the network, but adb on it is not listening — that happens after a restart. Switch it to Wi-Fi again from the cable",
   "failureAdbRefused": "The adb server refused. The system log says what it said",
   "failureAdbPolicyBlocked": "macOS keeps this adb server off the local network. Start the server from Terminal.app instead",
+  "failureAdbPolicyBlockedLinux": "The phone's address was turned away at once (No route to host): a firewall on this computer may be blocking it. Check its rules for the local network",
+  "@failureAdbPolicyBlockedLinux": {
+    "description": "Linux: failureAdbPolicyBlocked: «No route to host» at once is a firewall there, not macOS's local network privacy (task 421)."
+  },
   "failureAdbTimedOut": "The adb server did not answer in time",
   "failureAdbMalformedAnswer": "The adb server answered in a way this build cannot read",
   "failureAdbBinaryNotFound": "No adb found. The system log says where saqlume looked",
@@ -6168,6 +6334,15 @@
   "@settingsActionLogDescription": {
     "description": "Description of the Settings section «Action log». The path stays as it is."
   },
+  "settingsActionLogDescriptionLinux": "What you press and open in saqlume goes into a file: when, what, where, over which session or task. It shows later what came before a bug, and whether a message was typed or pressed. What you type never goes there, nor does anything from files, conversations or the clipboard. The only texts in it are a suggestion you pressed and its session's name, and Help → Save Log… leaves both out. The file is on this computer, in {folder}, 5 MB at most. Off, saqlume writes nothing there and keeps what is written.",
+  "@settingsActionLogDescriptionLinux": {
+    "description": "Linux: settingsActionLogDescription with «this computer» for «this Mac»; {folder} is the log's folder as the window finds it, the home folder written ~ (task 421).",
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
   "settingsCodeEditorAsk": "Ask each time",
   "@settingsCodeEditorAsk": {
     "description": "The choice in Settings → Code editor that asks which editor to open with at each press."
@@ -6176,6 +6351,10 @@
   "@settingsCodeEditorNone": {
     "description": "Settings → Code editor when saqlume found none of the editors it looks for."
   },
+  "settingsCodeEditorNoneLinux": "None of these editors is on this computer.",
+  "@settingsCodeEditorNoneLinux": {
+    "description": "Linux: settingsCodeEditorNone with «this computer» for «this Mac» (task 421)."
+  },
   "settingsConsoleFontTitle": "Console font",
   "@settingsConsoleFontTitle": {
     "description": "Title of the Settings section that picks the font of the consoles, the terminals and the Markdown viewer."
@@ -6183,6 +6362,10 @@
   "settingsConsoleFontDescription": "The font of the agents' consoles, the terminals and Markdown, its weight among the faces it has, and the weight of bold. Only the monospaced fonts of this Mac are offered: the console is a grid of equal cells. Table borders are drawn as heavy as the text; bold in the consoles and terminals is green.",
   "@settingsConsoleFontDescription": {
     "description": "Description of the Settings section «Console font»."
+  },
+  "settingsConsoleFontDescriptionLinux": "The font of the agents' consoles, the terminals and Markdown, its weight among the faces it has, and the weight of bold. Only the monospaced fonts of this computer are offered: the console is a grid of equal cells. Table borders are drawn as heavy as the text; bold in the consoles and terminals is green.",
+  "@settingsConsoleFontDescriptionLinux": {
+    "description": "Linux: settingsConsoleFontDescription with «this computer» for «this Mac» (task 421)."
   },
   "settingsConsoleFontDefault": "Default (Menlo)",
   "@settingsConsoleFontDefault": {
@@ -9220,6 +9403,10 @@
       "code": {"type": "String"}
     }
   },
+  "trackerNoGitLinux": "git is not installed, and the tracker keeps its history in it. Install the git package of your system.",
+  "@trackerNoGitLinux": {
+    "description": "Linux: trackerRefused's tracker_no_git, said on its own: git comes from the system's packages, not from the Command Line Tools or Homebrew (task 421)."
+  },
   "trackerRefusedWith": "{said} Details: {detail}",
   "@trackerRefusedWith": {
     "description": "A refusal of trackerRefused ({said}) with what it is about: the tasks (#14, #15), a path in .tracker, or the words of git, which are English (task 361).",
@@ -10469,6 +10656,10 @@
   "@trackerNoteRunDenied": {
     "description": "A line under trackerNoteRun: macOS refused something to the command of the run (task 361)."
   },
+  "trackerNoteRunDeniedLinux": "the system refused the command something: «Operation not permitted» is in its output",
+  "@trackerNoteRunDeniedLinux": {
+    "description": "Linux: trackerNoteRunDenied: «Operation not permitted» in the output of the run's command; the helper's service has no sandbox there (task 421)."
+  },
   "trackerNoteRunLapsed": "the next run the command asked for had passed already: the next one goes by the rule",
   "@trackerNoteRunLapsed": {
     "description": "A line under trackerNoteRun: the command named a time of the next run that is in the past (task 361)."
@@ -11487,6 +11678,10 @@
   "@loadCardIdleNote": {"description": "In the card of a run of the idle class, under what the class means."},
   "loadCardIdleAway": "Come back to the Mac and it stops.",
   "@loadCardIdleAway": {"description": "In the card of a routine's run while the owner is away, after what the idle class means: it stops as the owner comes back. A run that only asked for the idle class does not."},
+  "loadCardIdleAwayLinux": "Come back to the computer and it stops.",
+  "@loadCardIdleAwayLinux": {
+    "description": "Linux: loadCardIdleAway with «the computer» for «the Mac» (task 421)."
+  },
   "rowActionPauseRun": "Pause the run: it stands where it is and frees its place",
   "@rowActionPauseRun": {"description": "Hint of the pause button of a run in the block of runs (task 152)."},
   "rowActionGoOnRun": "Go on: the run continues once it gets a place",
@@ -11513,16 +11708,44 @@
   "@loadCardIdlePauses": {"description": "In the card of a run of the idle class that can be paused, under what the class means (task 152)."},
   "loadCardLowered": "You're at the Mac: its priority is lowered. Once you leave, it is normal again.",
   "@loadCardLowered": {"description": "In the card of a routine's run that goes lowered (task 152)."},
+  "loadCardLoweredLinux": "You're at the computer: its priority is lowered. Once you leave, it is normal again.",
+  "@loadCardLoweredLinux": {
+    "description": "Linux: loadCardLowered with «the computer» for «the Mac» (task 421)."
+  },
   "loadCardAwayReturn": "{way, select, go_on{Come back and it goes on at full speed.} lower{Come back and its priority is lowered.} pause{Come back and it pauses.} ask{Come back and a notification asks what to do.} other{}}",
   "@loadCardAwayReturn": {"description": "In the card of a routine's run for while the owner is away: what their coming back does.", "placeholders": {"way": {"type": "String"}}},
   "loadCardStands": "{why, select, owner{Paused for {length}, since {time}: by you} hot{Paused for {length}, since {time}: the Mac is hot} onBattery{Paused for {length}, since {time}: the Mac is on battery} ownerBack{Paused for {length}, since {time}: you're back} other{Paused for {length}, since {time}: waits for a place}}",
   "@loadCardStands": {"description": "On the card of a run that stands: how long, since when and why.", "placeholders": {"why": {"type": "String"}, "length": {"type": "String"}, "time": {"type": "String"}}},
+  "loadCardStandsLinux": "{why, select, owner{Paused for {length}, since {time}: by you} hot{Paused for {length}, since {time}: the computer is hot} onBattery{Paused for {length}, since {time}: the computer is on battery} ownerBack{Paused for {length}, since {time}: you're back} other{Paused for {length}, since {time}: waits for a place}}",
+  "@loadCardStandsLinux": {
+    "description": "Linux: loadCardStands with «the computer» for «the Mac» (task 421).",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      },
+      "length": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "loadCardStandsFree": "Takes no place; its processes are frozen",
   "@loadCardStandsFree": {"description": "On the card of a run that stands."},
   "loadCardStandsMemory": "Takes no place; its processes are frozen and keep {memory} in memory",
   "@loadCardStandsMemory": {"description": "On the card of a run that stands, with what its processes keep in memory.", "placeholders": {"memory": {"type": "String"}}},
   "loadCardStandsTill": "{why, select, owner{It won't go on by itself: press Go on.} hot{Goes on by itself once the Mac cools down.} onBattery{Goes on by itself once the Mac is plugged in.} ownerBack{Goes on by itself once you leave.} hot_onBattery{Goes on by itself once the Mac cools down and is plugged in.} hot_ownerBack{Goes on by itself once the Mac cools down and you leave.} onBattery_ownerBack{Goes on by itself once the Mac is plugged in and you leave.} hot_onBattery_ownerBack{Goes on by itself once the Mac cools down, is plugged in and you leave.} other{Goes on by itself once a place is free.}}",
   "@loadCardStandsTill": {"description": "On the card of a run that stands: what it waits for, everything there is when there are several reasons.", "placeholders": {"why": {"type": "String"}}},
+  "loadCardStandsTillLinux": "{why, select, owner{It won't go on by itself: press Go on.} hot{Goes on by itself once the computer cools down.} onBattery{Goes on by itself once the computer is plugged in.} ownerBack{Goes on by itself once you leave.} hot_onBattery{Goes on by itself once the computer cools down and is plugged in.} hot_ownerBack{Goes on by itself once the computer cools down and you leave.} onBattery_ownerBack{Goes on by itself once the computer is plugged in and you leave.} hot_onBattery_ownerBack{Goes on by itself once the computer cools down, is plugged in and you leave.} other{Goes on by itself once a place is free.}}",
+  "@loadCardStandsTillLinux": {
+    "description": "Linux: loadCardStandsTill with «the computer» for «the Mac» (task 421).",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
   "loadCardStandsLimit": "The pause doesn't count towards its time limit.",
   "@loadCardStandsLimit": {"description": "On the card of a routine's run that stands."},
   "failureLoadCannotPause": "The run can't be paused: it goes on",

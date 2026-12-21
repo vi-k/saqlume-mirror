@@ -212,11 +212,14 @@ struct HelperInstaller: Sendable {
         let unit = unitURL(places)
         let unitText: String
         do {
-            unitText = try ServiceUnit.text(program: program.path)
+            unitText = try ServiceUnit.text(program: program.path, off: places.serviceOffURL.path)
         } catch {
             throw Failure.newlineInPath(program.path)
         }
         let unitChanged = try writeIfDifferent(Data(unitText.utf8), to: unit)
+        // Registered again: the mark of `unregister` goes before the start,
+        // or the unit's condition would keep the service down (task 415).
+        let wasOff = try removeServiceOff(places)
 
         var shown = try system.systemd.show(ServiceUnit.name)
         var acted = false
@@ -230,11 +233,11 @@ struct HelperInstaller: Sendable {
         }
         if acted { shown = try system.systemd.show(ServiceUnit.name) }
         let stale = shown.isRunning && system.executableOf(shown.mainPID) != FileStamp(path: program.path)
-        if programChanged || placesChanged || unitChanged || !shown.isRunning || stale {
+        if programChanged || placesChanged || unitChanged || wasOff || !shown.isRunning || stale {
             try system.systemd.restart(ServiceUnit.name)
             acted = true
         }
-        let changed = programChanged || linksChanged || placesChanged || unitChanged || acted
+        let changed = programChanged || linksChanged || placesChanged || unitChanged || wasOff || acted
         switch awaitAnswer(places: places) {
         case let .success(answer):
             return .success(Installed(
@@ -269,6 +272,9 @@ struct HelperInstaller: Sendable {
     enum State: String, Equatable {
         case running, stopped, failed
         case notInstalled = "not_installed"
+        /// The unit stays, and its condition keeps the service down
+        /// (`unregister`, task 415).
+        case unregistered
     }
 
     struct Status: Equatable {
@@ -291,6 +297,9 @@ struct HelperInstaller: Sendable {
             return Status(state: .running, version: answer.version, pid: answer.pid, places: places, reason: nil)
         }
         let version = system.versionOf(program)
+        if !shown.isRunning, FileManager.default.fileExists(atPath: places.serviceOffURL.path) {
+            return Status(state: .unregistered, version: version, pid: nil, places: places, reason: nil)
+        }
         if shown.isFailed {
             return Status(
                 state: .failed, version: version, pid: nil, places: places,
@@ -369,6 +378,18 @@ struct HelperInstaller: Sendable {
     #else
     static let timeOmitted = Int(UTIME_OMIT)
     #endif
+
+    /// Takes away the mark of `unregister`; whether it was there.
+    func removeServiceOff(_ places: HelperPlaces) throws -> Bool {
+        var status = stat()
+        guard lstat(places.serviceOffURL.path, &status) == 0 else { return false }
+        do {
+            try FileManager.default.removeItem(at: places.serviceOffURL)
+        } catch {
+            throw Failure.write(path: places.serviceOffURL.path, reason: error.localizedDescription)
+        }
+        return true
+    }
 
     /// Writes [data] to [url] by a rename, when the file says something else.
     func writeIfDifferent(_ data: Data, to url: URL) throws -> Bool {

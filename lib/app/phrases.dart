@@ -1,6 +1,7 @@
 import '../core/model/incident.dart';
 import '../core/model/rule_catalogue.dart';
 import '../core/model/rule_reason.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/rules/rule_copy.dart';
 import 'formatting.dart';
@@ -412,18 +413,26 @@ String _sentence(
     RuleReasonCode.helperStalled => _helperStallSentence(words, measurements),
     RuleReasonCode.helperAnswering => words.reasonHelperAnswering,
     RuleReasonCode.batteryLow =>
-      (past ? words.reasonBatteryLowPast : words.reasonBatteryLow)(
+      (switch ((past, keysAreLinux)) {
+        (true, true) => words.reasonBatteryLowPastLinux,
+        (true, false) => words.reasonBatteryLowPast,
+        (false, true) => words.reasonBatteryLowLinux,
+        (false, false) => words.reasonBatteryLow,
+      })(
         value(
           RuleMeasurementSubject.batteryCharge,
           RuleThresholdUnit.percentOfCharge,
         ),
       ),
-    RuleReasonCode.batteryOnCharger => words.reasonBatteryOnCharger(
-      value(
-        RuleMeasurementSubject.batteryCharge,
-        RuleThresholdUnit.percentOfCharge,
+    RuleReasonCode.batteryOnCharger =>
+      (keysAreLinux
+          ? words.reasonBatteryOnChargerLinux
+          : words.reasonBatteryOnCharger)(
+        value(
+          RuleMeasurementSubject.batteryCharge,
+          RuleThresholdUnit.percentOfCharge,
+        ),
       ),
-    ),
     RuleReasonCode.lowPowerModeOn =>
       past ? words.reasonLowPowerModeOnPast : words.reasonLowPowerModeOn,
     RuleReasonCode.lowPowerModeOff => words.reasonLowPowerModeOff,

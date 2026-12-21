@@ -626,20 +626,21 @@ class LinuxHost {
   // MARK: Open at login
 
   /// The window's entry in the desktop's autostart (task 112, design §2):
-  /// `$XDG_CONFIG_HOME/autostart/app.saqlume.Saqlume.desktop`, the XDG
+  /// `$XDG_CONFIG_HOME/autostart/app.saqlume.desktop`, the XDG
   /// Autostart standard Plasma reads at login.
   String get autostartPath {
     final named = environment['XDG_CONFIG_HOME'];
     final config = named != null && named.startsWith('/')
         ? named
         : '${environment['HOME'] ?? ''}/.config';
-    return '$config/autostart/app.saqlume.Saqlume.desktop';
+    return '$config/autostart/app.saqlume.desktop';
   }
 
-  /// [windowProgram] as an `Exec` key's value: quoted, the quote, `` ` ``,
-  /// `$` and `\` escaped inside the quotes, then `\` escaped again as a
-  /// string of the file, and `%` doubled — the Desktop Entry spec.
-  String get _autostartExec {
+  /// [windowProgram] as an `Exec` key's value, in the autostart entry and
+  /// the menu's: quoted, the quote, `` ` ``, `$` and `\` escaped inside the
+  /// quotes, then `\` escaped again as a string of the file, and `%`
+  /// doubled — the Desktop Entry spec.
+  String get _exec {
     final quoted = windowProgram.replaceAllMapped(
       RegExp(r'["`$\\]'),
       (match) => '\\${match[0]}',
@@ -662,7 +663,7 @@ class LinuxHost {
       final trimmed = line.trim();
       if (trimmed == 'Hidden=true') return NativeServiceStatus.notRegistered;
       if (trimmed.startsWith('Exec=')) {
-        exec = trimmed.substring(5) == _autostartExec;
+        exec = trimmed.substring(5) == _exec;
       }
     }
     return exec
@@ -677,17 +678,16 @@ class LinuxHost {
     final file = File(autostartPath);
     try {
       if (enabled) {
-        file.parent.createSync(recursive: true);
-        final next = File('$autostartPath.next')
-          ..writeAsStringSync(
+        _writeBeside(
+          file,
+          utf8.encode(
             '[Desktop Entry]\n'
             'Type=Application\n'
             'Name=saqlume\n'
-            'Exec=$_autostartExec\n'
-            'Icon=app.saqlume.Saqlume\n',
-            flush: true,
-          );
-        next.renameSync(autostartPath);
+            'Exec=$_exec\n'
+            'Icon=app.saqlume\n',
+          ),
+        );
       } else if (file.existsSync()) {
         file.deleteSync();
       }
@@ -697,6 +697,37 @@ class LinuxHost {
     return openAtLoginStatus();
   }
 
+  /// At the window's start (task 114, design §4): an autostart entry that is
+  /// on but starts another program — the folder moved, or a new release was
+  /// unpacked elsewhere — is written anew for this one. The owner turned on
+  /// saqlume at login, not that folder. An entry Plasma's settings hid stays
+  /// as it is.
+  void followAutostart() {
+    final List<String> lines;
+    try {
+      lines = File(autostartPath).readAsLinesSync();
+    } on FileSystemException {
+      return;
+    }
+    String? exec;
+    for (final line in lines) {
+      final trimmed = line.trim();
+      if (trimmed == 'Hidden=true') return;
+      if (trimmed.startsWith('Exec=')) exec = trimmed.substring(5);
+    }
+    if (exec == null || exec == _exec) return;
+    unawaited(setOpenAtLogin(true));
+  }
+
+  /// Writes [bytes] into [file] beside it and renamed into place, so that
+  /// whoever reads it sees the old file or the new one, never half of it.
+  static void _writeBeside(File file, List<int> bytes) {
+    file.parent.createSync(recursive: true);
+    File('${file.path}.next')
+      ..writeAsBytesSync(bytes, flush: true)
+      ..renameSync(file.path);
+  }
+
   /// Opens Plasma's «Autostart» settings, where the owner sees the entry
   /// beside the others. The settings window lives on by itself.
   Future<bool> openAutostartSettings() => _ran((
@@ -704,10 +735,115 @@ class LinuxHost {
     ['-c', 'exec setsid -f systemsettings kcm_autostart >/dev/null 2>&1'],
   ));
 
+  // MARK: The applications menu
+
+  /// `$XDG_DATA_HOME`, or `~/.local/share` when it names no absolute path.
+  String get _dataHome {
+    final named = environment['XDG_DATA_HOME'];
+    return named != null && named.startsWith('/')
+        ? named
+        : '${environment['HOME'] ?? ''}/.local/share';
+  }
+
+  /// The window's entry in the applications menu (task 114, design §3),
+  /// named by the application id: by it Plasma ties the window's banners
+  /// to the window and keeps them in its history (task 112).
+  String get menuEntryPath => '$_dataHome/applications/app.saqlume.desktop';
+
+  /// The menu's icon, in the hicolor theme every desktop looks in.
+  String get menuIconPath =>
+      '$_dataHome/icons/hicolor/scalable/apps/app.saqlume.svg';
+
+  /// The icon this build carries beside its program (`linux/CMakeLists.txt`).
+  String get bundledIcon =>
+      '${File(windowProgram).parent.path}/data/app.saqlume.svg';
+
+  String get _menuEntry =>
+      '[Desktop Entry]\n'
+      'Type=Application\n'
+      'Name=saqlume\n'
+      'GenericName=Coding agent console\n'
+      'GenericName[ru]=Консоль агентов программирования\n'
+      'Comment=Watches the coding agents on this computer\n'
+      'Comment[ru]=Следит за агентами программирования на этом компьютере\n'
+      'Exec=$_exec\n'
+      'Icon=app.saqlume\n'
+      'Terminal=false\n'
+      'Categories=Development;\n'
+      'Keywords=claude;codex;agy;agent;\n'
+      'StartupWMClass=app.saqlume\n'
+      'StartupNotify=true\n';
+
+  /// Puts the window into the applications menu at its start, with no
+  /// installer to do it: the entry and the icon, each only when it differs
+  /// from what stands, so a start like the one before writes nothing. A
+  /// write that fails leaves what stands: the menu is no reason not to open.
+  /// After a change Plasma's menu cache is rebuilt by `kbuildsycoca6` where
+  /// there is one: KRunner otherwise went on offering the old entry
+  /// (measured on Plasma 6.8, task 114).
+  void placeInMenu() {
+    var changed = _placed(File(menuEntryPath), utf8.encode(_menuEntry));
+    final icon = File(bundledIcon);
+    try {
+      if (icon.existsSync()) {
+        changed =
+            _placed(File(menuIconPath), icon.readAsBytesSync()) || changed;
+      }
+    } on FileSystemException {
+      // The entry stands without it.
+    }
+    if (!changed) return;
+    unawaited(
+      _ran((
+        'sh',
+        [
+          '-c',
+          'command -v kbuildsycoca6 >/dev/null || exit 0; '
+              'exec setsid -f kbuildsycoca6 >/dev/null 2>&1',
+        ],
+      )),
+    );
+  }
+
+  /// Takes the window out of the applications menu: «Remove saqlume».
+  void removeFromMenu() {
+    for (final path in [menuEntryPath, menuIconPath]) {
+      try {
+        final file = File(path);
+        if (file.existsSync()) file.deleteSync();
+      } on FileSystemException {
+        // What stands is what is left.
+      }
+    }
+  }
+
+  /// Writes [bytes] into [file] unless it holds them already; whether it
+  /// wrote.
+  static bool _placed(File file, List<int> bytes) {
+    try {
+      if (file.existsSync() && _same(file.readAsBytesSync(), bytes)) {
+        return false;
+      }
+      _writeBeside(file, bytes);
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  static bool _same(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   // MARK: The helper
 
   /// The program the helper is installed as, run for `status` and
-  /// `uninstall`; the one in this window's build, run for `install`.
+  /// `uninstall`; the one in this window's build, run for `install` and
+  /// `unregister`.
   String get installedHelper => places.helperProgram;
   String get bundledHelper =>
       '${File(windowProgram).parent.path}/lib/saqlume-helper';
@@ -729,7 +865,7 @@ class LinuxHost {
     final state = said?['state'];
     helperKnowsThisWindow = said?['window'] == windowProgram;
     return switch (state) {
-      'not_installed' => NativeServiceStatus.notRegistered,
+      'not_installed' || 'unregistered' => NativeServiceStatus.notRegistered,
       'running' || 'stopped' || 'failed' => NativeServiceStatus.enabled,
       _ => NativeServiceStatus.unknown,
     };
@@ -753,9 +889,31 @@ class LinuxHost {
     throw HelperCommandFailed('install', said?['reason'] as String?);
   }
 
-  /// Removes the helper by the owner's word, by its installed copy: hooks,
-  /// the Telegram token, the MCP entry and the service; the data stays.
+  /// Unregisters the helper by the owner's word, as the Mac does (task
+  /// 415): `unregister` stops the service and keeps it from starting; the
+  /// hooks, the MCP entry, the Telegram token and the programs stay, and
+  /// [registerHelper] brings it all back. Run by this build's program, which
+  /// knows the command when the installed one is older; by the installed one
+  /// in a build without it.
   Future<NativeServiceStatus> unregisterHelper() async {
+    final program = File(bundledHelper).existsSync()
+        ? bundledHelper
+        : installedHelper;
+    if (!File(program).existsSync()) return NativeServiceStatus.notRegistered;
+    final said = await _helper(program, [
+      'unregister',
+      '--json',
+    ], patience: const Duration(seconds: 60));
+    final result = said?['result'];
+    if (result != 'unregistered' && result != 'not_installed') {
+      throw HelperCommandFailed('unregister', said?['reason'] as String?);
+    }
+    return NativeServiceStatus.notRegistered;
+  }
+
+  /// Removes the helper with Saqlume, by its installed copy: hooks, the
+  /// Telegram token, the MCP entry and the service; the data stays.
+  Future<NativeServiceStatus> removeHelper() async {
     lastLeftovers = null;
     if (!File(installedHelper).existsSync()) {
       return NativeServiceStatus.notRegistered;

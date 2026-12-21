@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../core/model/settings.dart';
+import '../core/platform/system_parts.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
@@ -45,7 +46,9 @@ abstract final class SleepMenu {
   /// Whether the lid is held at [settings]: asked for, and reachable at all
   /// — sleep never prevented leaves nothing to hold it for.
   static bool lidHeldAt(Settings settings) =>
-      settings.sleepMode != SleepMode.off && settings.lidHoldEnabled;
+      lidShown &&
+      settings.sleepMode != SleepMode.off &&
+      settings.lidHoldEnabled;
 
   /// The menu: the three modes, then the lid. The status bar opens it from
   /// its robot: «при нажатии на "Спать" соответствующее меню» (the owner,
@@ -86,33 +89,36 @@ abstract final class SleepMenu {
           ),
           child: Text(modeLabel(words, mode)),
         ),
-      panelMenuDivider(theme),
-      // Red is a warning rather than a state: it says the Mac will keep
-      // running with its lid shut and eat the battery doing it. Offered
-      // switched off while sleep is never prevented: there is nothing
-      // for the lid to be subordinate to.
-      MenuItemButton(
-        key: const Key('sleep-lid-hold'),
-        style: item,
-        leadingIcon: AgentMark(
-          AgentSign.lid,
-          color: lidHeld ? colours.error : null,
-        ),
-        trailingIcon: lidHeld
-            ? AgentMark(AgentSign.tick, size: 12, color: colours.error)
-            : const SizedBox(width: 12),
-        onPressed: acted(
-          Act(
-            OwnerAction.sleepChoice,
-            what: ActOf.lid,
-            on: !settings.lidHoldEnabled,
+      // No lid on Linux yet (task 421; #113 brings it).
+      if (lidShown) ...[
+        panelMenuDivider(theme),
+        // Red is a warning rather than a state: it says the Mac will keep
+        // running with its lid shut and eat the battery doing it. Offered
+        // switched off while sleep is never prevented: there is nothing
+        // for the lid to be subordinate to.
+        MenuItemButton(
+          key: const Key('sleep-lid-hold'),
+          style: item,
+          leadingIcon: AgentMark(
+            AgentSign.lid,
+            color: lidHeld ? colours.error : null,
           ),
-          lidReachable
-              ? () => onChoose(lidHoldEnabled: !settings.lidHoldEnabled)
-              : null,
+          trailingIcon: lidHeld
+              ? AgentMark(AgentSign.tick, size: 12, color: colours.error)
+              : const SizedBox(width: 12),
+          onPressed: acted(
+            Act(
+              OwnerAction.sleepChoice,
+              what: ActOf.lid,
+              on: !settings.lidHoldEnabled,
+            ),
+            lidReachable
+                ? () => onChoose(lidHoldEnabled: !settings.lidHoldEnabled)
+                : null,
+          ),
+          child: Text(_lidLabel(words, settings)),
         ),
-        child: Text(_lidLabel(words, settings)),
-      ),
+      ],
     ];
   }
 

@@ -8,6 +8,7 @@ import '../../app/app_dialog.dart';
 import '../../app/formatting.dart';
 import '../../core/model/snapshot.dart';
 import '../../core/model/stop.dart';
+import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
 import 'session_held_lines.dart';
 
@@ -700,7 +701,11 @@ class _GracefulProcessStopDialog extends StatelessWidget {
           const _Checking(),
         ] else if (children > 0) ...[
           const SizedBox(height: 8),
-          Text(words.stopProcessChildren('$children')),
+          Text(
+            (keysAreLinux
+                ? words.stopProcessChildrenLinux
+                : words.stopProcessChildren)('$children'),
+          ),
         ],
         const SizedBox(height: 16),
         Text(words.stopWill),
@@ -778,7 +783,11 @@ class _GracefulRowStopDialog extends StatelessWidget {
           ),
           if (children > 0) ...[
             const SizedBox(height: 8),
-            Text(words.stopRowChildren('$children')),
+            Text(
+              (keysAreLinux
+                  ? words.stopRowChildrenLinux
+                  : words.stopRowChildren)('$children'),
+            ),
           ],
         ],
         const SizedBox(height: 16),

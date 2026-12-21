@@ -1,5 +1,6 @@
 import '../../app/formatting.dart';
 import '../../core/model/rule_catalogue.dart';
+import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
 
 /// What each rule means, in words.
@@ -96,11 +97,15 @@ Map<String, RuleCopy> _ruleCopy(AppLocalizations words) => {
   ),
   'network_gone': RuleCopy(
     title: words.ruleNetworkGoneTitle,
-    watches: words.ruleNetworkGoneWatches,
+    watches: keysAreLinux
+        ? words.ruleNetworkGoneWatchesLinux
+        : words.ruleNetworkGoneWatches,
   ),
   'helper_stalled': RuleCopy(
     title: words.ruleHelperStalledTitle,
-    watches: words.ruleHelperStalledWatches,
+    watches: keysAreLinux
+        ? words.ruleHelperStalledWatchesLinux
+        : words.ruleHelperStalledWatches,
   ),
   'lid_hold_broken': RuleCopy(
     title: words.ruleLidHoldBrokenTitle,
@@ -112,7 +117,9 @@ Map<String, RuleCopy> _ruleCopy(AppLocalizations words) => {
   ),
   'battery_low': RuleCopy(
     title: words.ruleBatteryLowTitle,
-    watches: words.ruleBatteryLowWatches,
+    watches: keysAreLinux
+        ? words.ruleBatteryLowWatchesLinux
+        : words.ruleBatteryLowWatches,
   ),
   'low_power_mode': RuleCopy(
     title: words.ruleLowPowerModeTitle,

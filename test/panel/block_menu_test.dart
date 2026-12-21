@@ -674,9 +674,20 @@ void main() {
         (tester.widget<DecoratedBox>(band).decoration as BoxDecoration).color;
     Color banded(SectionHue hue) =>
         headingBand(theme, sectionHueColour(hue, brightness));
+    TestGesture? hand;
     Future<void> incidents(List<Map<String, Object?>> open) async {
       helper.publish(snapshotJson(incidents: open));
       await tester.pumpAndSettle();
+      // The incidents' block grew or shrank over the processes, and the
+      // side laid itself out anew (task 427): their heading went from under
+      // the still pointer, and its card with it. The pointer goes after it.
+      final heading = tester.getCenter(headingOf(kind).first);
+      if (hand case final hand? when cell('machine').evaluate().isEmpty) {
+        await hand.moveTo(heading);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+      }
     }
 
     final status = find.byKey(const ValueKey('status-bar-incidents'));
@@ -709,7 +720,7 @@ void main() {
     ).withValues(alpha: 0.25);
 
     expect(opened.controller.unshownHooks, isNotEmpty);
-    final mouse = await offers(tester, kind);
+    final mouse = hand = await offers(tester, kind);
     expect(grounds(), isNot(contains(ground)));
     expect(mark('machine').sign, AgentSign.warning);
     expect(

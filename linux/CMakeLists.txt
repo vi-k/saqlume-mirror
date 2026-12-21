@@ -7,7 +7,7 @@ project(runner LANGUAGES CXX)
 set(BINARY_NAME "saqlume")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
-set(APPLICATION_ID "app.saqlume.Saqlume")
+set(APPLICATION_ID "app.saqlume")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
@@ -132,6 +132,12 @@ endif()
 # the program, and runnable (task 111, design §1).
 install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/agent-versions.sh"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
+
+# The icon the window puts into the applications menu at its start, under
+# the application id (task 114, design §3).
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../assets/branding/app-icon.svg"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" RENAME "${APPLICATION_ID}.svg"
+  COMPONENT Runtime)
 
 # The helper (task 109), when it was built: scripts/build-linux-static.sh puts
 # it here by default. Without it the window builds all the same and says it has

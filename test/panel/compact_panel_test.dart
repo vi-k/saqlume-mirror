@@ -23,6 +23,8 @@ import 'package:saqlume/core/model/host_sample.dart';
 import 'package:saqlume/core/model/ios_facts.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/core/native/native_control.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/platform_keys.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/launch/launch_login.dart';
 import 'package:saqlume/launch/new_session_rules.dart';
@@ -39,14 +41,15 @@ import 'package:saqlume/panel/blocks/load_desk_block.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/session_sections.dart';
 import 'package:saqlume/panel/blocks/tracker_routine_block.dart';
+import 'package:saqlume/panel/blocks/tracker_working_block.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/card_beside.dart' show cardWidth;
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/compact_panel.dart';
-import 'package:saqlume/panel/height_hold.dart';
 import 'package:saqlume/panel/hover_card.dart';
 import 'package:saqlume/panel/panel_host.dart';
 import 'package:saqlume/panel/session_presses.dart' show SessionPresses;
+import 'package:saqlume/panel/side_fit.dart' show BlockFit, SideFit;
 import 'package:saqlume/shared/charts/metric_chart.dart';
 import 'package:saqlume/shared/charts/state_chart.dart';
 import 'package:saqlume/shared/dialogs/show_session_dialog.dart';
@@ -539,19 +542,19 @@ void main() {
       expect(scroll.position.maxScrollExtent, greaterThan(0));
     });
 
-    /// The hold wins: an incident opening while the hand is on the agents
-    /// would push them from under it. The status bar says it at once; the
-    /// rows come once the pointer goes.
-    testWidgets('an incident opening while the pointer is on the agents keeps '
-        'the block its height until the pointer leaves', (tester) async {
+    /// An incident opening while the hand is on the agents grows its block
+    /// at once, and the agents under it go down: the owner, task 427,
+    /// «полная перестройка заново при любом изменении размера - и верхние, и
+    /// нижние. не ждать ухода указателя».
+    testWidgets('an incident opening while the pointer is on the agents grows '
+        'the block at once, the agents going down (task 427)', (tester) async {
       await open(tester, snapshot: standing(const []));
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
       await mouse.moveTo(tester.getCenter(find.text('a-one')));
       await tester.pumpAndSettle();
-      final kept = find.ancestor(of: block, matching: find.byType(HeightHold));
-      final bare = tester.getSize(kept).height;
+      final bare = tester.getSize(block).height;
       final agentRow = tester.getRect(find.text('a-one'));
 
       // Two, so the block grows: one row stands where the line saying none
@@ -562,18 +565,21 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(tester.getSize(kept).height, bare);
-      expect(tester.getRect(find.text('a-one')), agentRow);
-
-      await mouse.moveTo(const Offset(140, 879));
-      await tester.pumpAndSettle();
-
-      expect(tester.getSize(kept).height, greaterThan(bare));
+      expect(tester.getSize(block).height, greaterThan(bare));
       expect(
         tester.getRect(find.byKey(const ValueKey('incident-row-incident-1'))),
         isNot(Rect.zero),
       );
       expect(tester.getRect(find.text('a-one')).top, greaterThan(agentRow.top));
+      final grown = tester.getSize(block).height;
+
+      await mouse.moveTo(const Offset(140, 879));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(block).height,
+        grown,
+        reason: 'nothing waited for the pointer to go',
+      );
     });
 
     /// «по нажатию на заголовок происшествий не переходи в окно
@@ -3061,6 +3067,21 @@ void main() {
       startedAt: fixedCapturedAt,
     );
 
+    /// Every block of the side stands in it: «все блоки должно быть видно»
+    /// (the owner, 2026-11-29).
+    void allInSide(WidgetTester tester) {
+      final side = find.byType(SideFit);
+      final bottom = tester.getRect(side).bottom;
+      for (final block
+          in find
+              .descendant(of: side, matching: find.byType(BlockFit))
+              .evaluate()) {
+        final box = block.renderObject! as RenderBox;
+        final end = box.localToGlobal(Offset(0, box.size.height)).dy;
+        expect(end, lessThanOrEqualTo(bottom + 0.5), reason: 'in the side');
+      }
+    }
+
     Future<TestGesture> onto(WidgetTester tester, String text) async {
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
@@ -3070,8 +3091,10 @@ void main() {
       return mouse;
     }
 
-    testWidgets('the processes above go on live while the pointer is on the '
-        'agents, and the agents stay where they stand', (tester) async {
+    // Task 427, the owner: «полная перестройка заново при любом изменении
+    // размера - и верхние, и нижние. не ждать ухода указателя».
+    testWidgets('the processes above going under the pointer on the agents '
+        'move the agents up at once', (tester) async {
       final three = [process('aaa', 1), process('bbb', 2), process('ccc', 3)];
       await open(tester, snapshot: standing(processes: three));
       final mouse = await onto(tester, 'a-one');
@@ -3082,17 +3105,17 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(tester.getRect(find.text('a-one')), row, reason: 'did not move');
       expect(find.text('ccc'), findsNothing, reason: 'live');
+      final moved = tester.getRect(find.text('a-one'));
+      expect(moved.top, lessThan(row.top));
 
       await mouse.moveTo(const Offset(140, 879));
       await tester.pumpAndSettle();
-
-      expect(tester.getRect(find.text('a-one')).top, lessThan(row.top));
+      expect(tester.getRect(find.text('a-one')), moved, reason: 'no wait');
     });
 
-    testWidgets('the alerts above go on live while the pointer is on the '
-        'agents, and the agents stay where they stand', (tester) async {
+    testWidgets('alerts opening above the agents under the pointer move them '
+        'down at once', (tester) async {
       Map<String, Object?> now({required bool second}) => standing(
         blocks: const ['alerts', 'agents'],
         processes: const [],
@@ -3118,12 +3141,190 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(tester.getRect(find.text('a-one')), row, reason: 'did not move');
+      final moved = tester.getRect(find.text('a-one'));
+      expect(moved.top, greaterThan(row.top));
 
       await mouse.moveTo(const Offset(140, 879));
       await tester.pumpAndSettle();
+      expect(tester.getRect(find.text('a-one')), moved, reason: 'no wait');
+    });
 
-      expect(tester.getRect(find.text('a-one')).top, greaterThan(row.top));
+    // What comes into a block shows at once, wherever the pointer is: over
+    // it, on it or in the last block, every block staying in the side.
+    for (final (on, blocks) in [
+      ('a-one', const ['agents', 'alerts', 'processes']),
+      ('No incidents', const ['agents', 'alerts', 'processes']),
+      ('No incidents', const ['agents', 'processes', 'alerts']),
+    ]) {
+      testWidgets('alerts opening with the pointer on "$on", the blocks '
+          '${blocks.join(', ')}, show at once, every block in the side', (
+        tester,
+      ) async {
+        final many = [for (var i = 0; i < 40; i++) process('proc$i', 100 + i)];
+        Map<String, Object?> now({required bool open}) => standing(
+          blocks: blocks,
+          processes: many,
+          incidents: [
+            if (open) ...[
+              incidentJson(),
+              incidentJson(
+                id: 'incident-2',
+                ruleId: 'host.swap_pressure',
+                message: 'Swap is high.',
+              ),
+            ],
+          ],
+        );
+        await open(tester, snapshot: now(open: false));
+        // A side the processes fill: no air under them.
+        tester.view.physicalSize = const Size(280, 380);
+        await tester.pumpAndSettle();
+        final mouse = await onto(tester, on);
+
+        helper.publish(now(open: true));
+        await tester.pump();
+        await tester.pump();
+
+        final row = find.byKey(const ValueKey('incident-row-incident-2'));
+        expect(row.hitTestable(), findsOneWidget);
+        allInSide(tester);
+        final processes = tester.getRect(find.byType(ConsumersBlock));
+        final alerts = tester.getRect(find.byType(IncidentsBlock));
+
+        await mouse.moveTo(const Offset(140, 379));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(find.byType(ConsumersBlock)), processes);
+        expect(tester.getRect(find.byType(IncidentsBlock)), alerts);
+      });
+    }
+
+    /// Rests the pointer on [row] until its card opens, then moves it onto
+    /// the card, level with the row.
+    Future<TestGesture> ontoCard(
+      WidgetTester tester,
+      Finder row,
+      Finder card,
+    ) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(row));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(card, findsOneWidget, reason: 'the card opened');
+      await mouse.moveTo(
+        Offset(tester.getRect(card).left + 20, tester.getCenter(row).dy),
+      );
+      await tester.pumpAndSettle();
+      expect(card, findsOneWidget, reason: 'the pointer on the card');
+      return mouse;
+    }
+
+    // Task 427: «Ряд сдвинулся — карточка переезжает вместе с ним».
+    testWidgets('a card open over a row the side moves goes with the row', (
+      tester,
+    ) async {
+      Map<String, Object?> now(int incidents) => standing(
+        blocks: const ['alerts', 'agents'],
+        processes: const [],
+        incidents: [
+          for (var i = 0; i < incidents; i++) incidentJson(id: 'incident-$i'),
+        ],
+      );
+      await open(tester, snapshot: now(1));
+      final row = find.descendant(
+        of: find.byType(SideFit),
+        matching: find.text('a-one'),
+      );
+      final card = find.byType(AgentHoverCard);
+      await ontoCard(tester, row, card);
+      final before = tester.getRect(row);
+      final beside = tester.getTopLeft(card).dy - before.top;
+
+      helper.publish(now(3));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      final after = tester.getRect(row);
+      expect(after.top, greaterThan(before.top), reason: 'the row went down');
+      expect(card, findsOneWidget);
+      expect(
+        tester.getTopLeft(card).dy - after.top,
+        moreOrLessEquals(beside, epsilon: 0.5),
+        reason: 'the card went with it',
+      );
+    });
+
+    // «Ряд ушёл из виду, срезанный краем блока, — карточка закрывается».
+    testWidgets('a card open over a row the side cuts away closes', (
+      tester,
+    ) async {
+      Map<String, Object?> now(int agents) => snapshotJson(
+        settings: settingsJson(
+          compactBlocks: [
+            compactBlockJson('agents'),
+            compactBlockJson('alerts'),
+          ],
+        ),
+        agents: [
+          for (var i = 0; i < agents; i++)
+            agentSessionJson(id: 'a$i', name: 'agent $i'),
+        ],
+        incidents: [
+          for (var i = 0; i < 20; i++) incidentJson(id: 'incident-$i'),
+        ],
+      );
+      await open(tester, snapshot: now(1));
+      tester.view.physicalSize = const Size(280, 420);
+      await tester.pumpAndSettle();
+      final block = tester.getRect(find.byType(IncidentsBlock));
+      Finder row(int i) => find.byKey(ValueKey('incident-row-incident-$i'));
+      // The lowest incident whose row stands whole in its block.
+      final low = [for (var i = 0; i < 20; i++) row(i)].lastWhere(
+        (row) =>
+            row.evaluate().isNotEmpty &&
+            tester.getRect(row).bottom < block.bottom - 4,
+      );
+      final card = find.byType(IncidentHoverCard);
+      await ontoCard(tester, low, card);
+
+      helper.publish(now(12));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      final cut = tester.getRect(find.byType(IncidentsBlock));
+      expect(
+        low.evaluate().isEmpty || tester.getRect(low).top >= cut.bottom,
+        isTrue,
+        reason: 'the row went out of sight',
+      );
+      expect(card, findsNothing);
+    });
+
+    testWidgets('a process starting while the pointer is on the processes '
+        'grows them none: their rows hold still', (tester) async {
+      final many = [for (var i = 0; i < 40; i++) process('proc$i', 100 + i)];
+      Map<String, Object?> now(List<Map<String, Object?>> processes) =>
+          standing(
+            blocks: const ['agents', 'processes', 'alerts'],
+            processes: processes,
+            incidents: [incidentJson()],
+          );
+      await open(tester, snapshot: now(many.sublist(0, 2)));
+      final processes = find.byType(ConsumersBlock);
+      final alerts = find.byType(IncidentsBlock);
+      final before = tester.getRect(processes);
+      final under = tester.getRect(alerts);
+      await onto(tester, 'proc0');
+
+      helper.publish(now(many));
+      await tester.pump();
+      await tester.pump();
+
+      expect(tester.getRect(processes), before);
+      expect(tester.getRect(alerts), under);
     });
 
     testWidgets('the alerts are live under the pointer: one that opens stands '
@@ -3442,6 +3643,295 @@ void main() {
           }
         });
       }
+    }
+
+    // The owner on the trial of task 427, 2026-12-21: «не сжимается при
+    // уменьшении - нажал на "Только ждущие тебя"», and then «полная
+    // перестройка заново при любом изменении размера - и верхние, и нижние.
+    // не ждать ухода указателя».
+    testWidgets('the side lays itself out anew at once as a block under the '
+        'pointer shrinks and grows back: nothing waits for the pointer to go '
+        '(task 427)', (tester) async {
+      final root = Directory.systemTemp.createTempSync('panel_waiting');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final project = root.resolveSymbolicLinksSync();
+      Directory('$project/.git').createSync();
+      Directory('$project/.tracker').createSync();
+      Map<String, Object?> item(int number, String status) => {
+        'number': number,
+        'folder': '$number-task',
+        'is_epic': false,
+        'epic': null,
+        'title': 'Task $number',
+        'status': status,
+        'order': number * 1024,
+        'created': '2026-11-19 10:00',
+        'closed': null,
+        'entries': 0,
+        'images': 0,
+        'header_broken': false,
+        'duplicate': false,
+        'type': 'feature',
+      };
+      helper.reply('tracker_list', {
+        'project': project,
+        'exists': true,
+        'revision': 1,
+        'items': [
+          item(1, 'review'),
+          for (var number = 2; number < 14; number++) item(number, 'working'),
+        ],
+        'aliases': <String, Object?>{},
+        'notes': null,
+      });
+      final todo = TodoBook(
+        settle: const Duration(hours: 1),
+        finder: findTodoAtOnce,
+      );
+      try {
+        await open(
+          tester,
+          tracker: TrackerBook.new,
+          todo: todo,
+          snapshot: snapshotJson(
+            settings: settingsJson(
+              compactBlocks: [
+                compactBlockJson(CompactBlockKind.trackerWorking.name),
+                compactBlockJson(CompactBlockKind.processes.name),
+                for (final kind in CompactBlockKind.values)
+                  if (kind != CompactBlockKind.trackerWorking &&
+                      kind != CompactBlockKind.processes)
+                    compactBlockJson(kind.name, shown: false),
+              ],
+            ),
+            topConsumers: [
+              for (var i = 0; i < 30; i++) process('p$i', 100 + i),
+            ],
+          ),
+        );
+        tester.view.physicalSize = const Size(280, 420);
+        todo.showProject(project);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        final working = find.byKey(
+          const ValueKey(CompactBlockKind.trackerWorking),
+        );
+        final processes = find.byKey(
+          const ValueKey(CompactBlockKind.processes),
+        );
+        expect(
+          tester.getTopLeft(working).dy,
+          lessThan(tester.getTopLeft(processes).dy),
+          reason: 'In progress over the processes',
+        );
+        List<Rect> side() => [
+          tester.getRect(working),
+          tester.getRect(processes),
+        ];
+        final before = side();
+        // On the heading's words, away from its button and any row's card.
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(tester.getTopLeft(working) + const Offset(60, 10));
+        await tester.pumpAndSettle();
+        expect(side(), before, reason: 'the pointer alone moves nothing');
+        final window = tester
+            .widget<TrackerWorkingBlock>(find.byType(TrackerWorkingBlock))
+            .window;
+
+        window.setTrackerWaitingOnly(true);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Task 2'), findsNothing);
+        final shrunk = side();
+        expect(shrunk.first.height, lessThan(before.first.height));
+        expect(
+          shrunk.last.height,
+          greaterThan(before.last.height),
+          reason: 'the processes took the room at once',
+        );
+
+        window.setTrackerWaitingOnly(false);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Task 2'), findsOneWidget);
+        expect(side(), before, reason: 'back as it stood');
+
+        window.setTrackerWaitingOnly(true);
+        await tester.pump();
+        await tester.pump();
+        await mouse.moveTo(const Offset(270, 415));
+        await tester.pumpAndSettle();
+        await mouse.removePointer();
+        await tester.pumpAndSettle();
+        expect(side(), shrunk, reason: 'the pointer gone, nothing moves');
+        window.setTrackerWaitingOnly(false);
+        await tester.pumpAndSettle();
+      } finally {
+        await closeTodoBook(tester, todo);
+      }
+    });
+
+    // The owner, 2026-12-19: «блок выпуска не расширяется, когда
+    // увеличивается его содержимое, если пространство панели занято другими
+    // блоками». The tick of the Releases lets the side go as the paused
+    // group's fold does (task 325), pressed by the mouse or by a key, and
+    // the closed releases read after the press find it let go.
+    for (final (how, byKey, late) in [
+      ('of the mouse', false, false),
+      ('of a key', true, false),
+      ('read after the press', false, true),
+    ]) {
+      testWidgets('the tick of the Releases under the pointer lets the side '
+          'go at once: the closed releases shown $how', (tester) async {
+        final root = Directory.systemTemp.createTempSync('panel_releases');
+        addTearDown(() => root.deleteSync(recursive: true));
+        final project = root.resolveSymbolicLinksSync();
+        Directory('$project/.git').createSync();
+        Directory('$project/.tracker').createSync();
+        if (late) helper.hold('tracker_archive');
+        helper
+          ..reply('tracker_list', {
+            'project': project,
+            'exists': true,
+            'revision': 1,
+            'archive': {
+              'version': 'v1',
+              'writable': true,
+              'epics': <String, Object?>{},
+            },
+            'workflow': {
+              'origin': 'standard',
+              'problems': <Object?>[],
+              'releases': true,
+              'cycles': {
+                'task': [
+                  {'id': 'build', 'name': 'Build', 'gate': false},
+                ],
+                'epic': [
+                  {'id': 'plan', 'name': 'Plan', 'gate': true},
+                ],
+                'release': [
+                  {'id': 'changes', 'name': 'Changes', 'gate': false},
+                ],
+              },
+            },
+            'items': [
+              {
+                'number': 40,
+                'folder': '40-release',
+                'is_epic': false,
+                'is_release': true,
+                'epic': null,
+                'title': 'Next',
+                'status': null,
+                'order': 1024,
+                'created': '2026-11-19 10:00',
+                'closed': null,
+                'entries': 0,
+                'images': 0,
+                'header_broken': false,
+                'duplicate': false,
+                'type': null,
+              },
+            ],
+            'aliases': <String, Object?>{},
+            'notes': null,
+          })
+          ..reply('tracker_archive', {
+            'version': 'v1',
+            'rows': [
+              for (var number = 1; number < 9; number++)
+                {
+                  'number': number,
+                  'kind': 'release',
+                  'status': null,
+                  'title': 'Old $number',
+                  'epic': null,
+                  'path': '$number-release',
+                  'created': '2026-11-01T10:00:00+05:00',
+                  'closed':
+                      '2026-11-${(10 + number).toString()}T14:02:11+05:00',
+                  'commit': 'abc1234',
+                },
+            ],
+            'next': null,
+          });
+        final todo = TodoBook(
+          settle: const Duration(hours: 1),
+          finder: findTodoAtOnce,
+        );
+        try {
+          await open(
+            tester,
+            tracker: TrackerBook.new,
+            todo: todo,
+            snapshot: snapshotJson(
+              settings: settingsJson(
+                compactBlocks: [
+                  for (final shown in CompactBlockKind.values)
+                    compactBlockJson(
+                      shown.name,
+                      shown:
+                          shown == CompactBlockKind.trackerReleases ||
+                          shown == CompactBlockKind.processes,
+                    ),
+                ],
+              ),
+              topConsumers: [
+                for (var i = 0; i < 30; i++) process('p$i', 100 + i),
+              ],
+            ),
+          );
+          tester.view.physicalSize = const Size(280, 420);
+          todo.showProject(project);
+          await tester.runAsync(pumpEventQueue);
+          await tester.pumpAndSettle();
+          final block = find.byKey(
+            const ValueKey(CompactBlockKind.trackerReleases),
+          );
+          final processes = find.byKey(
+            const ValueKey(CompactBlockKind.processes),
+          );
+          expect(find.text('Old 1'), findsNothing);
+          await onto(tester, 'Next');
+          final before = tester.getSize(block).height;
+          final processesBefore = tester.getSize(processes).height;
+
+          final tick = find.byKey(const Key('tracker-releases-all'));
+          if (byKey) {
+            Focus.of(
+              tester.element(
+                find.descendant(of: tick, matching: find.byType(AgentMark)),
+              ),
+            ).requestFocus();
+            await tester.pump();
+            await tester.sendKeyEvent(LogicalKeyboardKey.space);
+          } else {
+            await tester.tap(tick);
+          }
+          await tester.pump();
+          await tester.pump();
+          if (late) {
+            expect(find.text('Old 1'), findsNothing, reason: 'not read yet');
+            helper.letGo('tracker_archive');
+            await tester.runAsync(pumpEventQueue);
+            await tester.pump();
+            await tester.pump();
+          }
+
+          expect(
+            tester.getSize(block).height,
+            greaterThan(before),
+            reason: 'took the room the closed ones need at once',
+          );
+          expect(tester.getSize(processes).height, lessThan(processesBefore));
+          expect(find.text('Old 1'), findsOneWidget);
+        } finally {
+          await closeTodoBook(tester, todo);
+        }
+      });
     }
 
     testWidgets('a block that goes from under the pointer lets the side go', (
@@ -4727,6 +5217,43 @@ void main() {
         expect(block.top, lessThan(inside.top));
         expect(block.bottom, greaterThanOrEqualTo(inside.bottom));
       }
+    });
+
+    /// The default layout: processor and memory, network and swap, the lid
+    /// and heat — all of them drawn on the Mac.
+    testWidgets('on the Mac the default chart rows draw the lid and the '
+        'network', (tester) async {
+      await open(tester, snapshot: snapshotJson());
+
+      for (final kind in PanelChartKind.values) {
+        expect(find.byKey(ValueKey(kind)), findsOneWidget, reason: '$kind');
+      }
+    });
+
+    /// Task 421: on Linux the helper reads neither the lid nor the name
+    /// servers yet. The default layout stays as it is, and its rows draw
+    /// without those two: the second row swap alone, the third heat alone.
+    testWidgets('on Linux the default chart rows draw no lid and no network', (
+      tester,
+    ) async {
+      debugKeysSystem = PlacesSystem.linux;
+      addTearDown(() => debugKeysSystem = null);
+      await open(tester, snapshot: snapshotJson());
+
+      expect(find.byKey(const ValueKey(PanelChartKind.lid)), findsNothing);
+      expect(find.byKey(const ValueKey(PanelChartKind.network)), findsNothing);
+      for (final kind in [
+        PanelChartKind.processor,
+        PanelChartKind.memory,
+        PanelChartKind.swap,
+        PanelChartKind.thermal,
+      ]) {
+        expect(find.byKey(ValueKey(kind)), findsOneWidget, reason: '$kind');
+      }
+      for (final row in [CompactBlockKind.charts2, CompactBlockKind.charts3]) {
+        expect(find.byKey(ValueKey(row)), findsOneWidget, reason: '$row');
+      }
+      expect(tester.takeException(), isNull);
     });
 
     /// One look for the charts, by the owner's word of 2026-11-06: «графики
@@ -16619,6 +17146,7 @@ void main() {
       expect(find.text('pid 101, 103'), findsOneWidget);
       expect(find.text('2 processes, 300 MB resident.'), findsOneWidget);
       expect(find.textContaining('2 child processes'), findsOneWidget);
+      expect(find.textContaining('launchd inherits them'), findsOneWidget);
       expect(find.text('Interrupt each of them.'), findsOneWidget);
 
       await tester.tap(go);
@@ -16634,6 +17162,57 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.topConsumers, isEmpty);
       expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    /// On Linux an orphan goes to the system's first process, not to launchd
+    /// (task 421): the question says so with no word of the Mac's.
+    testWidgets('on Linux the children of a stopped row go to the system', (
+      tester,
+    ) async {
+      debugKeysSystem = PlacesSystem.linux;
+      addTearDown(() => debugKeysSystem = null);
+      helper.reply('prepare_processes_stop', {
+        'id': 'challenge-1',
+        'state': 'ready',
+        'reason': null,
+        'channel': 'local',
+        'operation': 'graceful',
+        'summary': {
+          'process_count': 2,
+          'resident_bytes': 300 * 1024 * 1024,
+          'child_count': 2,
+          'pids': [101, 103],
+        },
+        'expires_at': '2026-08-24T09:01:00.000Z',
+      });
+      await open(
+        tester,
+        withCentre: true,
+        snapshot: snapshotJson(
+          agents: [agentSessionJson(id: 'session-a', name: 'skills')],
+          topConsumers: [node(101, 0.3), node(102, 0.2), node(103, 0.1)],
+        ),
+      );
+
+      await cardOver(tester, 'skills: node');
+      await tester.tap(find.byKey(const Key('row-kill-101')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'They have 2 child processes between them. Those keep running, '
+          'and the system takes them in.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('launchd'), findsNothing);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        helper.requests.where((request) => request.type == 'confirm_stop'),
+        isEmpty,
+      );
     });
 
     /// The owner's word of 2026-11-06: «если данные изменились, в окне это
@@ -21591,6 +22170,55 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Waiting for the helper'), findsNothing);
+    });
+
+    /// The phones are not asked of a helper the window has lost: the ask
+    /// fails at once, and its «the helper did not answer… repeat the action»
+    /// stood in the banner after «Remove saqlume» took the helper away for
+    /// good, over a removal that had gone through (task 114, on Linux).
+    testWidgets('a helper gone quiet is not asked about the phones', (
+      tester,
+    ) async {
+      helper.reply('describe_adb', {
+        'server': {'live': true, 'version': 41},
+        'devices': <Object?>[],
+        'remembered': <Object?>[],
+      });
+      final controller = await open(
+        tester,
+        snapshot: snapshotJson(
+          settings: settingsJson(
+            compactBlocks: [
+              {'id': 'devices', 'shown': true},
+              for (final id in ['sleep', 'alerts', 'processes', 'agents'])
+                {'id': id, 'shown': false},
+              for (var i = 1; i <= 6; i++)
+                {
+                  'id': 'charts$i',
+                  'shown': false,
+                  'charts': {'left': 'processor', 'right': null},
+                },
+            ],
+          ),
+        ),
+        ticker: noTicker,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        helper.requests.where((each) => each.type == 'describe_adb'),
+        isNotEmpty,
+        reason: 'asked while the helper talks',
+      );
+      // Past the three seconds between asks, so the word of the lost
+      // connection would ask again.
+      await tester.pump(const Duration(seconds: 4));
+
+      helper.acceptsConnections = false;
+      await helper.breakConnection();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+
+      expect(controller.operationError, isNull);
     });
   });
 

@@ -1521,7 +1521,17 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// The last picture pasted was too large for the tracker: said under the
   /// field until the comment's words change from [_tooLargeAt], or its
   /// picture goes.
-  var _tooLarge = false;
+  var _tooLargeShown = false;
+  bool get _tooLarge => _tooLargeShown;
+
+  /// The offer gone, so are the copies the host kept for it.
+  set _tooLarge(bool shown) {
+    _tooLargeShown = shown;
+    if (shown) return;
+    letGoRefusals(_tooLargeSources, _pasteFolder);
+    _tooLargeSources = const [];
+  }
+
   var _tooLargeAt = '';
 
   /// Pictures past [trackerMostPictures] were not taken: said under the
@@ -1651,6 +1661,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     // does not go by itself (the owner's task 209).
     unawaited(_sendTitle());
     widget.book.saveDraft(_tab);
+    // No offer stays to make them smaller.
+    letGoRefusals(_tooLargeSources, _pasteFolder);
     _title.dispose();
     _folder.dispose();
     _tags.dispose();
@@ -2765,8 +2777,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// How the comment takes pictures: copies in the folder of pastes, as
   /// many as it has room for; a HEIC and a TIFF the helper takes as
   /// pictures too.
+  String get _pasteFolder => widget.pasteFolder ?? trackerPasteFolder();
+
   PictureIntake get _intake => PictureIntake(
-    folder: widget.pasteFolder ?? trackerPasteFolder(),
+    folder: _pasteFolder,
     room: _room,
     isPicture: trackerIsPicture,
   );
@@ -2857,6 +2871,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// Pictures too large, from [sources] (see [_tooLargeSources]), said
   /// under the field with «Make it smaller»; one waiting stays.
   void _refusedLarge(List<String?> sources) {
+    letGoRefusals(
+      _tooLargeSources.where((source) => !sources.contains(source)),
+      _pasteFolder,
+    );
     _tooLarge = true;
     _tooLargeAt = _comment.text;
     _tooLargeSources = List.unmodifiable(sources);

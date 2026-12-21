@@ -4,6 +4,8 @@ import '../../app/formatting.dart';
 import '../../core/model/host_sample.dart';
 import '../../core/model/host_series.dart';
 import '../../core/model/incident.dart';
+import '../../core/platform/platform_keys.dart';
+import '../../core/platform/system_parts.dart';
 import '../../l10n/app_localizations.dart';
 import 'metric_chart.dart';
 import 'state_chart.dart';
@@ -39,6 +41,14 @@ enum MachineChartKind {
   network,
   swap;
 
+  /// Whether the window draws it on the system it answers: on Linux the
+  /// helper reads neither the lid nor the name servers yet (task 421).
+  bool get shown => switch (this) {
+    lid => lidShown,
+    network => networkShown,
+    thermal || swap => true,
+  };
+
   String label(AppLocalizations words) => switch (this) {
     thermal => words.machineRowThermal,
     lid => words.machineRowLid,
@@ -54,10 +64,16 @@ enum MachineChartKind {
   };
 
   String explanation(AppLocalizations words) => switch (this) {
-    thermal => words.machineRowThermalExplanation,
+    thermal =>
+      keysAreLinux
+          ? words.machineRowThermalExplanationLinux
+          : words.machineRowThermalExplanation,
     lid => words.machineRowLidExplanation,
     network => words.machineRowNetworkExplanation,
-    swap => words.machineRowSwapExplanation,
+    swap =>
+      keysAreLinux
+          ? words.machineRowSwapExplanationLinux
+          : words.machineRowSwapExplanation,
   };
 
   List<StateLane> lanes(

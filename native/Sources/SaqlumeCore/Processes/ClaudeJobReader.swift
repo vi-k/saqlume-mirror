@@ -73,6 +73,13 @@ struct ClaudeJob: Equatable, Sendable {
     /// no `inFlight` says nothing either way, and this is false for it.
     let nothingOut: Bool
 
+    /// Whether the job names work out: a kind in `inFlight`, or a count
+    /// there above nought. The other way round from [nothingOut]: `blocked`
+    /// says the owner has the move, and only work named outright says the
+    /// turn waits on something besides him (task 434). A file with no
+    /// `inFlight` names none.
+    let workOut: Bool
+
     /// The Claude Code the job was last run by, as `cliVersion` names it:
     /// what an unloaded conversation's card says it ran on. Nothing for a word
     /// that is no version.
@@ -97,7 +104,8 @@ struct ClaudeJob: Equatable, Sendable {
         inFlight: [String] = [],
         nothingOut: Bool = false,
         cliVersion: String? = nil,
-        detail: String? = nil
+        detail: String? = nil,
+        workOut: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -111,6 +119,7 @@ struct ClaudeJob: Equatable, Sendable {
         self.nothingOut = nothingOut
         self.cliVersion = cliVersion
         self.detail = detail
+        self.workOut = workOut ?? !inFlight.isEmpty
     }
 }
 
@@ -518,7 +527,8 @@ final class DarwinClaudeJobReader: ClaudeJobReading, @unchecked Sendable {
                 .prefix(16).compactMap { word($0 as? String) },
             nothingOut: nothingOut(out),
             cliVersion: AgentRecognizer.version(of: object["cliVersion"] as? String),
-            detail: detail(object["detail"] as? String)
+            detail: detail(object["detail"] as? String),
+            workOut: workOut(out)
         )
     }
 
@@ -559,6 +569,16 @@ final class DarwinClaudeJobReader: ClaudeJobReading, @unchecked Sendable {
         return ["tasks", "queued", "drainableMonitors"].allSatisfy { key in
             guard let count = out[key] else { return true }
             return (count as? NSNumber)?.intValue == 0
+        }
+    }
+
+    /// Whether `inFlight` names work out: a kind, or `tasks`, `queued` or
+    /// `drainableMonitors` above nought. Nothing there names none.
+    static func workOut(_ out: [String: Any]?) -> Bool {
+        guard let out else { return false }
+        if let kinds = out["kinds"] as? [Any], !kinds.isEmpty { return true }
+        return ["tasks", "queued", "drainableMonitors"].contains { key in
+            ((out[key] as? NSNumber)?.intValue ?? 0) > 0
         }
     }
 

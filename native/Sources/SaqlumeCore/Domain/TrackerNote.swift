@@ -460,7 +460,20 @@ struct RoutineRunNote: Equatable, Sendable {
 
     var isEmpty: Bool { text.isEmpty }
 
-    var text: String {
+    /// What a refused command says: on Linux the service has no sandbox,
+    /// and «Operation not permitted» is the system's own word (task 421).
+    static let deniedOnMac =
+        "macOS refused the command something: a command of the helper has no local network and no protected folders"
+    static let deniedOnLinux = "the system refused the command something: «Operation not permitted» is in its output"
+    #if os(Linux)
+    static let onLinux = true
+    #else
+    static let onLinux = false
+    #endif
+
+    var text: String { text(onLinux: Self.onLinux) }
+
+    func text(onLinux: Bool) -> String {
         var lines: [String] = []
         if let end {
             let said = end.report.isEmpty ? (end.why ?? "") : end.report
@@ -470,10 +483,7 @@ struct RoutineRunNote: Equatable, Sendable {
         if let askedNext {
             lines.append("the run asked to run again at \(askedNext)" + (askedReason.map { ": \($0)" } ?? ""))
         }
-        if denied {
-            lines.append(
-                "macOS refused the command something: a command of the helper has no local network and no protected folders")
-        }
+        if denied { lines.append(onLinux ? Self.deniedOnLinux : Self.deniedOnMac) }
         if lapsedShift { lines.append("the next run the command asked for had passed; the rule counts from the end") }
         if codexGoesOn { lines.append(Self.codexTurnGoesOn) }
         return lines.joined(separator: "\n")

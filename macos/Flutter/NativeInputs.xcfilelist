@@ -387,5 +387,6 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/ProcFileSystem.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/HelperInstaller.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/HelperProbe.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/HelperUninstall.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/HelperUnregister.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/ServiceUnit.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/SystemdUser.swift

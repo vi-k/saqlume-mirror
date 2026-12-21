@@ -72,13 +72,18 @@ class ChartRows extends StatelessWidget {
           items: [
             DesktopMenuItem(value: '', child: Text(words.compactChartNone)),
             for (final kind in PanelChartKind.values)
-              DesktopMenuItem(
-                value: kind.name,
-                child: Text(kind.label(words), overflow: TextOverflow.ellipsis),
-              ),
+              if (kind.shown)
+                DesktopMenuItem(
+                  value: kind.name,
+                  child: Text(
+                    kind.label(words),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            // A chart this build does not know or does not draw here.
             if (selected != null &&
                 selected.isNotEmpty &&
-                PanelChartKind.named(selected) == null)
+                PanelChartKind.shownNamed(selected) == null)
               DesktopMenuItem(
                 value: selected,
                 child: Text(words.compactChartNone),

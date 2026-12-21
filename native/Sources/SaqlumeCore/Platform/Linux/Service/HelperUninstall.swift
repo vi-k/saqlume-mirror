@@ -115,11 +115,12 @@ extension HelperInstaller {
                 claude = hands.claudeServerState(serverURL: mcp) == .installed ? .left : .removed
             }
 
-            // 2. The service.
-            if shown.isLoaded || shown.isEnabled {
-                try system.systemd.disableNow(ServiceUnit.name)
-            }
+            // 2. The service: stopped while it is still loaded, then its
+            // links go (SystemdUser.disable says why not `disable --now`).
+            if shown.isLoaded { try system.systemd.stop(ServiceUnit.name) }
+            if shown.isLoaded || shown.isEnabled { try system.systemd.disable(ServiceUnit.name) }
             try removeItem(unitURL(places))
+            try removeItem(places.serviceOffURL)
             if shown.isLoaded || shown.isEnabled { try system.systemd.daemonReload() }
             if (try? system.systemd.show(ServiceUnit.name))?.isFailed == true {
                 try system.systemd.resetFailed(ServiceUnit.name)

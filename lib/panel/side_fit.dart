@@ -114,10 +114,6 @@ class FitSlot {
   double? get ceiling => _ceiling;
   double? _ceiling;
 
-  /// Whether the rows keep exactly [ceiling], shrunk or not: the side is
-  /// holding still under the pointer.
-  bool _held = false;
-
   bool _measured = false;
   double _block = 0;
 
@@ -589,9 +585,7 @@ class _RenderFitWindow extends RenderProxyBox {
       constraints.copyWith(minHeight: 0, maxHeight: most),
       parentUsesSize: true,
     );
-    var height = child.size.height;
-    if (_slot._held && ceiling != null) height = math.max(height, ceiling);
-    size = constraints.constrain(Size(child.size.width, height));
+    size = constraints.constrain(child.size);
     _slot._rowsShown = size.height;
   }
 }
@@ -600,19 +594,15 @@ class _RenderFitWindow extends RenderProxyBox {
 /// the side does not scroll. Each block in a [BlockFit] with one of [slots];
 /// see [fitHeights] for how they share the height.
 ///
-/// While [frozen] — the pointer on a block, a card beside a row open — the
-/// blocks stand still: a block's rows keep the room they have, grown or
-/// shrunk, and whatever they are past it scrolls inside the block. All but
-/// [holding], the block under the pointer: what the owner's press there
-/// adds to it shows, so its rows may grow into the air under the last block,
-/// and no further.
+/// Laid out anew whenever a block grows or shrinks, the pointer on it or
+/// not: nothing waits for the pointer to go. Task 427, the owner,
+/// 2026-12-21: «полная перестройка заново при любом изменении размера - и
+/// верхние, и нижние. не ждать ухода указателя».
 class SideFit extends MultiChildRenderObjectWidget {
   const SideFit({
     super.key,
     required this.slots,
-    required this.frozen,
     required this.floorRows,
-    this.holding,
     this.top = 0,
     this.bottom = 0,
     super.children,
@@ -620,8 +610,6 @@ class SideFit extends MultiChildRenderObjectWidget {
 
   /// The blocks' slots, top down.
   final List<FitSlot> slots;
-  final bool frozen;
-  final FitSlot? holding;
 
   /// How tall the rows a shared list keeps at least are.
   final double floorRows;
@@ -632,14 +620,12 @@ class SideFit extends MultiChildRenderObjectWidget {
 
   @override
   RenderSideFit createRenderObject(BuildContext context) =>
-      RenderSideFit(slots, frozen, floorRows, top, bottom, holding);
+      RenderSideFit(slots, floorRows, top, bottom);
 
   @override
   void updateRenderObject(BuildContext context, RenderSideFit renderObject) {
     renderObject
       ..slots = slots
-      ..frozen = frozen
-      ..holding = holding
       ..floorRows = floorRows
       ..top = top
       ..bottom = bottom;
@@ -652,36 +638,13 @@ class RenderSideFit extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _SideFitParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _SideFitParentData> {
-  RenderSideFit(
-    this._slots,
-    this._frozen,
-    this._floorRows,
-    this._top,
-    this._bottom,
-    this._holding,
-  );
+  RenderSideFit(this._slots, this._floorRows, this._top, this._bottom);
 
   List<FitSlot> _slots;
 
   set slots(List<FitSlot> value) {
     if (listEquals(value, _slots)) return;
     _slots = value;
-    markNeedsLayout();
-  }
-
-  bool _frozen;
-
-  set frozen(bool value) {
-    if (value == _frozen) return;
-    _frozen = value;
-    markNeedsLayout();
-  }
-
-  FitSlot? _holding;
-
-  set holding(FitSlot? value) {
-    if (value == _holding) return;
-    _holding = value;
     markNeedsLayout();
   }
 
@@ -708,9 +671,6 @@ class RenderSideFit extends RenderBox
     _bottom = value;
     markNeedsLayout();
   }
-
-  /// Whether the heights were held at the last layout.
-  bool _wasFrozen = false;
 
   /// Whether the blocks stand past the bottom, and are cut there.
   bool _overflows = false;
@@ -774,66 +734,32 @@ class RenderSideFit extends RenderBox
       for (final slot in _slots)
         if (slot._measured) slot,
     ];
-    final ceilings = <FitSlot, (double?, bool)>{};
-    if (_frozen) {
-      for (final slot in present) {
-        if (slot.role == FitRole.rigid || slot._window == null) continue;
-        if (slot == _holding) {
-          // Its rows and the air under the last block: all the side but the
-          // rest of it, which stands still. Counted from the rest, not from
-          // the rows as they stand: rows grown at this very layout would
-          // count as room they already had, and push the blocks under them
-          // out of the side.
-          final room = math.max(0.0, height - (total - slot._rowsShown));
-          ceilings[slot] = (
-            slot._rowsContent > room + 0.5 ? room : null,
-            false,
-          );
-        } else if (!slot._held || !_wasFrozen) {
-          ceilings[slot] = (slot._rowsShown, true);
-        }
-      }
-      _wasFrozen = true;
-    } else {
-      _wasFrozen = false;
-      var fixed = total;
-      for (final slot in present) {
-        fixed -= slot._block;
-      }
-      final asks = [
-        for (final slot in present)
-          (
-            role: slot._window == null ? FitRole.rigid : slot.role,
-            natural: slot._natural,
-            head: slot._head,
-          ),
-      ];
-      final heights = fitHeights(asks, height - fixed, floorRows: _floorRows);
-      for (final (at, slot) in present.indexed) {
-        final ask = asks[at];
-        final cut =
-            ask.role != FitRole.rigid && heights[at] < ask.natural - 0.5;
-        ceilings[slot] = (
-          cut ? math.max(0.0, heights[at] - ask.head) : null,
-          false,
-        );
-      }
+    var fixed = total;
+    for (final slot in present) {
+      fixed -= slot._block;
     }
+    final asks = [
+      for (final slot in present)
+        (
+          role: slot._window == null ? FitRole.rigid : slot.role,
+          natural: slot._natural,
+          head: slot._head,
+        ),
+    ];
+    final heights = fitHeights(asks, height - fixed, floorRows: _floorRows);
     var changed = false;
-    for (final MapEntry(key: slot, value: (ceiling, held))
-        in ceilings.entries) {
+    for (final (at, slot) in present.indexed) {
+      final ask = asks[at];
+      final cut = ask.role != FitRole.rigid && heights[at] < ask.natural - 0.5;
+      final ceiling = cut ? math.max(0.0, heights[at] - ask.head) : null;
       final old = slot._ceiling;
-      final same =
-          held == slot._held &&
-          (old == null
-              ? ceiling == null
-              : ceiling != null && (old - ceiling).abs() < 0.5);
+      final same = old == null
+          ? ceiling == null
+          : ceiling != null && (old - ceiling).abs() < 0.5;
       if (same) continue;
       final window = slot._window;
       invokeLayoutCallback<BoxConstraints>((_) {
-        slot
-          .._ceiling = ceiling
-          .._held = held;
+        slot._ceiling = ceiling;
         window?.markNeedsLayout();
       });
       changed = true;

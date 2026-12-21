@@ -36,6 +36,8 @@ import 'package:saqlume/core/model/host_sample.dart' show ThermalLevel;
 import 'package:saqlume/core/model/rule_catalogue.dart' show LoadBands;
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
+import 'package:saqlume/core/platform/places.dart';
+import 'package:saqlume/core/platform/platform_keys.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/launch/launch_controller.dart';
 import 'package:saqlume/launch/launch_login.dart';
@@ -4469,6 +4471,29 @@ void main() {
 
       expect(lastChoice(), isNull);
     });
+
+    /// Task 421: the helper holds no lid on Linux yet; the menu keeps its
+    /// modes and offers no lid, not even one a setting brought from the Mac
+    /// holds.
+    testWidgets('on Linux offers the modes and no lid, even one brought '
+        'from the Mac', (tester) async {
+      debugKeysSystem = PlacesSystem.linux;
+      addTearDown(() => debugKeysSystem = null);
+      await openWindow(
+        tester,
+        helper,
+        snapshot: snapshotJson(
+          settings: settingsJson(sleepMode: 'always', lidHoldEnabled: true),
+        ),
+      );
+      await openMenu(tester);
+
+      for (final mode in ['off', 'agentsOnly', 'always']) {
+        expect(button('sleep-mode-$mode'), findsOneWidget, reason: mode);
+      }
+      expect(ticked(tester, 'sleep-mode-always'), isTrue);
+      expect(button('sleep-lid-hold'), findsNothing);
+    });
   });
 
   /// «красного робота при закрытой крышке тоже в строку», then «раздели
@@ -4540,6 +4565,45 @@ void main() {
       ),
     );
     expect(find.byKey(const ValueKey('status-bar-lid')), findsNothing);
+  });
+
+  /// Task 421: no lid on Linux yet — no robot for it on the bar, not even
+  /// for a hold a setting brought from the Mac asks for, and no line for it
+  /// in the bar's menu of parts; the rest of the bar stays.
+  testWidgets('on Linux the status bar shows no lid and its menu no line '
+      'for it, even with one brought from the Mac', (tester) async {
+    debugKeysSystem = PlacesSystem.linux;
+    addTearDown(() => debugKeysSystem = null);
+    await openWindow(
+      tester,
+      helper,
+      layout: WindowLayout.initial.showing(
+        DashboardSection.alerts,
+        job: '975e0f1b',
+      ),
+      snapshot: snapshotJson(
+        settings: settingsJson(lidHoldEnabled: true),
+        agents: [
+          agentSessionJson(name: 'kj', vendor: 'claude', jobId: '975e0f1b'),
+        ],
+      ),
+      signsFollowView: true,
+    );
+    expect(find.byKey(const ValueKey('status-bar-sleep')), findsOneWidget);
+    expect(find.byKey(const ValueKey('status-bar-lid')), findsNothing);
+
+    await tester.tap(
+      find.byKey(const ValueKey('session-status-name')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    for (final item in StatusBarItem.values) {
+      expect(
+        find.byKey(ValueKey('status-bar-item-${item.name}')),
+        item == StatusBarItem.lid ? findsNothing : findsOneWidget,
+        reason: item.name,
+      );
+    }
   });
 
   /// «при нажатии на helper открыть настройки с Helper» (the owner,

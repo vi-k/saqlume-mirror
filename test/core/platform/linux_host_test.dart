@@ -308,10 +308,7 @@ void main() {
       expect(linux.openAtLoginStatus(), NativeServiceStatus.notRegistered);
       expect(await linux.setOpenAtLogin(true), NativeServiceStatus.enabled);
       final entry = File(linux.autostartPath);
-      expect(
-        entry.path,
-        '${home.path}/.config/autostart/app.saqlume.Saqlume.desktop',
-      );
+      expect(entry.path, '${home.path}/.config/autostart/app.saqlume.desktop');
       expect(
         entry.readAsLinesSync(),
         contains('Exec="${home.path}/my \\\\"apps\\\\"/100%%/saqlume"'),
@@ -357,6 +354,124 @@ void main() {
         ]);
       },
     );
+  });
+
+  group('the window follows its folder at login (task 114, design §4)', () {
+    test('an entry on for another program is written for this one', () async {
+      final old = host(windowProgram: '${home.path}/old/saqlume');
+      await old.setOpenAtLogin(true);
+      final linux = host();
+      expect(linux.openAtLoginStatus(), NativeServiceStatus.notRegistered);
+
+      linux.followAutostart();
+      expect(linux.openAtLoginStatus(), NativeServiceStatus.enabled);
+      expect(
+        File(linux.autostartPath).readAsLinesSync(),
+        contains('Exec="${home.path}/bundle/saqlume"'),
+      );
+    });
+
+    test('an entry Plasma hid, or none, is left as it stands', () async {
+      final old = host(windowProgram: '${home.path}/old/saqlume');
+      await old.setOpenAtLogin(true);
+      final entry = File(old.autostartPath);
+      final hidden = '${entry.readAsStringSync()}Hidden=true\n';
+      entry.writeAsStringSync(hidden);
+
+      final linux = host()..followAutostart();
+      expect(entry.readAsStringSync(), hidden);
+
+      entry.deleteSync();
+      linux.followAutostart();
+      expect(entry.existsSync(), isFalse);
+    });
+  });
+
+  group('the applications menu (task 114, design §3)', () {
+    File bundledIcon(LinuxHost linux) => File(linux.bundledIcon)
+      ..createSync(recursive: true)
+      ..writeAsStringSync('<svg/>');
+
+    test('the entry and the icon go where Plasma looks, under the '
+        'application id, and the entry starts this program', () {
+      answers['sh'] = (_) => said('');
+      final linux = host(windowProgram: '${home.path}/my "apps"/saqlume');
+      bundledIcon(linux);
+      linux.placeInMenu();
+
+      final entry = File(linux.menuEntryPath);
+      expect(entry.path, '${home.path}/share/applications/app.saqlume.desktop');
+      final lines = entry.readAsLinesSync();
+      expect(lines.first, '[Desktop Entry]');
+      expect(lines, contains('Exec="${home.path}/my \\\\"apps\\\\"/saqlume"'));
+      expect(lines, containsAll(['Name=saqlume', 'Icon=app.saqlume']));
+      expect(lines, contains('StartupWMClass=app.saqlume'));
+      expect(
+        File(linux.menuIconPath).path,
+        '${home.path}/share/icons/hicolor/scalable/apps/app.saqlume.svg',
+      );
+      expect(File(linux.menuIconPath).readAsStringSync(), '<svg/>');
+      expect(ran.single.take(2), ['sh', '-c']);
+      expect(ran.single.last, contains('kbuildsycoca6'));
+    });
+
+    test('with no XDG_DATA_HOME, under ~/.local/share', () {
+      final linux = LinuxHost(
+        places: Places.of(
+          environment: {'HOME': home.path},
+          system: PlacesSystem.linux,
+          placesJson: '',
+        ),
+        environment: {'HOME': home.path, 'XDG_DATA_HOME': 'relative'},
+        memory: WindowMemoryFile('${home.path}/config/window.json'),
+        windowProgram: '${home.path}/bundle/saqlume',
+        run: (_, _) async => said(''),
+      );
+      expect(
+        linux.menuEntryPath,
+        '${home.path}/.local/share/applications/app.saqlume.desktop',
+      );
+    });
+
+    test('a start like the one before writes nothing and rebuilds no '
+        'cache', () {
+      answers['sh'] = (_) => said('');
+      final linux = host();
+      bundledIcon(linux);
+      linux.placeInMenu();
+      final entry = File(linux.menuEntryPath);
+      final icon = File(linux.menuIconPath);
+      final written = (entry.statSync().modified, icon.statSync().modified);
+      entry.setLastModifiedSync(DateTime(2020));
+      icon.setLastModifiedSync(DateTime(2020));
+      ran.clear();
+
+      linux.placeInMenu();
+      expect(entry.lastModifiedSync(), DateTime(2020), reason: '$written');
+      expect(icon.lastModifiedSync(), DateTime(2020));
+      expect(ran, isEmpty);
+
+      host(windowProgram: '${home.path}/moved/saqlume').placeInMenu();
+      expect(entry.readAsStringSync(), contains('/moved/saqlume'));
+      expect(ran, hasLength(1), reason: 'the moved entry rebuilds the cache');
+    });
+
+    test('a build without the icon still puts its entry in the menu', () {
+      final linux = host()..placeInMenu();
+      expect(File(linux.menuEntryPath).existsSync(), isTrue);
+      expect(File(linux.menuIconPath).existsSync(), isFalse);
+    });
+
+    test('«Remove saqlume» takes the entry and the icon away', () {
+      final linux = host();
+      bundledIcon(linux);
+      linux
+        ..placeInMenu()
+        ..removeFromMenu();
+      expect(File(linux.menuEntryPath).existsSync(), isFalse);
+      expect(File(linux.menuIconPath).existsSync(), isFalse);
+      linux.removeFromMenu();
+    });
   });
 
   group('the helper', () {
@@ -430,8 +545,9 @@ void main() {
       },
     );
 
-    test('its removal says what it left', () async {
+    test('its removal with Saqlume says what it left', () async {
       lay(installed);
+      lay(bundled);
       answers[installed] = (_) => said(
         jsonEncode({
           'result': 'uninstalled',
@@ -440,14 +556,60 @@ void main() {
         }),
       );
       final linux = host();
-      expect(await linux.unregisterHelper(), NativeServiceStatus.notRegistered);
-      expect(ran.last, [installed, 'uninstall', '--json']);
+      expect(await linux.removeHelper(), NativeServiceStatus.notRegistered);
+      expect(ran.single, [installed, 'uninstall', '--json']);
       expect(linux.lastLeftovers?.telegram, 'locked');
       expect(linux.lastLeftovers?.claudeServer, isTrue);
 
       answers[installed] = (_) => said(jsonEncode({'result': 'uninstalled'}));
-      await linux.unregisterHelper();
+      await linux.removeHelper();
       expect(linux.lastLeftovers, isNull);
+    });
+
+    /// Task 415: the button takes only the service, as on the Mac; the
+    /// build's program knows the command when the installed one is older.
+    test('unregistering it asks this build\'s program for the service '
+        'alone', () async {
+      lay(installed);
+      lay(bundled);
+      answers[bundled] = (_) => said(jsonEncode({'result': 'unregistered'}));
+      final linux = host();
+      expect(await linux.unregisterHelper(), NativeServiceStatus.notRegistered);
+      expect(ran.single, [bundled, 'unregister', '--json']);
+      expect(linux.lastLeftovers, isNull);
+
+      answers[bundled] = (_) => said(
+        jsonEncode({'result': 'failed', 'reason': 'no_user_manager'}),
+        69,
+      );
+      expect(
+        linux.unregisterHelper(),
+        throwsA(
+          isA<HelperCommandFailed>().having(
+            (e) => e.reason,
+            'reason',
+            'no_user_manager',
+          ),
+        ),
+      );
+    });
+
+    test('without a build\'s program the installed one unregisters it, and '
+        'nothing installed is nothing to do', () async {
+      final linux = host();
+      expect(await linux.unregisterHelper(), NativeServiceStatus.notRegistered);
+      expect(ran, isEmpty);
+
+      lay(installed);
+      answers[installed] = (_) => said(jsonEncode({'result': 'not_installed'}));
+      expect(await linux.unregisterHelper(), NativeServiceStatus.notRegistered);
+      expect(ran.single, [installed, 'unregister', '--json']);
+    });
+
+    test('an unregistered service reads as not registered', () async {
+      lay(installed);
+      answers[installed] = (_) => said(jsonEncode({'state': 'unregistered'}));
+      expect(await host().helperStatus(), NativeServiceStatus.notRegistered);
     });
   });
 }

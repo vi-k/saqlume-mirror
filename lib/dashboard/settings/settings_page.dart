@@ -10,6 +10,7 @@ import '../../app/app_controller.dart';
 import '../../app/app_dialog.dart';
 import '../../app/dashboard_section.dart';
 import '../../app/formatting.dart';
+import '../../console/console_link.dart' show homeAsTilde;
 import '../../core/model/agent_session.dart';
 import '../../core/model/binding_challenge.dart';
 import '../../core/model/diagnostics.dart';
@@ -23,6 +24,8 @@ import '../../core/model/uninstall_plan.dart';
 import '../../core/native/native_control.dart';
 import '../../core/platform/linux_host.dart';
 import '../../core/platform/places.dart';
+import '../../core/platform/platform_keys.dart';
+import '../../core/platform/system_parts.dart';
 import '../../l10n/app_localizations.dart';
 import '../../launch/launch_controller.dart';
 import '../../panel/blocks/agent_marks.dart';
@@ -131,7 +134,9 @@ class SettingsPage extends StatelessWidget {
       children: [
         _Section(
           title: words.settingsLanguageTitle,
-          description: words.settingsLanguageDescription,
+          description: keysAreLinux
+              ? words.settingsLanguageDescriptionLinux
+              : words.settingsLanguageDescription,
           children: [
             DesktopSegments<AppLanguage>(
               segments: [
@@ -177,7 +182,9 @@ class SettingsPage extends StatelessWidget {
         _AlertsCard(controller: _controller),
         _Section(
           title: words.settingsSleepTitle,
-          description: words.settingsSleepDescription,
+          description: keysAreLinux
+              ? words.settingsSleepDescriptionLinux
+              : words.settingsSleepDescription,
           children: [
             DesktopSegments<SleepMode>(
               // Weakest first, as the menu of the status bar has them:
@@ -213,25 +220,30 @@ class SettingsPage extends StatelessWidget {
             // sleeping with it shut is a Mac warming up in a bag. Unreachable
             // under «Never», because there is nothing there for it to be
             // subordinate to.
-            DesktopSwitchTile(
-              key: const Key('setting-lid-hold'),
-              contentPadding: EdgeInsets.zero,
-              title: Text(words.settingsLidHold),
-              subtitle: Text(words.settingsLidHoldExplanation),
-              value: settings.lidHoldEnabled,
-              act: (v) => Act(
-                OwnerAction.sleepChoice,
-                place: ActOf.settings,
-                what: ActOf.lid,
-                on: v,
+            // No lid on Linux yet (task 421; #113 brings it).
+            if (lidShown)
+              DesktopSwitchTile(
+                key: const Key('setting-lid-hold'),
+                contentPadding: EdgeInsets.zero,
+                title: Text(words.settingsLidHold),
+                subtitle: Text(words.settingsLidHoldExplanation),
+                value: settings.lidHoldEnabled,
+                act: (v) => Act(
+                  OwnerAction.sleepChoice,
+                  place: ActOf.settings,
+                  what: ActOf.lid,
+                  on: v,
+                ),
+                onChanged: settings.sleepMode == SleepMode.off
+                    ? null
+                    : (enabled) => _controller.updateSettings(
+                        (settings) =>
+                            settings.copyWith(lidHoldEnabled: enabled),
+                      ),
               ),
-              onChanged: settings.sleepMode == SleepMode.off
-                  ? null
-                  : (enabled) => _controller.updateSettings(
-                      (settings) => settings.copyWith(lidHoldEnabled: enabled),
-                    ),
-            ),
-            if (settings.lidHoldEnabled && settings.sleepMode != SleepMode.off)
+            if (lidShown &&
+                settings.lidHoldEnabled &&
+                settings.sleepMode != SleepMode.off)
               _Labelled(
                 label: words.settingsLidHoldLimit,
                 child: _LidHoldLimitChoice(
@@ -361,7 +373,9 @@ class SettingsPage extends StatelessWidget {
         ),
         _Section(
           title: words.settingsConsoleFontTitle,
-          description: words.settingsConsoleFontDescription,
+          description: keysAreLinux
+              ? words.settingsConsoleFontDescriptionLinux
+              : words.settingsConsoleFontDescription,
           children: [_ConsoleFontChoice(window: window, fonts: monospaceFonts)],
         ),
         // No card arranges the blocks: their order is the mouse's alone,
@@ -377,7 +391,9 @@ class SettingsPage extends StatelessWidget {
         _Section(
           place: (DashboardAnchor.helper, _controller),
           title: words.settingsHelperTitle,
-          description: words.settingsHelperDescription,
+          description: keysAreLinux
+              ? words.settingsHelperDescriptionLinux
+              : words.settingsHelperDescription,
           children: [
             _StatusLine(
               label: words.settingsHelperLabel,
@@ -479,7 +495,14 @@ class SettingsPage extends StatelessWidget {
         // this one for the owner and never sent.
         _Section(
           title: words.settingsActionLogTitle,
-          description: words.settingsActionLogDescription,
+          description: keysAreLinux
+              ? words.settingsActionLogDescriptionLinux(
+                  homeAsTilde(
+                    Places.current.actions,
+                    Platform.environment['HOME'] ?? '',
+                  ),
+                )
+              : words.settingsActionLogDescription,
           trailing: ActionLogSwitch(window: window),
         ),
         _DiagnosticsCard(controller: _controller),
@@ -518,7 +541,9 @@ class _CodeEditorChoiceState extends State<_CodeEditorChoice> {
       builder: (context, _) {
         if (editors.installed.isEmpty) {
           return Text(
-            words.settingsCodeEditorNone,
+            keysAreLinux
+                ? words.settingsCodeEditorNoneLinux
+                : words.settingsCodeEditorNone,
             key: const Key('code-editor-none'),
             style: Theme.of(context).textTheme.bodySmall,
           );
@@ -776,7 +801,7 @@ class _UninstallDialogState extends State<_UninstallDialog> {
     final words = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     return AppDialog(
-      title: words.uninstallTitle,
+      title: keysAreLinux ? words.uninstallTitleLinux : words.uninstallTitle,
       actions: [
         TextButton(
           // The focus goes to the way out: what waits behind the other button
@@ -824,7 +849,10 @@ class _UninstallDialogState extends State<_UninstallDialog> {
                 '/${widget.plan.dataDirectoryBasename}',
               ),
               const SizedBox(height: 4),
-              Text(words.uninstallMoveDataQuits),
+              Text(switch (_linuxProgramFolder()) {
+                final folder? => words.uninstallMoveDataQuitsLinux(folder),
+                null => words.uninstallMoveDataQuits,
+              }),
             ],
           ),
         ),
@@ -842,6 +870,19 @@ class _UninstallDialogState extends State<_UninstallDialog> {
         'telegram' => words.integrationTelegram,
         _ => integration,
       };
+}
+
+/// The folder of the window's program on Linux as the owner reads it, the
+/// home folder written `~`: what is left to delete after a removal, for
+/// starting saqlume from it installs the helper again (task 421). None off
+/// Linux's host, where the app goes to the Trash.
+String? _linuxProgramFolder() {
+  final linux = NativeControl.linux;
+  if (linux == null) return null;
+  return homeAsTilde(
+    File(linux.windowProgram).parent.path,
+    linux.environment['HOME'] ?? '',
+  );
 }
 
 /// What a registration status is called on the page.
@@ -1362,7 +1403,9 @@ class _TelegramCardState extends State<_TelegramCard> {
     final telegram = _controller.telegram;
     return _Section(
       title: words.settingsTelegramTitle,
-      description: words.settingsTelegramDescription,
+      description: keysAreLinux
+          ? words.settingsTelegramDescriptionLinux
+          : words.settingsTelegramDescription,
       children: [
         DesktopSwitchTile(
           contentPadding: EdgeInsets.zero,
@@ -1686,7 +1729,9 @@ class _UninstallCardState extends State<_UninstallCard> {
     final words = AppLocalizations.of(context)!;
     return _Section(
       title: words.settingsRemoveTitle,
-      description: words.settingsRemoveDescription,
+      description: keysAreLinux
+          ? words.settingsRemoveDescriptionLinux
+          : words.settingsRemoveDescription,
       children: [
         OutlinedButton(
           style: OutlinedButton.styleFrom(
@@ -1699,7 +1744,11 @@ class _UninstallCardState extends State<_UninstallCard> {
             const Act(OwnerAction.settingsPress, what: ActOf.uninstall),
             _uninstalling ? null : _uninstall,
           ),
-          child: Text(words.settingsRemoveButton),
+          child: Text(
+            keysAreLinux
+                ? words.settingsRemoveButtonLinux
+                : words.settingsRemoveButton,
+          ),
         ),
       ],
     );
@@ -1757,12 +1806,15 @@ class _UninstallCardState extends State<_UninstallCard> {
         );
         return;
       }
-      if (!await _controller.unregisterHelper()) return;
+      if (!await _controller.removeHelper()) return;
       // Linux: the window's autostart entry stays with no bundle to take it
       // away, and would open the window at the next login, which installs
       // the helper again (task 112). The Mac's login item goes with the app.
-      if (NativeControl.linux != null) {
+      // The menu's entry and icon, which the window put there itself with
+      // no installer to take them away (task 114, design §5).
+      if (NativeControl.linux case final linux?) {
         await _controller.setLoginItemEnabled(false);
+        linux.removeFromMenu();
       }
       // Linux: what the helper could not take away, with how to (task 111).
       if (_controller.helperLeftovers case final left?) {
@@ -1813,7 +1865,12 @@ class _UninstallCardState extends State<_UninstallCard> {
       if (mounted) setState(() => _uninstalling = false);
     }
     messenger.showSnackBar(
-      SnackBar(content: Text(words.settingsRemovedIntegrations)),
+      SnackBar(
+        content: Text(switch (_linuxProgramFolder()) {
+          final folder? => words.settingsRemovedIntegrationsLinux(folder),
+          null => words.settingsRemovedIntegrations,
+        }),
+      ),
     );
   }
 }
@@ -1933,7 +1990,11 @@ class _HooksCardState extends State<_HooksCard> {
     // server would only fail on it. Its hooks work once the agent comes.
     if (_missing.contains(vendor)) {
       return [
-        Text(words.settingsHookAgentMissing),
+        Text(
+          keysAreLinux
+              ? words.settingsHookAgentMissingLinux
+              : words.settingsHookAgentMissing,
+        ),
         if (state == HookInstallationState.ready ||
             state == HookInstallationState.needsRepair)
           _removeButton(words, vendor),
@@ -2150,8 +2211,11 @@ class _AlertsCardState extends State<_AlertsCard> {
         if (!_controller.knowsRules)
           Text(words.settingsRulesUnavailable)
         else
+          // Those of the lid, the network and low power mode only where the
+          // helper watches them (task 421).
           for (final rule in _controller.rules)
-            _RuleRow(rule: rule, controller: _controller),
+            if (ruleShown(rule.id))
+              _RuleRow(rule: rule, controller: _controller),
       ],
     );
   }

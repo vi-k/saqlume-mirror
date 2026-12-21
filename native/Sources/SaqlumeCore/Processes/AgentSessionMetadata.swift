@@ -40,12 +40,13 @@ enum AgentSessionOrigin: String, Codable, Equatable, Sendable {
     /// codex says it with the subcommand instead — `exec`, its short `e`, and
     /// `review` run one turn and exit. Read as the owner's, that one `Stop`
     /// called him from under `solo` to a run already on its way out
-    /// (2026-10-05).
+    /// (2026-10-05). The subcommand is read past the options before it:
+    /// `codex -m <model> exec` called him the same way (task 417).
     static func origin(of vendor: AgentVendor, arguments: EphemeralArguments?) -> AgentSessionOrigin {
         switch vendor {
         case .agy where arguments?.namesPrint == true: .program
         case .claude where arguments?.namesClaudePrint == true: .program
-        case .codex where arguments?.first.map(codexRunsWithoutATerminal.contains) == true: .program
+        case .codex where arguments?.namesCodexRunOnce == true: .program
         case .agy, .claude, .codex: .owner
         }
     }

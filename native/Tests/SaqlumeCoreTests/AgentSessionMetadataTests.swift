@@ -134,13 +134,10 @@ final class AgentSessionMetadataTests: XCTestCase {
     /// nobody could answer: it ends its one turn and exits. codex says it with
     /// the subcommand, not with a flag, and `e` is its own short spelling.
     func testACodexRunWithoutATerminalIsAProgramsSession() {
-        for subcommand in ["exec", "e", "review"] {
-            XCTAssertEqual(
-                AgentSessionOrigin.origin(of: .codex, arguments: EphemeralArguments(first: subcommand)),
-                .program,
-                subcommand
-            )
-        }
+        XCTAssertEqual(
+            AgentSessionOrigin.origin(of: .codex, arguments: EphemeralArguments(namesCodexRunOnce: true)),
+            .program
+        )
         XCTAssertEqual(AgentSessionOrigin.origin(of: .codex, arguments: EphemeralArguments()), .owner)
         XCTAssertEqual(
             AgentSessionOrigin.origin(of: .codex, arguments: EphemeralArguments(first: "resume")),
@@ -148,7 +145,7 @@ final class AgentSessionMetadataTests: XCTestCase {
             "resume opens the window again"
         )
         XCTAssertEqual(
-            AgentSessionOrigin.origin(of: .agy, arguments: EphemeralArguments(first: "exec")),
+            AgentSessionOrigin.origin(of: .agy, arguments: EphemeralArguments(first: "exec", namesCodexRunOnce: true)),
             .owner,
             "the word is codex's"
         )

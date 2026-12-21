@@ -51,10 +51,15 @@ public struct HelperPlaces: Equatable, Sendable {
     public static let placesFileName = "places.json"
     /// The folder of the published programs, in the data.
     public static let binName = "bin"
+    /// The mark `saqlume-helper unregister` leaves in the data on Linux: while
+    /// it is there, the service's condition keeps systemd from starting it
+    /// (task 415).
+    public static let serviceOffName = "service-off"
 
     public var socketURL: URL { socketFolder.appendingPathComponent(Self.socketName) }
     public var binURL: URL { data.appendingPathComponent(Self.binName, isDirectory: true) }
     public var placesFileURL: URL { data.appendingPathComponent(Self.placesFileName) }
+    public var serviceOffURL: URL { data.appendingPathComponent(Self.serviceOffName) }
 
     public init(
         data: URL, logs: URL, socketFolder: URL, boxes: URL, cache: URL?, isInstalled: Bool = false,

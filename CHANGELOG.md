@@ -954,6 +954,15 @@ and this project uses
 
 ### Fixed
 
+- **A question Claude Code ends its turn with while its work goes on.** A
+  session that asked you something at the end of its turn with a subagent or
+  a shell still out stood as **waiting for input** over the work. Now its row
+  says the work, **running subagents** or **background job**, and calls with
+  the question as a question codex asks mid-turn does: the robot ringing, a
+  banner «asks: <question>». **Seen** stops the call, and the wait after the
+  work ends rings nothing new for a question you have seen. The same row no
+  longer falls to **working** after ten minutes with no hook while the job
+  is out. A question with no words in a banner says «waits for you».
 - **A grave defect the check finds asks your Continue once.** When the full
   check found a critical or important defect after review's last round, the
   session went back to review and called you, and your **Continue** only let

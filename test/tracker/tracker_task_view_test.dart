@@ -487,13 +487,16 @@ void main() {
 
   /// The clipboard: [text] for the text field's own paste, [image] the
   /// path the host answers `clipboardImageToFile` with, or its refusal of a
-  /// picture [tooLarge], [files] the files it holds. The folders the host
-  /// was asked to write to go to [asked].
+  /// picture [tooLarge], with the copy it [kept] of each, [files] the files it
+  /// holds. The folders the host was asked to write to go to [asked], the
+  /// arguments of each paste to [pasteAsked].
   void clipboard(
     WidgetTester tester, {
     String? text,
     String? image,
     bool tooLarge = false,
+    String? Function()? kept,
+    List<Object?>? pasteAsked,
     bool unwritten = false,
     List<String> files = const [],
     List<String>? asked,
@@ -516,8 +519,12 @@ void main() {
         switch (call.method) {
           case 'clipboardImageToFile':
             asked?.add((call.arguments as Map)['folder'] as String);
+            pasteAsked?.add(call.arguments);
             if (tooLarge) {
-              throw PlatformException(code: ClipboardImageTooLarge.code);
+              throw PlatformException(
+                code: ClipboardImageTooLarge.code,
+                details: kept?.call(),
+              );
             }
             if (unwritten) {
               throw PlatformException(code: ClipboardImageUnwritten.code);
@@ -1860,6 +1867,88 @@ void main() {
     expect(find.text(words.todoTrackerImageShrinkFailed), findsOneWidget);
     expect(_key('tracker-image-shrink'), findsNothing);
     expect(_key('tracker-pasted'), findsNothing);
+  });
+
+  /// The picture the host kept as it refused it is the one made smaller,
+  /// by its path: not whatever the clipboard holds by then, nor the one
+  /// another comment refused since (task 416 and its review).
+  testWidgets('a pasted picture refused is made smaller by the copy the '
+      'host kept', (tester) async {
+    await pumpTab(tester);
+    Directory(pastes).createSync(recursive: true);
+    final kept = '$pastes/refused-1.png';
+    final shrunk = '$pastes/shrunk-1.jpg';
+    File(shrunk).writeAsBytesSync(_png);
+    final pasteAsked = <Object?>[];
+    final asked = <Object?>[];
+    clipboard(
+      tester,
+      tooLarge: true,
+      pasteAsked: pasteAsked,
+      shrunk: shrunk,
+      shrinkAsked: asked,
+      kept: () => kept,
+    );
+    await tester.tap(_key('tracker-comment'));
+    await commandV(tester);
+
+    expect(pasteAsked, [
+      {'folder': pastes, 'keep': 'true'},
+    ]);
+    await tester.tap(_key('tracker-image-shrink'));
+    await tester.pumpAndSettle();
+
+    expect(asked, [
+      {'folder': pastes, 'source': kept},
+    ]);
+    expect(_key('tracker-pasted-0'), findsOneWidget);
+    expect(_key('tracker-image-too-large'), findsNothing);
+  });
+
+  /// Each copy the host kept of a picture refused is a picture of 20 MB and
+  /// more: it goes as its offer goes, not a month on with the folder's
+  /// sweep (review of task 416, round 2).
+  testWidgets('the copy the host kept goes with the offer to make it '
+      'smaller', (tester) async {
+    await pumpTab(tester);
+    Directory(pastes).createSync(recursive: true);
+    var copies = 0;
+    String keep() {
+      final path = '$pastes/refused-${++copies}.png';
+      File(path).writeAsBytesSync(_png);
+      return path;
+    }
+
+    clipboard(tester, tooLarge: true, kept: keep);
+    await tester.tap(_key('tracker-comment'));
+    await commandV(tester);
+    expect(File('$pastes/refused-1.png').existsSync(), isTrue);
+
+    // Refused again: the copy of the first goes, the second's stays.
+    await commandV(tester);
+    expect(File('$pastes/refused-1.png').existsSync(), isFalse);
+    expect(File('$pastes/refused-2.png').existsSync(), isTrue);
+
+    // The words changed, the offer goes, and the copy with it.
+    await tester.enterText(_key('tracker-comment'), 'one');
+    await tester.pumpAndSettle();
+    expect(_key('tracker-image-too-large'), findsNothing);
+    expect(File('$pastes/refused-2.png').existsSync(), isFalse);
+
+    // A file of the owner's refused is never taken for a copy.
+    final owners = '${scratch.path}/refused-big.png';
+    File(owners).openSync(mode: FileMode.write)
+      ..truncateSync(trackerLargestImage + 1)
+      ..closeSync();
+    await tester.runAsync(() async {
+      FileDrop.drop([owners], tester.getCenter(_key('tracker-task-drop')));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pumpAndSettle();
+    expect(_key('tracker-image-too-large'), findsOneWidget);
+    await tester.enterText(_key('tracker-comment'), 'one two');
+    await tester.pumpAndSettle();
+    expect(File(owners).existsSync(), isTrue);
   });
 
   testWidgets('a too large image is refused in the field', (tester) async {

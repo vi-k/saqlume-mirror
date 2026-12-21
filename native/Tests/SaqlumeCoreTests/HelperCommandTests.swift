@@ -10,6 +10,10 @@ final class HelperCommandTests: XCTestCase {
         XCTAssertEqual(HelperCommand.parse(["install"]), .success(.install(json: false)))
         XCTAssertEqual(HelperCommand.parse(["install", "--json"]), .success(.install(json: true)))
         XCTAssertEqual(HelperCommand.parse(["status", "--json"]), .success(.status(json: true)))
+        XCTAssertEqual(HelperCommand.parse(["unregister"]), .success(.unregister(json: false)))
+        XCTAssertEqual(HelperCommand.parse(["unregister", "--json"]), .success(.unregister(json: true)))
+        XCTAssertEqual(
+            HelperCommand.parse(["unregister", "--data-to-trash"]), .failure(.init(word: "--data-to-trash")))
         XCTAssertEqual(HelperCommand.parse(["uninstall"]), .success(.uninstall(dataToTrash: false, json: false)))
         XCTAssertEqual(
             HelperCommand.parse(["uninstall", "--json", "--data-to-trash"]),

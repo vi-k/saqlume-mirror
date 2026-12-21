@@ -109,6 +109,11 @@ Future<void> main() async {
       helperAnswers: () => helperSocketAnswers(Places.current.socket),
       saveLog: errors.saveTo,
     );
+    // With no installer, the window puts itself into the menu and takes
+    // the autostart entry along when its folder moved (task 114).
+    NativeControl.linux!
+      ..placeInMenu()
+      ..followAutostart();
     if (NativeControl.linux?.windowOpening() case final opening?) {
       unawaited(const NativeControl().openWindow(opening));
     }

@@ -3736,9 +3736,10 @@ bool isHatched(AgentSession session, Set<String>? consoleTerminals) =>
     ? inForeignTerminal(session, consoleTerminals)
     : isForeign(session);
 
-/// Whether a session is calling the owner: his own work, waiting for him or
-/// holding a job past the helper's patience, and not yet seen — the row a
-/// banner went out for. While the episode of a job is young it carries no
+/// Whether a session is calling the owner: his own work, waiting for him,
+/// holding a job past the helper's patience, or asking a question while its
+/// work goes on (tasks 403 and 434), and not yet seen — the row a banner went
+/// out for. While the episode of a job is young it carries no
 /// attention at all, so it does not call.
 bool isCalling(AgentSession session, {required Set<String> muted}) =>
     isOwnWork(session, muted: muted) &&

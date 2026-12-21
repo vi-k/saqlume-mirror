@@ -17,14 +17,17 @@ enum ServiceUnit {
     /// Started with the Plasma session and stopped with it
     /// (`graphical-session.target`); raised again after a failure and not
     /// after a clean exit, as `KeepAlive.SuccessfulExit=false` on macOS;
-    /// stopping ends the helper alone, not the runs it started.
-    static func text(program: String) throws -> String {
+    /// stopping ends the helper alone, not the runs it started. Not started
+    /// at all while the file [off] is there (`saqlume-helper unregister`,
+    /// task 415): the unit stays, and with it the installation's place.
+    static func text(program: String, off: String) throws -> String {
         """
         [Unit]
         Description=Saqlume helper
         PartOf=graphical-session.target
         After=graphical-session.target
         StartLimitIntervalSec=0
+        ConditionPathExists=!\(try conditionPath(off))
 
         [Service]
         Type=exec
@@ -60,6 +63,13 @@ enum ServiceUnit {
             }
         }
         return out + "\""
+    }
+
+    /// [path] as the path of a condition: the rest of the line, a `%`
+    /// (a specifier) doubled.
+    static func conditionPath(_ path: String) throws -> String {
+        guard !path.contains(where: { $0 == "\n" || $0 == "\r" }) else { throw Refusal.newlineInPath }
+        return path.replacingOccurrences(of: "%", with: "%%")
     }
 
     /// The program an `ExecStart` names, as `systemctl show -p ExecStart

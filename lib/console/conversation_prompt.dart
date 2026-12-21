@@ -310,7 +310,19 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// The last picture pasted was too large: said over the field until the
   /// words change from [_tooLargeAt], or a picture goes. What they were,
   /// for «Make it smaller»: a file's path, or null for the clipboard's.
-  var _tooLarge = false;
+  var _tooLargeShown = false;
+  bool get _tooLarge => _tooLargeShown;
+
+  /// The offer gone, so are the copies the host kept for it.
+  set _tooLarge(bool shown) {
+    _tooLargeShown = shown;
+    if (shown) return;
+    if (_intake case final intake?) {
+      letGoRefusals(_tooLargeSources, intake.folder);
+    }
+    _tooLargeSources = const [];
+  }
+
   var _tooLargeAt = '';
   List<String?> _tooLargeSources = const [];
   var _shrinking = false;
@@ -576,6 +588,8 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     conversationPromptDrafts.unlisten(_listened, _heard);
     widget.chosen?.removeListener(_letChoiceGo);
     chosenWays.withdraw(widget.session.id, _take);
+    // No offer stays to make them smaller.
+    _tooLarge = false;
     _text.dispose();
     super.dispose();
   }
@@ -783,6 +797,14 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
         _tooLarge = false;
       }
       if (taken.tooLarge.isNotEmpty) {
+        if (_intake case final intake?) {
+          letGoRefusals(
+            _tooLargeSources.where(
+              (source) => !taken.tooLarge.contains(source),
+            ),
+            intake.folder,
+          );
+        }
         _tooLarge = true;
         _tooLargeAt = _text.text;
         _tooLargeSources = taken.tooLarge;

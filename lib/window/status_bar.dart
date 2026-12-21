@@ -18,6 +18,7 @@ import '../core/model/rate_limits.dart';
 import '../core/model/rule_catalogue.dart' show LoadBands;
 import '../core/model/settings.dart' show SleepMode;
 import '../core/native/native_control.dart' show StatusAgents;
+import '../core/platform/system_parts.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart' show CompactBlockKind, blockFoldsAsked;
 import '../panel/block_colour.dart' show machineHue;
@@ -583,7 +584,8 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
     );
     Iterable<Widget> items(StatusBarGroup group) => [
       for (final bar in StatusBarItem.values)
-        if (bar.group == group)
+        // The lid's robot has no line where it never stands (task 421).
+        if (bar.group == group && (bar != StatusBarItem.lid || lidShown))
           item(
             'status-bar-item-${bar.name}',
             statusBarItemLabel(words, bar),
@@ -796,7 +798,7 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
   Widget? _lid(BuildContext context) {
     final controller = widget.controller;
     final settings = controller.settings;
-    if (settings.sleepMode == SleepMode.off) return null;
+    if (!lidShown || settings.sleepMode == SleepMode.off) return null;
     final words = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final held = SleepMenu.lidHeldAt(settings);

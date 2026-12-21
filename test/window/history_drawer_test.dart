@@ -2229,11 +2229,13 @@ void main() {
       tearDown(() => temporary.deleteSync(recursive: true));
 
       /// The host writes [name] into the folder of pastes at Command-V,
-      /// or refuses the write ([unwritten]).
+      /// or refuses the write ([unwritten]), or refuses a picture too large
+      /// keeping its copy as [name] ([tooLarge]).
       String clipboard(
         WidgetTester tester, {
         String name = 'paste-1.png',
         bool unwritten = false,
+        bool tooLarge = false,
       }) {
         final path = '$folder/$name';
         final messenger = tester.binding.defaultBinaryMessenger;
@@ -2250,6 +2252,12 @@ void main() {
                 File(path)
                   ..createSync(recursive: true)
                   ..writeAsBytesSync(_onePixel);
+                if (tooLarge) {
+                  throw PlatformException(
+                    code: ClipboardImageTooLarge.code,
+                    details: path,
+                  );
+                }
                 return path;
             }
             return null;
@@ -2271,6 +2279,32 @@ void main() {
         await tester.pump();
         await tester.pump();
       }
+
+      /// The copy the host kept of a picture refused goes as the offer to
+      /// make it smaller goes (review of task 416, round 2).
+      testWidgets('the copy the host kept of a picture refused goes with '
+          'the offer', (tester) async {
+        await show(
+          tester,
+          place: over,
+          consoleKeys: keys,
+          promptDrafts: drafts,
+        );
+        await tester.pump();
+        await tester.enterText(field, 'смотри');
+        final first = clipboard(tester, name: 'refused-1.png', tooLarge: true);
+        await commandV(tester);
+        expect(File(first).existsSync(), isTrue);
+
+        final second = clipboard(tester, name: 'refused-2.png', tooLarge: true);
+        await commandV(tester);
+        expect(File(first).existsSync(), isFalse, reason: 'refused again');
+        expect(File(second).existsSync(), isTrue);
+
+        await tester.enterText(field, 'смотри сюда');
+        await tester.pump();
+        expect(File(second).existsSync(), isFalse, reason: 'the words changed');
+      });
 
       testWidgets('on Linux Control-V puts the picture over the words, and '
           'Meta-V does not', (tester) async {

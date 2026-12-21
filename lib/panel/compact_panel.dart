@@ -3,6 +3,7 @@ import 'dart:io' show FileStat, FileSystemEntityType, Platform;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show PipelineOwner, RenderProxyBox;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -64,7 +65,6 @@ import 'blocks/vendor_mark.dart';
 import 'blocks/worktrees_block.dart';
 import 'card_beside.dart';
 import 'compact_block.dart';
-import 'height_hold.dart';
 import 'helper_silence_strip.dart';
 import 'hover_card.dart';
 import 'panel_host.dart';
@@ -158,13 +158,6 @@ class _CompactPanelState extends State<CompactPanel>
   @override
   void didUpdateWidget(CompactPanel old) {
     super.didUpdateWidget(old);
-    // A block that leaves the side is never told the pointer left it: its
-    // region goes from the tree with no exit. Kept, it held the side for a
-    // block it no longer had — the window starting on Health a beat before
-    // the To Do tab came, To Do stood at its height before it read its file
-    // until the pointer passed over it (the owner's word of 2026-11-12).
-    if (!widget.blocks.contains(_pointerOn)) _pointerOn = null;
-    if (!widget.blocks.contains(_lastOn)) _lastOn = null;
     if (old.controller != widget.controller) {
       old.controller.removeListener(_closeCardOfEndedSession);
       old.controller.removeListener(_keepDevicesFresh);
@@ -281,6 +274,10 @@ class _CompactPanelState extends State<CompactPanel>
     // server» for the three seconds until the next ask was allowed. Measured
     // 2026-09-22 while writing the case for the card.
     if (widget.controller.snapshot == null || _adbAskComing) return;
+    // Nor while it is gone: the ask fails at once, and its «repeat the
+    // action» stood in the banner for good once «Remove saqlume» had taken
+    // the helper away (task 114). The connection's return asks again.
+    if (!widget.controller.isConnected) return;
     final asked = _adbAskedAt;
     if (asked != null &&
         clock.now().difference(asked) < const Duration(seconds: 3)) {
@@ -321,19 +318,20 @@ class _CompactPanelState extends State<CompactPanel>
   String? _hoveredSection;
   WidgetBuilder? _sectionCard;
 
-  /// The block the pointer is on, and the one it was last on: a card open
-  /// beside a row has the pointer on its way to it or on it, and the side
-  /// still holds its blocks where they stand. See [_holder].
-  CompactBlockKind? _pointerOn;
-  CompactBlockKind? _lastOn;
+  /// The side's blocks as they stand, each by its kind: the card open
+  /// beside a row finds its block among them.
+  final _blockBoxes = <CompactBlockKind, RenderBox>{};
 
-  /// A block folded or opened by the owner's press lets the side go: the
-  /// blocks take their new room at once, and the side holds them again
-  /// where they then stand once the pointer moves, after that layout is
-  /// drawn. The owner, 2026-11-30: «если нажать на блок с основной веткой,
-  /// он не раскрывается, пока я не уйду за пределы блока».
-  bool _foldLetGo = false;
-  bool _foldDrawn = false;
+  /// The block the card's row stands in, and where its top stood, in the
+  /// overlay's coordinates. The side lays itself out anew on every change of
+  /// a block's size (task 427), and the card goes with its row: «Ряд
+  /// сдвинулся — карточка переезжает вместе с ним. Ряд ушёл из виду,
+  /// срезанный краем блока, — карточка закрывается». See [_followBlock].
+  CompactBlockKind? _cardBlock;
+  double _cardBlockTop = 0;
+
+  /// Whether a look at the card's block waits for the end of a frame.
+  bool _cardWatched = false;
 
   /// Which phone, as its row last saw it. Looked up again by name when the card
   /// is drawn, so a card open across an ask shows what the block shows — and
@@ -659,14 +657,69 @@ class _CompactPanelState extends State<CompactPanel>
       _cardTint = row.tint;
       _cardGround = row.ground;
       _cardTop = null;
+      _cardBlock = null;
       if (overlay is RenderBox && side is RenderBox && side.hasSize) {
         _cardRow = _inOverlay(overlay, row.row);
         _cardSide = _inOverlay(
           overlay,
           side.localToGlobal(Offset.zero) & side.size,
         );
+        for (final MapEntry(key: kind, value: box) in _blockBoxes.entries) {
+          if (!box.attached || !box.hasSize) continue;
+          final block = box.localToGlobal(Offset.zero) & box.size;
+          if (!block.contains(row.row.center)) continue;
+          _cardBlock = kind;
+          _cardBlockTop = _inOverlay(overlay, block).top;
+          break;
+        }
       }
     });
+    _watchCard();
+  }
+
+  void _watchCard() {
+    if (_cardWatched) return;
+    _cardWatched = true;
+    // Looked at once a frame is drawn, and only then: the look schedules no
+    // frame of its own.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _cardWatched = false;
+      _followBlock();
+    });
+  }
+
+  /// After each frame while the card is open: its block moved, and the card
+  /// goes as far with it; its row went out of the block's sight, and the
+  /// card closes, as the card of a row that went does. A row moving within
+  /// its block — a task coming in over it — is not looked at here.
+  void _followBlock() {
+    if (!mounted || !_showingCard) return;
+    final kind = _cardBlock;
+    if (kind == null) return;
+    final box = _blockBoxes[kind];
+    final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
+    if (box == null || !box.attached || !box.hasSize || overlay is! RenderBox) {
+      _closeCard();
+      return;
+    }
+    final block = _inOverlay(
+      overlay,
+      box.localToGlobal(Offset.zero) & box.size,
+    );
+    final moved = block.top - _cardBlockTop;
+    final row = _cardRow.shift(Offset(0, moved));
+    if (row.top >= block.bottom || row.bottom <= block.top) {
+      _closeCard();
+      return;
+    }
+    if (moved != 0) {
+      setState(() {
+        _cardBlockTop = block.top;
+        _cardRow = row;
+        if (_cardTop case final top?) _cardTop = top + moved;
+      });
+    }
+    _watchCard();
   }
 
   /// Whether [row] has a card at all. A session's card is drawn from the
@@ -1463,7 +1516,7 @@ class _CompactPanelState extends State<CompactPanel>
         return BlockFit(
           key: ValueKey(('fit', kind)),
           slot: _fit(kind),
-          child: _holding(
+          child: _anchored(
             kind,
             () => AppSelector(
               key: ValueKey(('depends', kind)),
@@ -1520,40 +1573,12 @@ class _CompactPanelState extends State<CompactPanel>
     },
   );
 
-  /// The block whose rows the owner has his hand on: the one under the
-  /// pointer, or the one whose row's card is open with the pointer on its way
-  /// to it or on it.
-  CompactBlockKind? get _holder =>
-      _foldLetGo ? null : _pointerOn ?? (_showingCard ? _lastOn : null);
-
-  /// The block of [kind] folded or opened at the owner's press, the side
-  /// let go of for it: see [_foldLetGo].
+  /// The block of [kind] folded or opened at the owner's press: the side
+  /// lays itself out anew as the block grows or shrinks ([SideFit]).
   void _foldBlock(CompactBlockKind kind, {required bool folded}) {
-    _letSideGo();
     for (final asked in blockFoldsAsked(kind, folded: folded)) {
       _foldNamed(asked.name, folded: asked.folded);
     }
-  }
-
-  /// Lets the side go for a fold the owner pressed, of a block or inside
-  /// one ([SideLetGo]): see [_foldLetGo].
-  void _letSideGo() {
-    if (!mounted) return;
-    setState(() {
-      _foldLetGo = true;
-      _foldDrawn = false;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _foldDrawn = true);
-  }
-
-  /// The pointer moved on [kind] once the side stands as the fold left it:
-  /// it holds the blocks there again.
-  void _holdAgain(CompactBlockKind kind) {
-    if (!_foldLetGo || !_foldDrawn || !mounted) return;
-    setState(() {
-      _foldLetGo = false;
-      _pointerOn = _lastOn = kind;
-    });
   }
 
   /// The block that is the head of the Agents side: the agents. A block
@@ -1563,35 +1588,15 @@ class _CompactPanelState extends State<CompactPanel>
   static bool _standsFirst(CompactBlockKind kind) =>
       kind == CompactBlockKind.agents;
 
-  /// The block of [kind] as built by [build], telling the side when the
-  /// pointer comes onto it and leaves: with the pointer on a block, the side
-  /// holds every block where it stands ([SideFit]), and every other block
-  /// keeps its height ([HeightHold]).
-  Widget _holding(CompactBlockKind kind, Widget Function() build) {
-    final holder = _holder;
-    return MouseRegion(
-      key: ValueKey(('holding', kind)),
-      onEnter: (_) {
-        if (_pointerOn == kind && _lastOn == kind && !_foldLetGo) return;
-        setState(() {
-          _foldLetGo = false;
-          _pointerOn = _lastOn = kind;
-        });
-      },
-      onHover: (_) => _holdAgain(kind),
-      onExit: (_) {
-        if (!mounted || _pointerOn != kind) return;
-        setState(() => _pointerOn = null);
-      },
-      child: SideLetGo(
-        letGo: _letSideGo,
-        child: HeightHold(
-          held: holder != null && holder != kind,
-          child: build(),
-        ),
-      ),
-    );
-  }
+  /// The block of [kind] as built by [build], telling the panel where it
+  /// stands: a card open beside a row goes with the block it was opened in.
+  Widget _anchored(CompactBlockKind kind, Widget Function() build) =>
+      _BlockAnchor(
+        key: ValueKey(('anchor', kind)),
+        kind: kind,
+        boxes: _blockBoxes,
+        child: build(),
+      );
 
   /// The blocks of the side, in its height ([SideFit]), and [copy] of a
   /// block carried at its end, where it would go put down below the last.
@@ -1619,13 +1624,6 @@ class _CompactPanelState extends State<CompactPanel>
         for (final kind in carry == null ? arranged : [...head, ...movable])
           _fit(kind),
       ],
-      // With the pointer on a block, or a row's card open, nothing moves:
-      // `docs/records/2026-11-09-panel-fit-design.md`.
-      frozen: _holder != null,
-      holding: switch (_holder) {
-        final kind? => _fit(kind),
-        null => null,
-      },
       // The head and two rows at least: the owner's word of 2026-11-09.
       floorRows: 2 * oneRowHeight,
       // Over a first block on its ground and under the last, as much as
@@ -1909,8 +1907,8 @@ class _CompactPanelState extends State<CompactPanel>
     HostSeries series,
     List<Incident> incidents,
   ) {
-    final left = PanelChartKind.named(choice.left);
-    final right = PanelChartKind.named(choice.right);
+    final left = PanelChartKind.shownNamed(choice.left);
+    final right = PanelChartKind.shownNamed(choice.right);
     final kind = CompactBlockKind.values.byName(id);
     if (left == null && right == null) {
       return SizedBox(
@@ -2787,6 +2785,61 @@ bool typesInTerminal(AgentSession session, Set<String>? windowTerminals) =>
 
 /// A row the pointer came onto, as its block reported it: what it is, where it
 /// stands on screen, and the buttons it hands the card.
+/// Puts the box of a block of the side in [boxes] under [kind] for as long
+/// as it stands in the tree.
+class _BlockAnchor extends SingleChildRenderObjectWidget {
+  const _BlockAnchor({
+    super.key,
+    required this.kind,
+    required this.boxes,
+    super.child,
+  });
+
+  final CompactBlockKind kind;
+  final Map<CompactBlockKind, RenderBox> boxes;
+
+  @override
+  _RenderBlockAnchor createRenderObject(BuildContext context) =>
+      _RenderBlockAnchor(kind, boxes);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderBlockAnchor renderObject,
+  ) => renderObject.kind = kind;
+}
+
+class _RenderBlockAnchor extends RenderProxyBox {
+  _RenderBlockAnchor(this._kind, this._boxes);
+
+  final Map<CompactBlockKind, RenderBox> _boxes;
+  CompactBlockKind _kind;
+
+  set kind(CompactBlockKind value) {
+    if (value == _kind) return;
+    _forget();
+    _kind = value;
+    if (attached) _boxes[_kind] = this;
+  }
+
+  /// Leaves [_boxes] alone when another box of the kind came in first.
+  void _forget() {
+    if (identical(_boxes[_kind], this)) _boxes.remove(_kind);
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _boxes[_kind] = this;
+  }
+
+  @override
+  void detach() {
+    _forget();
+    super.detach();
+  }
+}
+
 class _Hovered {
   const _Hovered({
     required this.row,

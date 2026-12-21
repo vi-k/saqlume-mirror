@@ -43,6 +43,7 @@ import '../core/model/uninstall_plan.dart';
 import '../core/native/native_control.dart';
 import '../core/platform/linux_host.dart';
 import '../core/platform/places.dart';
+import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launching_row.dart';
 import '../tracker/tracker_model.dart';
@@ -4523,7 +4524,13 @@ final class AppController extends ChangeNotifier {
     _helperRegistration = await _native.unregisterHelper();
   });
 
-  /// What the last [unregisterHelper] could not take away, on Linux.
+  /// The helper's part of removing Saqlume: on Linux the hooks, the MCP
+  /// entry and the Telegram token go with the service (task 415).
+  Future<bool> removeHelper() => _command(() async {
+    _helperRegistration = await _native.removeHelper();
+  });
+
+  /// What the last [removeHelper] could not take away, on Linux.
   /// Linux: what the removal left, with how to take it away; the Telegram
   /// token's word from [removeIntegrations] when the uninstall had none.
   HelperLeftovers? get helperLeftovers {
@@ -5621,10 +5628,11 @@ final class AppController extends ChangeNotifier {
     return unseen;
   }
 
-  /// The questions codex asked the owner while its turn goes on that he has
-  /// not seen: a banner each, as for a wait, under the episode's beginning
-  /// (task 403). A second question while the first still calls is the same
-  /// episode, and its words take the banner's place quietly.
+  /// The questions an agent asked the owner while its work goes on that he
+  /// has not seen — codex mid-turn (task 403), Claude Code at its turn's end
+  /// with work out (task 434): a banner each, as for a wait, under the
+  /// episode's beginning. A second question while the first still calls is
+  /// the same episode, and its words take the banner's place quietly.
   Map<String, AgentSession> _askingMidTurn(Snapshot snapshot) {
     final muted = settings.mutedSessions.toSet();
     final asking = <String, AgentSession>{};
@@ -5694,12 +5702,16 @@ final class AppController extends ChangeNotifier {
         final since? when !session.isWaitingForOwner => words.agentJobHoldsFor(
           formatDuration(words, snapshot.capturedAt.difference(since)),
         ),
-        // Codex asks while it works on: the question is the banner's words,
-        // the owner's pick (task 403).
+        // The agent asked while its work goes on: the question is the
+        // banner's words, the owner's pick (task 403) — codex mid-turn, or
+        // Claude Code at its turn's end with work out (task 434). A question
+        // with no words says what a wait says.
         _
             when session.askedMidTurnSince != null &&
                 !session.isWaitingForOwner =>
-          words.agentAsksMidTurn(asked ?? ''),
+          asked == null || asked.trim().isEmpty
+              ? words.agentWaitsForYou
+              : words.agentAsksMidTurn(asked),
         // A turn an API error ended says what ended it: the owner's move
         // after a limit is not the one after a question. So does one Claude
         // Code or another session cut (task 189).
@@ -5968,11 +5980,17 @@ final class AppController extends ChangeNotifier {
         'adb_tcpip_rejected' => words.failureAdbTcpipRejected,
         'adb_address_unknown' => words.failureAdbAddressUnknown,
         'adb_phone_unreachable' => words.failureAdbPhoneUnreachable,
-        'adb_another_network' => words.failureAdbAnotherNetwork,
+        'adb_another_network' =>
+          keysAreLinux
+              ? words.failureAdbAnotherNetworkLinux
+              : words.failureAdbAnotherNetwork,
         'adb_wifi_silent' => words.failureAdbWifiSilent,
         'adb_port_closed' => words.failureAdbPortClosed,
         'adb_refused' => words.failureAdbRefused,
-        'adb_policy_blocked' => words.failureAdbPolicyBlocked,
+        'adb_policy_blocked' =>
+          keysAreLinux
+              ? words.failureAdbPolicyBlockedLinux
+              : words.failureAdbPolicyBlocked,
         'adb_timed_out' => words.failureAdbTimedOut,
         'adb_malformed_answer' => words.failureAdbMalformedAnswer,
         'adb_binary_not_found' => words.failureAdbBinaryNotFound,

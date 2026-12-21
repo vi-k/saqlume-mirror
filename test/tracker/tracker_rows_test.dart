@@ -351,7 +351,6 @@ void main() {
     bool held = false,
     ValueListenable<String?>? heldAt,
     double? side,
-    ValueListenable<bool>? frozen,
     List<TrackerRowsView> above = const [],
     Brightness? brightness,
     Map<CompactBlockKind, DrawerColour>? colours,
@@ -399,15 +398,12 @@ void main() {
     Widget listed(List<Widget> children) =>
         ListView(controller: scroll, shrinkWrap: true, children: children);
     // In a side [side] tall, as the panel holds the tracker block: the rows
-    // built as they show (task 82). Held, as under the pointer, while
-    // [frozen].
+    // built as they show (task 82).
     final slot = FitSlot(FitRole.shared);
     Widget sided(List<Widget> children) => SizedBox(
       height: side,
       child: SideFit(
         slots: [slot],
-        frozen: frozen?.value ?? false,
-        holding: (frozen?.value ?? false) ? slot : null,
         floorRows: 0,
         children: [
           BlockFit(
@@ -446,7 +442,6 @@ void main() {
               shownView,
               ?rowsShown,
               ?heldAt,
-              ?frozen,
             ]),
             builder: (context, _) => Stack(
               children: [
@@ -3038,17 +3033,14 @@ void main() {
       expect(_card(), findsOneWidget);
     });
 
-    testWidgets('rows held under the pointer keep their order however many '
-        'are built', (tester) async {
-      final frozen = ValueNotifier(false);
-      addTearDown(frozen.dispose);
-      await pumpRows(
-        tester,
-        [for (var number = 1; number <= 200; number++) _item(number)],
-        side: 400,
-        frozen: frozen,
-      );
-      frozen.value = true;
+    // Task 427: the side holds nothing under the pointer any more, and a
+    // scroll is no change of size: «длинные ленивые списки трекера
+    // уточняют свою длину по ходу прокрутки, и от этого блоки не прыгают».
+    testWidgets('rows scrolled keep their order however many are built, '
+        'their window its height', (tester) async {
+      await pumpRows(tester, [
+        for (var number = 1; number <= 200; number++) _item(number),
+      ], side: 400);
       await tester.pumpAndSettle();
       final window = _key('tracker-rows-window');
       final height = tester.getSize(window).height;
@@ -3059,7 +3051,7 @@ void main() {
           (scroll.pixels + 700).clamp(0, scroll.maxScrollExtent).toDouble(),
         );
         await tester.pumpAndSettle();
-        expect(tester.getSize(window).height, height, reason: 'held');
+        expect(tester.getSize(window).height, height, reason: 'stood');
         final numbers = [
           for (final key in standing('tracker-words-'))
             ?int.tryParse(key.substring('tracker-words-'.length)),

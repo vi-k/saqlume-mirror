@@ -6,6 +6,8 @@ coding agent console
 
 English · [Русский](README.ru.md)
 
+On Linux, start with [README.linux.md](README.linux.md).
+
 saqlume is an app for macOS that watches the coding agents running on your
 Mac — Codex, Claude Code and agy — and keeps them from getting lost.
 

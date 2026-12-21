@@ -882,26 +882,6 @@ class SectionOpener extends InheritedWidget {
   bool updateShouldNotify(SectionOpener oldWidget) => open != oldWidget.open;
 }
 
-/// Lets the side go for a fold inside the block around [context], as the
-/// fold of a whole block does: the press that shows more rows is the owner's
-/// hand on that block, and the side, holding every block where it stands
-/// while the pointer is on one, would leave the rows shown no room but the
-/// air under the last block. The owner, task 325: «блоки делят место между
-/// собой. … при раскрытии задач на паузе, он не увеличился». Handed down as
-/// [SectionOpener] is; none out of a side.
-class SideLetGo extends InheritedWidget {
-  const SideLetGo({super.key, required this.letGo, required super.child});
-
-  final VoidCallback letGo;
-
-  /// Lets the side around [context] go, if there is one.
-  static void of(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<SideLetGo>()?.letGo();
-
-  @override
-  bool updateShouldNotify(SideLetGo oldWidget) => letGo != oldWidget.letGo;
-}
-
 /// The mark an incident is known by, the same one the Telegram bot puts before
 /// its sentence (`TelegramPhrasebook.mark` on the helper's side): a red light
 /// for critical, an orange one for a warning. One vocabulary in both places,
